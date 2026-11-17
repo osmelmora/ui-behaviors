@@ -1,0 +1,66 @@
+use std::num::NonZeroUsize;
+
+/// A key press, parsed from the renderer's event at the adapter boundary.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KeyPress<'a> {
+    pub key: KeyName<'a>,
+    pub mods: Mods,
+    /// The OS is auto-repeating a held key.
+    pub repeat: bool,
+    /// When the key arrived, in seconds on the renderer's clock.
+    pub now: f64,
+}
+
+/// The keys collection widgets bind. Adapters pass every other key on untouched.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyName<'a> {
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Enter,
+    Space,
+    Escape,
+    Tab,
+    /// Printable text typed without the primary modifier (Shift allowed: Shift-A is "A").
+    Text(&'a str),
+    /// A character typed with the primary modifier, lowercased: ⌘A / Ctrl+A is `Shortcut('a')`.
+    Shortcut(char),
+}
+
+/// Modifiers, already resolved to their platform meaning.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mods {
+    pub shift: bool,
+    /// ⌘ on macOS, Ctrl elsewhere.
+    pub primary: bool,
+    pub alt: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Backward,
+    Forward,
+}
+
+/// Where a move goes. Relative moves skip disabled rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Navigation<K> {
+    Previous,
+    Next,
+    First,
+    Last,
+    /// `stride` physical rows on, clamped at the ends whatever the edge policy. Lands on the
+    /// farthest enabled row within the stride, else the next enabled row past it.
+    Page {
+        direction: Direction,
+        stride: NonZeroUsize,
+    },
+    /// A particular row. Disabled rows are refused.
+    To(K),
+}

@@ -1,0 +1,304 @@
+mod common;
+
+use behaviors::{
+    ActivationSelection, Announcement, Effect, Input, KeyName, KeyPress, Listbox, Mods,
+};
+use common::*;
+
+const PRIMARY_SHIFT: Mods = Mods {
+    shift: true,
+    primary: true,
+    alt: false,
+};
+
+struct Step {
+    key: KeyName<'static>,
+    mods: Mods,
+    selected: &'static [&'static str],
+    active: &'static str,
+}
+
+const fn step(
+    key: KeyName<'static>,
+    mods: Mods,
+    selected: &'static [&'static str],
+    active: &'static str,
+) -> Step {
+    Step {
+        key,
+        mods,
+        selected,
+        active,
+    }
+}
+
+struct Script {
+    rule: &'static str,
+    listbox: fn() -> Listbox<&'static str>,
+    steps: &'static [Step],
+}
+
+use KeyName::{Down, End, Enter, Space, Up};
+
+#[rustfmt::skip]
+const SCRIPTS: &[Script] = &[
+    Script {
+        rule: "single: Space and Enter replace; moves don't select",
+        listbox: || Listbox::single(false),
+        steps: &[
+            step(Space, PLAIN, &["Apple"], "Apple"),
+            step(Down, PLAIN, &["Apple"], "Banana"),
+            step(Down, PLAIN, &["Apple"], "Blueberry"),
+            step(Enter, PLAIN, &["Blueberry"], "Blueberry"),
+            step(Space, PLAIN, &["Blueberry"], "Blueberry"),
+        ],
+    },
+    Script {
+        rule: "single following focus: moves select, ⌘-moves don't",
+        listbox: || Listbox::single(true),
+        steps: &[
+            step(Down, PLAIN, &["Banana"], "Banana"),
+            step(Down, PRIMARY, &["Banana"], "Blueberry"),
+            step(End, PLAIN, &["Cherry"], "Cherry"),
+        ],
+    },
+    Script {
+        rule: "multi: Space toggles",
+        listbox: || Listbox::multi(false),
+        steps: &[
+            step(Space, PLAIN, &["Apple"], "Apple"),
+            step(Down, PLAIN, &["Apple"], "Banana"),
+            step(Space, PLAIN, &["Apple", "Banana"], "Banana"),
+            step(Space, PLAIN, &["Apple"], "Banana"),
+        ],
+    },
+    Script {
+        rule: "multi: a Shift range grows, then shrinks back toward its anchor",
+        listbox: || Listbox::multi(false),
+        steps: &[
+            step(Space, PLAIN, &["Apple"], "Apple"),
+            step(Down, SHIFT, &["Apple", "Banana"], "Banana"),
+            step(Down, SHIFT, &["Apple", "Banana", "Blueberry"], "Blueberry"),
+            step(Down, SHIFT, &["Apple", "Banana", "Blueberry", "Cherry"], "Cherry"),
+            step(Up, SHIFT, &["Apple", "Banana", "Blueberry"], "Blueberry"),
+            step(Up, SHIFT, &["Apple", "Banana"], "Banana"),
+            step(Up, SHIFT, &["Apple"], "Apple"),
+        ],
+    },
+    Script {
+        rule: "multi: a Shift range replaces the selection; ⌘Shift adds to it",
+        listbox: || Listbox::multi(false),
+        steps: &[
+            step(Space, PLAIN, &["Apple"], "Apple"),
+            step(Down, PRIMARY, &["Apple"], "Banana"),
+            step(Down, PRIMARY, &["Apple"], "Blueberry"),
+            step(Space, PLAIN, &["Apple", "Blueberry"], "Blueberry"),
+            step(Down, PRIMARY_SHIFT, &["Apple", "Blueberry", "Cherry"], "Cherry"),
+            step(Up, SHIFT, &["Blueberry"], "Blueberry"),
+        ],
+    },
+    Script {
+        rule: "multi: ⌘-moves preserve the selection",
+        listbox: || Listbox::multi(false),
+        steps: &[
+            step(Space, PLAIN, &["Apple"], "Apple"),
+            step(Down, PRIMARY, &["Apple"], "Banana"),
+            step(Space, PLAIN, &["Apple", "Banana"], "Banana"),
+        ],
+    },
+    Script {
+        rule: "multi following focus: plain moves replace, ⌘-moves preserve",
+        listbox: || Listbox::multi(true),
+        steps: &[
+            step(Down, PLAIN, &["Banana"], "Banana"),
+            step(Down, PRIMARY, &["Banana"], "Blueberry"),
+            step(Space, PLAIN, &["Banana", "Blueberry"], "Blueberry"),
+        ],
+    },
+    Script {
+        rule: "multi: Shift+Space extends from the anchor to the active row",
+        listbox: || Listbox::multi(false),
+        steps: &[
+            step(Space, PLAIN, &["Apple"], "Apple"),
+            step(Down, PRIMARY, &["Apple"], "Banana"),
+            step(Down, PRIMARY, &["Apple"], "Blueberry"),
+            step(Space, SHIFT, &["Apple", "Banana", "Blueberry"], "Blueberry"),
+        ],
+    },
+    Script {
+        rule: "multi: a range with no anchor starts at the active row",
+        listbox: || Listbox::multi(false),
+        steps: &[step(Down, SHIFT, &["Apple", "Banana"], "Banana")],
+    },
+];
+
+#[test]
+fn selection_scripts() {
+    let rows = rows(FRUIT);
+    for script in SCRIPTS {
+        let mut lb = (script.listbox)();
+        for (n, s) in script.steps.iter().enumerate() {
+            let out = key(&mut lb, &rows, s.key, s.mods);
+            assert!(out.handled, "{} step {n}: handled", script.rule);
+            assert_eq!(
+                selected(&lb, &rows),
+                s.selected,
+                "{} step {n}: selection",
+                script.rule
+            );
+            assert_eq!(
+                active(&lb, &rows),
+                Some(s.active),
+                "{} step {n}: active",
+                script.rule
+            );
+        }
+    }
+}
+
+#[test]
+fn single_mode_leaves_range_keys_and_select_all_alone() {
+    let rows = rows(FRUIT);
+    let mut lb = Listbox::single(false);
+    for (k, mods) in [
+        (Down, SHIFT),
+        (Space, SHIFT),
+        (KeyName::Shortcut('a'), PRIMARY),
+    ] {
+        let out = key(&mut lb, &rows, k, mods);
+        assert!(
+            !out.handled && !out.changes.any(),
+            "{k:?} {mods:?} passes on"
+        );
+    }
+    assert!(!lb.apply(&rows, Input::SelectAll).handled);
+}
+
+#[test]
+fn select_all_selects_the_enabled_rows_and_announces_the_count() {
+    let rows = rows(FRUIT);
+    let mut lb = Listbox::multi(false);
+    let out = key(&mut lb, &rows, KeyName::Shortcut('a'), PRIMARY);
+    assert!(out.handled && out.changes.selection);
+    assert_eq!(
+        selected(&lb, &rows),
+        ["Apple", "Banana", "Blueberry", "Cherry"]
+    );
+    assert_eq!(
+        out.effects,
+        [Effect::Announce(Announcement::SelectedCount(4))]
+    );
+    let again = key(&mut lb, &rows, KeyName::Shortcut('a'), PRIMARY);
+    assert!(again.handled && !again.changes.selection && again.effects.is_empty());
+}
+
+#[test]
+fn the_selected_count_is_announced_only_when_it_changes() {
+    let rows = rows(FRUIT);
+    let mut lb = Listbox::multi(false);
+    let out = key(&mut lb, &rows, Space, PLAIN);
+    assert_eq!(
+        out.effects,
+        [Effect::Announce(Announcement::SelectedCount(1))]
+    );
+    let out = key(&mut lb, &rows, Enter, PLAIN);
+    assert!(
+        out.effects.is_empty(),
+        "Enter on the one selected row changes no count"
+    );
+    let out = lb.apply(&rows, Input::Clear);
+    assert_eq!(
+        out.effects,
+        [Effect::Announce(Announcement::SelectedCount(0))]
+    );
+    assert!(selected(&lb, &rows).is_empty());
+}
+
+#[test]
+fn held_activation_keys_are_consumed_without_effect() {
+    let rows = rows(FRUIT);
+    let mut lb = Listbox::multi(false);
+    let held = KeyPress {
+        key: Space,
+        mods: PLAIN,
+        repeat: true,
+        now: 0.0,
+    };
+    let out = lb.on_key(&rows, &held, PAGE);
+    assert!(out.handled && !out.changes.any());
+    assert!(selected(&lb, &rows).is_empty());
+    let held_down = KeyPress { key: Down, ..held };
+    assert!(
+        lb.on_key(&rows, &held_down, PAGE).changes.active,
+        "navigation repeats"
+    );
+}
+
+#[test]
+fn a_disabled_row_cannot_be_picked() {
+    let rows = rows(FRUIT);
+    let mut lb = Listbox::multi(false);
+    let out = lb.apply(
+        &rows,
+        Input::Activate {
+            key: "Apricot",
+            gesture: ActivationSelection::Replace,
+        },
+    );
+    assert!(out.handled && !out.changes.any());
+    assert!(selected(&lb, &rows).is_empty());
+    assert_eq!(active(&lb, &rows), Some("Apple"));
+}
+
+#[test]
+fn a_pointer_pick_moves_the_active_row_and_selects() {
+    let rows = rows(FRUIT);
+    let mut lb = Listbox::single(false);
+    let out = lb.apply(
+        &rows,
+        Input::Activate {
+            key: "Cherry",
+            gesture: ActivationSelection::Replace,
+        },
+    );
+    assert!(out.changes.active && out.changes.selection);
+    assert_eq!(selected(&lb, &rows), ["Cherry"]);
+    assert_eq!(active(&lb, &rows), Some("Cherry"));
+}
+
+#[test]
+fn a_none_listbox_moves_but_never_selects() {
+    let rows = rows(FRUIT);
+    let mut lb = Listbox::none();
+    assert!(key(&mut lb, &rows, Down, PLAIN).handled);
+    let out = key(&mut lb, &rows, Space, PLAIN);
+    assert!(out.handled && !out.changes.selection);
+    assert!(selected(&lb, &rows).is_empty());
+    assert_eq!(active(&lb, &rows), Some("Banana"));
+}
+
+#[test]
+fn pointer_presses_replace_toggle_and_extend() {
+    let rows = rows(FRUIT);
+    let mut lb = Listbox::multi(false);
+    let mut click = |label, mods| {
+        let gesture = ActivationSelection::from_pointer(mods);
+        let out = lb.apply(
+            &rows,
+            Input::Activate {
+                key: label,
+                gesture,
+            },
+        );
+        assert!(out.handled);
+        selected(&lb, &rows)
+    };
+    assert_eq!(click("Apple", PLAIN), ["Apple"]);
+    assert_eq!(click("Banana", PRIMARY), ["Apple", "Banana"]);
+    assert_eq!(click("Cherry", SHIFT), ["Banana", "Blueberry", "Cherry"]);
+    assert_eq!(
+        click("Apple", PRIMARY_SHIFT),
+        ["Apple", "Banana", "Blueberry", "Cherry"]
+    );
+    assert_eq!(click("Blueberry", PLAIN), ["Blueberry"]);
+}

@@ -1,1 +1,18 @@
-//! Renderer-neutral behavior state machines.
+//! The app owns its rows ([`Collection`]); a widget stores only keys and re-reads the rows on
+//! every call, so data can change between calls with no notification. Time comes in with each
+//! input as seconds on the renderer's clock.
+
+mod collection;
+mod effects;
+mod input;
+mod listbox;
+pub mod popup;
+mod selection;
+mod typeahead;
+
+pub use collection::{Collection, CollectionError, Item, audit};
+pub use effects::{Announcement, Effect, ListTarget};
+pub use input::{Direction, KeyName, KeyPress, Mods, Navigation};
+pub use listbox::{Changes, Edge, Input, Listbox, Outcome};
+pub use selection::{ActivationSelection, NavigationSelection, RangeMode};
+pub use typeahead::{TypeaheadPolicy, search};

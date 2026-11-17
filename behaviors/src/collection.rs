@@ -1,0 +1,145 @@
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::fmt::{self, Debug};
+use std::hash::Hash;
+
+/// App-owned rows in display order, read by index on every call.
+///
+/// Behaviors never store rows, labels or an index of them. They store [`Collection::Key`]s and
+/// resolve them against the collection as it is now, so inserting, removing, filtering or
+/// sorting rows needs no notification.
+///
+/// Laws, checked by [`audit`]: keys are unique, and `index_of(&key(i)) == Some(i)` for every
+/// `i < len()`. Callers in this crate only pass `index < len()`.
+///
+/// For a `Vec<T>` or `[T]`, implement [`Item`] on `T` instead.
+pub trait Collection {
+    /// Stable identity of a row across inserts, removals and sorts. Cheap to clone and hash.
+    type Key: Clone + Eq + Hash + Debug;
+
+    fn len(&self) -> usize;
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn key(&self, index: usize) -> Self::Key;
+
+    /// What typeahead matches and what a reader hears.
+    fn label(&self, index: usize) -> Cow<'_, str>;
+
+    /// A disabled row is skipped by navigation and typeahead, can't be picked, and never reads
+    /// as selected.
+    fn disabled(&self, index: usize) -> bool {
+        let _ = index;
+        false
+    }
+
+    /// The row holding `key` now. The default scans; override it when the collection keeps an
+    /// index.
+    fn index_of(&self, key: &Self::Key) -> Option<usize> {
+        (0..self.len()).find(|&i| self.key(i) == *key)
+    }
+}
+
+/// One row of a plain `Vec<T>` or `[T]`, which then is a [`Collection`] with no conversion.
+pub trait Item {
+    type Key: Clone + Eq + Hash + Debug;
+    fn key(&self) -> Self::Key;
+    fn label(&self) -> &str;
+    fn disabled(&self) -> bool {
+        false
+    }
+}
+
+impl<T: Item> Collection for [T] {
+    type Key = T::Key;
+
+    fn len(&self) -> usize {
+        <[T]>::len(self)
+    }
+
+    fn key(&self, index: usize) -> T::Key {
+        self[index].key()
+    }
+
+    fn label(&self, index: usize) -> Cow<'_, str> {
+        Cow::Borrowed(self[index].label())
+    }
+
+    fn disabled(&self, index: usize) -> bool {
+        self[index].disabled()
+    }
+}
+
+impl<T: Item> Collection for Vec<T> {
+    type Key = T::Key;
+
+    fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    fn key(&self, index: usize) -> T::Key {
+        self[index].key()
+    }
+
+    fn label(&self, index: usize) -> Cow<'_, str> {
+        Cow::Borrowed(self[index].label())
+    }
+
+    fn disabled(&self, index: usize) -> bool {
+        self[index].disabled()
+    }
+}
+
+/// A broken [`Collection`] law.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CollectionError<K> {
+    DuplicateKey {
+        key: K,
+        first: usize,
+        second: usize,
+    },
+    /// `index_of(&key(index))` returned `found` instead of `Some(index)`.
+    BrokenIndex {
+        index: usize,
+        found: Option<usize>,
+    },
+}
+
+impl<K: Debug> fmt::Display for CollectionError<K> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CollectionError::DuplicateKey { key, first, second } => {
+                write!(f, "key {key:?} is on rows {first} and {second}")
+            }
+            CollectionError::BrokenIndex { index, found } => {
+                write!(f, "index_of(key({index})) is {found:?}")
+            }
+        }
+    }
+}
+
+impl<K: Debug> std::error::Error for CollectionError<K> {}
+
+/// Checks the [`Collection`] laws. For tests, and for apps that ingest rows from
+/// outside; behaviors trust the laws and never check them per call.
+pub fn audit<C: Collection + ?Sized>(rows: &C) -> Result<(), CollectionError<C::Key>> {
+    let mut seen = HashMap::with_capacity(rows.len());
+    for i in 0..rows.len() {
+        if let Some(first) = seen.insert(rows.key(i), i) {
+            return Err(CollectionError::DuplicateKey {
+                key: rows.key(i),
+                first,
+                second: i,
+            });
+        }
+    }
+    for index in 0..rows.len() {
+        let found = rows.index_of(&rows.key(index));
+        if found != Some(index) {
+            return Err(CollectionError::BrokenIndex { index, found });
+        }
+    }
+    Ok(())
+}
