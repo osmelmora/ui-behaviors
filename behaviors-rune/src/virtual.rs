@@ -1,5 +1,3 @@
-//! A virtual listbox: one focus stop over `virtual_rows`, every key handled by `behaviors`.
-
 use std::borrow::Cow;
 use std::fmt::Display;
 use std::num::NonZeroUsize;
@@ -50,6 +48,7 @@ impl RowHeight {
 /// The listbox element is the one Tab stop and its own scroll viewport; rows are not
 /// focusable. Its `focus_group` exists only so Rune reports unselected rows as unselected:
 /// the focused node is the listbox itself, so core group navigation never runs.
+///
 pub struct VirtualListbox<S, C: Collection + ?Sized> {
     keys: Keys,
     lens: Lens<S, C, Listbox<C::Key>>,
@@ -155,8 +154,6 @@ where
     }
 }
 
-/// `virtual_rows`' builder, run at layout time for the mounted window only. Handlers capture
-/// the row's key, never its index.
 fn row_builder<S: 'static, C>(
     lens: Lens<S, C, Listbox<C::Key>>,
     keys: Keys,
@@ -207,7 +204,6 @@ fn carry_out<K: Display>(tx: &mut Tx, keys: Keys, effects: Vec<Effect<ListTarget
             Effect::Reveal {
                 target: ListTarget::Owner,
             } => tx.scroll_into_view(keys.owner()),
-            // Rows are never focusable: focus for an item goes to the listbox.
             Effect::Focus { visible, .. } => tx.focus(keys.owner(), visible),
             Effect::Announce(Announcement::SelectedCount(n)) => {
                 tx.announce(format!("{n} selected"), LiveRegion::Polite)

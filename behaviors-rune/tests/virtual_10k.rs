@@ -1,13 +1,10 @@
-//! A 10 000-row virtual listbox through Rune: keys in, accessibility tree out. Rows are found
-//! by name, never by the adapter's key encoding.
-
 use behaviors::{Item, Listbox};
 use behaviors_rune::{RowHeight, VirtualListbox, lens};
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col, text};
 use serde_json::Value;
 
 const ROWS: u32 = 10_000;
-/// The only row whose label starts with "r".
+const ROW_HEIGHT: f32 = 28.0;
 const RHUBARB: u32 = 5_000;
 
 struct Row {
@@ -34,15 +31,14 @@ fn files() -> VirtualListbox<App, Vec<Row>> {
     VirtualListbox::new(
         "files",
         lens!(App => rows, list),
-        RowHeight::fixed(28.0).unwrap(),
+        RowHeight::fixed(ROW_HEIGHT).unwrap(),
     )
-    .row(|_, row| text(row.label.to_string()).h(28.0))
+    .row(|_, row| text(row.label.to_string()).h(ROW_HEIGHT))
     .revision(|_| 0)
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
-    // 280 points of 28-point rows: ten fit, so a page is nine rows.
-    col().child(files().view(s, cx, col().size(300.0, 280.0), "Files"))
+    col().child(files().view(s, cx, col().size(300.0, 10.0 * ROW_HEIGHT), "Files"))
 }
 
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
@@ -101,7 +97,6 @@ fn press(rt: &mut Runtime<App>, key: Key, mods: Mods) {
     rt.frame(1.0 / 60.0);
 }
 
-/// Frames until the accessibility tree stops changing, at most 12.
 fn settle(rt: &mut Runtime<App>) -> Value {
     let mut tree = rt.accessibility_json();
     for _ in 0..12 {
@@ -115,8 +110,6 @@ fn settle(rt: &mut Runtime<App>) -> Value {
     panic!("accessibility tree did not settle in 12 frames");
 }
 
-/// The listbox keeps focus, its active descendant is the mounted option named `active`, and
-/// every mounted option reports selected exactly when its id is in `selected`.
 fn check(rt: &mut Runtime<App>, step: &str, active: u32, selected: &[u32]) {
     let tree = settle(rt);
     let all = nodes(&tree);
@@ -231,4 +224,19 @@ fn poll_clears_the_typeahead_query_after_the_timeout() {
         RHUBARB + 1,
         &[],
     );
+}
+
+#[test]
+#[ignore = "known gap: wheel-scrolling the active row out of the mounted window leaves \
+            active_descendant dangling; Rune drops the relation and this slice keeps no \
+            retained active option"]
+fn wheel_scrolling_the_active_row_away_keeps_its_active_descendant() {
+    let mut rt = app();
+    press(&mut rt, Key::Tab, PLAIN);
+    check(&mut rt, "Tab", 0, &[]);
+    for _ in 0..20 {
+        rt.wheel(150.0, 140.0, -2_000.0);
+        rt.frame(1.0 / 60.0);
+    }
+    check(&mut rt, "after wheel-scrolling 40 000 points down", 0, &[]);
 }
