@@ -1,0 +1,36 @@
+use std::borrow::Cow;
+use std::fmt::Display;
+use std::rc::Rc;
+
+use rune::{El, text};
+
+use crate::keys::Keys;
+
+/// One row, for the kit's row renderer. The kit returns the row's `El` with its visuals; the
+/// adapter then adds key, role, label, selected state, position and handlers to that element,
+/// so the kit sets none of those.
+pub struct RowView<'a, K> {
+    pub index: usize,
+    pub key: &'a K,
+    pub label: Cow<'a, str>,
+    pub selected: bool,
+    /// Virtual mode: this row is the active descendant; paint it. Native mode: always `false`,
+    /// since Rune focuses the row itself and paints its focus ring.
+    pub active: bool,
+    pub disabled: bool,
+}
+
+pub(crate) type Render<S, K> = Rc<dyn for<'a> Fn(&S, &RowView<'a, K>) -> El>;
+
+pub(crate) fn label_only<S, K>() -> Render<S, K> {
+    Rc::new(|_, row| text(row.label.to_string()))
+}
+
+pub(crate) fn option<K: Display>(row: El, keys: Keys, view: &RowView<'_, K>, len: usize) -> El {
+    row.key(keys.row(view.key))
+        .role("option")
+        .label(view.label.to_string())
+        .disabled(view.disabled)
+        .focus_selected(view.selected)
+        .position_in_set(view.index + 1, len)
+}
