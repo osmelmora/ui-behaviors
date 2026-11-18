@@ -262,6 +262,22 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
         }
     }
 
+    pub(crate) fn observe_active<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C, key: &K) {
+        if let Some(at) = rows.index_of(key).filter(|&i| !rows.disabled(i)) {
+            self.set_active(rows, at);
+        }
+    }
+
+    pub(crate) fn type_from<C: Collection<Key = K> + ?Sized>(
+        &mut self,
+        rows: &C,
+        text: &str,
+        now: f64,
+        from: Option<usize>,
+    ) -> Option<usize> {
+        search(rows, self.typeahead.as_mut()?.push(text, now), from)
+    }
+
     fn set_active<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C, at: usize) {
         self.active = Some(Active {
             key: rows.key(at),

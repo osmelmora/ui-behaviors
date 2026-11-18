@@ -14,12 +14,12 @@ pub enum TypeaheadPolicy {
     Prefix { timeout: Duration },
 }
 
+const PAUSE: Duration = Duration::from_secs(1);
+
 impl Default for TypeaheadPolicy {
     /// One second: Rune core's type-select pause.
     fn default() -> Self {
-        TypeaheadPolicy::Prefix {
-            timeout: Duration::from_secs(1),
-        }
+        TypeaheadPolicy::Prefix { timeout: PAUSE }
     }
 }
 
@@ -30,15 +30,25 @@ pub(crate) struct Typeahead {
     last: f64,
 }
 
+impl Default for Typeahead {
+    fn default() -> Self {
+        Typeahead::prefix(PAUSE)
+    }
+}
+
 impl Typeahead {
     pub(crate) fn new(policy: TypeaheadPolicy) -> Option<Self> {
         match policy {
             TypeaheadPolicy::Off => None,
-            TypeaheadPolicy::Prefix { timeout } => Some(Typeahead {
-                timeout: timeout.as_secs_f64(),
-                query: String::new(),
-                last: 0.0,
-            }),
+            TypeaheadPolicy::Prefix { timeout } => Some(Typeahead::prefix(timeout)),
+        }
+    }
+
+    fn prefix(timeout: Duration) -> Self {
+        Typeahead {
+            timeout: timeout.as_secs_f64(),
+            query: String::new(),
+            last: 0.0,
         }
     }
 

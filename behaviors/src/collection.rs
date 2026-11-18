@@ -28,8 +28,8 @@ pub trait Collection {
     /// What typeahead matches and what a reader hears.
     fn label(&self, index: usize) -> Cow<'_, str>;
 
-    /// A disabled row is skipped by navigation and typeahead, can't be picked, and never reads
-    /// as selected.
+    /// A disabled row can't be picked. A listbox and a select skip it in navigation and
+    /// typeahead, and a listbox never reads it as selected. A menu still focuses it.
     fn disabled(&self, index: usize) -> bool {
         let _ = index;
         false

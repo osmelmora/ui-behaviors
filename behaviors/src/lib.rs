@@ -6,7 +6,9 @@ mod collection;
 mod effects;
 mod input;
 mod listbox;
+pub mod menu;
 pub mod popup;
+pub mod select;
 mod selection;
 mod typeahead;
 
@@ -14,5 +16,7 @@ pub use collection::{Collection, CollectionError, Item, audit};
 pub use effects::{Announcement, Effect, ListTarget};
 pub use input::{Direction, KeyName, KeyPress, Mods, Navigation};
 pub use listbox::{Changes, Edge, Input, Listbox, Outcome};
+pub use menu::{Menu, MenuCollection, MenuItem};
+pub use select::Select;
 pub use selection::{ActivationSelection, NavigationSelection, RangeMode};
 pub use typeahead::{TypeaheadPolicy, search};

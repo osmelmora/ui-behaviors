@@ -11,6 +11,19 @@ pub struct KeyPress<'a> {
     pub now: f64,
 }
 
+impl<'a> KeyPress<'a> {
+    pub(crate) fn typed(&self) -> Option<&'a str> {
+        match self.key {
+            KeyName::Text(text)
+                if !text.trim().is_empty() && !self.mods.primary && !self.mods.alt =>
+            {
+                Some(text)
+            }
+            _ => None,
+        }
+    }
+}
+
 /// The keys collection widgets bind. Adapters pass every other key on untouched.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
