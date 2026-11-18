@@ -1,9 +1,11 @@
 #![allow(dead_code)]
 
 use behaviors::menu::{CloseOnSelect, Input, Invocation, ItemKind};
-use behaviors::{Item, Menu, MenuItem, Select};
-use behaviors_rune::{Layer, MenuButton, Select as RuneSelect, lens};
+use behaviors::{Item, Menu, MenuItem, Overlays, Select};
+use behaviors_rune::{Layer, MenuButton, Select as RuneSelect, Window, lens, window};
 use rune::{Cx, El, Env, Runtime, Transition, Tx, col, el, text};
+
+pub const WINDOW: Window<App> = window!(App => overlays);
 
 pub const FRAME: f64 = 1.0 / 60.0;
 
@@ -95,6 +97,7 @@ pub enum Show {
 }
 
 pub struct App {
+    pub overlays: Overlays,
     pub show: Show,
     pub fruits: Vec<Fruit>,
     pub fruit: Select<&'static str>,
@@ -115,7 +118,7 @@ fn surface(s: &App) -> El {
 }
 
 pub fn fruit() -> RuneSelect<App, Vec<Fruit>> {
-    RuneSelect::new("fruit", lens!(App => fruits, fruit))
+    RuneSelect::new("fruit", WINDOW, lens!(App => fruits, fruit))
         .trigger(|_, t| text(t.value.as_deref().unwrap_or("Pick one").to_owned()).size(120.0, 24.0))
         .surface(surface)
         .row(|_, row| text(row.label.to_string()).h(24.0))
@@ -124,7 +127,7 @@ pub fn fruit() -> RuneSelect<App, Vec<Fruit>> {
 }
 
 pub fn edit() -> MenuButton<App, Vec<Command>> {
-    MenuButton::new("edit", lens!(App => commands, edit))
+    MenuButton::new("edit", WINDOW, lens!(App => commands, edit))
         .trigger(|_, t| text(t.name.to_owned()).size(120.0, 24.0))
         .surface(surface)
         .item(|_, item| text(item.label.to_string()).h(24.0))
@@ -149,7 +152,7 @@ fn sentinel(key: &str) -> El {
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
-    let mut layer = Layer::new();
+    let mut layer = Layer::new(WINDOW, s);
     let outside = el()
         .key("outside")
         .role("button")
@@ -177,8 +180,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 pub fn app(show: Show, value: Option<&'static str>) -> App {
     let commands = commands();
     let mut edit = Menu::new();
-    let _ = edit.apply(&commands, Input::SetRadio { key: "Name" });
+    let mut closed = behaviors::popup::Popup::new(Menu::<&'static str, Group>::policy());
+    let _ = edit.apply(&commands, &mut closed, Input::SetRadio { key: "Name" });
     App {
+        overlays: Overlays::new(),
         show,
         fruits: FRUIT.map(|(name, enabled)| Fruit { name, enabled }).into(),
         fruit: Select::new(value),
@@ -192,6 +197,12 @@ pub fn app(show: Show, value: Option<&'static str>) -> App {
 }
 
 pub fn runtime(app: App) -> Runtime<App> {
+    let mut rt = runtime_without_poll(app);
+    rt.poll = Some(|s: &mut App, now, tx| WINDOW.poll(s, now, tx));
+    rt
+}
+
+pub fn runtime_without_poll(app: App) -> Runtime<App> {
     let mut rt = Runtime::new(app, view, (320.0, 360.0), Env::default());
     // The sentinels are buttons: Tab visits them on every platform only with full keyboard access.
     rt.set_full_keyboard_access(true);

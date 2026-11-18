@@ -3,7 +3,7 @@ mod common;
 use behaviors::menu::Input as MenuInput;
 use behaviors::popup::Opener;
 use behaviors::select::Input as SelectInput;
-use common::{App, FRAME, Show, app, edit, fruit, runtime};
+use common::{App, FRAME, Show, app, edit, fruit, runtime, runtime_without_poll};
 use rune::accesskit::Action;
 use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::Value;
@@ -621,7 +621,7 @@ fn a_disabled_menu_button_cannot_open() {
 }
 
 #[test]
-fn the_layer_mounts_page_then_overlays_then_the_one_modal() {
+fn the_layer_mounts_the_page_then_overlays_then_the_modal() {
     let mut rt = menu();
     plain(&mut rt, Key::Enter);
     let order: Vec<String> = rt
@@ -635,19 +635,47 @@ fn the_layer_mounts_page_then_overlays_then_the_one_modal() {
         ["edit", "toast", "edit-popup"],
         "an overlay added after the popup still mounts before it"
     );
+}
 
+#[test]
+fn opening_a_popup_while_another_is_open_closes_the_first() {
     let mut rt = runtime(app(Show::Both, Some("Banana")));
     rt.update(|s, tx| {
         fruit().dispatch(s, SelectInput::Open(Opener::Programmatic), tx);
         edit().dispatch(s, MenuInput::Open(Opener::Programmatic), tx);
     });
     rt.frame(FRAME);
-    let error = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some("mount-error"))
-        .expect("the mount was refused");
-    assert_eq!(error.text.as_deref(), Some("2 popups are open at once"));
+    assert!(has(&rt, "edit-popup") && !has(&rt, "fruit-popup"));
+    assert!(!has(&rt, "mount-error"));
+
+    plain(&mut rt, Key::Escape);
+    assert!(!has(&rt, "edit-popup"));
+    assert!(
+        states(&node(&rt, "fruit")).contains(&"collapsed"),
+        "the select the menu took over stayed closed"
+    );
+}
+
+#[test]
+fn window_blur_closes_an_open_select_and_focus_goes_back_to_its_trigger() {
+    let mut rt = select(Some("Banana"));
+    rt.window_focus(true);
+    rt.frame(FRAME);
+    plain(&mut rt, Key::Down);
+    assert!(has(&rt, "fruit-popup"));
+    rt.window_focus(false);
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    assert!(!has(&rt, "fruit-popup"));
+    assert_eq!(focused(&rt), "fruit(ring)");
+}
+
+#[test]
+#[should_panic(expected = "the app's poll doesn't call Window::poll")]
+fn an_app_that_forgot_the_poll_is_stopped_at_the_next_mount() {
+    let mut rt = runtime_without_poll(app(Show::Select, None));
+    rt.frame(FRAME);
+    click(&mut rt, "fruit");
 }
 
 #[test]

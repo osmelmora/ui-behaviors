@@ -1,7 +1,7 @@
 use std::num::NonZeroUsize;
 
 use behaviors::menu::{CloseOnSelect, Input, Invocation, ItemKind, Outcome, Target};
-use behaviors::popup::{Change, CloseReason, InitialFocus, Opener, OpeningKey};
+use behaviors::popup::{Change, CloseReason, InitialFocus, Opener, OpeningKey, Popup};
 use behaviors::{Direction, Effect, Item, KeyName, KeyPress, Menu, MenuItem, Mods};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -62,7 +62,57 @@ fn rows() -> Vec<Entry> {
     ]
 }
 
-type State = Menu<&'static str, Group>;
+type State = MenuWithPopup;
+
+#[derive(Clone, Debug)]
+struct MenuWithPopup {
+    menu: Menu<&'static str, Group>,
+    popup: Popup,
+}
+
+impl std::ops::Deref for MenuWithPopup {
+    type Target = Menu<&'static str, Group>;
+    fn deref(&self) -> &Self::Target {
+        &self.menu
+    }
+}
+
+impl MenuWithPopup {
+    fn new() -> Self {
+        MenuWithPopup {
+            menu: Menu::new(),
+            popup: Popup::new(Menu::<&'static str, Group>::policy()),
+        }
+    }
+    fn popup(&self) -> &Popup {
+        &self.popup
+    }
+    fn apply(
+        &mut self,
+        rows: &[Entry],
+        input: Input<&'static str>,
+    ) -> Outcome<&'static str, Group> {
+        self.menu.apply(rows, &mut self.popup, input)
+    }
+    fn on_trigger_key(
+        &mut self,
+        rows: &[Entry],
+        press: &KeyPress<'_>,
+    ) -> Outcome<&'static str, Group> {
+        self.menu.on_trigger_key(rows, &mut self.popup, press)
+    }
+    fn on_popup_key(
+        &mut self,
+        rows: &[Entry],
+        press: &KeyPress<'_>,
+        page: NonZeroUsize,
+    ) -> Outcome<&'static str, Group> {
+        self.menu.on_popup_key(rows, &mut self.popup, press, page)
+    }
+    fn observe_focus(&mut self, rows: &[Entry], key: Option<&&'static str>) {
+        self.menu.observe_focus(rows, &self.popup, key)
+    }
+}
 type Out = Outcome<&'static str, Group>;
 type Invoked = Invocation<&'static str, Group>;
 
@@ -111,7 +161,7 @@ fn run(m: &mut State, rows: &[Entry], input: Step) -> Out {
 }
 
 fn active(m: &State, rows: &[Entry]) -> Option<&'static str> {
-    m.active(rows).map(|i| rows[i].key)
+    m.menu.active(rows, &m.popup).map(|i| rows[i].key)
 }
 
 struct Case {
@@ -410,7 +460,7 @@ const CASES: &[Case] = &[
 fn input_table() {
     for c in CASES {
         let rows = rows();
-        let mut m = Menu::new();
+        let mut m = State::new();
         let mut invoked = Vec::new();
         for &input in c.steps {
             invoked.extend(step(&mut m, &rows, input).and_then(|out| out.invocation));

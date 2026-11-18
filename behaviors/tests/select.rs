@@ -1,9 +1,66 @@
 mod common;
 
-use behaviors::popup::{Change, CloseReason, InitialFocus, Opener, OpeningKey};
+use behaviors::popup::{self, Change, CloseReason, InitialFocus, Opener, OpeningKey};
 use behaviors::select::{Input, Outcome, ValueChange};
-use behaviors::{Direction, Effect, KeyName, ListTarget, Mods, Select};
+use behaviors::{Collection, Direction, Effect, KeyName, KeyPress, ListTarget, Mods, Select};
 use common::*;
+
+#[derive(Clone, Debug)]
+struct SelectWithPopup {
+    select: Select<&'static str>,
+    popup: popup::Popup,
+}
+
+impl std::ops::Deref for SelectWithPopup {
+    type Target = Select<&'static str>;
+    fn deref(&self) -> &Self::Target {
+        &self.select
+    }
+}
+
+impl SelectWithPopup {
+    fn new(value: Option<&'static str>) -> Self {
+        SelectWithPopup {
+            select: Select::new(value),
+            popup: popup::Popup::new(Select::<&'static str>::policy()),
+        }
+    }
+    fn popup(&self) -> &popup::Popup {
+        &self.popup
+    }
+    fn active<C: Collection<Key = &'static str> + ?Sized>(&self, rows: &C) -> Option<usize> {
+        self.select.active(rows, &self.popup)
+    }
+    fn apply<C: Collection<Key = &'static str> + ?Sized>(
+        &mut self,
+        rows: &C,
+        input: Input<&'static str>,
+    ) -> Outcome<&'static str> {
+        self.select.apply(rows, &mut self.popup, input)
+    }
+    fn on_trigger_key<C: Collection<Key = &'static str> + ?Sized>(
+        &mut self,
+        rows: &C,
+        press: &KeyPress<'_>,
+    ) -> Outcome<&'static str> {
+        self.select.on_trigger_key(rows, &mut self.popup, press)
+    }
+    fn on_popup_key<C: Collection<Key = &'static str> + ?Sized>(
+        &mut self,
+        rows: &C,
+        press: &KeyPress<'_>,
+        page: std::num::NonZeroUsize,
+    ) -> Outcome<&'static str> {
+        self.select.on_popup_key(rows, &mut self.popup, press, page)
+    }
+    fn observe_focus<C: Collection<Key = &'static str> + ?Sized>(
+        &mut self,
+        rows: &C,
+        key: &&'static str,
+    ) {
+        self.select.observe_focus(rows, &self.popup, key)
+    }
+}
 
 const ALT: Mods = Mods { alt: true, ..PLAIN };
 
@@ -403,7 +460,7 @@ const CASES: &[Case] = &[
     },
 ];
 
-fn step(s: &mut Select<&'static str>, rows: &[Row], step: Step) -> Option<Outcome<&'static str>> {
+fn step(s: &mut SelectWithPopup, rows: &[Row], step: Step) -> Option<Outcome<&'static str>> {
     Some(match step {
         Trigger(key, mods, now) => s.on_trigger_key(rows, &press(key, mods, now)),
         Popup(key, mods, now) => s.on_popup_key(rows, &press(key, mods, now), PAGE),
@@ -416,13 +473,13 @@ fn step(s: &mut Select<&'static str>, rows: &[Row], step: Step) -> Option<Outcom
     })
 }
 
-fn run(s: &mut Select<&'static str>, rows: &[Row], input: Step) -> Outcome<&'static str> {
+fn run(s: &mut SelectWithPopup, rows: &[Row], input: Step) -> Outcome<&'static str> {
     step(s, rows, input).expect("an input, not a focus observation")
 }
 
-fn after(initial: Option<&'static str>, steps: &[Step]) -> Select<&'static str> {
+fn after(initial: Option<&'static str>, steps: &[Step]) -> SelectWithPopup {
     let rows = rows(FRUIT);
-    let mut s = Select::new(initial);
+    let mut s = SelectWithPopup::new(initial);
     for &input in steps {
         let _ = step(&mut s, &rows, input);
     }
@@ -433,7 +490,7 @@ fn after(initial: Option<&'static str>, steps: &[Step]) -> Select<&'static str> 
 fn input_table() {
     for c in CASES {
         let rows = rows(c.rows);
-        let mut s = Select::new(c.initial);
+        let mut s = SelectWithPopup::new(c.initial);
         for &input in c.steps {
             let _ = step(&mut s, &rows, input);
         }
@@ -467,7 +524,7 @@ fn closing(opened_by: Opener, reason: CloseReason) -> Option<Change> {
 #[test]
 fn outcomes_carry_the_popup_change_and_the_focus_to_move() {
     let rows = rows(FRUIT);
-    let mut s = Select::new(Some("Banana"));
+    let mut s = SelectWithPopup::new(Some("Banana"));
     let by = Opener::Keyboard(OpeningKey::Down);
     assert_eq!(
         run(&mut s, &rows, DOWN),
@@ -591,7 +648,7 @@ fn focus_adoption_keeps_the_typeahead_query() {
 fn a_select_with_nothing_to_highlight_focuses_the_list_itself() {
     for spec in ["", "!Apple, !Banana"] {
         let rows = rows(spec);
-        let mut s = Select::new(None);
+        let mut s = SelectWithPopup::new(None);
         let opened = run(&mut s, &rows, DOWN);
         assert_eq!(
             opened.effects,
@@ -621,7 +678,7 @@ fn a_select_with_nothing_to_highlight_focuses_the_list_itself() {
 #[test]
 fn a_disabled_select_cannot_open_and_closes_if_open() {
     let rows = rows(FRUIT);
-    let mut s = Select::new(Some("Apricot"));
+    let mut s = SelectWithPopup::new(Some("Apricot"));
     let _ = s.apply(&rows, Input::SetDisabled(true));
     assert!(s.disabled());
     for by in [
@@ -656,7 +713,7 @@ fn a_disabled_select_cannot_open_and_closes_if_open() {
 #[test]
 fn set_value_is_programmatic_and_idempotent() {
     let rows = rows(FRUIT);
-    let mut s = Select::new(None);
+    let mut s = SelectWithPopup::new(None);
     for key in ["Apricot", "Durian", "Cherry"] {
         let out = s.apply(&rows, Input::SetValue(Some(key)));
         assert_eq!(out.value, ValueChange::Programmatic, "{key}");
@@ -691,7 +748,7 @@ fn held_keys_open_and_choose_once() {
         repeat: true,
         ..press(key, PLAIN, 0.0)
     };
-    let mut s = Select::new(Some("Apple"));
+    let mut s = SelectWithPopup::new(Some("Apple"));
     for key in [KeyName::Enter, KeyName::Space, KeyName::Down] {
         let out = s.on_trigger_key(&rows, &held(key));
         assert!(out.handled && !s.popup().is_open(), "{key:?}");
@@ -713,7 +770,7 @@ fn held_keys_open_and_choose_once() {
 #[test]
 fn keys_the_select_does_not_own_pass_through() {
     let rows = rows(FRUIT);
-    let mut s = Select::new(Some("Apple"));
+    let mut s = SelectWithPopup::new(Some("Apple"));
     let trigger = [
         (KeyName::Left, PLAIN),
         (KeyName::Escape, PLAIN),

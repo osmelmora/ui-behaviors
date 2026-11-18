@@ -2,15 +2,16 @@ use std::fmt::Display;
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 
-use behaviors::popup::Opener;
+use behaviors::overlay::{Site, Within};
+use behaviors::popup::{Opener, Popup};
 use behaviors::select::{Input, Outcome, ValueChange};
 use behaviors::{Collection, ListTarget, Select as State};
 use rune::{Color, Cx, El, KeyEvent, Transition, Tx};
 
 use crate::keys::{self, Keys};
-use crate::layer::Layer;
+use crate::layer::{Layer, Window};
 use crate::lens::Lens;
-use crate::popup::{self, Chrome, Placement, TriggerView};
+use crate::popup::{self, Chrome, Placement, Spot, TriggerView};
 use crate::row::{self, Render, RowView};
 
 const PAGE: NonZeroUsize = NonZeroUsize::new(10).unwrap();
@@ -38,6 +39,7 @@ pub struct Select<S, C: Collection + ?Sized> {
 
 struct Wiring<S, C: Collection + ?Sized> {
     keys: Keys,
+    window: Window<S>,
     lens: Lens<S, C, State<C::Key>>,
     change: Option<OnChange<S, C::Key>>,
 }
@@ -46,6 +48,7 @@ impl<S, C: Collection + ?Sized> Clone for Wiring<S, C> {
     fn clone(&self) -> Self {
         Wiring {
             keys: self.keys,
+            window: self.window,
             lens: self.lens,
             change: self.change.clone(),
         }
@@ -57,12 +60,13 @@ where
     C: Collection + ?Sized + 'static,
     C::Key: Display + 'static,
 {
-    /// `scope` keys the trigger and prefixes the list's and options' keys; unique in the
-    /// window.
-    pub fn new(scope: &'static str, lens: Lens<S, C, State<C::Key>>) -> Self {
+    /// `scope` keys the trigger and prefixes the list's and options' keys, and names the select
+    /// in `window`'s overlays; unique in the window.
+    pub fn new(scope: &'static str, window: Window<S>, lens: Lens<S, C, State<C::Key>>) -> Self {
         Select {
             wiring: Wiring {
                 keys: Keys::new(scope),
+                window,
                 lens,
                 change: None,
             },
@@ -122,21 +126,32 @@ where
 
     /// The trigger element, to place in the page; while open, the list goes into `layer`.
     /// `cx` pins `S` to the view's root state.
-    pub fn view(&self, s: &S, cx: &Cx<S>, name: &str, layer: &mut Layer) -> El {
+    pub fn view(&self, s: &S, cx: &Cx<S>, name: &str, layer: &mut Layer<S>) -> El {
         let (rows, select) = (self.wiring.lens.read)(s);
+        let keys = self.wiring.keys;
+        let within = layer.within();
+        let popup = layer
+            .overlays(s)
+            .popup(keys.id(), State::<C::Key>::policy());
         let view = TriggerView {
             name,
             value: select.value_index(rows).map(|i| rows.label(i)),
-            open: select.popup().is_open(),
+            open: popup.is_open(),
             disabled: select.disabled(),
         };
-        let trigger = self.chrome.trigger(s, self.wiring.keys, "combobox", &view);
+        let trigger = self.chrome.trigger(s, keys, "combobox", &view);
         let trigger = match &view.value {
             Some(value) => trigger.a11y_value(value.to_string()),
             None => trigger,
         };
+        let site = Site {
+            within,
+            tooltip: false,
+        };
+        let trigger = popup::placed(trigger, self.wiring.window, keys.owner(), site);
         if view.open {
-            layer.modal(self.list(s, cx));
+            let inner = layer.nest(keys.id());
+            layer.push_modal(self.list(s, cx, &popup, within), inner);
         }
         if view.disabled {
             return trigger;
@@ -147,27 +162,36 @@ where
                 let Some(press) = keys::press(ev, tx) else {
                     return false;
                 };
-                let (rows, select) = (on_key.lens.split)(s);
-                let out = select.on_trigger_key(rows, &press);
-                on_key.deliver(s, tx, out)
+                on_key.run(s, tx, within, |rows, select, popup| {
+                    select.on_trigger_key(rows, popup, &press)
+                })
             })
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                on_press.apply(s, Input::Open(Opener::Press), tx)
+                on_press.apply(s, within, Input::Open(Opener::Press), tx)
             })
     }
 
     /// For a Rune handler of the app's: open, close, set the value, disable. Carries out the
-    /// focus the transition asks for, and calls `on_change` only for a user's change.
+    /// focus the transition asks for, and calls `on_change` only for a user's change. An open
+    /// nests under the level the trigger was last laid out in.
     pub fn dispatch(&self, s: &mut S, input: Input<C::Key>, tx: &mut Tx) {
-        self.wiring.apply(s, input, tx)
+        let keys = self.wiring.keys;
+        let within = (self.wiring.window.read)(s)
+            .site(keys.owner())
+            .map_or(Within::PAGE, |site| site.within);
+        self.wiring.apply(s, within, input, tx)
     }
 
-    fn list(&self, s: &S, cx: &Cx<S>) -> El {
+    fn list(&self, s: &S, cx: &Cx<S>, popup: &Popup, within: Within) -> El {
         let wiring = &self.wiring;
         let keys = wiring.keys;
         let (rows, select) = (wiring.lens.read)(s);
         let highlight = self.chrome.highlight.unwrap_or_else(|| cx.focus_color());
-        let (value, active, len) = (select.value_index(rows), select.active(rows), rows.len());
+        let (value, active, len) = (
+            select.value_index(rows),
+            select.active(rows, popup),
+            rows.len(),
+        );
         let row_of = popup::row_of_element(rows, keys);
         let options = (0..len).map(|i| {
             let key = rows.key(i);
@@ -187,7 +211,7 @@ where
             }
             let wiring = wiring.clone();
             option.on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                wiring.apply(s, Input::Choose(key.clone()), tx)
+                wiring.apply(s, within, Input::Choose(key.clone()), tx)
             })
         });
         let (on_key, on_dismiss) = (wiring.clone(), wiring.clone());
@@ -199,17 +223,23 @@ where
                 let Some(press) = keys::press(ev, tx) else {
                     return false;
                 };
-                let (rows, select) = (on_key.lens.split)(s);
-                if let Some(focused) = tx.focused().and_then(|element| row_of.get(element)) {
-                    select.observe_focus(rows, focused);
-                }
-                let out = select.on_popup_key(rows, &press, PAGE);
-                on_key.deliver(s, tx, out)
+                let focused = tx
+                    .focused()
+                    .and_then(|element| row_of.get(element))
+                    .cloned();
+                on_key.run(s, tx, within, |rows, select, popup| {
+                    if let Some(focused) = &focused {
+                        select.observe_focus(rows, popup, focused);
+                    }
+                    select.on_popup_key(rows, popup, &press, PAGE)
+                })
             });
         popup::modal(
             surface,
-            select.popup().policy(),
-            move |s: &mut S, reason, tx: &mut Tx| on_dismiss.apply(s, Input::Close(reason), tx),
+            popup.policy(),
+            move |s: &mut S, reason, tx: &mut Tx| {
+                on_dismiss.apply(s, within, Input::Close(reason), tx)
+            },
         )
     }
 }
@@ -219,10 +249,27 @@ where
     C: Collection + ?Sized,
     C::Key: Display,
 {
-    fn apply(&self, s: &mut S, input: Input<C::Key>, tx: &mut Tx) {
-        let (rows, select) = (self.lens.split)(s);
-        let out = select.apply(rows, input);
-        self.deliver(s, tx, out);
+    fn apply(&self, s: &mut S, within: Within, input: Input<C::Key>, tx: &mut Tx) {
+        self.run(s, tx, within, |rows, select, popup| {
+            select.apply(rows, popup, input)
+        });
+    }
+
+    fn run<F>(&self, s: &mut S, tx: &mut Tx, within: Within, drive: F) -> bool
+    where
+        F: FnOnce(&C, &mut State<C::Key>, &mut Popup) -> Outcome<C::Key>,
+    {
+        let spot = Spot {
+            window: self.window,
+            id: self.keys.id(),
+            policy: State::<C::Key>::policy(),
+            within,
+        };
+        let out = popup::transact(s, tx.clock(), spot, |s, popup| {
+            let (rows, select) = (self.lens.split)(s);
+            drive(rows, select, popup)
+        });
+        self.deliver(s, tx, out)
     }
 
     fn deliver(&self, s: &mut S, tx: &mut Tx, out: Outcome<C::Key>) -> bool {
@@ -230,8 +277,7 @@ where
             ListTarget::Item(key) => Some(self.keys.row(key)),
             ListTarget::Owner => None,
         });
-        let policy = (self.lens.read)(s).1.popup().policy();
-        popup::carry_return(tx, self.keys, policy, out.popup);
+        popup::carry_return(tx, self.keys, State::<C::Key>::policy(), out.popup);
         if out.value == ValueChange::User
             && let Some(change) = &self.change
             && let Some(value) = (self.lens.read)(s).1.value().cloned()

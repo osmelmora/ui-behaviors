@@ -1,5 +1,6 @@
 use std::fmt::Display;
 
+use behaviors::overlay::{Edge, FocusAt, Part, PopupId};
 use behaviors::{KeyName, KeyPress, Mods};
 use rune::{Key, KeyEvent, Tx};
 
@@ -48,11 +49,21 @@ pub(crate) struct Keys {
     scope: &'static str,
 }
 
+const SURFACE: &str = "-popup";
+const EDGE_START: &str = "-start";
+const EDGE_END: &str = "-end";
+
 impl Keys {
     pub(crate) fn new(scope: &'static str) -> Self {
         debug_assert!(
             !scope.contains('/'),
             "scope {scope:?} must be one key path segment: Rune scopes scrolling by segment"
+        );
+        debug_assert!(
+            [SURFACE, EDGE_START, EDGE_END]
+                .iter()
+                .all(|suffix| !scope.ends_with(suffix)),
+            "scope {scope:?} ends like the key of a popup's part"
         );
         Keys { scope }
     }
@@ -61,8 +72,12 @@ impl Keys {
         self.scope
     }
 
+    pub(crate) fn id(self) -> PopupId {
+        PopupId(self.scope)
+    }
+
     pub(crate) fn popup(self) -> String {
-        format!("{}-popup", self.scope)
+        format!("{}{SURFACE}", self.scope)
     }
 
     pub(crate) fn stack(self) -> String {
@@ -76,4 +91,22 @@ impl Keys {
     pub(crate) fn pinned_option(self, id: &impl Display) -> String {
         format!("{}/active/{id}", self.scope)
     }
+}
+
+pub(crate) fn focus_at(focused: Option<&str>) -> FocusAt<'_> {
+    let Some(key) = focused else {
+        return FocusAt::Nothing;
+    };
+    let part = if let Some((scope, _)) = key.split_once('/') {
+        Part::Content(scope)
+    } else if let Some(scope) = key.strip_suffix(SURFACE) {
+        Part::Surface(scope)
+    } else if let Some(scope) = key.strip_suffix(EDGE_START) {
+        Part::Edge(scope, Edge::Start)
+    } else if let Some(scope) = key.strip_suffix(EDGE_END) {
+        Part::Edge(scope, Edge::End)
+    } else {
+        Part::Other
+    };
+    FocusAt::Element { key, part }
 }

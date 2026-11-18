@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 
 use crate::popup::{
     self, Change, CloseReason, InitialFocus, Opener, OpeningKey, Phase, Popup, PopupKind,
-    PopupPolicy,
+    PopupPolicy, Scoped, Session,
 };
 use crate::{
     Collection, Direction, Effect, KeyName, KeyPress, ListTarget, Listbox, Mods, Navigation,
@@ -56,26 +56,28 @@ impl<K> Outcome<K> {
     }
 }
 
+/// The select's content. Its open phase is a [`Popup`] the caller passes in, which the window's
+/// [`Overlays`](crate::overlay::Overlays) stores. The cursor and the typeahead query belong to
+/// one session of that popup, so they start fresh however the last one ended.
 #[derive(Clone, Debug)]
 pub struct Select<K> {
-    popup: Popup,
     value: Option<K>,
-    list: Listbox<K>,
+    list: Scoped<Listbox<K>>,
     disabled: bool,
 }
 
 impl<K: Clone + Eq + Hash + Debug> Select<K> {
     pub fn new(value: Option<K>) -> Self {
         Select {
-            popup: Popup::new(PopupPolicy::preset(PopupKind::Select)),
             value,
-            list: Listbox::none(),
+            list: Scoped::new(Session::default(), Listbox::none()),
             disabled: false,
         }
     }
 
-    pub fn popup(&self) -> &Popup {
-        &self.popup
+    /// The select-only combobox preset: the policy its [`Popup`] opens under.
+    pub fn policy() -> PopupPolicy {
+        PopupPolicy::preset(PopupKind::Select)
     }
 
     pub fn disabled(&self) -> bool {
@@ -98,37 +100,39 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
 
     /// The highlighted option while open: never a disabled one. `None` while closed, or when no
     /// option is enabled.
-    pub fn active<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Option<usize> {
-        self.popup
-            .is_open()
-            .then(|| self.list.active(rows))
-            .flatten()
+    pub fn active<C: Collection<Key = K> + ?Sized>(
+        &self,
+        rows: &C,
+        popup: &Popup,
+    ) -> Option<usize> {
+        let list = self.list.get(popup.session()).filter(|_| popup.is_open())?;
+        list.active(rows)
     }
 
     pub fn apply<C: Collection<Key = K> + ?Sized>(
         &mut self,
         rows: &C,
+        popup: &mut Popup,
         input: Input<K>,
     ) -> Outcome<K> {
         match input {
-            Input::Open(by) => self.open(rows, by),
-            Input::Close(reason) => self.close(reason),
-            Input::Choose(key) => self.choose(rows, key),
+            Input::Open(by) => self.open(rows, popup, by),
+            Input::Close(reason) => self.close(popup, reason),
+            Input::Choose(key) => self.choose(rows, popup, key),
             Input::SetValue(value) => {
                 let mut out = Outcome::new(true);
                 out.value = self.commit(value, ValueChange::Programmatic);
-                if let (ValueChange::Programmatic, Phase::Open { by }) =
-                    (out.value, self.popup.phase())
+                if let (ValueChange::Programmatic, Phase::Open { by }) = (out.value, popup.phase())
                 {
-                    self.seed(rows, InitialFocus::SelectedOrFirst);
-                    out.effects = self.landing(rows, matches!(by, Opener::Keyboard(_)));
+                    self.seed(rows, popup, InitialFocus::SelectedOrFirst);
+                    out.effects = self.landing(rows, popup, matches!(by, Opener::Keyboard(_)));
                 }
                 out
             }
             Input::SetDisabled(disabled) => {
                 self.disabled = disabled;
                 let closed = if disabled {
-                    self.close(CloseReason::Disabled)
+                    self.close(popup, CloseReason::Disabled)
                 } else {
                     Outcome::new(true)
                 };
@@ -146,9 +150,10 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
     pub fn on_trigger_key<C: Collection<Key = K> + ?Sized>(
         &mut self,
         rows: &C,
+        popup: &mut Popup,
         press: &KeyPress<'_>,
     ) -> Outcome<K> {
-        if self.disabled || self.popup.is_open() {
+        if self.disabled || popup.is_open() {
             return Outcome::new(false);
         }
         let Mods {
@@ -169,11 +174,11 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
         };
         match (opening, press.typed()) {
             (Some(_), _) if press.repeat => Outcome::new(true),
-            (Some(key), _) => self.open(rows, Opener::Keyboard(key)),
+            (Some(key), _) => self.open(rows, popup, Opener::Keyboard(key)),
             (None, Some(text)) => {
                 let from = self.value_index(rows);
                 let mut out = Outcome::new(true);
-                if let Some(to) = self.list.type_from(rows, text, press.now, from) {
+                if let Some(to) = self.list(popup).type_from(rows, text, press.now, from) {
                     out.value = self.commit(Some(rows.key(to)), ValueChange::User);
                 }
                 out
@@ -188,10 +193,11 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
     pub fn on_popup_key<C: Collection<Key = K> + ?Sized>(
         &mut self,
         rows: &C,
+        popup: &mut Popup,
         press: &KeyPress<'_>,
         page: NonZeroUsize,
     ) -> Outcome<K> {
-        if !self.popup.is_open() {
+        if !popup.is_open() {
             return Outcome::new(false);
         }
         let Mods {
@@ -203,20 +209,27 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
         match press.key {
             KeyName::Escape if !primary && !alt => Outcome {
                 handled: true,
-                ..self.close(CloseReason::Escape)
+                ..self.close(popup, CloseReason::Escape)
             },
-            KeyName::Tab if !primary && !alt => self.close(CloseReason::Tab(if shift {
-                Direction::Backward
-            } else {
-                Direction::Forward
-            })),
-            KeyName::Enter | KeyName::Space if plain => self.choose_active(rows, press.repeat),
-            KeyName::Up if alt && !shift && !primary => self.choose_active(rows, press.repeat),
+            KeyName::Tab if !primary && !alt => self.close(
+                popup,
+                CloseReason::Tab(if shift {
+                    Direction::Backward
+                } else {
+                    Direction::Forward
+                }),
+            ),
+            KeyName::Enter | KeyName::Space if plain => {
+                self.choose_active(rows, popup, press.repeat)
+            }
+            KeyName::Up if alt && !shift && !primary => {
+                self.choose_active(rows, popup, press.repeat)
+            }
             _ => {
-                let moved = self.list.on_key(rows, press, page);
+                let moved = self.list(popup).on_key(rows, press, page);
                 let mut out = Outcome::new(moved.handled || press.typed().is_some());
                 if moved.changes.active {
-                    out.effects = self.landing(rows, true);
+                    out.effects = self.landing(rows, popup, true);
                 }
                 out
             }
@@ -225,43 +238,55 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
 
     /// Real focus is on the option holding `key`, however it got there: the highlight follows.
     /// Call it before each key in the open list. It commits nothing and keeps the query.
-    pub fn observe_focus<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C, key: &K) {
-        if self.popup.is_open() {
-            self.list.observe_active(rows, key);
+    pub fn observe_focus<C: Collection<Key = K> + ?Sized>(
+        &mut self,
+        rows: &C,
+        popup: &Popup,
+        key: &K,
+    ) {
+        if popup.is_open() {
+            self.list(popup).observe_active(rows, key);
         }
     }
 
-    fn open<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C, by: Opener) -> Outcome<K> {
+    fn open<C: Collection<Key = K> + ?Sized>(
+        &mut self,
+        rows: &C,
+        popup: &mut Popup,
+        by: Opener,
+    ) -> Outcome<K> {
         if self.disabled {
             return Outcome::new(false);
         }
         let Some(change @ Change::Opened { focus, visible, .. }) =
-            self.popup.apply(popup::Input::Open(by))
+            popup.apply(popup::Input::Open(by))
         else {
             return Outcome::new(false);
         };
-        self.seed(rows, focus);
+        self.seed(rows, popup, focus);
         Outcome {
             handled: true,
             value: ValueChange::None,
             popup: Some(change),
-            effects: self.landing(rows, visible),
+            effects: self.landing(rows, popup, visible),
         }
     }
 
-    fn close(&mut self, reason: CloseReason) -> Outcome<K> {
-        let popup = self.popup.apply(popup::Input::Close(reason));
-        if popup.is_some() {
-            self.list = Listbox::none();
-        }
+    fn close(&mut self, popup: &mut Popup, reason: CloseReason) -> Outcome<K> {
+        let change = popup.apply(popup::Input::Close(reason));
         Outcome {
-            popup,
-            ..Outcome::new(popup.is_some())
+            popup: change,
+            ..Outcome::new(change.is_some())
         }
     }
 
-    fn choose<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C, key: K) -> Outcome<K> {
-        if !self.popup.is_open() {
+    fn choose<C: Collection<Key = K> + ?Sized>(
+        &mut self,
+        rows: &C,
+        popup: &mut Popup,
+        key: K,
+    ) -> Outcome<K> {
+        if !popup.is_open() {
             return Outcome::new(false);
         }
         match rows.index_of(&key) {
@@ -271,7 +296,7 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
                 let value = self.commit(Some(key), ValueChange::User);
                 Outcome {
                     value,
-                    ..self.close(CloseReason::Selection)
+                    ..self.close(popup, CloseReason::Selection)
                 }
             }
         }
@@ -280,10 +305,11 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
     fn choose_active<C: Collection<Key = K> + ?Sized>(
         &mut self,
         rows: &C,
+        popup: &mut Popup,
         repeat: bool,
     ) -> Outcome<K> {
-        match self.active(rows) {
-            Some(i) if !repeat => self.choose(rows, rows.key(i)),
+        match self.active(rows, popup) {
+            Some(i) if !repeat => self.choose(rows, popup, rows.key(i)),
             _ => Outcome::new(true),
         }
     }
@@ -296,29 +322,40 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
         by
     }
 
-    fn seed<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C, focus: InitialFocus) {
-        self.list = Listbox::none();
+    fn list(&mut self, popup: &Popup) -> &mut Listbox<K> {
+        self.list.get_or_insert_with(popup.session(), Listbox::none)
+    }
+
+    fn seed<C: Collection<Key = K> + ?Sized>(
+        &mut self,
+        rows: &C,
+        popup: &Popup,
+        focus: InitialFocus,
+    ) {
+        let mut list = Listbox::none();
         let enabled_value = self.value_index(rows).filter(|&i| !rows.disabled(i));
         let to = match (focus, enabled_value) {
             (InitialFocus::Last, _) => Navigation::Last,
             (InitialFocus::SelectedOrFirst, Some(i)) => Navigation::To(rows.key(i)),
             _ => Navigation::First,
         };
-        let _ = self.list.apply(
+        let _ = list.apply(
             rows,
             crate::Input::Navigate {
                 to,
                 selection: NavigationSelection::Preserve,
             },
         );
+        self.list = Scoped::new(popup.session(), list);
     }
 
     fn landing<C: Collection<Key = K> + ?Sized>(
         &self,
         rows: &C,
+        popup: &Popup,
         visible: bool,
     ) -> Vec<Effect<ListTarget<K>>> {
-        match self.active(rows) {
+        match self.active(rows, popup) {
             Some(i) => {
                 let target = ListTarget::Item(rows.key(i));
                 vec![

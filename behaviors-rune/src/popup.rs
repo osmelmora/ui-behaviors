@@ -3,13 +3,15 @@ use std::collections::HashMap;
 use std::fmt::Display;
 use std::rc::Rc;
 
+use behaviors::overlay::{Closed, FocusMove, Overlay, Polled, PopupId, Site, Within};
 use behaviors::popup::{
-    Change, CloseReason, OutsidePress, OutsideTarget, PopupPolicy, ReturnPlan, ReturnTarget,
+    Change, CloseReason, OutsidePress, OutsideTarget, Popup, PopupPolicy, ReturnPlan, ReturnTarget,
 };
 use behaviors::{Collection, Direction, Effect};
 use rune::{Align, Color, El, Key, KeyEvent, Mods, ScrollSpec, Side, Transition, Tx, text};
 
 use crate::keys::Keys;
+use crate::layer::Window;
 
 /// Where a popup sits against its trigger (`El::anchored_fit`: it flips, shifts, and is bounded
 /// by the window).
@@ -144,22 +146,109 @@ pub(crate) fn carry_return(tx: &mut Tx, keys: Keys, policy: PopupPolicy, change:
     let Some(Change::Closed { opened_by, reason }) = change else {
         return;
     };
-    let ReturnPlan { target, visible } = policy.return_plan(opened_by, reason, tx.by_keys());
+    carry_plan(
+        tx,
+        keys.owner(),
+        policy.return_plan(opened_by, reason, tx.by_keys()),
+    );
+}
+
+fn carry_plan(tx: &mut Tx, trigger: &str, ReturnPlan { target, visible }: ReturnPlan) {
     match target {
         ReturnTarget::None => {}
-        ReturnTarget::Trigger => tx.focus(keys.owner(), visible),
-        ReturnTarget::UnlessMoved => tx.return_focus(keys.owner(), visible),
+        ReturnTarget::Trigger => tx.focus(trigger, visible),
+        ReturnTarget::UnlessMoved => tx.return_focus(trigger, visible),
         ReturnTarget::ContinueTab(direction) => {
-            tx.return_focus(keys.owner(), visible);
-            tx.send_key(KeyEvent {
-                key: Key::Tab,
-                mods: Mods {
-                    shift: direction == Direction::Backward,
-                    ..Mods::default()
-                },
-            });
+            tx.return_focus(trigger, visible);
+            send_tab(tx, direction);
         }
     }
+}
+
+fn send_tab(tx: &mut Tx, direction: Direction) {
+    tx.send_key(KeyEvent {
+        key: Key::Tab,
+        mods: Mods {
+            shift: direction == Direction::Backward,
+            ..Mods::default()
+        },
+    });
+}
+
+pub(crate) struct Spot<S> {
+    pub(crate) window: Window<S>,
+    pub(crate) id: PopupId,
+    pub(crate) policy: PopupPolicy,
+    pub(crate) within: Within,
+}
+
+impl<S> Clone for Spot<S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S> Copy for Spot<S> {}
+
+pub(crate) fn transact<S, R>(
+    s: &mut S,
+    now: f64,
+    spot: Spot<S>,
+    drive: impl FnOnce(&mut S, &mut Popup) -> R,
+) -> R {
+    let mut popup = (spot.window.read)(s).popup(spot.id, spot.policy);
+    let out = drive(s, &mut popup);
+    (spot.window.write)(s).commit(spot.id, spot.within, popup, now);
+    out
+}
+
+pub(crate) fn carry_closed(tx: &mut Tx, closed: &[Closed]) {
+    for closed in closed {
+        if let Overlay::Popup(PopupId(trigger)) = closed.overlay {
+            carry_plan(tx, trigger, closed.plan);
+        }
+    }
+}
+
+pub(crate) fn carry_polled(tx: &mut Tx, polled: Polled) -> bool {
+    carry_closed(tx, &polled.closed);
+    for movement in polled.moves {
+        match movement {
+            FocusMove::Tab => send_tab(tx, Direction::Forward),
+            FocusMove::Trigger {
+                id: PopupId(trigger),
+                ring,
+            } => tx.focus(trigger, ring),
+            FocusMove::Surface { id, ring } => tx.focus(Keys::new(id.0).popup(), ring),
+            FocusMove::HideRing => {
+                // Rune names an unkeyed element by its place among its siblings, which
+                // `Tx::focus` can't address: its ring stays.
+                let named = tx.focused().filter(|key| !key.starts_with('#'));
+                if let Some(key) = named.map(str::to_owned) {
+                    tx.focus(key, false);
+                }
+            }
+        }
+    }
+    if polled.shown.is_some_and(|shown| shown.instant) {
+        tx.instant();
+    }
+    if let Some(due) = polled.wake {
+        tx.wake_at(due);
+    }
+    polled.changed
+}
+
+pub(crate) fn placed<S: 'static>(
+    trigger: El,
+    window: Window<S>,
+    key: &'static str,
+    site: Site,
+) -> El {
+    trigger.on_layout_tx(move |s: &mut S, _rect, tx: &mut Tx| {
+        (window.write)(s).place(key, site, tx.clock());
+        tx.live_only();
+    })
 }
 
 pub(crate) fn row_of_element<C>(rows: &C, keys: Keys) -> HashMap<String, C::Key>

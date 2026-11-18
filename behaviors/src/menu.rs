@@ -9,6 +9,7 @@ use std::num::NonZeroUsize;
 
 use crate::popup::{
     self, Change, CloseReason, InitialFocus, Opener, OpeningKey, Popup, PopupKind, PopupPolicy,
+    Scoped,
 };
 use crate::typeahead::{Typeahead, search};
 use crate::{Collection, Direction, Effect, Item, KeyName, KeyPress, Mods};
@@ -145,14 +146,30 @@ impl<K, G> Outcome<K, G> {
     }
 }
 
+/// The menu's content. Its open phase is a [`Popup`] the caller passes in, which the window's
+/// [`Overlays`](crate::overlay::Overlays) stores. The cursor and the typeahead query belong to
+/// one session of that popup, so they start fresh however the last one ended.
 #[derive(Clone, Debug)]
 pub struct Menu<K, G> {
-    popup: Popup,
-    cursor: Option<Cursor<K>>,
-    typeahead: Typeahead,
+    open: Scoped<Transient<K>>,
     checks: HashSet<K>,
     radios: HashMap<G, K>,
     disabled: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Transient<K> {
+    cursor: Option<Cursor<K>>,
+    typeahead: Typeahead,
+}
+
+impl<K> Default for Transient<K> {
+    fn default() -> Self {
+        Transient {
+            cursor: None,
+            typeahead: Typeahead::default(),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -178,17 +195,16 @@ where
 {
     pub fn new() -> Self {
         Menu {
-            popup: Popup::new(PopupPolicy::preset(PopupKind::Menu)),
-            cursor: None,
-            typeahead: Typeahead::default(),
+            open: Scoped::default(),
             checks: HashSet::new(),
             radios: HashMap::new(),
             disabled: false,
         }
     }
 
-    pub fn popup(&self) -> &Popup {
-        &self.popup
+    /// The menu button preset: the policy its [`Popup`] opens under.
+    pub fn policy() -> PopupPolicy {
+        PopupPolicy::preset(PopupKind::Menu)
     }
 
     pub fn disabled(&self) -> bool {
@@ -201,8 +217,9 @@ where
     pub fn active<C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &self,
         rows: &C,
+        popup: &Popup,
     ) -> Option<usize> {
-        let cursor = self.cursor.as_ref()?;
+        let cursor = self.open.get(popup.session())?.cursor.as_ref()?;
         let last = rows.len().checked_sub(1)?;
         if cursor.at <= last && rows.key(cursor.at) == cursor.key {
             return Some(cursor.at);
@@ -241,12 +258,13 @@ where
     pub fn apply<C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &mut self,
         rows: &C,
+        popup: &mut Popup,
         input: Input<K>,
     ) -> Outcome<K, G> {
         match input {
-            Input::Open(by) => self.open(rows, by),
-            Input::Close(reason) => self.close(reason),
-            Input::Activate(key) => self.activate(rows, key),
+            Input::Open(by) => self.open(rows, popup, by),
+            Input::Close(reason) => self.close(popup, reason),
+            Input::Activate(key) => self.activate(rows, popup, key),
             Input::SetChecked { key, checked } => Outcome {
                 checks_changed: self.set_checked(key, checked),
                 ..Outcome::new(true)
@@ -261,7 +279,7 @@ where
             Input::SetDisabled(disabled) => {
                 self.disabled = disabled;
                 let closed = if disabled {
-                    self.close(CloseReason::Disabled)
+                    self.close(popup, CloseReason::Disabled)
                 } else {
                     Outcome::new(true)
                 };
@@ -278,9 +296,10 @@ where
     pub fn on_trigger_key<C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &mut self,
         rows: &C,
+        popup: &mut Popup,
         press: &KeyPress<'_>,
     ) -> Outcome<K, G> {
-        if self.disabled || self.popup.is_open() || press.mods != Mods::default() {
+        if self.disabled || popup.is_open() || press.mods != Mods::default() {
             return Outcome::new(false);
         }
         let key = match press.key {
@@ -293,7 +312,7 @@ where
         if press.repeat {
             return Outcome::new(true);
         }
-        self.open(rows, Opener::Keyboard(key))
+        self.open(rows, popup, Opener::Keyboard(key))
     }
 
     /// A key in the open menu. The arrows wrap over every item, disabled ones included; Home,
@@ -303,10 +322,11 @@ where
     pub fn on_popup_key<C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &mut self,
         rows: &C,
+        popup: &mut Popup,
         press: &KeyPress<'_>,
         page: NonZeroUsize,
     ) -> Outcome<K, G> {
-        if !self.popup.is_open() {
+        if !popup.is_open() {
             return Outcome::new(false);
         }
         let Mods {
@@ -315,19 +335,22 @@ where
             alt,
         } = press.mods;
         let plain = !shift && !primary && !alt;
-        let at = self.active(rows);
+        let at = self.active(rows, popup);
         match press.key {
             KeyName::Escape if !primary && !alt => Outcome {
                 handled: true,
-                ..self.close(CloseReason::Escape)
+                ..self.close(popup, CloseReason::Escape)
             },
-            KeyName::Tab if !primary && !alt => self.close(CloseReason::Tab(if shift {
-                Direction::Backward
-            } else {
-                Direction::Forward
-            })),
+            KeyName::Tab if !primary && !alt => self.close(
+                popup,
+                CloseReason::Tab(if shift {
+                    Direction::Backward
+                } else {
+                    Direction::Forward
+                }),
+            ),
             KeyName::Enter | KeyName::Space if plain => match at {
-                Some(i) if !press.repeat => self.activate(rows, rows.key(i)),
+                Some(i) if !press.repeat => self.activate(rows, popup, rows.key(i)),
                 _ => Outcome::new(true),
             },
             KeyName::Text(_) => {
@@ -336,18 +359,18 @@ where
                 };
                 let to = search(
                     &EveryItemTakesCursor(rows),
-                    self.typeahead.push(text, press.now),
+                    self.transient(popup).typeahead.push(text, press.now),
                     at,
                 );
                 Outcome {
-                    effects: self.move_to(rows, to, true),
+                    effects: self.move_to(rows, popup, to, true),
                     ..Outcome::new(true)
                 }
             }
             key if plain && is_navigation(key) => {
-                self.typeahead.clear();
+                self.transient(popup).typeahead.clear();
                 Outcome {
-                    effects: self.move_to(rows, step(key, at, rows.len(), page), true),
+                    effects: self.move_to(rows, popup, step(key, at, rows.len(), page), true),
                     ..Outcome::new(true)
                 }
             }
@@ -361,16 +384,17 @@ where
     pub fn observe_focus<C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &mut self,
         rows: &C,
+        popup: &Popup,
         key: Option<&K>,
     ) {
-        if !self.popup.is_open() {
+        if !popup.is_open() {
             return;
         }
         match key {
-            None => self.cursor = None,
+            None => self.transient(popup).cursor = None,
             Some(key) => {
                 if let Some(at) = rows.index_of(key) {
-                    self.cursor = Some(Cursor {
+                    self.transient(popup).cursor = Some(Cursor {
                         key: key.clone(),
                         at,
                     });
@@ -382,13 +406,14 @@ where
     fn open<C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &mut self,
         rows: &C,
+        popup: &mut Popup,
         by: Opener,
     ) -> Outcome<K, G> {
         if self.disabled {
             return Outcome::new(false);
         }
         let Some(change @ Change::Opened { focus, visible, .. }) =
-            self.popup.apply(popup::Input::Open(by))
+            popup.apply(popup::Input::Open(by))
         else {
             return Outcome::new(false);
         };
@@ -399,7 +424,7 @@ where
             _ => None,
         };
         let effects = match to {
-            Some(_) => self.move_to(rows, to, visible),
+            Some(_) => self.move_to(rows, popup, to, visible),
             None => vec![Effect::Focus {
                 target: Target::Surface,
                 visible,
@@ -412,24 +437,21 @@ where
         }
     }
 
-    fn close(&mut self, reason: CloseReason) -> Outcome<K, G> {
-        let popup = self.popup.apply(popup::Input::Close(reason));
-        if popup.is_some() {
-            self.cursor = None;
-            self.typeahead.clear();
-        }
+    fn close(&mut self, popup: &mut Popup, reason: CloseReason) -> Outcome<K, G> {
+        let change = popup.apply(popup::Input::Close(reason));
         Outcome {
-            popup,
-            ..Outcome::new(popup.is_some())
+            popup: change,
+            ..Outcome::new(change.is_some())
         }
     }
 
     fn activate<C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &mut self,
         rows: &C,
+        popup: &mut Popup,
         key: K,
     ) -> Outcome<K, G> {
-        if !self.popup.is_open() {
+        if !popup.is_open() {
             return Outcome::new(false);
         }
         let Some(i) = rows.index_of(&key) else {
@@ -444,7 +466,7 @@ where
             CloseOnSelect::Close => true,
             CloseOnSelect::KeepOpen => false,
         };
-        let moved = self.active(rows) != Some(i);
+        let moved = self.active(rows, popup) != Some(i);
         let (invocation, checks_changed) = match kind {
             ItemKind::Action => (Invocation::Action(key), false),
             ItemKind::Checkbox => {
@@ -463,9 +485,9 @@ where
             ..Outcome::new(true)
         };
         if closes {
-            out.popup = self.close(CloseReason::Selection).popup;
+            out.popup = self.close(popup, CloseReason::Selection).popup;
         } else if moved {
-            out.effects = self.move_to(rows, Some(i), false);
+            out.effects = self.move_to(rows, popup, Some(i), false);
         }
         out
     }
@@ -482,9 +504,15 @@ where
         self.radios.insert(group, key.clone()) != Some(key)
     }
 
+    fn transient(&mut self, popup: &Popup) -> &mut Transient<K> {
+        self.open
+            .get_or_insert_with(popup.session(), Transient::default)
+    }
+
     fn move_to<C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &mut self,
         rows: &C,
+        popup: &Popup,
         to: Option<usize>,
         visible: bool,
     ) -> Vec<Effect<Target<K>>> {
@@ -492,7 +520,7 @@ where
             return Vec::new();
         };
         let key = rows.key(at);
-        self.cursor = Some(Cursor {
+        self.transient(popup).cursor = Some(Cursor {
             key: key.clone(),
             at,
         });

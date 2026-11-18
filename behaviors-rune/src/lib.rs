@@ -4,8 +4,12 @@
 //!   active row shows as `active_descendant`. For any length, and the only mode with
 //!   multi-selection.
 //!
-//! - [`Select`] and [`MenuButton`]: a trigger in the page and, while open, a modal popup mounted
-//!   through a [`Layer`]. `behaviors` owns every key, on the trigger and in the popup.
+//! - [`Select`] and [`MenuButton`]: a trigger and, while open, a modal popup mounted through a
+//!   [`Layer`]. `behaviors` owns every key, on the trigger and in the popup.
+//!
+//! Every popup's open phase lives in the app's [`behaviors::Overlays`], one per window, reached
+//! through a [`Window`]. The app returns [`Layer::mount`] as its view root and calls
+//! [`Window::poll`] from its one `poll`. Forgetting the second is reported by the first.
 //!
 //! Every handler is registered for the app's root state `S`, which Rune requires; the adapter
 //! reaches its own state through a [`Lens`]. `view` takes the view's `Cx<S>`, which pins `S` to
@@ -27,7 +31,7 @@ mod select;
 pub mod testing;
 mod r#virtual;
 
-pub use layer::{Layer, MultipleModals};
+pub use layer::{Layer, LayerError, Window};
 pub use lens::Lens;
 pub use menu::{MenuButton, MenuItemView};
 pub use native::{NativeListbox, NativeState};

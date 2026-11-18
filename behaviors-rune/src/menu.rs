@@ -4,14 +4,15 @@ use std::num::NonZeroUsize;
 use std::rc::Rc;
 
 use behaviors::menu::{Input, Invocation, ItemKind, Outcome, Target};
-use behaviors::popup::Opener;
+use behaviors::overlay::{Site, Within};
+use behaviors::popup::{Opener, Popup};
 use behaviors::{Menu as State, MenuCollection};
 use rune::{Color, Cx, El, KeyEvent, Transition, Tx, text};
 
 use crate::keys::{self, Keys};
-use crate::layer::Layer;
+use crate::layer::{Layer, Window};
 use crate::lens::Lens;
-use crate::popup::{self, Chrome, Placement, TriggerView};
+use crate::popup::{self, Chrome, Placement, Spot, TriggerView};
 
 const PAGE: NonZeroUsize = NonZeroUsize::new(10).unwrap();
 
@@ -55,6 +56,7 @@ pub struct MenuButton<S, C: MenuCollection + ?Sized> {
 
 struct Wiring<S, C: MenuCollection + ?Sized> {
     keys: Keys,
+    window: Window<S>,
     lens: Lens<S, C, State<C::Key, C::Group>>,
     invoke: Option<OnInvoke<S, C::Key, C::Group>>,
 }
@@ -63,6 +65,7 @@ impl<S, C: MenuCollection + ?Sized> Clone for Wiring<S, C> {
     fn clone(&self) -> Self {
         Wiring {
             keys: self.keys,
+            window: self.window,
             lens: self.lens,
             invoke: self.invoke.clone(),
         }
@@ -76,10 +79,15 @@ where
     C::Group: 'static,
 {
     /// `scope` keys the trigger and prefixes the menu's and items' keys; unique in the window.
-    pub fn new(scope: &'static str, lens: Lens<S, C, State<C::Key, C::Group>>) -> Self {
+    pub fn new(
+        scope: &'static str,
+        window: Window<S>,
+        lens: Lens<S, C, State<C::Key, C::Group>>,
+    ) -> Self {
         MenuButton {
             wiring: Wiring {
                 keys: Keys::new(scope),
+                window,
                 lens,
                 invoke: None,
             },
@@ -141,17 +149,28 @@ where
 
     /// The trigger element, to place in the page; while open, the menu goes into `layer`.
     /// `cx` pins `S` to the view's root state.
-    pub fn view(&self, s: &S, cx: &Cx<S>, name: &str, layer: &mut Layer) -> El {
+    pub fn view(&self, s: &S, cx: &Cx<S>, name: &str, layer: &mut Layer<S>) -> El {
         let (_, menu) = (self.wiring.lens.read)(s);
+        let keys = self.wiring.keys;
+        let within = layer.within();
+        let popup = layer
+            .overlays(s)
+            .popup(keys.id(), State::<C::Key, C::Group>::policy());
         let view = TriggerView {
             name,
             value: None,
-            open: menu.popup().is_open(),
+            open: popup.is_open(),
             disabled: menu.disabled(),
         };
-        let trigger = self.chrome.trigger(s, self.wiring.keys, "button", &view);
+        let trigger = self.chrome.trigger(s, keys, "button", &view);
+        let site = Site {
+            within,
+            tooltip: false,
+        };
+        let trigger = popup::placed(trigger, self.wiring.window, keys.owner(), site);
         if view.open {
-            layer.modal(self.menu(s, cx));
+            let inner = layer.nest(keys.id());
+            layer.push_modal(self.menu(s, cx, &popup, within), inner);
         }
         if view.disabled {
             return trigger;
@@ -162,27 +181,30 @@ where
                 let Some(press) = keys::press(ev, tx) else {
                     return false;
                 };
-                let (rows, menu) = (on_key.lens.split)(s);
-                let out = menu.on_trigger_key(rows, &press);
-                on_key.deliver(s, tx, out)
+                on_key.run(s, tx, within, |rows, menu, popup| {
+                    menu.on_trigger_key(rows, popup, &press)
+                })
             })
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                on_press.apply(s, Input::Open(Opener::Press), tx)
+                on_press.apply(s, within, Input::Open(Opener::Press), tx)
             })
     }
 
     /// For a Rune handler of the app's: open, close, set checked state, disable. Carries out
     /// the focus the transition asks for, and calls `on_invoke` only for a user's activation.
     pub fn dispatch(&self, s: &mut S, input: Input<C::Key>, tx: &mut Tx) {
-        self.wiring.apply(s, input, tx)
+        let within = (self.wiring.window.read)(s)
+            .site(self.wiring.keys.owner())
+            .map_or(Within::PAGE, |site| site.within);
+        self.wiring.apply(s, within, input, tx)
     }
 
-    fn menu(&self, s: &S, cx: &Cx<S>) -> El {
+    fn menu(&self, s: &S, cx: &Cx<S>, popup: &Popup, within: Within) -> El {
         let wiring = &self.wiring;
         let keys = wiring.keys;
         let (rows, menu) = (wiring.lens.read)(s);
         let highlight = self.chrome.highlight.unwrap_or_else(|| cx.focus_color());
-        let (active, len) = (menu.active(rows), rows.len());
+        let (active, len) = (menu.active(rows, popup), rows.len());
         let row_of = popup::row_of_element(rows, keys);
         let items = (0..len).map(|i| {
             let key = rows.key(i);
@@ -201,7 +223,7 @@ where
             }
             let wiring = wiring.clone();
             item.on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                wiring.apply(s, Input::Activate(key.clone()), tx)
+                wiring.apply(s, within, Input::Activate(key.clone()), tx)
             })
         });
         let (on_key, on_dismiss) = (wiring.clone(), wiring.clone());
@@ -210,21 +232,28 @@ where
                 let Some(press) = keys::press(ev, tx) else {
                     return false;
                 };
-                let (rows, menu) = (on_key.lens.split)(s);
                 let focused = tx.focused();
-                if focused == Some(keys.popup().as_str()) {
-                    menu.observe_focus(rows, None);
-                } else if let Some(row) = focused.and_then(|element| row_of.get(element)) {
-                    menu.observe_focus(rows, Some(row));
-                }
-                let out = menu.on_popup_key(rows, &press, PAGE);
-                on_key.deliver(s, tx, out)
+                let observed = if focused == Some(keys.popup().as_str()) {
+                    Some(None)
+                } else {
+                    focused
+                        .and_then(|element| row_of.get(element))
+                        .map(|row| Some(row.clone()))
+                };
+                on_key.run(s, tx, within, |rows, menu, popup| {
+                    if let Some(row) = &observed {
+                        menu.observe_focus(rows, popup, row.as_ref());
+                    }
+                    menu.on_popup_key(rows, popup, &press, PAGE)
+                })
             },
         );
         popup::modal(
             surface,
-            menu.popup().policy(),
-            move |s: &mut S, reason, tx: &mut Tx| on_dismiss.apply(s, Input::Close(reason), tx),
+            popup.policy(),
+            move |s: &mut S, reason, tx: &mut Tx| {
+                on_dismiss.apply(s, within, Input::Close(reason), tx)
+            },
         )
     }
 }
@@ -255,10 +284,27 @@ where
     C: MenuCollection + ?Sized,
     C::Key: Display,
 {
-    fn apply(&self, s: &mut S, input: Input<C::Key>, tx: &mut Tx) {
-        let (rows, menu) = (self.lens.split)(s);
-        let out = menu.apply(rows, input);
-        self.deliver(s, tx, out);
+    fn apply(&self, s: &mut S, within: Within, input: Input<C::Key>, tx: &mut Tx) {
+        self.run(s, tx, within, |rows, menu, popup| {
+            menu.apply(rows, popup, input)
+        });
+    }
+
+    fn run<F>(&self, s: &mut S, tx: &mut Tx, within: Within, drive: F) -> bool
+    where
+        F: FnOnce(&C, &mut State<C::Key, C::Group>, &mut Popup) -> Outcome<C::Key, C::Group>,
+    {
+        let spot = Spot {
+            window: self.window,
+            id: self.keys.id(),
+            policy: State::<C::Key, C::Group>::policy(),
+            within,
+        };
+        let out = popup::transact(s, tx.clock(), spot, |s, popup| {
+            let (rows, menu) = (self.lens.split)(s);
+            drive(rows, menu, popup)
+        });
+        self.deliver(s, tx, out)
     }
 
     fn deliver(&self, s: &mut S, tx: &mut Tx, out: Outcome<C::Key, C::Group>) -> bool {
@@ -266,8 +312,12 @@ where
             Target::Item(key) => Some(self.keys.row(key)),
             Target::Surface => None,
         });
-        let policy = (self.lens.read)(s).1.popup().policy();
-        popup::carry_return(tx, self.keys, policy, out.popup);
+        popup::carry_return(
+            tx,
+            self.keys,
+            State::<C::Key, C::Group>::policy(),
+            out.popup,
+        );
         if let (Some(invocation), Some(invoke)) = (out.invocation, &self.invoke) {
             invoke(s, invocation, tx);
         }
