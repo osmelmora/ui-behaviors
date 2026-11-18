@@ -213,7 +213,9 @@ where
     }
 
     /// Call from the app's one `poll` (Rune allows one): clears an expired typeahead query and
-    /// re-arms the wake. Returns whether state changed.
+    /// re-arms the wake. Returns whether state changed. An app that also has a
+    /// [`Window`](crate::Window) passes this to [`Window::poll_with`](crate::Window::poll_with),
+    /// so that neither poll can skip the other.
     pub fn poll(&self, s: &mut S, now: f64, tx: &mut Tx) -> bool {
         let (rows, state) = (self.lens.split)(s);
         let list = &mut state.list;

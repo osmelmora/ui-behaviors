@@ -16,6 +16,10 @@ pub struct Window<S> {
     pub(crate) write: for<'a> fn(&'a mut S) -> &'a mut Overlays,
 }
 
+/// A poll of the app's or of another widget's, as Rune's `poll` hook takes it: the state, the
+/// clock and a [`Tx`], returning whether state changed. See [`Window::poll_with`].
+pub type Poll<S> = dyn Fn(&mut S, f64, &mut Tx) -> bool;
+
 impl<S> Clone for Window<S> {
     fn clone(&self) -> Self {
         *self
@@ -45,17 +49,30 @@ impl<S: 'static> Window<S> {
     /// popups that focus left, runs a flow popover's Tab edges and the tooltips' focus rule
     /// and timers, and re-arms `wake_at` for the next timer. Returns whether state changed.
     ///
-    /// An app with another library poll must run both every frame:
-    /// `let a = list.poll(s, now, tx); let b = WINDOW.poll(s, now, tx); a | b`, never `a || b`,
-    /// which skips this one whenever the first reports a change.
+    /// An app with other polls (a [`VirtualListbox`](crate::VirtualListbox), its own timers)
+    /// calls [`Window::poll_with`] instead, which runs them all. Combining polls by hand
+    /// with `a || b` skips the second whenever the first reports a change.
     ///
-    /// A frame that skips it is caught. Any popup or tooltip input arriving in that frame
-    /// marks the window, and the next [`Layer::mount`] returns [`LayerError::PollMissing`]
-    /// (debug builds panic there).
+    /// A frame that skips it is caught. Any popup or tooltip input in that frame, any pointer
+    /// move over the page, and any key that reaches the layer's root marks the window, and
+    /// the next [`Layer::mount`] returns [`LayerError::PollMissing`] (debug builds panic
+    /// there). One case goes unseen: while a modal is open Rune sends the root no pointer
+    /// moves, so only inputs the library's own widgets take are checked.
     pub fn poll(self, s: &mut S, now: f64, tx: &mut Tx) -> bool {
         let ring = tx.focus_visible();
         let polled = (self.write)(s).poll(now, keys::focus_at(tx.focused()), ring);
         popup::carry_polled(tx, polled)
+    }
+
+    /// [`Window::poll`], then every poll in `others`, each run whatever the ones before it
+    /// returned. Returns whether any of them changed state. For an app's `rt.poll`:
+    /// `WINDOW.poll_with(s, now, tx, &[&|s, now, tx| list().poll(s, now, tx)])`.
+    pub fn poll_with(self, s: &mut S, now: f64, tx: &mut Tx, others: &[&Poll<S>]) -> bool {
+        let mut changed = self.poll(s, now, tx);
+        for other in others {
+            changed |= other(s, now, tx);
+        }
+        changed
     }
 
     /// For the app's `rt.on_key`, the only key handler Rune runs when nothing is focused:
@@ -337,7 +354,8 @@ impl<S: 'static> Layer<S> {
     /// The window's root, to return from the view: `page` filling the window, then every
     /// level's popups in the order above. The root closes the popups whose policy says so when
     /// the window loses focus, and takes Escape for page-level popups while focus is elsewhere
-    /// on the page.
+    /// on the page. It also watches the pointer move and the keys that reach it, to check that
+    /// the frame they arrive in ran [`Window::poll`].
     pub fn mount(self, page: El) -> Result<El, LayerError> {
         if let Some(error) = self.errors.into_iter().next() {
             debug_assert!(!error.is_miswiring(), "{error}");
@@ -362,7 +380,15 @@ impl<S: 'static> Layer<S> {
                     f(s, focused, tx);
                 }
             })
+            .on_pointer_move_local(move |s: &mut S, _, tx: &mut Tx| {
+                let overlays = (window.write)(s);
+                overlays.frame_input(tx.clock());
+                if !overlays.poll_missing() {
+                    tx.live_only();
+                }
+            })
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                (window.write)(s).frame_input(tx.clock());
                 escape_at(window, Within::PAGE, s, ev, tx) == EscapeAt::ClosedAbove
                     || app_key.as_ref().is_some_and(|f| f(s, ev, tx))
             }))

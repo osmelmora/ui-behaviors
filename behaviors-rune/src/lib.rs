@@ -14,7 +14,8 @@
 //!
 //! Every popup's open phase lives in the app's [`behaviors::Overlays`], one per window, reached
 //! through a [`Window`]. The app returns [`Layer::mount`] as its view root and calls
-//! [`Window::poll`] from its one `poll`. Forgetting the second is reported by the first.
+//! [`Window::poll`] from its one `poll`, or [`Window::poll_with`] when it has other polls to
+//! run. Forgetting the second is reported by the first.
 //!
 //! Every handler is registered for the app's root state `S`, which Rune requires; the adapter
 //! reaches its own state through a [`Lens`]. `view` takes the view's `Cx<S>`, which pins `S` to
@@ -40,7 +41,7 @@ mod tooltip;
 mod r#virtual;
 
 pub use dialog::Dialog;
-pub use layer::{Layer, LayerError, PartKey, Window};
+pub use layer::{Layer, LayerError, PartKey, Poll, Window};
 pub use lens::Lens;
 pub use menu::{MenuButton, MenuItemView};
 pub use native::{NativeListbox, NativeState};

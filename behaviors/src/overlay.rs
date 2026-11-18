@@ -384,6 +384,14 @@ impl Overlays {
         self.health.missed
     }
 
+    /// An input reached the window that no popup or tooltip took: the pointer moved over the
+    /// page, a key reached the root. It changes nothing, and is checked against the frame's
+    /// poll like every other input ([`Overlays::poll_missing`]), so an app whose popups see
+    /// no input of their own still learns that its `poll` skips the window's.
+    pub fn frame_input(&mut self, now: f64) {
+        self.health.input(now);
+    }
+
     /// Hands back the popup a widget drove (from [`Overlays::popup`]) and applies the
     /// difference. Committing the same phase twice changes nothing.
     ///

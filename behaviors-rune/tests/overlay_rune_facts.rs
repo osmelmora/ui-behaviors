@@ -1328,6 +1328,108 @@ mod pointer_observer {
     }
 }
 
+mod root_pointer_observer {
+    use super::*;
+
+    #[derive(Default)]
+    struct S {
+        polls: Vec<f64>,
+        moves: Vec<Move>,
+        presses: usize,
+        modal: bool,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct Move {
+        at: (f32, f32),
+        clock: f64,
+        last_poll: Option<f64>,
+    }
+
+    fn view(s: &S, _: &mut Cx<S>) -> El {
+        let page = col()
+            .child(button("plain"))
+            .child(button("pressable").on_press(|s: &mut S| s.presses += 1));
+        let root = el()
+            .key("root")
+            .w_full()
+            .h_full()
+            .child(page)
+            .on_pointer_move_local(|s: &mut S, p, tx: &mut Tx| {
+                s.moves.push(Move {
+                    at: (p.window_x, p.window_y),
+                    clock: tx.clock(),
+                    last_poll: s.polls.last().copied(),
+                });
+                tx.live_only();
+            });
+        if !s.modal {
+            return root;
+        }
+        root.child(
+            col()
+                .key("dialog")
+                .absolute(200.0, 40.0)
+                .size(120.0, 100.0)
+                .transition(Transition::none())
+                .modal(false, |_: &mut S| {})
+                .child(button("in-modal").on_press(|s: &mut S| s.presses += 1)),
+        )
+    }
+
+    fn runtime(modal: bool) -> Runtime<S> {
+        let state = S {
+            modal,
+            ..S::default()
+        };
+        let mut rt = Runtime::new(state, view, (400.0, 300.0), Env::default());
+        rt.poll = Some(|s: &mut S, now, _| {
+            s.polls.push(now);
+            false
+        });
+        rt.frame(0.0);
+        frame(&mut rt);
+        rt
+    }
+
+    #[test]
+    fn the_root_hears_moves_over_a_pressable_child_in_the_polls_frame_and_takes_no_press() {
+        let mut rt = runtime(false);
+        let (x, y) = center(&rt, "pressable");
+        rt.pointer_move(x, y);
+        frame(&mut rt);
+        let heard = *rt.state.moves.last().expect("a move over a child");
+        assert_eq!(heard.at, (x, y));
+        assert_eq!(Some(heard.clock), heard.last_poll);
+        click(&mut rt, "pressable");
+        assert_eq!(rt.state.presses, 1, "the child still takes its press");
+    }
+
+    #[test]
+    fn a_press_with_no_move_before_it_still_brings_the_root_a_move() {
+        let mut rt = runtime(false);
+        let (x, y) = center(&rt, "pressable");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        frame(&mut rt);
+        assert_eq!(rt.state.presses, 1);
+        assert_eq!(rt.state.moves.last().map(|m| m.at), Some((x, y)));
+    }
+
+    #[test]
+    fn the_root_hears_no_move_while_a_modal_is_open() {
+        let mut rt = runtime(true);
+        let (x, y) = center(&rt, "in-modal");
+        for at in [(x, y), (20.0, 250.0)] {
+            rt.pointer_move(at.0, at.1);
+            frame(&mut rt);
+        }
+        click(&mut rt, "in-modal");
+        assert_eq!(rt.state.presses, 1);
+        assert_eq!(rt.state.moves, [], "the root is outside the modal");
+    }
+}
+
 mod focus_out_by_press {
     use super::*;
 

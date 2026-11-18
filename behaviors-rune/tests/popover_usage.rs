@@ -1023,3 +1023,80 @@ mod trigger_is_its_levels_first_stop {
         );
     }
 }
+
+mod another_poll_beside_the_windows {
+    use behaviors::Overlays;
+    use behaviors_rune::{Layer, Popover, Window, window};
+    use rune::{Cx, El, Env, Key, Runtime, Transition, Tx, col};
+
+    use crate::common::drive::*;
+
+    const WINDOW: Window<App> = window!(App => overlays);
+
+    #[derive(Default)]
+    struct App {
+        overlays: Overlays,
+        other_poll_busy_until: f64,
+        outside: usize,
+    }
+
+    fn view(s: &App, cx: &mut Cx<App>) -> El {
+        let mut layer = Layer::new(WINDOW, s);
+        let popover = Popover::new("filters", WINDOW)
+            .transition(Transition::none())
+            .surface(|_| col().size(200.0, 80.0))
+            .view(s, cx, "Filters", &mut layer, |_, _, inner| {
+                col().child(button(&inner.key("ripe")))
+            });
+        let outside = button("outside").on_press(|s: &mut App| s.outside += 1);
+        let page = col()
+            .child(outside)
+            .child(button("before"))
+            .child(popover)
+            .child(button("after"));
+        layer.mount(page).unwrap()
+    }
+
+    fn other_poll(s: &mut App, now: f64, _: &mut Tx) -> bool {
+        now < s.other_poll_busy_until
+    }
+
+    fn short_circuit(s: &mut App, now: f64, tx: &mut Tx) -> bool {
+        other_poll(s, now, tx) || WINDOW.poll(s, now, tx)
+    }
+
+    fn outside_press_while_the_other_poll_is_busy(
+        poll: fn(&mut App, f64, &mut Tx) -> bool,
+    ) -> Runtime<App> {
+        let mut rt = Runtime::new(App::default(), view, (480.0, 420.0), Env::default());
+        rt.poll = Some(poll);
+        rt.set_full_keyboard_access(true);
+        rt.frame(0.0);
+        focus(&mut rt, "filters");
+        plain(&mut rt, Key::Enter);
+        settle(&mut rt);
+        assert_eq!(focused(&rt), "filters/ripe(ring)");
+        rt.update(|s, tx| s.other_poll_busy_until = tx.clock() + 1.0);
+        click(&mut rt, "outside");
+        for _ in 0..30 {
+            rt.frame(FRAME);
+        }
+        rt
+    }
+
+    #[test]
+    #[should_panic(expected = "the app's poll doesn't call Window::poll")]
+    fn a_window_poll_skipped_by_a_short_circuit_is_reported_on_an_app_press() {
+        outside_press_while_the_other_poll_is_busy(short_circuit);
+    }
+
+    #[test]
+    fn poll_with_runs_the_windows_poll_while_another_poll_reports_changes() {
+        let rt = outside_press_while_the_other_poll_is_busy(|s, now, tx| {
+            WINDOW.poll_with(s, now, tx, &[&other_poll])
+        });
+        assert_eq!(rt.state.outside, 1);
+        assert_eq!(focused(&rt), "outside");
+        assert!(!mounted(&rt, "filters-popup"), "focus left it");
+    }
+}
