@@ -29,6 +29,7 @@ struct App {
     note: TextEdit,
     content: Content,
     cancel_marks: usize,
+    discard_asks_for_focus: bool,
     locked: bool,
     log: Vec<String>,
     outside: usize,
@@ -66,9 +67,15 @@ fn field(key: &str, edit: &TextEdit) -> El {
 }
 
 fn confirm_content(s: &App, inner: &mut Layer<App>) -> El {
+    let discard = button("discard").on_press_tx(close(settings));
+    let discard = if s.discard_asks_for_focus {
+        discard.autofocus()
+    } else {
+        discard
+    };
     let mut body = col()
         .child(inner.title(text("Discard changes?")))
-        .child(button("discard").on_press_tx(close(settings)));
+        .child(discard);
     for _ in 0..s.cancel_marks {
         body = body.child(inner.cancel(KEEP, button("keep").on_press_tx(close(confirm))));
     }
@@ -131,6 +138,7 @@ fn runtime(content: Content, cancel_marks: usize) -> Runtime<App> {
         note: TextEdit::default(),
         content,
         cancel_marks,
+        discard_asks_for_focus: false,
         locked: false,
         log: Vec::new(),
         outside: 0,
@@ -198,6 +206,20 @@ fn an_alert_dialog_has_its_role_and_opens_on_its_cancel_action() {
         "confirm/keep(ring)",
         "not on `discard`, the first Tab stop"
     );
+}
+
+#[test]
+fn an_alert_dialog_opens_on_its_cancel_action_past_a_destructive_autofocus() {
+    let mut rt = opened(Content::Full);
+    rt.update(|s, _| s.discard_asks_for_focus = true);
+    focus(&mut rt, "confirm");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(focused(&rt), "confirm/keep(ring)");
+
+    plain(&mut rt, Key::Escape);
+    assert!(!has(&rt, "confirm-popup"));
+    click(&mut rt, "confirm");
+    assert_eq!(focused(&rt), "confirm/keep", "a press opens it there too");
 }
 
 #[test]

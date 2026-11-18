@@ -2361,6 +2361,87 @@ mod window_focus_reaches_the_root_only {
     }
 }
 
+mod focus_asked_as_a_modal_opens {
+    use super::*;
+
+    #[derive(Clone, Copy, Default, PartialEq)]
+    enum Ask {
+        #[default]
+        Nothing,
+        Focus,
+        FocusWhenShown,
+    }
+
+    #[derive(Default)]
+    struct S {
+        open: bool,
+        ask: Ask,
+    }
+
+    fn view(s: &S, _: &mut Cx<S>) -> El {
+        let trigger = button("trigger").on_press_tx(|s: &mut S, tx: &mut Tx| {
+            s.open = true;
+            match s.ask {
+                Ask::Nothing => {}
+                Ask::Focus => tx.focus("cancel", tx.by_keys()),
+                Ask::FocusWhenShown => tx.focus_when_shown("cancel", tx.by_keys()),
+            }
+        });
+        let root = col().w_full().h_full().child(trigger);
+        if !s.open {
+            return root;
+        }
+        root.child(
+            col()
+                .key("alert")
+                .role("alertdialog")
+                .label("Delete?")
+                .absolute(100.0, 40.0)
+                .transition(Transition::none())
+                .child(button("delete").autofocus())
+                .child(button("cancel").autofocus())
+                .modal(false, |_: &mut S| {}),
+        )
+    }
+
+    fn opened_from_the_keyboard(ask: Ask) -> Runtime<S> {
+        let state = S { open: false, ask };
+        let mut rt = Runtime::new(state, view, (400.0, 300.0), Env::default());
+        rt.frame(0.0);
+        key(&mut rt, Key::Tab);
+        space(&mut rt);
+        frame(&mut rt);
+        rt
+    }
+
+    #[test]
+    fn the_first_autofocus_in_tree_order_takes_a_modals_initial_focus() {
+        let rt = opened_from_the_keyboard(Ask::Nothing);
+        assert_eq!(focused(&rt), "delete(ring)");
+    }
+
+    #[test]
+    fn focus_asked_for_in_the_opening_handler_wins_over_an_earlier_autofocus() {
+        for ask in [Ask::Focus, Ask::FocusWhenShown] {
+            let rt = opened_from_the_keyboard(ask);
+            assert_eq!(focused(&rt), "cancel(ring)");
+        }
+    }
+
+    #[test]
+    fn focus_asked_for_by_a_press_arrives_without_the_ring() {
+        let state = S {
+            open: false,
+            ask: Ask::FocusWhenShown,
+        };
+        let mut rt = Runtime::new(state, view, (400.0, 300.0), Env::default());
+        rt.frame(0.0);
+        click(&mut rt, "trigger");
+        frame(&mut rt);
+        assert_eq!(focused(&rt), "cancel");
+    }
+}
+
 mod dialog_semantics {
     use super::*;
 

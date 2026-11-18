@@ -61,7 +61,7 @@ impl<S: 'static> Dialog<S> {
 
     /// An alert dialog: role `alertdialog`, never closed by an outside press, opening on its
     /// least destructive action. That is the part named `cancel`, which the content marks
-    /// with [`Layer::cancel`].
+    /// with [`Layer::cancel`]. Focus opens there whatever else the content marks `autofocus`.
     pub fn alert(scope: &'static str, window: Window<S>, cancel: PartKey) -> Self {
         Dialog::of(scope, window, Kind::Alert { cancel })
     }
@@ -197,6 +197,10 @@ impl<S: 'static> Dialog<S> {
         Rc::new(Wiring {
             keys: self.keys,
             spot: self.spot(within),
+            cancel: match self.kind {
+                Kind::Dialog => None,
+                Kind::Alert { cancel } => Some(cancel),
+            },
             dismissible: self.dismissible.clone(),
             refused: self.refused.clone(),
         })
@@ -259,6 +263,7 @@ impl<S: 'static> Dialog<S> {
 struct Wiring<S> {
     keys: Keys,
     spot: Spot<S>,
+    cancel: Option<PartKey>,
     dismissible: Option<Dismissible<S>>,
     refused: Option<OnRefused<S>>,
 }
@@ -292,6 +297,13 @@ impl<S: 'static> Wiring<S> {
             Some(Change::Refused { reason }) => {
                 if let Some(refused) = &self.refused {
                     refused(s, reason, tx);
+                }
+            }
+            Some(Change::Opened { visible, .. }) => {
+                // Asked for here, focus lands on the cancel part even when the content marks
+                // something before it `autofocus`, which Rune's modal would open on.
+                if let Some(PartKey(cancel)) = self.cancel {
+                    tx.focus_when_shown(self.keys.part(cancel), visible);
                 }
             }
             change => popup::carry_return(tx, self.keys, self.spot.policy, change),
