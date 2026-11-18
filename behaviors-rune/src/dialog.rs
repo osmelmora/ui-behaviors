@@ -33,6 +33,8 @@ type OnRefused<S> = Rc<dyn Fn(&mut S, CloseReason, &mut Tx)>;
 /// A text field placed in the content without [`Layer::field`] still works, with one
 /// difference. Its Escape reaches the dialog through Rune's own dismissal, which clears focus
 /// first. So a refused Escape leaves focus on the dialog's initial focus, not in the field.
+/// While a popover or a tooltip is open inside the dialog, that Escape closes it and leaves
+/// the dialog open, as an Escape the dialog hears does.
 pub struct Dialog<S> {
     keys: Keys,
     window: Window<S>,
@@ -248,7 +250,7 @@ impl<S: 'static> Dialog<S> {
         let on_dismiss = self.wiring(within);
         popup::modal(
             surface,
-            self.policy(),
+            on_dismiss.spot,
             move |s: &mut S, reason, tx: &mut Tx| on_dismiss.dismiss(s, reason, tx),
         )
     }

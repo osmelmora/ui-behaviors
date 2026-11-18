@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::fmt::Display;
 use std::rc::Rc;
 
-use behaviors::overlay::{Closed, Edge, FocusMove, Overlay, Polled, PopupId, Within};
+use behaviors::overlay::{Closed, Edge, Escaped, FocusMove, Overlay, Polled, PopupId, Within};
 use behaviors::popup::{
     Change, CloseReason, OutsidePress, OutsideTarget, Popup, PopupPolicy, ReturnPlan, ReturnTarget,
 };
@@ -108,19 +108,23 @@ impl<S> Chrome<S> {
 
 /// The popup's `on_key` consumes Escape, so core's dismiss is an outside press; it is an Escape
 /// only when nothing in the popup held focus to see the key, which `Tx::by_keys` tells apart.
+/// That Escape goes where the surface's `on_key` would send it: to a tooltip or a non-modal
+/// popup open above this modal first, and only then to `dismiss`.
 pub(crate) fn modal<S: 'static>(
     surface: El,
-    policy: PopupPolicy,
+    spot: Spot<S>,
     dismiss: impl Fn(&mut S, CloseReason, &mut Tx) + 'static,
 ) -> El {
-    let click_outside = policy.outside_press() != OutsidePress::Ignore;
+    let click_outside = spot.policy.outside_press() != OutsidePress::Ignore;
     surface.modal_tx(click_outside, move |s: &mut S, tx: &mut Tx| {
-        let reason = if tx.by_keys() {
-            CloseReason::Escape
-        } else {
-            CloseReason::OutsidePress(OutsideTarget::Blocked)
-        };
-        dismiss(s, reason, tx)
+        if !tx.by_keys() {
+            return dismiss(s, CloseReason::OutsidePress(OutsideTarget::Blocked), tx);
+        }
+        let level = Within::popup(spot.id);
+        match (spot.window.write)(s).escape_unfocused(level, tx.clock()) {
+            Escaped::Closed(closed) => carry_closed(tx, &closed),
+            Escaped::Own | Escaped::Nothing => dismiss(s, CloseReason::Escape, tx),
+        }
     })
 }
 

@@ -38,8 +38,11 @@ use crate::tooltip::{self, Tooltip};
 ///   moving from the one inside to the one on the page is not seen, and the popover stays
 ///   open. Keys made with [`Layer::key`] can't collide with the page's.
 /// - A text field must be wrapped with [`Layer::field`]. A raw field hides its keys from the
-///   popover, so Tab from it onto an app-keyed control closes the popover, and its Escape
-///   only blurs the field.
+///   popover, so Tab from it onto an app-keyed control closes the popover. Its Escape goes
+///   past the popover too. At the page level it only blurs the field, and the popover then
+///   closes without taking focus back. Inside a modal it reaches the modal's own dismissal,
+///   which closes the topmost popup open above the modal first: this popover, with focus
+///   back on its trigger.
 /// - A key heard inside that makes the app move focus out (a shortcut) keeps the popover open
 ///   until focus moves again.
 /// - A press outside that moves no focus (on a `preserve_focus_on_press` control) is not seen
@@ -196,7 +199,7 @@ impl<S: 'static> Popover<S> {
         };
         if self.modal {
             let on_dismiss = wiring.clone();
-            return popup::modal(surface.child(body), self.policy(), move |s, reason, tx| {
+            return popup::modal(surface.child(body), wiring.spot, move |s, reason, tx| {
                 on_dismiss.apply(s, Input::Close(reason), tx)
             });
         }

@@ -240,7 +240,7 @@ where
             });
         popup::modal(
             surface,
-            popup.policy(),
+            wiring.spot(within),
             move |s: &mut S, reason, tx: &mut Tx| {
                 on_dismiss.apply(s, within, Input::Close(reason), tx)
             },
@@ -259,17 +259,20 @@ where
         });
     }
 
-    fn run<F>(&self, s: &mut S, tx: &mut Tx, within: Within, drive: F) -> bool
-    where
-        F: FnOnce(&C, &mut State<C::Key>, &mut Popup) -> Outcome<C::Key>,
-    {
-        let spot = Spot {
+    fn spot(&self, within: Within) -> Spot<S> {
+        Spot {
             window: self.window,
             id: self.keys.id(),
             policy: State::<C::Key>::policy(),
             within,
-        };
-        let out = popup::transact(s, tx.clock(), spot, |s, popup| {
+        }
+    }
+
+    fn run<F>(&self, s: &mut S, tx: &mut Tx, within: Within, drive: F) -> bool
+    where
+        F: FnOnce(&C, &mut State<C::Key>, &mut Popup) -> Outcome<C::Key>,
+    {
+        let out = popup::transact(s, tx.clock(), self.spot(within), |s, popup| {
             let (rows, select) = (self.lens.split)(s);
             drive(rows, select, popup)
         });

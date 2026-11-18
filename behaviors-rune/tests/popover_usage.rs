@@ -561,6 +561,33 @@ fn closing_the_dialog_closes_the_popover_open_inside_it() {
     assert!(has(&rt, "settings-popup") && !open(&rt));
 }
 
+#[test]
+fn escape_in_a_raw_field_of_a_popover_inside_a_dialog_closes_the_popover_only() {
+    let mut rt = runtime(App {
+        in_dialog: true,
+        content: Content::RawField,
+        ..App::default()
+    });
+    focus(&mut rt, "settings");
+    plain(&mut rt, Key::Enter);
+    open_by_keyboard(&mut rt);
+    assert_eq!(focused(&rt), "filters/ripe(ring)");
+    plain(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), "mail(ring)");
+
+    plain(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert!(mounted(&rt, "settings-popup"), "the dialog under it stays");
+    assert!(!open(&rt), "the popover took the Escape");
+    assert_eq!(focused(&rt), "filters(ring)", "back on its trigger");
+
+    plain(&mut rt, Key::Escape);
+    assert!(
+        !mounted(&rt, "settings-popup"),
+        "the next Escape is the dialog's"
+    );
+}
+
 mod trigger_moves_between_levels {
     use behaviors::Overlays;
     use behaviors::popup::{CloseReason, Input, Opener};

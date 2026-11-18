@@ -1159,6 +1159,7 @@ mod field_escape {
         refused: usize,
         dismissals: usize,
         surface_keys: usize,
+        dismiss_focuses_ok: bool,
     }
 
     fn view(s: &S, _: &mut Cx<S>) -> El {
@@ -1199,7 +1200,12 @@ mod field_escape {
                     s.surface_keys += 1;
                     false
                 })
-                .modal(true, |s: &mut S| s.dismissals += 1),
+                .modal_tx(true, |s: &mut S, tx: &mut Tx| {
+                    s.dismissals += 1;
+                    if s.dismiss_focuses_ok {
+                        tx.focus("ok", true);
+                    }
+                }),
         )
     }
 
@@ -1246,6 +1252,17 @@ mod field_escape {
         frame(&mut rt);
         assert_eq!(rt.state.dismissals, 1);
         assert_eq!(focused(&rt), "field(ring)");
+    }
+
+    #[test]
+    fn focus_asked_for_in_a_dismiss_that_keeps_the_modal_open_wins_over_its_initial_focus() {
+        let mut rt = typing(false);
+        rt.update(|s: &mut S, _| s.dismiss_focuses_ok = true);
+        frame(&mut rt);
+        key(&mut rt, Key::Escape);
+        frame(&mut rt);
+        assert_eq!(rt.state.dismissals, 1);
+        assert_eq!(focused(&rt), "ok(ring)");
     }
 }
 

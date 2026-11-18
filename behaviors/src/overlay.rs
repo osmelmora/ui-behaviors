@@ -107,8 +107,9 @@ pub struct Closed {
     pub overlay: Overlay,
     pub opened_by: Opener,
     pub reason: CloseReason,
-    /// `ReturnTarget::None` unless focus was inside it and has to go somewhere: only a flow
-    /// popup that Tab left asks for a move.
+    /// `ReturnTarget::None` unless focus was inside it and has to go somewhere: a flow popup
+    /// that Tab left, or a popup closed by an Escape that cost it its focus
+    /// ([`Overlays::escape_unfocused`]).
     pub plan: ReturnPlan,
 }
 
@@ -172,7 +173,8 @@ pub enum Escaped {
     /// dismissal, which the app may refuse.
     Own,
     /// Something above it closed instead (a tooltip, a popover inside a dialog): consume the
-    /// key. Focus stays where it is.
+    /// key. Focus stays where it is, unless a plan says otherwise
+    /// ([`Overlays::escape_unfocused`]).
     Closed(Vec<Closed>),
     /// Nothing for this handler to close: let the key go on. A modal on top takes the key
     /// through the host's own dismissal.
@@ -283,6 +285,12 @@ enum Flow {
 enum NoStops {
     RestOnSurface,
     TabPastTrigger,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FocusAsHeard {
+    Kept,
+    Cleared,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -532,6 +540,18 @@ impl Overlays {
     /// surface). It goes to the topmost thing open in that level's subtree: the tooltip first,
     /// then the most recently opened popup.
     pub fn escape(&mut self, from: Within, now: f64) -> Escaped {
+        self.escape_heard(from, FocusAsHeard::Kept, now)
+    }
+
+    /// [`Overlays::escape`] for an Escape that reached level `from` through the host's own
+    /// dismissal of that level's modal, which took focus away before it reported the key. No
+    /// key handler heard it, so focus was in something that keeps its keys, inside the popup
+    /// that closes now. That popup asks for focus back by its policy.
+    pub fn escape_unfocused(&mut self, from: Within, now: f64) -> Escaped {
+        self.escape_heard(from, FocusAsHeard::Cleared, now)
+    }
+
+    fn escape_heard(&mut self, from: Within, focus: FocusAsHeard, now: f64) -> Escaped {
         self.health.input(now);
         let mut closed = Vec::new();
         if let Some((_, level)) = self.tooltips.shown()
@@ -549,8 +569,11 @@ impl Overlays {
         match top {
             Some(top) if from.parent() == Some(top.id) => Escaped::Own,
             Some(top) if !top.policy.is_modal() => {
-                let id = top.id;
+                let (id, policy) = (top.id, top.policy);
                 self.close_subtree(id, CloseReason::Escape, now, &mut closed);
+                if let (FocusAsHeard::Cleared, Some(own)) = (focus, closed.last_mut()) {
+                    own.plan = policy.return_plan(own.opened_by, CloseReason::Escape, true);
+                }
                 match closed.is_empty() {
                     true => Escaped::Nothing,
                     false => Escaped::Closed(closed),

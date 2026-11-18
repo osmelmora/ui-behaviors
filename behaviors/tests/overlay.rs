@@ -1006,3 +1006,49 @@ fn a_ring_the_poll_takes_away_shows_no_tooltip_on_a_popovers_first_stop() {
     assert_eq!(landed.moves, []);
     assert!(landed.shown.is_some(), "a keyboard open keeps its ring");
 }
+
+#[test]
+fn an_escape_that_cost_the_popup_its_focus_asks_for_focus_back_on_its_trigger() {
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "settings", PAGE, dialog(), ENTER);
+    open(
+        &mut overlays,
+        "filters",
+        within("settings"),
+        popover(),
+        ENTER,
+    );
+
+    let Escaped::Closed(closed) = overlays.escape_unfocused(within("settings"), 0.0) else {
+        panic!("the popover above the dialog takes the Escape");
+    };
+    assert_eq!(
+        closed,
+        [Closed {
+            plan: ReturnPlan {
+                target: ReturnTarget::Trigger,
+                visible: true,
+            },
+            ..gone("filters", ENTER, CloseReason::Escape)
+        }]
+    );
+    assert_eq!(tree(&overlays), [("settings", None)]);
+    assert_eq!(
+        overlays.escape_unfocused(within("settings"), 0.0),
+        Escaped::Own,
+        "with nothing above it the dialog's own dismissal runs"
+    );
+
+    open(
+        &mut overlays,
+        "filters",
+        within("settings"),
+        popover(),
+        ENTER,
+    );
+    assert_eq!(
+        overlays.escape(within("settings"), 0.0),
+        Escaped::Closed(vec![gone("filters", ENTER, CloseReason::Escape)]),
+        "heard by a key handler, focus stays where it is"
+    );
+}
