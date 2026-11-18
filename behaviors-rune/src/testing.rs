@@ -2,6 +2,17 @@
 //! assistive technology and the keyboard see. It drives keys and reads `accessibility_json()`
 //! and `elements()`; it never reads the app's state. Expected values come from the fixture
 //! and the pattern's rules, never from `behaviors`.
+//!
+//! A pattern can need semantics this Rune revision can't expose. The checker still runs every
+//! behavioral check first, then fails with [`PatternError::UnsupportedSemantics`] carrying the
+//! report: how many assertions passed, and each missing property. A caller pins that list, so
+//! a Rune that gains one shows up as a test diff.
+
+mod popup;
+
+pub use popup::{
+    ExpectedMenuItem, ExpectedMenuKind, MenuButtonPattern, PopupFixture, SelectPattern,
+};
 
 use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::Value;
@@ -55,11 +66,19 @@ pub struct SingleListboxPattern {
 #[derive(Clone, Debug)]
 pub enum Pattern {
     SingleListbox(SingleListboxPattern),
-    /// At this Rune revision always `UnsupportedSemantics(Multiselectable)`, never success.
+    /// At this Rune revision always `UnsupportedSemantics` (`Multiselectable`), never success.
     MultiListbox,
+    /// A select-only combobox, with vercel's (native) choices where they differ from the APG:
+    /// typing on the closed trigger selects without opening, Up opens on the value, Tab closes
+    /// and moves on. At this Rune revision it ends in `UnsupportedSemantics` listing `HasPopup`,
+    /// `Controls` and `ExpandedWhileOpen`.
+    Select(SelectPattern),
+    /// A menu button with action, checkbox and radio items. At this Rune revision it ends in
+    /// `UnsupportedSemantics` listing `HasPopup` and `ExpandedWhileOpen`.
+    MenuButton(MenuButtonPattern),
 }
 
-/// Semantics a pattern requires that Rune core has no setter for.
+/// Semantics a pattern requires that this Rune revision can't expose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MissingSemantics {
     Controls,
@@ -68,6 +87,19 @@ pub enum MissingSemantics {
     Multiselectable,
     Required,
     Owns,
+    /// A trigger's `expanded` while its popup is open: an open Rune modal leaves only itself in
+    /// the tree, so the trigger is absent until it closes.
+    ExpandedWhileOpen,
+}
+
+/// One property a pattern requires and the tree doesn't have.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnsupportedProperty {
+    /// The element that should carry it, `None` when the pattern as a whole can't be told
+    /// apart (a multi-select listbox reads as a single-select one).
+    pub node_key: Option<String>,
+    pub semantics: MissingSemantics,
+    pub expected: String,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -77,16 +109,27 @@ pub enum PatternError {
         expected: String,
         observed: String,
     },
-    UnsupportedSemantics(MissingSemantics),
+    /// Every behavioral check passed; `unsupported` lists what the tree can't say.
+    UnsupportedSemantics(PatternReport),
     /// The accessibility tree kept changing for 12 frames after `step`.
-    DidNotSettle {
-        step: String,
-    },
+    DidNotSettle { step: String },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PatternReport {
     pub assertions: usize,
+    /// Required properties found absent, each once, in the order first met. Empty in an `Ok`.
+    pub unsupported: Vec<UnsupportedProperty>,
+}
+
+impl PatternReport {
+    fn result(self) -> Result<PatternReport, PatternError> {
+        if self.unsupported.is_empty() {
+            Ok(self)
+        } else {
+            Err(PatternError::UnsupportedSemantics(self))
+        }
+    }
 }
 
 /// Runs `pattern` against the app in `rt`: roles and names, option positions, set size,
@@ -98,9 +141,17 @@ pub fn check_pattern<S: 'static>(
     pattern: Pattern,
 ) -> Result<PatternReport, PatternError> {
     match pattern {
-        Pattern::MultiListbox => Err(PatternError::UnsupportedSemantics(
-            MissingSemantics::Multiselectable,
-        )),
+        Pattern::MultiListbox => PatternReport {
+            assertions: 0,
+            unsupported: vec![UnsupportedProperty {
+                node_key: None,
+                semantics: MissingSemantics::Multiselectable,
+                expected: "true".into(),
+            }],
+        }
+        .result(),
+        Pattern::Select(p) => popup::check_select(rt, &p),
+        Pattern::MenuButton(p) => popup::check_menu(rt, &p),
         Pattern::SingleListbox(p) => {
             let mut checker = Checker {
                 rt,
@@ -116,6 +167,7 @@ pub fn check_pattern<S: 'static>(
             checker.selection()?;
             Ok(PatternReport {
                 assertions: checker.assertions,
+                unsupported: Vec::new(),
             })
         }
     }

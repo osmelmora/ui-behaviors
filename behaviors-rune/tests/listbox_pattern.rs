@@ -179,8 +179,11 @@ fn the_pattern_fails_a_listbox_that_breaks_it() {
 #[test]
 fn multi_listbox_conformance_is_a_capability_error() {
     let mut rt = fixture(Mode::Virtual);
-    assert_eq!(
-        check_pattern(&mut rt, Pattern::MultiListbox).unwrap_err(),
-        PatternError::UnsupportedSemantics(MissingSemantics::Multiselectable)
-    );
+    let Err(PatternError::UnsupportedSemantics(report)) =
+        check_pattern(&mut rt, Pattern::MultiListbox)
+    else {
+        panic!("a multi-select listbox can't conform at this Rune revision");
+    };
+    let missing: Vec<_> = report.unsupported.iter().map(|p| p.semantics).collect();
+    assert_eq!(missing, [MissingSemantics::Multiselectable]);
 }

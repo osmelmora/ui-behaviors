@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use behaviors::menu::{CloseOnSelect, Invocation, ItemKind};
+use behaviors::menu::{CloseOnSelect, Input, Invocation, ItemKind};
 use behaviors::{Item, Menu, MenuItem, Select};
 use behaviors_rune::{Layer, MenuButton, Select as RuneSelect, lens};
 use rune::{Cx, El, Env, Runtime, Transition, Tx, col, el, text};
@@ -153,7 +153,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let outside = el()
         .key("outside")
         .role("button")
-        .label(format!("Outside {}", s.outside))
+        .label(s.outside.to_string())
         .size(120.0, 24.0)
         .on_press(|s: &mut App| s.outside += 1);
     let mut page = col().child(outside).child(sentinel("before"));
@@ -166,7 +166,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let log = el()
         .key("log")
         .role("status")
-        .label(format!("Log {}", s.log.join(" ")))
+        .label(s.log.join("\n"))
         .size(300.0, 24.0);
     layer.overlay(el().key("toast").size(10.0, 10.0));
     layer
@@ -175,12 +175,15 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 pub fn app(show: Show, value: Option<&'static str>) -> App {
+    let commands = commands();
+    let mut edit = Menu::new();
+    let _ = edit.apply(&commands, Input::SetRadio { key: "Name" });
     App {
         show,
         fruits: FRUIT.map(|(name, enabled)| Fruit { name, enabled }).into(),
         fruit: Select::new(value),
-        commands: commands(),
-        edit: Menu::new(),
+        commands,
+        edit,
         log: Vec::new(),
         outside: 0,
         invoke_focuses_after: false,

@@ -444,6 +444,7 @@ fn menu_button_opens_and_its_items_do_what_their_kind_says() {
     assert_eq!(focused(&rt), "edit/row/Hidden(ring)", "the menu stays open");
     assert!(states(&node(&rt, "edit/row/Hidden")).contains(&"checked"));
 
+    assert!(states(&node(&rt, "edit/row/Name")).contains(&"checked"));
     plain(&mut rt, Key::Down);
     plain(&mut rt, Key::Enter);
     plain(&mut rt, Key::Down);
