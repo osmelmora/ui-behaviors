@@ -1,5 +1,5 @@
 use behaviors::{Item, Listbox};
-use behaviors_rune::{RowHeight, VirtualListbox, lens};
+use behaviors_rune::{RowHeight, VirtualListbox, VirtualState, lens};
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col, text};
 use serde_json::Value;
 
@@ -24,13 +24,13 @@ impl Item for Row {
 
 struct App {
     rows: Vec<Row>,
-    list: Listbox<u32>,
+    files: VirtualState<u32>,
 }
 
 fn files() -> VirtualListbox<App, Vec<Row>> {
     VirtualListbox::new(
         "files",
-        lens!(App => rows, list),
+        lens!(App => rows, files),
         RowHeight::fixed(ROW_HEIGHT).unwrap(),
     )
     .row(|_, row| text(row.label.to_string()).h(ROW_HEIGHT))
@@ -62,7 +62,7 @@ fn app() -> Runtime<App> {
         .collect();
     let state = App {
         rows,
-        list: Listbox::multi(false),
+        files: Listbox::multi(false).into(),
     };
     let mut rt = Runtime::new(state, view, (320.0, 300.0), Env::default());
     rt.poll = Some(poll);
@@ -207,13 +207,13 @@ fn poll_clears_the_typeahead_query_after_the_timeout() {
     let mut rt = app();
     press(&mut rt, Key::Tab, PLAIN);
     press(&mut rt, Key::Text("r".into()), PLAIN);
-    assert_eq!(rt.state.list.query(rt.clock), "r");
+    assert_eq!(rt.state.files.list.query(rt.clock), "r");
     let typed_at = rt.clock;
     while rt.clock - typed_at <= 1.0 {
         rt.frame(0.25);
     }
     assert_eq!(
-        rt.state.list.next_wake(),
+        rt.state.files.list.next_wake(),
         None,
         "poll ticked the query away"
     );
@@ -226,10 +226,46 @@ fn poll_clears_the_typeahead_query_after_the_timeout() {
     );
 }
 
+fn option(tree: &Value, id: u32) -> &Value {
+    let named: Vec<_> = nodes(tree)
+        .into_iter()
+        .filter(|n| n["role"] == "list-box-option" && n["name"] == label(id).as_str())
+        .collect();
+    assert_eq!(named.len(), 1, "one option named {}", label(id));
+    named[0]
+}
+
+fn bounds(v: &Value) -> [f32; 4] {
+    let b: Vec<f32> = v["bounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_f64().unwrap() as f32)
+        .collect();
+    [b[0], b[1], b[2], b[3]]
+}
+
+const CLICK_NEAR_RIGHT_EDGE: f32 = 0.9;
+
+fn click_row(rt: &mut Runtime<App>, id: u32) {
+    let tree = rt.accessibility_json();
+    let listbox = nodes(&tree)
+        .into_iter()
+        .find(|n| n["name"] == "Files")
+        .unwrap();
+    let [x, y, w, h] = bounds(listbox);
+    let row_y = y + (id as f32 + 0.5) * ROW_HEIGHT;
+    assert!(
+        row_y < y + h,
+        "row {id} is drawn inside the unscrolled listbox"
+    );
+    let (px, py) = (x + CLICK_NEAR_RIGHT_EDGE * w, row_y);
+    rt.pointer_down(px, py);
+    rt.pointer_up(px, py);
+    rt.frame(1.0 / 60.0);
+}
+
 #[test]
-#[ignore = "known gap: wheel-scrolling the active row out of the mounted window leaves \
-            active_descendant dangling; Rune drops the relation and this slice keeps no \
-            retained active option"]
 fn wheel_scrolling_the_active_row_away_keeps_its_active_descendant() {
     let mut rt = app();
     press(&mut rt, Key::Tab, PLAIN);
@@ -239,4 +275,157 @@ fn wheel_scrolling_the_active_row_away_keeps_its_active_descendant() {
         rt.frame(1.0 / 60.0);
     }
     check(&mut rt, "after wheel-scrolling 40 000 points down", 0, &[]);
+    press(&mut rt, Key::Down, PLAIN);
+    check(&mut rt, "Down moves on from the scrolled-away row", 1, &[]);
+    let tree = settle(&mut rt);
+    let listbox = nodes(&tree)
+        .into_iter()
+        .find(|n| n["name"] == "Files")
+        .unwrap();
+    let [_, top, _, height] = bounds(listbox);
+    let [_, y, _, h] = bounds(option(&tree, 1));
+    assert!(
+        y >= top && y + h <= top + height,
+        "Down scrolls the new active row back into view: row at {y}, listbox {top}..{}",
+        top + height
+    );
+}
+
+#[test]
+fn clicking_a_row_activates_the_row_under_the_pointer() {
+    let mut rt = app();
+    press(&mut rt, Key::Tab, PLAIN);
+    for _ in 0..3 {
+        press(&mut rt, Key::Down, PLAIN);
+    }
+    check(&mut rt, "three Downs", 3, &[]);
+    click_row(&mut rt, 0);
+    check(&mut rt, "clicking row 0 after keyboard moves", 0, &[0]);
+    click_row(&mut rt, 1);
+    check(&mut rt, "clicking row 1", 1, &[1]);
+    press(&mut rt, Key::Down, PLAIN);
+    press(&mut rt, Key::Down, PLAIN);
+    check(&mut rt, "two more Downs", 3, &[1]);
+    click_row(&mut rt, 3);
+    check(&mut rt, "clicking the active row", 3, &[3]);
+}
+
+#[test]
+fn moving_the_active_row_draws_each_row_once() {
+    let mut rt = app();
+    press(&mut rt, Key::Tab, PLAIN);
+    press(&mut rt, Key::Down, PLAIN);
+    for id in [0, 1] {
+        let drawn = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.label.as_deref() == Some(label(id).as_str()) && e.opacity > 0.01)
+            .count();
+        assert_eq!(
+            drawn,
+            1,
+            "one frame after Down, {} is drawn once",
+            label(id)
+        );
+    }
+}
+
+struct ReadingOrder {
+    ids: Vec<u32>,
+    active_descendant: Option<u32>,
+}
+
+fn reading_order(rt: &Runtime<App>) -> ReadingOrder {
+    let tree = rt.accessibility_json();
+    let all = nodes(&tree);
+    let listbox = all.iter().find(|n| n["name"] == "Files").unwrap();
+    let options: Vec<_> = all
+        .iter()
+        .filter(|n| n["role"] == "list-box-option")
+        .collect();
+    let id = |n: &Value| -> u32 {
+        let name = n["name"].as_str().unwrap();
+        name.rsplit(' ').next().unwrap().parse().unwrap()
+    };
+    let named = options
+        .iter()
+        .find(|n| n["key"] == listbox["activeDescendant"])
+        .map(|n| id(n));
+    ReadingOrder {
+        ids: options.iter().map(|n| id(n)).collect(),
+        active_descendant: named,
+    }
+}
+
+fn in_order(ids: &[u32]) -> bool {
+    ids.windows(2).all(|w| w[0] < w[1])
+}
+
+#[test]
+fn options_read_in_order_while_the_active_row_is_in_view() {
+    let mut rt = app();
+    press(&mut rt, Key::Tab, PLAIN);
+    settle(&mut rt);
+    for (step, key, active) in [
+        ("Down", Key::Down, 1),
+        ("Down again", Key::Down, 2),
+        ("a third Down", Key::Down, 3),
+        ("Up", Key::Up, 2),
+        ("End", Key::End, ROWS - 1),
+        ("Up from the end", Key::Up, ROWS - 2),
+    ] {
+        let lands_out_of_view = key == Key::End;
+        press(&mut rt, key, PLAIN);
+        if lands_out_of_view {
+            settle(&mut rt);
+        }
+        let ReadingOrder {
+            ids,
+            active_descendant: named,
+        } = reading_order(&rt);
+        assert!(
+            in_order(&ids),
+            "after {step}, options read in order: {ids:?}"
+        );
+        assert_eq!(
+            named,
+            Some(active),
+            "after {step}, activeDescendant names row {active}"
+        );
+    }
+}
+
+#[test]
+fn moving_on_from_a_scrolled_away_row_brings_its_option_back_in_order() {
+    let mut rt = app();
+    press(&mut rt, Key::Tab, PLAIN);
+    settle(&mut rt);
+    for _ in 0..20 {
+        rt.wheel(150.0, 140.0, -2_000.0);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: PLAIN,
+    });
+    for frame in 1.. {
+        rt.frame(1.0 / 60.0);
+        let ReadingOrder {
+            ids,
+            active_descendant: named,
+        } = reading_order(&rt);
+        assert_eq!(
+            named,
+            Some(1),
+            "{frame} frames after Down, activeDescendant names row 1"
+        );
+        if in_order(&ids) {
+            break;
+        }
+        assert!(
+            frame < 4,
+            "{frame} frames after Down, options still read {ids:?}"
+        );
+    }
 }

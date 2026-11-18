@@ -21,4 +21,4 @@ mod r#virtual;
 pub use lens::Lens;
 pub use native::{NativeListbox, NativeState};
 pub use row::RowView;
-pub use r#virtual::{InvalidRowHeight, RowHeight, VirtualListbox};
+pub use r#virtual::{InvalidRowHeight, RowHeight, VirtualListbox, VirtualState};

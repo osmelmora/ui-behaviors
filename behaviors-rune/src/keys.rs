@@ -64,4 +64,8 @@ impl Keys {
     pub(crate) fn row(self, id: &impl Display) -> String {
         format!("{}/row/{id}", self.scope)
     }
+
+    pub(crate) fn pinned_option(self, id: &impl Display) -> String {
+        format!("{}/active/{id}", self.scope)
+    }
 }

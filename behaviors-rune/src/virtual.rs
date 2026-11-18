@@ -1,11 +1,12 @@
 use std::borrow::Cow;
 use std::fmt::Display;
 use std::num::NonZeroUsize;
+use std::ops::Range;
 
 use behaviors::{
     ActivationSelection, Announcement, Collection, Effect, Input, ListTarget, Listbox,
 };
-use rune::{Cx, El, GrowthSpec, KeyEvent, LiveRegion, ScrollSpec, Tx, col};
+use rune::{Cx, El, GrowthSpec, KeyEvent, LiveRegion, ScrollSpec, Tx, col, el};
 
 use crate::keys::{self, Keys};
 use crate::lens::Lens;
@@ -41,17 +42,47 @@ impl RowHeight {
     }
 }
 
-/// A listbox over the rows `C` in the app's root state `S`, with its state a
-/// [`Listbox`](behaviors::Listbox) the app stores. A cheap descriptor: build it where needed,
-/// in `view` and in the app's `poll`.
+#[derive(Clone, Debug)]
+pub struct VirtualState<K> {
+    pub list: Listbox<K>,
+    visible: Range<usize>,
+}
+
+impl<K> VirtualState<K> {
+    pub fn new(list: Listbox<K>) -> Self {
+        VirtualState {
+            list,
+            visible: 0..0,
+        }
+    }
+
+    fn out_of_view(&self, index: usize) -> bool {
+        !self.visible.contains(&index)
+    }
+
+    fn active_crosses_view(&mut self, visible: Range<usize>, active: Option<usize>) -> bool {
+        let before = active.map(|i| self.out_of_view(i));
+        self.visible = visible;
+        before != active.map(|i| self.out_of_view(i))
+    }
+}
+
+impl<K> From<Listbox<K>> for VirtualState<K> {
+    fn from(list: Listbox<K>) -> Self {
+        VirtualState::new(list)
+    }
+}
+
+/// A listbox over the rows `C` in the app's root state `S`, with its state a [`VirtualState`]
+/// the app stores. A cheap descriptor: build it where needed, in `view` and in the app's
+/// `poll`.
 ///
 /// The listbox element is the one Tab stop and its own scroll viewport; rows are not
 /// focusable. Its `focus_group` exists only so Rune reports unselected rows as unselected:
 /// the focused node is the listbox itself, so core group navigation never runs.
-///
 pub struct VirtualListbox<S, C: Collection + ?Sized> {
     keys: Keys,
-    lens: Lens<S, C, Listbox<C::Key>>,
+    lens: Lens<S, C, VirtualState<C::Key>>,
     row_height: RowHeight,
     revision: Option<fn(&S) -> u64>,
     render: Render<S, C::Key>,
@@ -65,7 +96,7 @@ where
     /// `scope` keys the listbox element and prefixes its rows' keys; unique in the window.
     pub fn new(
         scope: &'static str,
-        lens: Lens<S, C, Listbox<C::Key>>,
+        lens: Lens<S, C, VirtualState<C::Key>>,
         row_height: RowHeight,
     ) -> Self {
         VirtualListbox {
@@ -93,23 +124,55 @@ where
     /// The listbox element: `host` (the kit's sized container) with the listbox's role, name,
     /// focus, keys and rows. `cx` is the view's; it reads the viewport height for paging.
     pub fn view(&self, s: &S, cx: &Cx<S>, host: El, name: &str) -> El {
-        let (rows, list) = (self.lens.read)(s);
-        let (keys, lens) = (self.keys, self.lens);
-        let active = list.active(rows).map(|i| rows.key(i));
+        let (rows, state) = (self.lens.read)(s);
+        let (keys, lens, height) = (self.keys, self.lens, self.row_height.points());
+        let active = state.list.active(rows).map(|i| (i, rows.key(i)));
+        let out_of_view = active.clone().filter(|&(i, _)| state.out_of_view(i));
         let stride = self
             .row_height
             .page_stride(cx.layout_size(keys.owner()).map(|[_, h]| h));
-        let build = row_builder(lens, keys, active.clone(), self.render.clone());
+        let descendant = active.as_ref().map(|(_, key)| {
+            if out_of_view.is_some() {
+                keys.pinned_option(key)
+            } else {
+                keys.row(key)
+            }
+        });
+        let option = option_builder(
+            lens,
+            keys,
+            active.map(|(_, key)| key),
+            self.render.clone(),
+            height,
+        );
+        let blank_row = out_of_view.as_ref().map(|(_, key)| key.clone());
+        let pinned_option = out_of_view.map(|(i, key)| {
+            option(s, i)
+                .key(keys.pinned_option(&key))
+                .w_full()
+                .absolute(0.0, i as f32 * height)
+        });
         let mut stack = col()
             .key(keys.stack())
             .w_full()
             .growth(GrowthSpec::default())
             .virtual_rows(
                 rows.len(),
-                self.row_height.points(),
+                height,
                 move |s: &S, i| Cow::Owned(keys.row(&(lens.read)(s).0.key(i))),
-                build,
-            );
+                move |s: &S, i| {
+                    if blank_row.as_ref() == Some(&(lens.read)(s).0.key(i)) {
+                        el().w_full().h(height).a11y_hidden()
+                    } else {
+                        option(s, i)
+                    }
+                },
+            )
+            .on_visible_rows(move |s: &mut S, visible| {
+                let (rows, state) = (lens.split)(s);
+                let active = state.list.active(rows);
+                state.active_crosses_view(visible, active)
+            });
         if let Some(revision) = self.revision {
             stack = stack.virtual_rows_version(revision(s));
         }
@@ -126,7 +189,8 @@ where
                 let Some(press) = keys::press(ev, tx) else {
                     return false;
                 };
-                let (rows, list) = (lens.split)(s);
+                let (rows, state) = (lens.split)(s);
+                let list = &mut state.list;
                 let out = list.on_key(rows, &press, stride);
                 let wake = list.next_wake();
                 carry_out(tx, keys, out.effects);
@@ -135,9 +199,15 @@ where
                 }
                 out.handled
             })
-            .child(stack);
-        match active {
-            Some(key) => host.active_descendant(keys.row(&key)),
+            .child(
+                col()
+                    .w_full()
+                    .instant_changes()
+                    .child(stack)
+                    .children(pinned_option),
+            );
+        match descendant {
+            Some(key) => host.active_descendant(key),
             None => host,
         }
     }
@@ -145,7 +215,8 @@ where
     /// Call from the app's one `poll` (Rune allows one): clears an expired typeahead query and
     /// re-arms the wake. Returns whether state changed.
     pub fn poll(&self, s: &mut S, now: f64, tx: &mut Tx) -> bool {
-        let (rows, list) = (self.lens.split)(s);
+        let (rows, state) = (self.lens.split)(s);
+        let list = &mut state.list;
         let out = list.apply(rows, Input::Tick(now));
         if let Some(due) = list.next_wake() {
             tx.wake_at(due);
@@ -154,36 +225,39 @@ where
     }
 }
 
-fn row_builder<S: 'static, C>(
-    lens: Lens<S, C, Listbox<C::Key>>,
+fn option_builder<S: 'static, C>(
+    lens: Lens<S, C, VirtualState<C::Key>>,
     keys: Keys,
     active: Option<C::Key>,
     render: Render<S, C::Key>,
+    height: f32,
 ) -> impl Fn(&S, usize) -> El + 'static
 where
     C: Collection + ?Sized + 'static,
     C::Key: Display + 'static,
 {
     move |s: &S, i: usize| {
-        let (rows, list) = (lens.read)(s);
+        let (rows, state) = (lens.read)(s);
         let key = rows.key(i);
         let view = RowView {
             index: i,
             key: &key,
             label: rows.label(i),
-            selected: list.is_selected(rows, i),
+            selected: state.list.is_selected(rows, i),
             active: active.as_ref() == Some(&key),
             disabled: rows.disabled(i),
         };
-        let option = row::option(render(s, &view), keys, &view, rows.len()).focusable(false);
+        let option = row::option(render(s, &view), keys, &view, rows.len())
+            .focusable(false)
+            .h(height);
         if view.disabled {
             return option;
         }
         let key = key.clone();
         option.on_press_tx(move |s: &mut S, tx: &mut Tx| {
             let gesture = ActivationSelection::from_pointer(keys::mods(tx.mods()));
-            let (rows, list) = (lens.split)(s);
-            let out = list.apply(
+            let (rows, state) = (lens.split)(s);
+            let out = state.list.apply(
                 rows,
                 Input::Activate {
                     key: key.clone(),

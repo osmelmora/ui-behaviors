@@ -3,7 +3,7 @@ use behaviors_rune::testing::{
     ExpectedEdge, ExpectedOption, FocusModel, MissingSemantics, Pattern, PatternError,
     SingleListboxPattern, TypeaheadStep, check_pattern,
 };
-use behaviors_rune::{NativeListbox, NativeState, RowHeight, VirtualListbox, lens};
+use behaviors_rune::{NativeListbox, NativeState, RowHeight, VirtualListbox, VirtualState, lens};
 use rune::{Cx, El, Env, Runtime, Tx, col, el, text};
 
 const ROW_HEIGHT: f32 = 28.0;
@@ -43,7 +43,7 @@ enum Mode {
 struct App {
     rows: Vec<Fruit>,
     mounted: NativeState<&'static str>,
-    windowed: Listbox<&'static str>,
+    windowed: VirtualState<&'static str>,
     mode: Mode,
 }
 
@@ -94,7 +94,7 @@ fn fixture(mode: Mode) -> Runtime<App> {
     let app = App {
         rows,
         mounted: NativeState::single(None, false),
-        windowed: Listbox::single(false),
+        windowed: Listbox::single(false).into(),
         mode,
     };
     let mut rt = Runtime::new(app, view, (240.0, 180.0), Env::default());
