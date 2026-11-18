@@ -1,12 +1,13 @@
 use std::rc::Rc;
 
-use behaviors::overlay::{Edge, Site, Within};
+use behaviors::overlay::{Edge, Within};
 use behaviors::popup::{Change, CloseReason, Input, Opener, OpeningKey, PopupKind, PopupPolicy};
 use rune::{Cx, El, Key, KeyEvent, Transition, Tx};
 
 use crate::keys::Keys;
 use crate::layer::{self, EscapeAt, Layer, OnKey, Window};
 use crate::popup::{self, Placement, RenderTrigger, Spot, TriggerView};
+use crate::tooltip::{self, Tooltip};
 
 /// A popover: a trigger button and, while open, a `dialog` anchored to it. A cheap descriptor.
 ///
@@ -47,6 +48,7 @@ pub struct Popover<S> {
     surface: Rc<dyn Fn(&S) -> El>,
     placement: Placement,
     transition: Option<Transition>,
+    tooltip: Option<Tooltip<S>>,
 }
 
 impl<S: 'static> Popover<S> {
@@ -60,6 +62,7 @@ impl<S: 'static> Popover<S> {
             surface: Rc::new(|_| rune::col()),
             placement: Placement::default(),
             transition: None,
+            tooltip: None,
         }
     }
 
@@ -91,6 +94,12 @@ impl<S: 'static> Popover<S> {
         self
     }
 
+    /// A tooltip for the trigger.
+    pub fn tooltip(mut self, tooltip: Tooltip<S>) -> Self {
+        self.tooltip = Some(tooltip);
+        self
+    }
+
     /// The trigger, to place in the page or a popup's content. While open the popover goes
     /// into `layer`, its content built by `content` with the popover's own level.
     pub fn view(
@@ -104,11 +113,8 @@ impl<S: 'static> Popover<S> {
         let within = layer.within();
         let open = layer.overlays(s).is_open(self.keys.id());
         let trigger = popup::button_trigger(&self.trigger, s, self.keys, name, open);
-        let site = Site {
-            within,
-            tooltip: false,
-        };
-        let trigger = popup::placed(trigger, self.window, self.keys.owner(), site);
+        let tooltip = self.tooltip.as_ref();
+        let trigger = tooltip::place_trigger(trigger, s, layer, self.window, self.keys, tooltip);
         let wiring = self.wiring(within);
         if open {
             let on_key = wiring.clone().on_key();
@@ -237,6 +243,7 @@ impl<S: 'static> Wiring<S> {
     }
 
     fn toggle(&self, s: &mut S, by: Opener, tx: &mut Tx) {
+        tooltip::hide_and_hold_hover_off(self.spot.window, self.keys.owner(), s, tx);
         let input = match (self.spot.window.read)(s).is_open(self.spot.id) {
             true => Input::Close(CloseReason::TriggerPress),
             false => Input::Open(by),

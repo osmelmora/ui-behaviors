@@ -12,6 +12,7 @@ use rune::{Align, Color, El, Key, KeyEvent, Mods, ScrollSpec, Side, Transition, 
 
 use crate::keys::Keys;
 use crate::layer::Window;
+use crate::tooltip::Tooltip;
 
 /// Where a popup sits against its trigger (`El::anchored_fit`: it flips, shifts, and is bounded
 /// by the window).
@@ -51,6 +52,7 @@ pub(crate) struct Chrome<S> {
     pub(crate) placement: Placement,
     pub(crate) transition: Option<Transition>,
     pub(crate) highlight: Option<Color>,
+    pub(crate) tooltip: Option<Tooltip<S>>,
 }
 
 impl<S> Default for Chrome<S> {
@@ -61,6 +63,7 @@ impl<S> Default for Chrome<S> {
             placement: Placement::default(),
             transition: None,
             highlight: None,
+            tooltip: None,
         }
     }
 }

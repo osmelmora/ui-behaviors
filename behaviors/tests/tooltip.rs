@@ -413,3 +413,36 @@ fn the_group_takes_its_timing_from_its_policy() {
     tick(&mut overlays, 2.5);
     assert!(enter(&mut overlays, "open", 3.4).is_some(), "still warm");
 }
+
+#[test]
+fn a_press_and_the_pointer_arriving_in_one_frame_hold_hover_off() {
+    let mut overlays = with_triggers(PAGE);
+    let _ = overlays.poll(1.0, el("elsewhere"), false);
+    assert_eq!(overlays.poll(2.0, el("save"), false).closed, []);
+    assert_eq!(enter(&mut overlays, "save", 2.0), None);
+    assert_eq!(
+        overlays.next_wake(),
+        None,
+        "focus came back from a closed modal as the pointer was uncovered"
+    );
+
+    leave(&mut overlays, "save", 3.0);
+    assert_eq!(enter(&mut overlays, "save", 4.0), None);
+    assert_eq!(overlays.next_wake(), Some(4.6));
+}
+
+#[test]
+fn a_pressed_trigger_that_went_away_with_its_popup_holds_no_hover_off_when_it_returns() {
+    let mut overlays = Overlays::new();
+    open_popup(&mut overlays, "settings", PAGE, PopupKind::Dialog);
+    let inside = Within::popup(PopupId("settings"));
+    let _ = overlays.tooltip_hover("done", inside, TipPart::Trigger, true, 1.0);
+    overlays.tooltip_pressed("done", 1.2);
+    let mut popup = overlays.popup(PopupId("settings"), PopupPolicy::preset(PopupKind::Dialog));
+    popup.apply(Input::Close(CloseReason::Programmatic));
+    overlays.commit(PopupId("settings"), PAGE, popup, 1.2);
+
+    open_popup(&mut overlays, "settings", PAGE, PopupKind::Dialog);
+    let _ = overlays.tooltip_hover("done", inside, TipPart::Trigger, true, 5.0);
+    assert_eq!(overlays.next_wake(), Some(5.6));
+}

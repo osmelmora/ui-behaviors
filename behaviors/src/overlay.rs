@@ -726,6 +726,13 @@ impl Overlays {
         {
             self.close_tooltip(CloseReason::ParentClose, now, out);
         }
+        if self
+            .tooltips
+            .pointer_level()
+            .is_some_and(|pointer| self.in_subtree(pointer, level))
+        {
+            self.tooltips.forget_pointer();
+        }
         let descendants: Vec<PopupId> = self
             .open
             .children_first()

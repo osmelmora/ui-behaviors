@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 use std::rc::Rc;
 
 use behaviors::menu::{Input, Invocation, ItemKind, Outcome, Target};
-use behaviors::overlay::{Site, Within};
+use behaviors::overlay::Within;
 use behaviors::popup::{Opener, Popup};
 use behaviors::{Menu as State, MenuCollection};
 use rune::{Color, Cx, El, KeyEvent, Transition, Tx, text};
@@ -13,6 +13,7 @@ use crate::keys::{self, Keys};
 use crate::layer::{Layer, Window};
 use crate::lens::Lens;
 use crate::popup::{self, Chrome, Placement, Spot, TriggerView};
+use crate::tooltip::{self, Tooltip};
 
 const PAGE: NonZeroUsize = NonZeroUsize::new(10).unwrap();
 
@@ -136,6 +137,12 @@ where
         self
     }
 
+    /// A tooltip for the trigger.
+    pub fn tooltip(mut self, tooltip: Tooltip<S>) -> Self {
+        self.chrome.tooltip = Some(tooltip);
+        self
+    }
+
     /// Called once for each item the user activates, after the menu's own state changed and
     /// before focus returns: focus the callback asks for (a rename field) wins over the
     /// trigger. Not called for the `Set…` inputs.
@@ -163,11 +170,8 @@ where
             disabled: menu.disabled(),
         };
         let trigger = self.chrome.trigger(s, keys, "button", &view);
-        let site = Site {
-            within,
-            tooltip: false,
-        };
-        let trigger = popup::placed(trigger, self.wiring.window, keys.owner(), site);
+        let tooltip = self.chrome.tooltip.as_ref();
+        let trigger = tooltip::place_trigger(trigger, s, layer, self.wiring.window, keys, tooltip);
         if view.open {
             layer.push_leaf_modal(self.menu(s, cx, &popup, within));
         }
@@ -185,6 +189,7 @@ where
                 })
             })
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                tooltip::hide_and_hold_hover_off(on_press.window, on_press.keys.owner(), s, tx);
                 on_press.apply(s, within, Input::Open(Opener::Press), tx)
             })
     }

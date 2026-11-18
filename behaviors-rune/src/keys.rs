@@ -52,6 +52,7 @@ pub(crate) struct Keys {
 const SURFACE: &str = "-popup";
 const EDGE_START: &str = "-start";
 const EDGE_END: &str = "-end";
+const TOOLTIP: &str = "-tooltip";
 
 impl Keys {
     pub(crate) fn new(scope: &'static str) -> Self {
@@ -60,7 +61,7 @@ impl Keys {
             "scope {scope:?} must be one key path segment: Rune scopes scrolling by segment"
         );
         debug_assert!(
-            [SURFACE, EDGE_START, EDGE_END]
+            [SURFACE, EDGE_START, EDGE_END, TOOLTIP]
                 .iter()
                 .all(|suffix| !scope.ends_with(suffix)),
             "scope {scope:?} ends like the key of a popup's part"
@@ -93,6 +94,10 @@ impl Keys {
             Edge::Start => format!("{}{EDGE_START}", self.scope),
             Edge::End => format!("{}{EDGE_END}", self.scope),
         }
+    }
+
+    pub(crate) fn tooltip(self) -> String {
+        format!("{}{TOOLTIP}", self.scope)
     }
 
     pub(crate) fn popup(self) -> String {

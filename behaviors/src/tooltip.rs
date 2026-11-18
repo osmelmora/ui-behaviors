@@ -58,6 +58,13 @@ pub(crate) struct TooltipGroup {
     warm_until: Option<f64>,
     stage: Stage,
     pointer: Option<Pointer>,
+    last_press: Option<Press>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Press {
+    trigger: &'static str,
+    at: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -99,6 +106,7 @@ impl Held {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Pointer {
     trigger: &'static str,
+    within: Within,
     suppressed: bool,
 }
 
@@ -115,6 +123,7 @@ impl TooltipGroup {
             warm_until: None,
             stage: Stage::Idle,
             pointer: None,
+            last_press: None,
         }
     }
 
@@ -184,6 +193,7 @@ impl TooltipGroup {
     }
 
     pub(crate) fn pressed(&mut self, trigger: &'static str, now: f64, out: &mut Vec<TipChange>) {
+        self.last_press = Some(Press { trigger, at: now });
         if let Some(pointer) = &mut self.pointer
             && pointer.trigger == trigger
         {
@@ -221,6 +231,14 @@ impl TooltipGroup {
         }
     }
 
+    pub(crate) fn pointer_level(&self) -> Option<Within> {
+        self.pointer.map(|pointer| pointer.within)
+    }
+
+    pub(crate) fn forget_pointer(&mut self) {
+        self.pointer = None;
+    }
+
     pub(crate) fn level(&self) -> Option<Within> {
         match &self.stage {
             Stage::Idle => None,
@@ -230,6 +248,7 @@ impl TooltipGroup {
     }
 
     fn enter(&mut self, trigger: &'static str, within: Within, now: f64, out: &mut Vec<TipChange>) {
+        let pressed_under_it = self.was_under_the_pointer_when_pressed(trigger, now);
         match &mut self.pointer {
             Some(pointer) if pointer.trigger == trigger => {
                 if pointer.suppressed {
@@ -237,10 +256,15 @@ impl TooltipGroup {
                 }
             }
             pointer => {
+                let suppressed = pressed_under_it;
                 *pointer = Some(Pointer {
                     trigger,
-                    suppressed: false,
-                })
+                    within,
+                    suppressed,
+                });
+                if suppressed {
+                    return;
+                }
             }
         }
         let warm = self.warm(now);
@@ -327,6 +351,10 @@ impl TooltipGroup {
         });
         self.stage = Stage::Idle;
         self.warm_until = Some(now + self.policy.warm_for);
+    }
+
+    fn was_under_the_pointer_when_pressed(&self, trigger: &'static str, now: f64) -> bool {
+        self.last_press == Some(Press { trigger, at: now })
     }
 
     fn warm(&self, now: f64) -> bool {

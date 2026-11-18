@@ -1,12 +1,13 @@
 use std::rc::Rc;
 
-use behaviors::overlay::{Site, Within};
+use behaviors::overlay::Within;
 use behaviors::popup::{Change, CloseReason, Input, Opener, OpeningKey, PopupKind, PopupPolicy};
 use rune::{Cx, El, Key, KeyEvent, Transition, Tx};
 
 use crate::keys::Keys;
 use crate::layer::{self, EscapeAt, Layer, LayerError, OnKey, PartKey, Window};
 use crate::popup::{self, RenderTrigger, Spot, TriggerView};
+use crate::tooltip::{self, Tooltip};
 
 type Dismissible<S> = Rc<dyn Fn(&S) -> bool>;
 type OnRefused<S> = Rc<dyn Fn(&mut S, CloseReason, &mut Tx)>;
@@ -39,6 +40,7 @@ pub struct Dialog<S> {
     trigger: RenderTrigger<S>,
     surface: Rc<dyn Fn(&S) -> El>,
     transition: Option<Transition>,
+    tooltip: Option<Tooltip<S>>,
     dismissible: Option<Dismissible<S>>,
     refused: Option<OnRefused<S>>,
 }
@@ -79,6 +81,12 @@ impl<S: 'static> Dialog<S> {
         self
     }
 
+    /// A tooltip for the trigger.
+    pub fn tooltip(mut self, tooltip: Tooltip<S>) -> Self {
+        self.tooltip = Some(tooltip);
+        self
+    }
+
     /// Whether the user may dismiss it now (Escape, an outside press), read from the app's
     /// state at each attempt. Default: always.
     pub fn dismissible(mut self, dismissible: impl Fn(&S) -> bool + 'static) -> Self {
@@ -108,11 +116,8 @@ impl<S: 'static> Dialog<S> {
         let within = layer.within();
         let open = layer.overlays(s).is_open(self.keys.id());
         let trigger = popup::button_trigger(&self.trigger, s, self.keys, name, open);
-        let site = Site {
-            within,
-            tooltip: false,
-        };
-        let trigger = popup::placed(trigger, self.window, self.keys.owner(), site);
+        let tooltip = self.tooltip.as_ref();
+        let trigger = tooltip::place_trigger(trigger, s, layer, self.window, self.keys, tooltip);
         if open {
             let on_key = self.wiring(within).on_key();
             let mut inner = layer.nest(self.keys.id(), on_key.clone());
@@ -129,12 +134,12 @@ impl<S: 'static> Dialog<S> {
                 } else {
                     Opener::Press
                 };
-                on_press.apply(s, Input::Open(by), tx);
+                on_press.open(s, by, tx);
             })
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
                 let opens = popup::is_return(ev, tx);
                 if opens {
-                    on_return.apply(s, Input::Open(Opener::Keyboard(OpeningKey::Enter)), tx);
+                    on_return.open(s, Opener::Keyboard(OpeningKey::Enter), tx);
                 }
                 opens
             })
@@ -164,6 +169,7 @@ impl<S: 'static> Dialog<S> {
             trigger: Rc::new(|_, t| rune::text(t.name.to_owned())),
             surface: Rc::new(|_| rune::col()),
             transition: None,
+            tooltip: None,
             dismissible: None,
             refused: None,
         }
@@ -271,6 +277,11 @@ impl<S: 'static> Wiring<S> {
             }
             true
         })
+    }
+
+    fn open(&self, s: &mut S, by: Opener, tx: &mut Tx) {
+        tooltip::hide_and_hold_hover_off(self.spot.window, self.keys.owner(), s, tx);
+        self.apply(s, Input::Open(by), tx);
     }
 
     fn apply(&self, s: &mut S, input: Input, tx: &mut Tx) {

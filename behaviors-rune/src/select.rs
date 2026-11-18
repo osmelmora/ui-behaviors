@@ -2,7 +2,7 @@ use std::fmt::Display;
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 
-use behaviors::overlay::{Site, Within};
+use behaviors::overlay::Within;
 use behaviors::popup::{Opener, Popup};
 use behaviors::select::{Input, Outcome, ValueChange};
 use behaviors::{Collection, ListTarget, Select as State};
@@ -13,6 +13,7 @@ use crate::layer::{Layer, Window};
 use crate::lens::Lens;
 use crate::popup::{self, Chrome, Placement, Spot, TriggerView};
 use crate::row::{self, Render, RowView};
+use crate::tooltip::{self, Tooltip};
 
 const PAGE: NonZeroUsize = NonZeroUsize::new(10).unwrap();
 
@@ -117,6 +118,12 @@ where
         self
     }
 
+    /// A tooltip for the trigger.
+    pub fn tooltip(mut self, tooltip: Tooltip<S>) -> Self {
+        self.chrome.tooltip = Some(tooltip);
+        self
+    }
+
     /// Called with the new value after the user changes it: a choice in the list, or typing on
     /// the closed trigger. Not called for [`Input::SetValue`].
     pub fn on_change(mut self, change: impl Fn(&mut S, C::Key, &mut Tx) + 'static) -> Self {
@@ -144,11 +151,8 @@ where
             Some(value) => trigger.a11y_value(value.to_string()),
             None => trigger,
         };
-        let site = Site {
-            within,
-            tooltip: false,
-        };
-        let trigger = popup::placed(trigger, self.wiring.window, keys.owner(), site);
+        let tooltip = self.chrome.tooltip.as_ref();
+        let trigger = tooltip::place_trigger(trigger, s, layer, self.wiring.window, keys, tooltip);
         if view.open {
             layer.push_leaf_modal(self.list(s, cx, &popup, within));
         }
@@ -166,6 +170,7 @@ where
                 })
             })
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                tooltip::hide_and_hold_hover_off(on_press.window, on_press.keys.owner(), s, tx);
                 on_press.apply(s, within, Input::Open(Opener::Press), tx)
             })
     }

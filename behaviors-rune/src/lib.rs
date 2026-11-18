@@ -9,6 +9,8 @@
 //! - [`Dialog`] (and its alert form) and [`Popover`]: popups that build their content with
 //!   their own [`Layer`] level. Popups built in that content nest in it, mount in the order
 //!   Rune needs, and close before it does.
+//! - [`Tooltip`]: a hint beside a trigger, on hover and keyboard focus. It goes on any
+//!   element, and on a library widget's trigger through the widget's `.tooltip(..)`.
 //!
 //! Every popup's open phase lives in the app's [`behaviors::Overlays`], one per window, reached
 //! through a [`Window`]. The app returns [`Layer::mount`] as its view root and calls
@@ -34,6 +36,7 @@ mod popup;
 mod row;
 mod select;
 pub mod testing;
+mod tooltip;
 mod r#virtual;
 
 pub use dialog::Dialog;
@@ -45,4 +48,5 @@ pub use popover::Popover;
 pub use popup::{Placement, TriggerView};
 pub use row::RowView;
 pub use select::Select;
+pub use tooltip::Tooltip;
 pub use r#virtual::{InvalidRowHeight, RowHeight, VirtualListbox, VirtualState};
