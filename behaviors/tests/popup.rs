@@ -2,7 +2,8 @@ use behaviors::Direction;
 use behaviors::popup::{
     Change, CloseReason, DismissPolicy, Escape, FocusOnOpen, FocusReturn, InitialFocus, Input,
     ModalDismissPolicy, ModalOutsidePress, ModalTab, NonModalTab, Opener, OpeningKey, OutsidePress,
-    OutsideTarget, Phase, Popup, PopupKind, PopupPolicy, ReturnPlan, ReturnTarget, TabMode,
+    OutsideTarget, Phase, Popup, PopupKind, PopupPolicy, ReturnPlan, ReturnTarget, Session,
+    TabMode,
 };
 
 const KEYS: [OpeningKey; 7] = [
@@ -32,11 +33,13 @@ fn presets_take_vercel_tab_modes() {
         (PopupKind::Combobox, TabMode::Native),
         (PopupKind::Popover, TabMode::Flow),
         (PopupKind::Dialog, TabMode::Trap),
+        (PopupKind::AlertDialog, TabMode::Trap),
         (PopupKind::Tooltip, TabMode::Native),
     ];
     for (kind, tab) in cases {
         assert_eq!(PopupPolicy::preset(kind).tab_mode(), tab, "{kind:?}");
     }
+    assert_eq!(PopupPolicy::modal_popover().tab_mode(), TabMode::Trap);
 }
 
 #[test]
@@ -45,6 +48,7 @@ fn presets_block_or_pass_the_outside_press() {
         (PopupKind::Menu, true, OutsidePress::DismissAndConsume),
         (PopupKind::Select, true, OutsidePress::DismissAndConsume),
         (PopupKind::Dialog, true, OutsidePress::DismissAndConsume),
+        (PopupKind::AlertDialog, true, OutsidePress::Ignore),
         (
             PopupKind::Combobox,
             false,
@@ -63,13 +67,12 @@ fn presets_block_or_pass_the_outside_press() {
     ];
     for (kind, modal, outside) in cases {
         let policy = PopupPolicy::preset(kind);
-        assert_eq!(
-            matches!(policy, PopupPolicy::Modal { .. }),
-            modal,
-            "{kind:?}"
-        );
+        assert_eq!(policy.is_modal(), modal, "{kind:?}");
         assert_eq!(policy.outside_press(), outside, "{kind:?}");
     }
+    let popover = PopupPolicy::modal_popover();
+    assert!(popover.is_modal());
+    assert_eq!(popover.outside_press(), OutsidePress::DismissAndConsume);
 }
 
 #[test]
@@ -85,13 +88,14 @@ fn initial_focus_depends_on_what_opened_the_popup() {
         _ => InitialFocus::SelectedOrFirst,
     };
     let fixed = |focus| move |_| focus;
-    let cases: [(PopupKind, &dyn Fn(Opener) -> InitialFocus); 6] = [
+    let cases: [(PopupKind, &dyn Fn(Opener) -> InitialFocus); 7] = [
         (PopupKind::Menu, &menu),
         (PopupKind::Select, &select),
         (PopupKind::Combobox, &fixed(InitialFocus::Keep)),
         (PopupKind::Tooltip, &fixed(InitialFocus::Keep)),
         (PopupKind::Popover, &fixed(InitialFocus::First)),
-        (PopupKind::Dialog, &fixed(InitialFocus::First)),
+        (PopupKind::Dialog, &fixed(InitialFocus::Auto)),
+        (PopupKind::AlertDialog, &fixed(InitialFocus::Auto)),
     ];
     let openers = KEYS
         .map(Opener::Keyboard)
@@ -328,7 +332,14 @@ fn a_dismissal_the_policy_refuses_changes_nothing() {
             PopupPolicy::preset(PopupKind::Dialog),
             CloseReason::WindowBlur,
         ),
-        (PopupPolicy::preset(PopupKind::Popover), FORWARD),
+        (PopupPolicy::preset(PopupKind::AlertDialog), BLOCKED),
+        (PopupPolicy::preset(PopupKind::Tooltip), FORWARD),
+        (PopupPolicy::modal_popover(), FORWARD),
+        (PopupPolicy::modal_popover(), CloseReason::HoverLeave),
+        (
+            PopupPolicy::preset(PopupKind::Dialog),
+            CloseReason::HoverLeave,
+        ),
     ];
     for (policy, reason) in refused {
         let mut popup = Popup::new(policy);
@@ -341,6 +352,8 @@ fn a_dismissal_the_policy_refuses_changes_nothing() {
         CloseReason::TriggerPress,
         CloseReason::Programmatic,
         CloseReason::Disabled,
+        CloseReason::Takeover,
+        CloseReason::ParentClose,
     ];
     for reason in always {
         let mut popup = Popup::new(trapped);
@@ -348,4 +361,232 @@ fn a_dismissal_the_policy_refuses_changes_nothing() {
         assert!(popup.apply(Input::Close(reason)).is_some(), "{reason:?}");
         assert!(!popup.is_open(), "{reason:?}");
     }
+}
+
+#[test]
+fn a_flow_popover_closes_when_tab_leaves_it_and_a_hint_when_the_pointer_does() {
+    let closes = [
+        (PopupKind::Popover, FORWARD),
+        (PopupKind::Popover, BACKWARD),
+        (PopupKind::Popover, CloseReason::FocusOut),
+        (PopupKind::Tooltip, CloseReason::HoverLeave),
+        (PopupKind::Tooltip, CloseReason::WindowBlur),
+        (PopupKind::Tooltip, CloseReason::Escape),
+        (PopupKind::Combobox, CloseReason::HoverLeave),
+    ];
+    for (kind, reason) in closes {
+        let mut popup = Popup::new(PopupPolicy::preset(kind));
+        assert!(popup.apply(Input::Open(Opener::Hover)).is_some());
+        let closed = Change::Closed {
+            opened_by: Opener::Hover,
+            reason,
+        };
+        assert_eq!(
+            popup.apply(Input::Close(reason)),
+            Some(closed),
+            "{kind:?} {reason:?}"
+        );
+    }
+}
+
+#[test]
+fn window_blur_and_the_focus_watch_follow_the_preset() {
+    let cases = [
+        (PopupKind::Menu, true, false),
+        (PopupKind::Select, true, false),
+        (PopupKind::Combobox, true, true),
+        (PopupKind::Tooltip, true, true),
+        (PopupKind::Popover, false, true),
+        (PopupKind::Dialog, false, false),
+        (PopupKind::AlertDialog, false, false),
+    ];
+    for (kind, blur, watches) in cases {
+        let policy = PopupPolicy::preset(kind);
+        assert_eq!(policy.window_blur(), blur, "{kind:?}");
+        assert_eq!(policy.watches_focus(), watches, "{kind:?}");
+    }
+    assert!(!PopupPolicy::modal_popover().window_blur());
+    assert!(!PopupPolicy::modal_popover().watches_focus());
+}
+
+#[test]
+fn a_dialog_returns_focus_always_and_a_modal_popover_by_reason() {
+    let moved_on = [
+        CloseReason::HoverLeave,
+        CloseReason::Takeover,
+        CloseReason::ParentClose,
+        CloseReason::FocusOut,
+    ];
+    for reason in moved_on {
+        for kind in [PopupKind::Dialog, PopupKind::AlertDialog] {
+            assert_eq!(
+                PopupPolicy::preset(kind).return_plan(ENTER, reason, false),
+                plan(ReturnTarget::Trigger, false),
+                "{kind:?} {reason:?}"
+            );
+        }
+        for policy in [
+            PopupPolicy::modal_popover(),
+            PopupPolicy::preset(PopupKind::Popover),
+            PopupPolicy::preset(PopupKind::Select),
+        ] {
+            assert_eq!(
+                policy.return_plan(ENTER, reason, true),
+                plan(ReturnTarget::None, false),
+                "{reason:?}"
+            );
+        }
+    }
+    assert_eq!(
+        PopupPolicy::modal_popover().return_plan(ENTER, CloseReason::Escape, true),
+        plan(ReturnTarget::Trigger, true)
+    );
+    assert_eq!(
+        PopupPolicy::preset(PopupKind::Popover).return_plan(ENTER, FORWARD, true),
+        plan(ReturnTarget::ContinueTab(Direction::Forward), true)
+    );
+}
+
+#[test]
+fn hover_and_focus_openers_show_no_ring() {
+    for by in [Opener::Hover, Opener::Focus] {
+        let mut popup = Popup::new(PopupPolicy::preset(PopupKind::Tooltip));
+        let opened = Change::Opened {
+            by,
+            focus: InitialFocus::Keep,
+            visible: false,
+        };
+        assert_eq!(popup.apply(Input::Open(by)), Some(opened));
+    }
+}
+
+#[test]
+fn a_refused_dismissal_stays_open_and_only_a_dismissal_can_be_refused() {
+    let dialog = PopupPolicy::preset(PopupKind::Dialog);
+    let alert = PopupPolicy::preset(PopupKind::AlertDialog);
+    let closed = |reason| {
+        Some(Change::Closed {
+            opened_by: ENTER,
+            reason,
+        })
+    };
+    let refused = |reason| Some(Change::Refused { reason });
+    let cases = [
+        (
+            dialog,
+            CloseReason::Escape,
+            false,
+            refused(CloseReason::Escape),
+            true,
+        ),
+        (dialog, BLOCKED, false, refused(BLOCKED), true),
+        (
+            dialog,
+            CloseReason::Escape,
+            true,
+            closed(CloseReason::Escape),
+            false,
+        ),
+        (dialog, BLOCKED, true, closed(BLOCKED), false),
+        (alert, BLOCKED, false, None, true),
+        (alert, BLOCKED, true, None, true),
+        (
+            alert,
+            CloseReason::Escape,
+            false,
+            refused(CloseReason::Escape),
+            true,
+        ),
+        (dialog, CloseReason::WindowBlur, false, None, true),
+        (
+            dialog,
+            CloseReason::Programmatic,
+            false,
+            closed(CloseReason::Programmatic),
+            false,
+        ),
+        (
+            dialog,
+            CloseReason::ParentClose,
+            false,
+            closed(CloseReason::ParentClose),
+            false,
+        ),
+    ];
+    for (policy, reason, dismissible, change, open) in cases {
+        let mut popup = Popup::new(policy);
+        assert!(popup.apply(Input::Open(ENTER)).is_some());
+        let input = Input::Dismiss {
+            reason,
+            dismissible,
+        };
+        assert_eq!(popup.apply(input), change, "{reason:?} {dismissible}");
+        assert_eq!(popup.is_open(), open, "{reason:?} {dismissible}");
+    }
+    let mut closed_popup = Popup::new(dialog);
+    let dismiss = Input::Dismiss {
+        reason: CloseReason::Escape,
+        dismissible: false,
+    };
+    assert_eq!(closed_popup.apply(dismiss), None);
+}
+
+#[test]
+fn only_escape_and_an_outside_press_are_dismissals() {
+    let dismissals = [
+        CloseReason::Escape,
+        BLOCKED,
+        CloseReason::OutsidePress(OutsideTarget::Focusable),
+        CloseReason::OutsidePress(OutsideTarget::NonFocusable),
+    ];
+    for reason in dismissals {
+        assert!(reason.is_dismissal(), "{reason:?}");
+    }
+    let closes = [
+        FORWARD,
+        CloseReason::Selection,
+        CloseReason::TriggerPress,
+        CloseReason::FocusOut,
+        CloseReason::WindowBlur,
+        CloseReason::HoverLeave,
+        CloseReason::Takeover,
+        CloseReason::ParentClose,
+        CloseReason::Programmatic,
+        CloseReason::Disabled,
+    ];
+    for reason in closes {
+        assert!(!reason.is_dismissal(), "{reason:?}");
+    }
+}
+
+#[test]
+fn every_transition_starts_a_new_session_and_nothing_else_does() {
+    let mut popup = Popup::new(PopupPolicy::preset(PopupKind::Dialog));
+    let closed: Session = popup.session();
+    assert_eq!(popup.apply(Input::Close(CloseReason::Escape)), None);
+    assert_eq!(popup.session(), closed, "a close while closed");
+
+    assert!(popup.apply(Input::Open(ENTER)).is_some());
+    let open = popup.session();
+    assert_ne!(open, closed);
+    assert_eq!(popup.apply(Input::Open(Opener::Press)), None);
+    assert_eq!(popup.apply(Input::Close(FORWARD)), None);
+    let refused = Input::Dismiss {
+        reason: CloseReason::Escape,
+        dismissible: false,
+    };
+    assert!(popup.apply(refused).is_some());
+    assert_eq!(popup.session(), open, "no transition, same session");
+
+    assert!(
+        popup
+            .apply(Input::Close(CloseReason::ParentClose))
+            .is_some()
+    );
+    let closed_again = popup.session();
+    assert!(closed_again != open && closed_again != closed);
+
+    assert!(popup.apply(Input::Open(ENTER)).is_some());
+    let reopened = popup.session();
+    assert!(reopened != open && reopened != closed_again);
 }
