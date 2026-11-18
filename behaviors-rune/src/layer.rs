@@ -174,6 +174,7 @@ pub(crate) struct Parts {
 ///
 /// ```text
 /// root ─┬─ page
+///       ├─ the frame's trigger sites, an empty element that reports them to the window
 ///       ├─ page-level non-modal popups, each followed by its own non-modal children
 ///       ├─ modal 0 (a Dialog)
 ///       ├─ its non-modal popups (a Popover, a Tooltip)
@@ -185,6 +186,10 @@ pub(crate) struct Parts {
 /// only while open. A container popup builds its content with a child level, handed to the
 /// content closure. The outer level is borrowed for that call, so a widget built inside can
 /// only reach the inner one: nesting follows the code that builds it.
+///
+/// Each library trigger is noted in the level it is built in, every frame. The window takes
+/// that table whole, so a popup follows a trigger that moves to another level, and a trigger
+/// the view stops building, or builds without its tooltip, is forgotten.
 pub struct Layer<S> {
     window: Window<S>,
     within: Within,
@@ -292,6 +297,11 @@ impl<S: 'static> Layer<S> {
 
     /// A key for an element of this popup's content, owned by the popup: focus on it counts as
     /// inside. At the page level it is `name` itself.
+    ///
+    /// Key every focusable control in a non-modal popup's content, best with this. Rune names
+    /// an unkeyed element by its position among its siblings, a name the page's elements
+    /// share, so focus on one counts as outside and closes the popup. An app key works too,
+    /// as long as no control outside the popup has the same one.
     pub fn key(&self, name: &str) -> String {
         match self.within.parent() {
             Some(PopupId(scope)) => Keys::new(scope).part(name),
@@ -330,9 +340,12 @@ impl<S: 'static> Layer<S> {
     }
 
     /// A text field in this level's content. A focused field runs no `on_key`, so without
-    /// this its Escape goes past the popup's own handling: a dialog can't refuse it without
-    /// losing focus, and a popover or a tooltip misses it. It sets the field's `on_input_key`
-    /// and lets every key but a handled Escape through to the editor.
+    /// this its keys go past the popup's own handling. Its Escape then reaches Rune's
+    /// dismissal of the modal it is in, which clears focus first: the topmost popup above
+    /// that modal closes, or the modal itself, and a dialog can't refuse it without losing
+    /// focus. With no modal open the Escape only blurs the field, and a popover or a tooltip
+    /// at the page level misses it. This sets the field's `on_input_key` and lets every key
+    /// but a handled Escape through to the editor.
     pub fn field(&self, field: El) -> El {
         let field_key = self.field_key.clone();
         field.on_input_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| field_key(s, ev, tx))

@@ -12,7 +12,8 @@ use crate::popup::Placement;
 /// never shows on keyboard focus. A cheap descriptor.
 ///
 /// - Hover opens it after the window's delay (600 ms), or at once while the group is warm
-///   (400 ms after a tooltip hid). Keyboard focus on the trigger opens it at once.
+///   (400 ms after a tooltip hid). Keyboard focus resting on the trigger opens it at once,
+///   and once it has hidden there it stays hidden until focus moves.
 /// - One shows at a time.
 /// - Its content is hoverable. Leaving both trigger and content hides it after a 100 ms
 ///   grace, so crossing the gap between them keeps it. A crossing slower than the grace hides
