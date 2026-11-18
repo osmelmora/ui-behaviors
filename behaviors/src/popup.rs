@@ -217,6 +217,36 @@ pub enum Phase {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Session(u64);
 
+/// State a widget keeps for one [`Session`] of its popup: a cursor, a typeahead query. It reads
+/// as absent in any other session. So a popup closed by something other than its widget (a
+/// parent's cascade, a takeover, window blur) leaks nothing into the next open, and the widget
+/// has no reset to forget.
+#[derive(Clone, Debug, Default)]
+pub struct Scoped<T> {
+    session: Session,
+    value: T,
+}
+
+impl<T> Scoped<T> {
+    pub fn new(session: Session, value: T) -> Self {
+        Scoped { session, value }
+    }
+
+    /// The value, if it was written in `session`.
+    pub fn get(&self, session: Session) -> Option<&T> {
+        (self.session == session).then_some(&self.value)
+    }
+
+    /// The value for `session`: the one written in it, else `fresh()`, which replaces whatever
+    /// an earlier session left.
+    pub fn get_or_insert_with(&mut self, session: Session, fresh: impl FnOnce() -> T) -> &mut T {
+        if self.session != session {
+            *self = Scoped::new(session, fresh());
+        }
+        &mut self.value
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Input {
     Open(Opener),
@@ -477,6 +507,22 @@ impl Popup {
             policy,
             phase: Phase::Closed,
             session: Session::default(),
+        }
+    }
+
+    pub(crate) fn closed_in(policy: PopupPolicy, session: Session) -> Self {
+        Popup {
+            policy,
+            phase: Phase::Closed,
+            session,
+        }
+    }
+
+    pub(crate) fn opened_in(policy: PopupPolicy, by: Opener, session: Session) -> Self {
+        Popup {
+            policy,
+            phase: Phase::Open { by },
+            session,
         }
     }
 

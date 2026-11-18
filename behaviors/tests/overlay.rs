@@ -1,0 +1,817 @@
+use behaviors::Direction;
+use behaviors::overlay::{
+    Cascaded, Closed, Edge, Escaped, FocusAt, FocusMove, Overlay, Overlays, Part, PopupId, Site,
+    Within,
+};
+use behaviors::popup::{
+    CloseReason, Input, Opener, OpeningKey, PopupKind, PopupPolicy, ReturnPlan, ReturnTarget,
+    Scoped,
+};
+
+const PAGE: Within = Within::PAGE;
+const ENTER: Opener = Opener::Keyboard(OpeningKey::Enter);
+const NO_MOVE: ReturnPlan = ReturnPlan {
+    target: ReturnTarget::None,
+    visible: false,
+};
+
+fn dialog() -> PopupPolicy {
+    PopupPolicy::preset(PopupKind::Dialog)
+}
+
+fn select() -> PopupPolicy {
+    PopupPolicy::preset(PopupKind::Select)
+}
+
+fn popover() -> PopupPolicy {
+    PopupPolicy::preset(PopupKind::Popover)
+}
+
+fn within(id: &'static str) -> Within {
+    Within::popup(PopupId(id))
+}
+
+fn open(
+    overlays: &mut Overlays,
+    id: &'static str,
+    within: Within,
+    policy: PopupPolicy,
+    by: Opener,
+) -> Vec<Cascaded> {
+    let mut popup = overlays.popup(PopupId(id), policy);
+    assert!(popup.apply(Input::Open(by)).is_some(), "{id} was open");
+    overlays.commit(PopupId(id), within, popup, 0.0)
+}
+
+fn close(
+    overlays: &mut Overlays,
+    id: &'static str,
+    policy: PopupPolicy,
+    reason: CloseReason,
+) -> Vec<Cascaded> {
+    let mut popup = overlays.popup(PopupId(id), policy);
+    assert!(popup.apply(Input::Close(reason)).is_some(), "{id} stayed");
+    overlays.commit(PopupId(id), PAGE, popup, 0.0)
+}
+
+fn tree(overlays: &Overlays) -> Vec<(&'static str, Option<&'static str>)> {
+    overlays
+        .opened()
+        .map(|(id, within)| (id.0, within.parent().map(|parent| parent.0)))
+        .collect()
+}
+
+fn cascaded(closed: Closed) -> Cascaded {
+    Cascaded {
+        overlay: closed.overlay,
+        opened_by: closed.opened_by,
+        reason: closed.reason,
+    }
+}
+
+fn gone(id: &'static str, opened_by: Opener, reason: CloseReason) -> Closed {
+    Closed {
+        overlay: Overlay::Popup(PopupId(id)),
+        opened_by,
+        reason,
+        plan: NO_MOVE,
+    }
+}
+
+fn el(key: &str) -> FocusAt<'_> {
+    FocusAt::Element {
+        key,
+        part: Part::Other,
+    }
+}
+
+fn content<'a>(scope: &'a str, key: &'a str) -> FocusAt<'a> {
+    FocusAt::Element {
+        key,
+        part: Part::Content(scope),
+    }
+}
+
+fn edge<'a>(scope: &'a str, key: &'a str, edge: Edge) -> FocusAt<'a> {
+    FocusAt::Element {
+        key,
+        part: Part::Edge(scope, edge),
+    }
+}
+
+const START: FocusAt<'static> = FocusAt::Element {
+    key: "pop-start",
+    part: Part::Edge("pop", Edge::Start),
+};
+const END: FocusAt<'static> = FocusAt::Element {
+    key: "pop-end",
+    part: Part::Edge("pop", Edge::End),
+};
+const FIRST: FocusAt<'static> = FocusAt::Element {
+    key: "pop/first",
+    part: Part::Content("pop"),
+};
+
+fn focused_popover() -> Overlays {
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "pop", PAGE, popover(), ENTER);
+    let _ = overlays.poll(0.0, START, true);
+    let _ = overlays.poll(0.0, FIRST, true);
+    overlays
+}
+
+#[test]
+fn closing_a_parent_closes_its_children_first_and_moves_no_focus() {
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "settings", PAGE, dialog(), ENTER);
+    open(&mut overlays, "fruit", within("settings"), select(), ENTER);
+    open(
+        &mut overlays,
+        "filters",
+        within("settings"),
+        popover(),
+        Opener::Press,
+    );
+    open(
+        &mut overlays,
+        "ripe",
+        within("filters"),
+        popover(),
+        Opener::Press,
+    );
+    assert_eq!(
+        tree(&overlays),
+        [
+            ("settings", None),
+            ("fruit", Some("settings")),
+            ("filters", Some("settings")),
+            ("ripe", Some("filters")),
+        ]
+    );
+
+    let closed = close(
+        &mut overlays,
+        "settings",
+        dialog(),
+        CloseReason::Programmatic,
+    );
+    assert_eq!(
+        closed,
+        [
+            gone("ripe", Opener::Press, CloseReason::ParentClose),
+            gone("filters", Opener::Press, CloseReason::ParentClose),
+            gone("fruit", ENTER, CloseReason::ParentClose),
+        ]
+        .map(cascaded)
+    );
+    assert_eq!(tree(&overlays), []);
+    assert!(!overlays.popup(PopupId("fruit"), select()).is_open());
+}
+
+#[test]
+fn committing_the_same_phase_twice_changes_nothing() {
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "settings", PAGE, dialog(), ENTER);
+    let popup = overlays.popup(PopupId("settings"), dialog());
+    assert_eq!(overlays.commit(PopupId("settings"), PAGE, popup, 0.0), []);
+    assert_eq!(tree(&overlays), [("settings", None)]);
+
+    close(&mut overlays, "settings", dialog(), CloseReason::Escape);
+    let popup = overlays.popup(PopupId("settings"), dialog());
+    assert_eq!(overlays.commit(PopupId("settings"), PAGE, popup, 0.0), []);
+    assert_eq!(tree(&overlays), []);
+}
+
+#[test]
+fn a_popup_whose_parent_is_not_open_opens_at_the_page() {
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "fruit", within("settings"), select(), ENTER);
+    assert_eq!(tree(&overlays), [("fruit", None)]);
+}
+
+#[test]
+fn a_modal_takes_over_every_modal_that_is_not_above_it() {
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "filters", PAGE, popover(), Opener::Press);
+    open(&mut overlays, "settings", PAGE, dialog(), ENTER);
+    assert_eq!(
+        open(
+            &mut overlays,
+            "confirm",
+            within("settings"),
+            dialog(),
+            ENTER
+        ),
+        [],
+        "a modal opened inside a modal joins it"
+    );
+    open(&mut overlays, "fruit", within("confirm"), select(), ENTER);
+
+    let closed = open(&mut overlays, "about", within("settings"), dialog(), ENTER);
+    assert_eq!(
+        closed,
+        [
+            cascaded(gone("fruit", ENTER, CloseReason::ParentClose)),
+            cascaded(gone("confirm", ENTER, CloseReason::Takeover)),
+        ]
+    );
+    assert_eq!(
+        tree(&overlays),
+        [
+            ("filters", None),
+            ("settings", None),
+            ("about", Some("settings")),
+        ],
+        "its ancestor and the non-modal popover stay"
+    );
+
+    let closed = open(&mut overlays, "menu", PAGE, select(), Opener::Press);
+    assert_eq!(
+        closed,
+        [
+            cascaded(gone("about", ENTER, CloseReason::ParentClose)),
+            cascaded(gone("settings", ENTER, CloseReason::Takeover)),
+        ]
+    );
+    assert_eq!(tree(&overlays), [("filters", None), ("menu", None)]);
+}
+
+#[test]
+fn every_way_a_popup_closes_starts_a_new_session() {
+    type Closer = fn(&mut Overlays);
+    let closers: [(&str, Closer); 7] = [
+        ("its own close", |o| {
+            close(o, "pop", popover(), CloseReason::Escape);
+        }),
+        ("its parent closing", |o| {
+            close(o, "settings", dialog(), CloseReason::Programmatic);
+        }),
+        ("focus leaving", |o| {
+            let _ = o.poll(0.0, el("elsewhere"), true);
+        }),
+        ("Tab leaving its last stop", |o| {
+            let _ = o.poll(0.0, END, true);
+        }),
+        ("Escape heard by its parent", |o| {
+            let _ = o.escape(within("settings"), 0.0);
+        }),
+        ("a modal taking over its parent", |o| {
+            open(o, "other", PAGE, dialog(), ENTER);
+        }),
+        ("window blur", |o| {
+            let _ = o.window_blur(0.0);
+        }),
+    ];
+    for (name, closer) in closers {
+        let mut overlays = Overlays::new();
+        open(&mut overlays, "settings", PAGE, dialog(), ENTER);
+        let policy = match name {
+            "window blur" => select(),
+            _ => popover(),
+        };
+        open(&mut overlays, "pop", within("settings"), policy, ENTER);
+        let _ = overlays.poll(0.0, START, true);
+        let _ = overlays.poll(0.0, FIRST, true);
+        let session = overlays.popup(PopupId("pop"), policy).session();
+        let query = Scoped::new(session, "b");
+        assert_eq!(query.get(session), Some(&"b"), "{name}");
+
+        closer(&mut overlays);
+        let closed = overlays.popup(PopupId("pop"), policy);
+        assert!(!closed.is_open(), "{name}");
+        assert_eq!(query.get(closed.session()), None, "{name}");
+
+        let typed_while_closed = Scoped::new(closed.session(), "c");
+        open(&mut overlays, "pop", PAGE, policy, ENTER);
+        let reopened = overlays.popup(PopupId("pop"), policy).session();
+        assert_eq!(query.get(reopened), None, "{name}");
+        assert_eq!(typed_while_closed.get(reopened), None, "{name}");
+    }
+}
+
+#[test]
+fn scoped_state_starts_fresh_in_a_new_session_and_persists_within_one() {
+    let mut overlays = Overlays::new();
+    let mut cursor = Scoped::<u32>::default();
+    open(&mut overlays, "menu", PAGE, select(), ENTER);
+    let first = overlays.popup(PopupId("menu"), select()).session();
+    *cursor.get_or_insert_with(first, || 0) = 3;
+    assert_eq!(*cursor.get_or_insert_with(first, || 0), 3);
+
+    open(&mut overlays, "settings", PAGE, dialog(), ENTER);
+    open(&mut overlays, "menu", PAGE, select(), ENTER);
+    let second = overlays.popup(PopupId("menu"), select()).session();
+    assert_eq!(*cursor.get_or_insert_with(second, || 0), 0);
+}
+
+#[test]
+fn a_popover_closes_only_after_focus_was_inside_it() {
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "pop", PAGE, popover(), Opener::Programmatic);
+    assert_eq!(overlays.poll(0.0, el("before"), true).closed, []);
+    assert_eq!(overlays.poll(0.0, FocusAt::Nothing, false).closed, []);
+    assert_eq!(overlays.poll(0.0, FIRST, true).closed, []);
+
+    let polled = overlays.poll(0.0, el("before"), true);
+    assert_eq!(
+        polled.closed,
+        [gone("pop", Opener::Programmatic, CloseReason::FocusOut)]
+    );
+    assert!(polled.changed);
+    assert_eq!(tree(&overlays), []);
+}
+
+#[test]
+fn focus_on_what_a_popover_owns_keeps_it_open() {
+    type Setup = fn(&mut Overlays);
+    let nothing: Setup = |_| {};
+    let cases: [(&str, Setup, FocusAt<'_>); 8] = [
+        ("its trigger", nothing, el("pop")),
+        (
+            "its surface",
+            nothing,
+            FocusAt::Element {
+                key: "pop-popup",
+                part: Part::Surface("pop"),
+            },
+        ),
+        (
+            "content keyed under it",
+            nothing,
+            content("pop", "pop/more"),
+        ),
+        (
+            "a library trigger laid out within it",
+            |o| {
+                o.place(
+                    "fruit",
+                    Site {
+                        within: within("pop"),
+                        tooltip: false,
+                    },
+                    0.0,
+                )
+            },
+            el("fruit"),
+        ),
+        (
+            "a row of a select open inside it",
+            |o| {
+                open(o, "fruit", within("pop"), select(), ENTER);
+            },
+            content("fruit", "fruit/row/apple"),
+        ),
+        (
+            "an app element of a dialog open inside it",
+            |o| {
+                open(o, "confirm", within("pop"), dialog(), ENTER);
+            },
+            el("yes"),
+        ),
+        (
+            "nothing, while a dialog is open inside it",
+            |o| {
+                open(o, "confirm", within("pop"), dialog(), ENTER);
+            },
+            FocusAt::Nothing,
+        ),
+        (
+            "a trigger within a popover open inside it",
+            |o| {
+                open(o, "nested", within("pop"), popover(), Opener::Press);
+                o.place(
+                    "fruit",
+                    Site {
+                        within: within("nested"),
+                        tooltip: false,
+                    },
+                    0.0,
+                );
+            },
+            el("fruit"),
+        ),
+    ];
+    for (name, setup, at) in cases {
+        let mut overlays = focused_popover();
+        setup(&mut overlays);
+        assert_eq!(overlays.poll(0.0, at, true).closed, [], "{name}");
+        assert!(overlays.is_open(PopupId("pop")), "{name}");
+    }
+}
+
+#[test]
+fn focus_on_anything_a_popover_neither_owns_nor_saw_arrive_closes_it() {
+    type Setup = fn(&mut Overlays);
+    let nothing: Setup = |_| {};
+    let cases: [(&str, Setup, FocusAt<'_>); 7] = [
+        ("an app element", nothing, el("email")),
+        ("nothing", nothing, FocusAt::Nothing),
+        ("an element the host can't name", nothing, el("#3")),
+        (
+            "content keyed under another scope",
+            nothing,
+            content("other", "other/x"),
+        ),
+        (
+            "another popup's edge",
+            nothing,
+            edge("other", "other-end", Edge::End),
+        ),
+        (
+            "a library trigger laid out at the page",
+            |o| {
+                o.place(
+                    "fruit",
+                    Site {
+                        within: PAGE,
+                        tooltip: false,
+                    },
+                    0.0,
+                )
+            },
+            el("fruit"),
+        ),
+        (
+            "a trigger that moved out of it to the page",
+            |o| {
+                let site = |within| Site {
+                    within,
+                    tooltip: false,
+                };
+                o.place("fruit", site(within("pop")), 0.0);
+                o.place("fruit", site(PAGE), 0.0);
+            },
+            el("fruit"),
+        ),
+    ];
+    for (name, setup, at) in cases {
+        let mut overlays = focused_popover();
+        setup(&mut overlays);
+        let closed = overlays.poll(0.0, at, false).closed;
+        assert_eq!(
+            closed,
+            [gone("pop", ENTER, CloseReason::FocusOut)],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_focus_move_the_popover_saw_the_input_for_counts_as_inside() {
+    struct Case {
+        name: &'static str,
+        heard_key: bool,
+        pointer_over: bool,
+        ring: bool,
+        at: FocusAt<'static>,
+        open: bool,
+    }
+    let cases = [
+        Case {
+            name: "a press on an app-keyed button under the pointer",
+            heard_key: false,
+            pointer_over: true,
+            ring: false,
+            at: el("apply"),
+            open: true,
+        },
+        Case {
+            name: "Tab between app-keyed fields",
+            heard_key: true,
+            pointer_over: false,
+            ring: true,
+            at: el("email"),
+            open: true,
+        },
+        Case {
+            name: "a press on an unkeyed page control",
+            heard_key: false,
+            pointer_over: false,
+            ring: false,
+            at: el("#3"),
+            open: false,
+        },
+        Case {
+            name: "an app shortcut heard inside that moved focus out: the known miss",
+            heard_key: true,
+            pointer_over: true,
+            ring: true,
+            at: el("search"),
+            open: true,
+        },
+        Case {
+            name: "keyboard focus moving on the page while the pointer rests inside",
+            heard_key: false,
+            pointer_over: true,
+            ring: true,
+            at: el("before"),
+            open: false,
+        },
+        Case {
+            name: "a press on an unkeyed control under the pointer",
+            heard_key: false,
+            pointer_over: true,
+            ring: false,
+            at: el("#0"),
+            open: true,
+        },
+    ];
+    for case in cases {
+        let mut overlays = focused_popover();
+        overlays.pointer_over(PopupId("pop"), case.pointer_over, 0.0);
+        if case.heard_key {
+            overlays.heard_key(PopupId("pop"), 0.0);
+        }
+        let _ = overlays.poll(0.0, case.at, case.ring);
+        assert_eq!(overlays.is_open(PopupId("pop")), case.open, "{}", case.name);
+    }
+}
+
+#[test]
+fn an_observed_verdict_holds_while_focus_stays_and_no_longer() {
+    let mut overlays = focused_popover();
+    overlays.heard_key(PopupId("pop"), 0.0);
+    let _ = overlays.poll(0.0, el("email"), true);
+    let _ = overlays.poll(0.0, el("email"), true);
+    let _ = overlays.poll(0.0, el("email"), false);
+    assert!(overlays.is_open(PopupId("pop")), "focus stayed on it");
+
+    let closed = overlays.poll(0.0, el("name"), true).closed;
+    assert_eq!(
+        closed,
+        [gone("pop", ENTER, CloseReason::FocusOut)],
+        "the key heard before the last poll says nothing about this move"
+    );
+}
+
+#[test]
+fn a_nested_popover_that_saw_the_input_keeps_its_parent_open() {
+    let mut overlays = focused_popover();
+    open(
+        &mut overlays,
+        "nested",
+        within("pop"),
+        popover(),
+        Opener::Press,
+    );
+    overlays.pointer_over(PopupId("nested"), true, 0.0);
+    let _ = overlays.poll(0.0, el("apply"), false);
+    assert_eq!(tree(&overlays), [("pop", None), ("nested", Some("pop"))]);
+}
+
+#[test]
+fn a_parent_closed_by_focus_out_takes_its_child_with_it() {
+    let mut overlays = focused_popover();
+    open(
+        &mut overlays,
+        "nested",
+        within("pop"),
+        popover(),
+        Opener::Press,
+    );
+    let closed = overlays.poll(0.0, el("elsewhere"), true).closed;
+    assert_eq!(
+        closed,
+        [
+            gone("nested", Opener::Press, CloseReason::ParentClose),
+            gone("pop", ENTER, CloseReason::FocusOut),
+        ]
+    );
+}
+
+#[test]
+fn a_flow_popover_replays_tab_from_its_start_edge_once_after_opening() {
+    for (by, hides_ring) in [(ENTER, false), (Opener::Press, true)] {
+        let mut overlays = Overlays::new();
+        open(&mut overlays, "pop", PAGE, popover(), by);
+        assert_eq!(overlays.poll(0.0, el("pop"), true).moves, [], "{by:?}");
+        assert_eq!(overlays.poll(0.0, START, true).moves, [FocusMove::Tab]);
+        assert_eq!(
+            overlays.poll(0.0, START, true).moves,
+            [],
+            "the replayed Tab is in flight"
+        );
+        let landed = overlays.poll(0.0, FIRST, true);
+        let expected: &[FocusMove] = match hides_ring {
+            true => &[FocusMove::HideRing],
+            false => &[],
+        };
+        assert_eq!(landed.moves, expected, "{by:?}");
+        assert_eq!(overlays.poll(0.0, FIRST, false).moves, [], "{by:?}");
+        assert!(overlays.is_open(PopupId("pop")));
+    }
+}
+
+#[test]
+fn a_flow_popover_with_no_stops_rests_focus_on_its_surface() {
+    for (by, ring) in [(ENTER, true), (Opener::Press, false)] {
+        let mut overlays = Overlays::new();
+        open(&mut overlays, "pop", PAGE, popover(), by);
+        let _ = overlays.poll(0.0, START, true);
+        let polled = overlays.poll(0.0, END, true);
+        let surface = FocusMove::Surface {
+            id: PopupId("pop"),
+            ring,
+        };
+        assert_eq!((polled.moves, polled.closed), (vec![surface], vec![]));
+    }
+}
+
+#[test]
+fn tab_past_the_last_stop_closes_a_flow_popover_and_continues_from_its_trigger() {
+    let mut overlays = focused_popover();
+    let polled = overlays.poll(0.0, END, true);
+    assert_eq!(
+        polled.closed,
+        [Closed {
+            overlay: Overlay::Popup(PopupId("pop")),
+            opened_by: ENTER,
+            reason: CloseReason::Tab(Direction::Forward),
+            plan: ReturnPlan {
+                target: ReturnTarget::ContinueTab(Direction::Forward),
+                visible: true,
+            },
+        }]
+    );
+    assert_eq!(polled.moves, []);
+}
+
+#[test]
+fn shift_tab_before_the_first_stop_goes_back_to_the_trigger_and_keeps_it_open() {
+    let mut overlays = focused_popover();
+    let polled = overlays.poll(0.0, START, true);
+    let trigger = FocusMove::Trigger {
+        id: PopupId("pop"),
+        ring: true,
+    };
+    assert_eq!((polled.moves, polled.closed), (vec![trigger], vec![]));
+    assert_eq!(overlays.poll(0.0, el("pop"), true).closed, []);
+}
+
+#[test]
+fn tab_from_the_trigger_into_a_popover_with_no_stops_continues_past_the_trigger() {
+    let mut overlays = focused_popover();
+    let _ = overlays.poll(0.0, el("pop"), true);
+    overlays.entering(PopupId("pop"), 0.0);
+    let closed = overlays.poll(0.0, END, true).closed;
+    assert_eq!(closed.len(), 1);
+    assert_eq!(closed[0].reason, CloseReason::Tab(Direction::Forward));
+    assert_eq!(
+        closed[0].plan.target,
+        ReturnTarget::ContinueTab(Direction::Forward)
+    );
+
+    let mut overlays = focused_popover();
+    overlays.entering(PopupId("pop"), 0.0);
+    let polled = overlays.poll(0.0, FIRST, true);
+    assert_eq!((polled.moves, polled.closed), (vec![], vec![]));
+}
+
+#[test]
+fn escape_goes_to_the_topmost_non_modal_popup_in_the_levels_subtree() {
+    let mut overlays = Overlays::new();
+    assert_eq!(overlays.escape(PAGE, 0.0), Escaped::Nothing);
+
+    open(&mut overlays, "pop", PAGE, popover(), Opener::Press);
+    assert_eq!(overlays.escape(within("pop"), 0.0), Escaped::Own);
+    assert_eq!(
+        overlays.escape(PAGE, 0.0),
+        Escaped::Closed(vec![gone("pop", Opener::Press, CloseReason::Escape)])
+    );
+    assert_eq!(tree(&overlays), []);
+
+    open(&mut overlays, "settings", PAGE, dialog(), ENTER);
+    assert_eq!(
+        overlays.escape(PAGE, 0.0),
+        Escaped::Nothing,
+        "a modal on top takes the key through its own dismissal"
+    );
+    assert_eq!(overlays.escape(within("settings"), 0.0), Escaped::Own);
+
+    open(
+        &mut overlays,
+        "filters",
+        within("settings"),
+        popover(),
+        ENTER,
+    );
+    open(&mut overlays, "ripe", within("filters"), popover(), ENTER);
+    assert_eq!(
+        overlays.escape(within("settings"), 0.0),
+        Escaped::Closed(vec![gone("ripe", ENTER, CloseReason::Escape)])
+    );
+    assert_eq!(
+        overlays.escape(within("settings"), 0.0),
+        Escaped::Closed(vec![gone("filters", ENTER, CloseReason::Escape)])
+    );
+    assert_eq!(overlays.escape(within("settings"), 0.0), Escaped::Own);
+    assert_eq!(tree(&overlays), [("settings", None)]);
+}
+
+#[test]
+fn window_blur_closes_what_the_presets_say_children_first() {
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "filters", PAGE, popover(), Opener::Press);
+    open(&mut overlays, "settings", PAGE, dialog(), ENTER);
+    open(&mut overlays, "fruit", within("settings"), select(), ENTER);
+    assert_eq!(
+        overlays.window_blur(0.0),
+        [gone("fruit", ENTER, CloseReason::WindowBlur)]
+    );
+    assert_eq!(tree(&overlays), [("filters", None), ("settings", None)]);
+
+    let menu = PopupPolicy::preset(PopupKind::Menu);
+    open(&mut overlays, "menu", PAGE, menu, Opener::Press);
+    open(
+        &mut overlays,
+        "hint",
+        within("menu"),
+        popover(),
+        Opener::Press,
+    );
+    assert_eq!(
+        overlays.window_blur(0.0),
+        [
+            gone("hint", Opener::Press, CloseReason::ParentClose),
+            gone("menu", Opener::Press, CloseReason::WindowBlur),
+        ]
+    );
+    assert_eq!(tree(&overlays), [("filters", None)]);
+}
+
+#[test]
+fn an_input_in_a_frame_with_no_poll_reports_the_poll_missing() {
+    let mut overlays = Overlays::new();
+    let _ = overlays.poll(0.0, FocusAt::Nothing, false);
+    open(&mut overlays, "settings", PAGE, dialog(), ENTER);
+    assert!(!overlays.poll_missing(), "the first frame's poll ran first");
+
+    let _ = overlays.poll(1.0, FocusAt::Nothing, false);
+    let popup = overlays.popup(PopupId("settings"), dialog());
+    overlays.commit(PopupId("settings"), PAGE, popup.clone(), 1.0);
+    assert!(!overlays.poll_missing(), "the frame's poll ran first");
+
+    overlays.commit(PopupId("settings"), PAGE, popup, 1.016);
+    assert!(overlays.poll_missing(), "a frame later with no poll");
+    let _ = overlays.poll(1.032, FocusAt::Nothing, false);
+    assert!(!overlays.poll_missing(), "polling again clears it");
+
+    let mut never_polled = Overlays::new();
+    open(&mut never_polled, "settings", PAGE, dialog(), ENTER);
+    let popup = never_polled.popup(PopupId("settings"), dialog());
+    never_polled.commit(PopupId("settings"), PAGE, popup, 0.5);
+    assert!(never_polled.poll_missing());
+}
+
+#[test]
+fn every_library_input_checks_for_the_poll() {
+    type InputAt = fn(&mut Overlays, f64);
+    let site = Site {
+        within: PAGE,
+        tooltip: true,
+    };
+    let inputs: [(&str, InputAt); 8] = [
+        ("place", |o, now| {
+            o.place(
+                "save",
+                Site {
+                    within: PAGE,
+                    tooltip: true,
+                },
+                now,
+            )
+        }),
+        ("tooltip hover", |o, now| {
+            let _ = o.tooltip_hover(
+                "save",
+                PAGE,
+                behaviors::tooltip::TipPart::Trigger,
+                true,
+                now,
+            );
+        }),
+        ("tooltip press", |o, now| {
+            o.tooltip_pressed("save", now);
+        }),
+        ("escape", |o, now| {
+            let _ = o.escape(PAGE, now);
+        }),
+        ("window blur", |o, now| {
+            let _ = o.window_blur(now);
+        }),
+        ("pointer over", |o, now| {
+            o.pointer_over(PopupId("pop"), true, now)
+        }),
+        ("heard key", |o, now| o.heard_key(PopupId("pop"), now)),
+        ("entering", |o, now| o.entering(PopupId("pop"), now)),
+    ];
+    for (name, input) in inputs {
+        let mut overlays = Overlays::new();
+        overlays.place("save", site, 0.0);
+        let _ = overlays.poll(1.0, FocusAt::Nothing, false);
+        input(&mut overlays, 1.0);
+        assert!(!overlays.poll_missing(), "{name} in the poll's frame");
+        input(&mut overlays, 2.0);
+        assert!(overlays.poll_missing(), "{name} in a frame with no poll");
+    }
+}

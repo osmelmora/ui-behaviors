@@ -1,0 +1,802 @@
+//! The window's open popups: which are open, how they nest, and what the window's `poll`
+//! watches for them. The app owns one [`Overlays`] per window, and every popup widget reads and
+//! writes its phase here. So a parent closes its open descendants first, as state, and one
+//! `poll` runs every focus rule and timer.
+//!
+//! The nesting is a tree whose root is the page: each open popup names the popup it opened from
+//! ([`Within`]). Modals form a single path through it, because opening a modal beside an open
+//! one closes that one first. Non-modal popups hang off any node.
+//!
+//! Everything here is plain data. Keys are strings the host chose, time is seconds on the
+//! host's clock, and focus comes in as a [`FocusAt`] the host parsed.
+
+use std::collections::HashMap;
+
+use crate::Direction;
+use crate::popup::{
+    Change, CloseReason, Input, Opener, Phase, Popup, PopupPolicy, ReturnPlan, ReturnTarget,
+    Session, TabMode,
+};
+use crate::tooltip::{TipChange, TipPart, TooltipGroup, TooltipPolicy};
+
+/// One popup widget in a window, by its scope, which is also its trigger's key. Unique per
+/// window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PopupId(pub &'static str);
+
+/// Where a popup opens from: the page, or the open popup whose content holds its trigger.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Within(Option<PopupId>);
+
+impl Within {
+    pub const PAGE: Within = Within(None);
+
+    pub const fn popup(id: PopupId) -> Self {
+        Within(Some(id))
+    }
+
+    pub fn parent(self) -> Option<PopupId> {
+        self.0
+    }
+}
+
+/// Something open in the window: a popup widget, or the one tooltip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Overlay {
+    Popup(PopupId),
+    /// The tooltip of the trigger with this key.
+    Tooltip(&'static str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Start,
+    End,
+}
+
+/// What a focused element is to the popup whose scope its key carries, as the host reads the
+/// key. The scope is checked against the open popups here, so a key that only looks like a
+/// part belongs to nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part<'a> {
+    /// One of the two stops a flow popup mounts first and last in its surface. Focus lands on
+    /// one only by Tab, so it tells which way Tab left.
+    Edge(&'a str, Edge),
+    Surface(&'a str),
+    /// An element the host keyed under the popup's scope: a row, a title, app content.
+    Content(&'a str),
+    /// Anything else: a trigger (its key is its popup's id) or an element of the app's.
+    Other,
+}
+
+/// What holds keyboard focus as `poll` runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FocusAt<'a> {
+    Nothing,
+    Element {
+        /// The host's name for the element, compared only for equality. An unkeyed element's
+        /// name is whatever the host calls it.
+        key: &'a str,
+        part: Part<'a>,
+    },
+}
+
+impl<'a> FocusAt<'a> {
+    fn key(self) -> Option<&'a str> {
+        match self {
+            FocusAt::Nothing => None,
+            FocusAt::Element { key, .. } => Some(key),
+        }
+    }
+}
+
+/// Where a library trigger sits, as the host reports it whenever the trigger is laid out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Site {
+    pub within: Within,
+    /// It has a tooltip: keyboard focus on it opens that tooltip at once.
+    pub tooltip: bool,
+}
+
+/// A popup or tooltip the window closed, and where focus goes: the host carries out `plan`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Closed {
+    pub overlay: Overlay,
+    pub opened_by: Opener,
+    pub reason: CloseReason,
+    /// `ReturnTarget::None` unless focus was inside it and has to go somewhere: only a flow
+    /// popup that Tab left asks for a move.
+    pub plan: ReturnPlan,
+}
+
+/// A popup or tooltip that closed with another popup's commit: a descendant of the one that
+/// closed, or what an opening modal took over. It asks for no focus move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cascaded {
+    pub overlay: Overlay,
+    pub opened_by: Opener,
+    pub reason: CloseReason,
+}
+
+/// A focus move `poll` asks of the host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FocusMove {
+    /// Replay Tab from where focus is: a flow popup's start edge on to its first stop.
+    Tab,
+    Trigger {
+        id: PopupId,
+        ring: bool,
+    },
+    /// The popup's own surface: a flow popup with no Tab stops.
+    Surface {
+        id: PopupId,
+        ring: bool,
+    },
+    /// Keep focus where it is and hide its ring: the replayed Tab showed one after a press
+    /// opened the popup.
+    HideRing,
+}
+
+/// A tooltip that started showing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub trigger: &'static str,
+    /// It skipped its delay (keyboard focus, a warm group, a takeover): the host may cut its
+    /// entrance motion.
+    pub instant: bool,
+}
+
+#[must_use = "carry out each close's plan and each focus move, then re-arm the wake"]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Polled {
+    pub closed: Vec<Closed>,
+    pub moves: Vec<FocusMove>,
+    pub shown: Option<Shown>,
+    /// When to run `poll` again for a timer, on the same clock as `now`.
+    pub wake: Option<f64>,
+    /// State the view reads changed.
+    pub changed: bool,
+}
+
+/// What an Escape heard by a level's key handler should do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Escaped {
+    /// The handler's own popup is the topmost thing open in its subtree: it runs its own
+    /// dismissal, which the app may refuse.
+    Own,
+    /// Something above it closed instead (a tooltip, a popover inside a dialog): consume the
+    /// key. Focus stays where it is.
+    Closed(Vec<Closed>),
+    /// Nothing for this handler to close: let the key go on. A modal on top takes the key
+    /// through the host's own dismissal.
+    Nothing,
+}
+
+/// The window's open popups. See the module docs.
+#[derive(Clone, Debug, Default)]
+pub struct Overlays {
+    open: OpenTree,
+    sessions: HashMap<PopupId, Session>,
+    sites: HashMap<&'static str, Site>,
+    tooltips: TooltipGroup,
+    at_last_poll: FocusAtLastPoll,
+    health: Health,
+}
+
+/// The open popups in open order: a popup joins after its parent.
+#[derive(Clone, Debug, Default)]
+struct OpenTree(Vec<Open>);
+
+impl OpenTree {
+    fn parents_first(&self) -> impl Iterator<Item = &Open> {
+        self.0.iter()
+    }
+
+    fn parents_first_mut(&mut self) -> impl Iterator<Item = &mut Open> {
+        self.0.iter_mut()
+    }
+
+    fn children_first(&self) -> impl Iterator<Item = &Open> {
+        self.0.iter().rev()
+    }
+
+    fn get(&self, id: PopupId) -> Option<&Open> {
+        self.0.iter().find(|open| open.id == id)
+    }
+
+    fn get_mut(&mut self, id: PopupId) -> Option<&mut Open> {
+        self.0.iter_mut().find(|open| open.id == id)
+    }
+
+    fn join(&mut self, open: Open) {
+        self.0.push(open);
+    }
+
+    fn leave(&mut self, id: PopupId) {
+        self.0.retain(|open| open.id != id);
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Open {
+    id: PopupId,
+    parent: Option<PopupId>,
+    policy: PopupPolicy,
+    opened_by: Opener,
+    session: Session,
+    watch: Watch,
+}
+
+impl Open {
+    fn popup(&self) -> Popup {
+        Popup::opened_in(self.policy, self.opened_by, self.session)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Watch {
+    had_focus: bool,
+    flow: Flow,
+    pointer_over: bool,
+    heard_key: bool,
+    observed: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Flow {
+    #[default]
+    EdgesLeave,
+    TabFromStart,
+    TabInFlight(NoStops),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NoStops {
+    RestOnSurface,
+    TabPastTrigger,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct FocusAtLastPoll {
+    key: Option<String>,
+    ring: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Health {
+    polled: Option<f64>,
+    missed: bool,
+}
+
+impl Health {
+    fn input(&mut self, now: f64) {
+        if self.polled != Some(now) {
+            self.missed = true;
+        }
+    }
+
+    fn poll(&mut self, now: f64) {
+        *self = Health {
+            polled: Some(now),
+            missed: false,
+        };
+    }
+}
+
+const NO_MOVE: ReturnPlan = ReturnPlan {
+    target: ReturnTarget::None,
+    visible: false,
+};
+
+impl Overlays {
+    pub fn new() -> Self {
+        Overlays::default()
+    }
+
+    pub fn with_tooltips(policy: TooltipPolicy) -> Self {
+        Overlays {
+            tooltips: TooltipGroup::new(policy),
+            ..Overlays::default()
+        }
+    }
+
+    /// Popup `id` as it stands: its stored phase while open, else closed under `policy`, in the
+    /// session it reached last. Widgets copy it out, drive it, and hand it back with
+    /// [`Overlays::commit`].
+    pub fn popup(&self, id: PopupId, policy: PopupPolicy) -> Popup {
+        match self.open.get(id) {
+            Some(open) => open.popup(),
+            None => Popup::closed_in(policy, self.sessions.get(&id).copied().unwrap_or_default()),
+        }
+    }
+
+    pub fn is_open(&self, id: PopupId) -> bool {
+        self.open.get(id).is_some()
+    }
+
+    /// The open popups in open order, each with the level it opened from. A parent comes
+    /// before its children.
+    pub fn opened(&self) -> impl Iterator<Item = (PopupId, Within)> + '_ {
+        self.open
+            .parents_first()
+            .map(|open| (open.id, Within(open.parent)))
+    }
+
+    /// The tooltip that shows now, by its trigger's key.
+    pub fn tooltip(&self) -> Option<&'static str> {
+        self.tooltips.shown().map(|(trigger, _)| trigger)
+    }
+
+    /// Where the trigger keyed `key` was last laid out.
+    pub fn site(&self, key: &str) -> Option<Site> {
+        self.sites.get(key).copied()
+    }
+
+    /// The earliest timer due, on the clock `poll` gets.
+    pub fn next_wake(&self) -> Option<f64> {
+        self.tooltips.next_wake()
+    }
+
+    /// An input reached the window in a frame whose `poll` never ran: the app's `poll` doesn't
+    /// call the window's, so focus-out and timers don't run. Cleared by the next `poll`.
+    ///
+    /// A frame is one value of the host's clock. The host runs `poll` first in every frame and
+    /// hands that frame's inputs the `now` it gave `poll`, so an input whose `now` differs from
+    /// the last poll's arrived in a frame without one.
+    pub fn poll_missing(&self) -> bool {
+        self.health.missed
+    }
+
+    /// Hands back the popup a widget drove (from [`Overlays::popup`]) and applies the
+    /// difference. Committing the same phase twice changes nothing.
+    ///
+    /// - Closed to open: it joins the tree under `within`'s popup (the page when that isn't
+    ///   open). A modal first closes every open modal that isn't its ancestor, with their
+    ///   subtrees (`Takeover`), and the tooltip.
+    /// - Open to closed: its open descendants close first, deepest first (`ParentClose`), with
+    ///   a tooltip inside it. Then it leaves the tree.
+    ///
+    /// Returns what closed besides it. None of it moves focus: the host's modal stack unwinds
+    /// focus when several levels close in one commit.
+    pub fn commit(&mut self, id: PopupId, within: Within, popup: Popup, now: f64) -> Vec<Cascaded> {
+        self.health.input(now);
+        self.sessions.insert(id, popup.session());
+        let mut closed = Vec::new();
+        match (self.open.get_mut(id), popup.phase()) {
+            (None, Phase::Open { by }) => {
+                let parent = within.parent().filter(|parent| self.is_open(*parent));
+                let policy = popup.policy();
+                if policy.is_modal() {
+                    for modal in self.modals_taken_over_under(parent) {
+                        self.close_subtree(modal, CloseReason::Takeover, now, &mut closed);
+                    }
+                    self.close_tooltip(CloseReason::Takeover, now, &mut closed);
+                }
+                let flow = match policy.tab_mode() {
+                    TabMode::Flow => Flow::TabFromStart,
+                    TabMode::Close | TabMode::Trap | TabMode::Native => Flow::EdgesLeave,
+                };
+                self.open.join(Open {
+                    id,
+                    parent,
+                    policy,
+                    opened_by: by,
+                    session: popup.session(),
+                    watch: Watch {
+                        flow,
+                        ..Watch::default()
+                    },
+                });
+            }
+            (Some(open), Phase::Open { by }) => {
+                open.policy = popup.policy();
+                open.opened_by = by;
+                open.session = popup.session();
+            }
+            (Some(_), Phase::Closed) => {
+                self.close_descendants(id, now, &mut closed);
+                self.open.leave(id);
+            }
+            (None, Phase::Closed) => {}
+        }
+        closed
+            .into_iter()
+            .map(|closed| Cascaded {
+                overlay: closed.overlay,
+                opened_by: closed.opened_by,
+                reason: closed.reason,
+            })
+            .collect()
+    }
+
+    /// The host laid out the trigger keyed `key` at `site`. Repeatable.
+    pub fn place(&mut self, key: &'static str, site: Site, now: f64) {
+        self.health.input(now);
+        self.sites.insert(key, site);
+    }
+
+    /// A flow popup's trigger sent Tab into it: the next end-edge landing means it has no
+    /// stops.
+    pub fn entering(&mut self, id: PopupId, now: f64) {
+        self.health.input(now);
+        if let Some(open) = self.open.get_mut(id) {
+            open.watch.flow = Flow::TabInFlight(NoStops::TabPastTrigger);
+        }
+    }
+
+    /// The pointer entered or left popup `id`'s surface.
+    pub fn pointer_over(&mut self, id: PopupId, over: bool, now: f64) {
+        self.health.input(now);
+        if let Some(open) = self.open.get_mut(id) {
+            open.watch.pointer_over = over;
+        }
+    }
+
+    /// Popup `id`'s surface heard a key, which it does only while focus is inside it.
+    pub fn heard_key(&mut self, id: PopupId, now: f64) {
+        self.health.input(now);
+        if let Some(open) = self.open.get_mut(id) {
+            open.watch.heard_key = true;
+        }
+    }
+
+    /// The pointer entered or left a tooltip's trigger or its content. The host reports the
+    /// two separately, and the tooltip stays while either holds it. Returns the tooltip that
+    /// started showing and whether state the view reads changed; re-arm the wake from
+    /// [`Overlays::next_wake`].
+    pub fn tooltip_hover(
+        &mut self,
+        trigger: &'static str,
+        within: Within,
+        part: TipPart,
+        inside: bool,
+        now: f64,
+    ) -> (Option<Shown>, bool) {
+        self.health.input(now);
+        let mut changes = Vec::new();
+        self.tooltips
+            .hover(trigger, within, part, inside, now, &mut changes);
+        (shown(&changes), !changes.is_empty())
+    }
+
+    /// The tooltip trigger keyed `trigger` was pressed: its tooltip hides, and hover stays off
+    /// while the pointer rests on it. Returns whether state the view reads changed.
+    pub fn tooltip_pressed(&mut self, trigger: &'static str, now: f64) -> bool {
+        self.health.input(now);
+        let mut changes = Vec::new();
+        self.tooltips.pressed(trigger, now, &mut changes);
+        !changes.is_empty()
+    }
+
+    /// Escape, heard by the key handler of level `from` (the page's root, or a popup's
+    /// surface). It goes to the topmost thing open in that level's subtree: the tooltip first,
+    /// then the most recently opened popup.
+    pub fn escape(&mut self, from: Within, now: f64) -> Escaped {
+        self.health.input(now);
+        let mut closed = Vec::new();
+        if let Some((_, level)) = self.tooltips.shown()
+            && self.in_subtree(level, from)
+        {
+            self.close_tooltip(CloseReason::Escape, now, &mut closed);
+            if !closed.is_empty() {
+                return Escaped::Closed(closed);
+            }
+        }
+        let top = self
+            .open
+            .children_first()
+            .find(|open| self.in_subtree(Within::popup(open.id), from));
+        match top {
+            Some(top) if from.parent() == Some(top.id) => Escaped::Own,
+            Some(top) if !top.policy.is_modal() => {
+                let id = top.id;
+                self.close_subtree(id, CloseReason::Escape, now, &mut closed);
+                match closed.is_empty() {
+                    true => Escaped::Nothing,
+                    false => Escaped::Closed(closed),
+                }
+            }
+            Some(_) | None => Escaped::Nothing,
+        }
+    }
+
+    /// The window lost focus: every open popup whose policy says so closes, children first,
+    /// and the tooltip hides. No focus moves.
+    pub fn window_blur(&mut self, now: f64) -> Vec<Closed> {
+        self.health.input(now);
+        let mut closed = Vec::new();
+        let blurred: Vec<PopupId> = self
+            .open
+            .children_first()
+            .filter(|open| open.policy.window_blur())
+            .map(|open| open.id)
+            .collect();
+        for id in blurred {
+            self.close_subtree(id, CloseReason::WindowBlur, now, &mut closed);
+        }
+        self.close_tooltip(CloseReason::WindowBlur, now, &mut closed);
+        closed
+    }
+
+    /// The window's per-frame rules, run from the app's one `poll` before the frame's input,
+    /// with the `now` every input of that frame will carry ([`Overlays::poll_missing`]). `ring`
+    /// is whether focus shows its ring, which the keyboard gives it and a press takes away.
+    ///
+    /// 1. **Flow edges.** Focus on a flow popup's start edge replays Tab into it after an open,
+    ///    or goes back to the trigger after Shift-Tab left its first stop. Focus on its end
+    ///    edge closes it with `Tab(Forward)` (plan: the trigger, then Tab on), or, when the Tab
+    ///    that entered it found no stops, rests on its surface.
+    /// 2. **Focus out.** A non-modal popup with a focus rule closes (`FocusOut`, no focus
+    ///    move) when focus was inside it at the last poll and isn't now. So a popup opened
+    ///    without focus moving in stays until focus has been inside once. Inside is:
+    ///    - **owned:** its trigger, surface, edges and content keyed under it, a library
+    ///      trigger laid out within it ([`Overlays::place`]), or anything inside an open
+    ///      descendant, which is everything while a modal descendant is open;
+    ///    - **observed:** focus moved since the last poll and the popup saw the input that
+    ///      moved it. Either its surface heard a key ([`Overlays::heard_key`]), or the pointer
+    ///      was over its surface ([`Overlays::pointer_over`]) and focus arrived without the
+    ///      ring. The verdict holds while focus stays on that element.
+    ///
+    ///    Anything else is outside, an element the host can't name and no focus at all
+    ///    included.
+    /// 3. **Tooltip focus.** Keyboard focus arriving on a tooltip trigger opens its tooltip at
+    ///    once. Focus arriving there without the ring, or the ring dropping, is a press: the
+    ///    tooltip hides. A tooltip hides when focus leaves its trigger, unless the pointer
+    ///    holds it.
+    /// 4. **Timers.** A tooltip's open delay and leave grace.
+    ///
+    /// Outermost popups are judged first, so a parent's close takes its children with it.
+    pub fn poll(&mut self, now: f64, at: FocusAt<'_>, ring: bool) -> Polled {
+        self.health.poll(now);
+        let mut out = Polled::default();
+        let moved = at.key() != self.at_last_poll.key.as_deref();
+
+        for open in self.open.parents_first_mut() {
+            open.watch.observe(at, ring, moved);
+        }
+        let watched: Vec<PopupId> = self
+            .open
+            .parents_first()
+            .filter(|open| open.policy.watches_focus())
+            .map(|open| open.id)
+            .collect();
+        for id in watched {
+            if self.is_open(id) {
+                self.watch(id, at, ring, now, &mut out);
+            }
+        }
+
+        let mut tips = Vec::new();
+        self.tooltip_focus(at, ring, moved, now, &mut tips);
+        self.tooltips.tick(now, &mut tips);
+        out.shown = shown(&tips);
+        out.closed.extend(tips.into_iter().filter_map(hidden));
+
+        self.at_last_poll = FocusAtLastPoll {
+            key: at.key().map(str::to_owned),
+            ring,
+        };
+        out.wake = self.next_wake();
+        out.changed = !out.closed.is_empty() || out.shown.is_some();
+        out
+    }
+
+    fn watch(&mut self, id: PopupId, at: FocusAt<'_>, ring: bool, now: f64, out: &mut Polled) {
+        let inside = self.focus_is_inside(id, at);
+        let Some(open) = self.open.get_mut(id) else {
+            return;
+        };
+        let policy = open.policy;
+        let by_keys = matches!(open.opened_by, Opener::Keyboard(_));
+        let watch = &mut open.watch;
+        let edge = match at {
+            FocusAt::Element {
+                part: Part::Edge(scope, edge),
+                ..
+            } if scope == id.0 => Some(edge),
+            _ => None,
+        };
+        let close = match (watch.flow, edge) {
+            (Flow::TabFromStart, Some(Edge::Start)) => {
+                watch.flow = Flow::TabInFlight(NoStops::RestOnSurface);
+                watch.had_focus = true;
+                out.moves.push(FocusMove::Tab);
+                None
+            }
+            (Flow::TabInFlight(_), Some(Edge::Start)) => None,
+            (Flow::TabInFlight(NoStops::RestOnSurface), Some(Edge::End)) => {
+                watch.flow = Flow::EdgesLeave;
+                watch.had_focus = true;
+                out.moves.push(FocusMove::Surface { id, ring: by_keys });
+                None
+            }
+            (Flow::EdgesLeave, Some(Edge::Start)) => {
+                out.moves.push(FocusMove::Trigger { id, ring: true });
+                None
+            }
+            (
+                Flow::TabFromStart | Flow::TabInFlight(NoStops::TabPastTrigger) | Flow::EdgesLeave,
+                Some(Edge::End),
+            ) => Some(CloseReason::Tab(Direction::Forward)),
+            (flow, None) => {
+                let in_content = inside && at.key() != Some(id.0);
+                if in_content && flow != Flow::EdgesLeave {
+                    watch.flow = Flow::EdgesLeave;
+                    if flow == Flow::TabInFlight(NoStops::RestOnSurface) && !by_keys && ring {
+                        out.moves.push(FocusMove::HideRing);
+                    }
+                }
+                let left = watch.had_focus && !inside;
+                watch.had_focus = inside;
+                left.then_some(CloseReason::FocusOut)
+            }
+        };
+        if let Some(reason) = close {
+            let from = out.closed.len();
+            self.close_subtree(id, reason, now, &mut out.closed);
+            if let (CloseReason::Tab(_), Some(own)) = (reason, out.closed[from..].last_mut()) {
+                own.plan = policy.return_plan(own.opened_by, reason, true);
+            }
+        }
+    }
+
+    fn focus_is_inside(&self, id: PopupId, at: FocusAt<'_>) -> bool {
+        let level = Within::popup(id);
+        let mut subtree = self
+            .open
+            .parents_first()
+            .filter(|open| self.in_subtree(Within::popup(open.id), level));
+        let FocusAt::Element { key, part } = at else {
+            return subtree.any(|open| open.id != id && open.policy.is_modal());
+        };
+        subtree.any(|open| {
+            open.owns(key, part)
+                || open.watch.observed.as_deref() == Some(key)
+                || (open.id != id && open.policy.is_modal())
+        }) || self
+            .sites
+            .get(key)
+            .is_some_and(|site| self.in_subtree(site.within, level))
+    }
+
+    fn tooltip_focus(
+        &mut self,
+        at: FocusAt<'_>,
+        ring: bool,
+        moved: bool,
+        now: f64,
+        out: &mut Vec<TipChange>,
+    ) {
+        let trigger = |key: Option<&str>| {
+            let (key, site) = self.sites.get_key_value(key?)?;
+            site.tooltip.then_some((*key, site.within))
+        };
+        let (was, is) = (trigger(self.at_last_poll.key.as_deref()), trigger(at.key()));
+        if let Some((left, _)) = was
+            && moved
+        {
+            self.tooltips.blurred(left, now, out);
+        }
+        let Some((trigger, within)) = is else {
+            return;
+        };
+        match (moved, ring) {
+            (true, true) => self.tooltips.focus(trigger, within, now, out),
+            (true, false) => self.tooltips.pressed(trigger, now, out),
+            (false, false) if self.at_last_poll.ring => self.tooltips.pressed(trigger, now, out),
+            (false, _) => {}
+        }
+    }
+
+    fn modals_taken_over_under(&self, parent: Option<PopupId>) -> Vec<PopupId> {
+        let level = parent.map_or(Within::PAGE, Within::popup);
+        self.open
+            .parents_first()
+            .filter(|open| open.policy.is_modal())
+            .filter(|open| !self.in_subtree(level, Within::popup(open.id)))
+            .map(|open| open.id)
+            .collect()
+    }
+
+    fn close_subtree(&mut self, id: PopupId, reason: CloseReason, now: f64, out: &mut Vec<Closed>) {
+        let Some(open) = self.open.get(id) else {
+            return;
+        };
+        let mut popup = open.popup();
+        let Some(Change::Closed { opened_by, .. }) = popup.apply(Input::Close(reason)) else {
+            return;
+        };
+        self.close_descendants(id, now, out);
+        self.sessions.insert(id, popup.session());
+        self.open.leave(id);
+        out.push(Closed {
+            overlay: Overlay::Popup(id),
+            opened_by,
+            reason,
+            plan: NO_MOVE,
+        });
+    }
+
+    fn close_descendants(&mut self, id: PopupId, now: f64, out: &mut Vec<Closed>) {
+        let level = Within::popup(id);
+        if self
+            .tooltips
+            .level()
+            .is_some_and(|tip| self.in_subtree(tip, level))
+        {
+            self.close_tooltip(CloseReason::ParentClose, now, out);
+        }
+        let descendants: Vec<PopupId> = self
+            .open
+            .children_first()
+            .filter(|open| open.id != id && self.in_subtree(Within::popup(open.id), level))
+            .map(|open| open.id)
+            .collect();
+        for child in descendants {
+            self.close_subtree(child, CloseReason::ParentClose, now, out);
+        }
+    }
+
+    fn close_tooltip(&mut self, reason: CloseReason, now: f64, out: &mut Vec<Closed>) {
+        let mut changes = Vec::new();
+        self.tooltips.close(reason, now, &mut changes);
+        out.extend(changes.into_iter().filter_map(hidden));
+    }
+
+    fn in_subtree(&self, at: Within, from: Within) -> bool {
+        let mut level = at;
+        loop {
+            if level == from {
+                return true;
+            }
+            match level.parent().and_then(|id| self.open.get(id)) {
+                Some(open) => level = Within(open.parent),
+                None => return from == Within::PAGE,
+            }
+        }
+    }
+}
+
+impl Open {
+    fn owns(&self, key: &str, part: Part<'_>) -> bool {
+        match part {
+            Part::Edge(scope, _) | Part::Surface(scope) | Part::Content(scope) => {
+                scope == self.id.0
+            }
+            Part::Other => key == self.id.0,
+        }
+    }
+}
+
+impl Watch {
+    fn observe(&mut self, at: FocusAt<'_>, ring: bool, moved: bool) {
+        if moved {
+            let saw = self.heard_key || (self.pointer_over && !ring);
+            self.observed = at.key().filter(|_| saw).map(str::to_owned);
+        }
+        self.heard_key = false;
+    }
+}
+
+fn shown(changes: &[TipChange]) -> Option<Shown> {
+    changes.iter().rev().find_map(|change| match *change {
+        TipChange::Shown { trigger, instant } => Some(Shown { trigger, instant }),
+        TipChange::Hidden { .. } => None,
+    })
+}
+
+fn hidden(change: TipChange) -> Option<Closed> {
+    match change {
+        TipChange::Hidden {
+            trigger,
+            opened_by,
+            reason,
+        } => Some(Closed {
+            overlay: Overlay::Tooltip(trigger),
+            opened_by,
+            reason,
+            plan: NO_MOVE,
+        }),
+        TipChange::Shown { .. } => None,
+    }
+}
