@@ -50,11 +50,19 @@ pub(crate) struct Keys {
 
 impl Keys {
     pub(crate) fn new(scope: &'static str) -> Self {
+        debug_assert!(
+            !scope.contains('/'),
+            "scope {scope:?} must be one key path segment: Rune scopes scrolling by segment"
+        );
         Keys { scope }
     }
 
     pub(crate) fn owner(self) -> &'static str {
         self.scope
+    }
+
+    pub(crate) fn popup(self) -> String {
+        format!("{}-popup", self.scope)
     }
 
     pub(crate) fn stack(self) -> String {

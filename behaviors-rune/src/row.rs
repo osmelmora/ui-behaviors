@@ -15,7 +15,9 @@ pub struct RowView<'a, K> {
     pub label: Cow<'a, str>,
     pub selected: bool,
     /// Virtual mode: this row is the active descendant; paint it. Native mode: always `false`,
-    /// since Rune focuses the row itself and paints its focus ring.
+    /// since Rune focuses the row itself and paints its focus ring. In a [`Select`](crate::Select)
+    /// it is the option the keyboard last landed on; the adapter already paints the option
+    /// that has focus with `focus_highlight`, which also follows the pointer.
     pub active: bool,
     pub disabled: bool,
 }

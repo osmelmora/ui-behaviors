@@ -4,21 +4,34 @@
 //!   active row shows as `active_descendant`. For any length, and the only mode with
 //!   multi-selection.
 //!
+//! - [`Select`] and [`MenuButton`]: a trigger in the page and, while open, a modal popup mounted
+//!   through a [`Layer`]. `behaviors` owns every key, on the trigger and in the popup.
+//!
 //! Every handler is registered for the app's root state `S`, which Rune requires; the adapter
 //! reaches its own state through a [`Lens`]. `view` takes the view's `Cx<S>`, which pins `S` to
 //! the root at compile time.
 //!
 //! Rune has no setters for `controls`, `haspopup`, `orientation`, `multiselectable`,
-//! `required` or `owns`, so this adapter emits none of them.
+//! `required` or `owns`, so this adapter emits none of them. An open modal leaves only itself
+//! in the accessibility tree, so a popup's trigger and its `expanded` state read only while it
+//! is closed.
 
 mod keys;
+mod layer;
 mod lens;
+mod menu;
 mod native;
+mod popup;
 mod row;
+mod select;
 pub mod testing;
 mod r#virtual;
 
+pub use layer::{Layer, MultipleModals};
 pub use lens::Lens;
+pub use menu::{MenuButton, MenuItemView};
 pub use native::{NativeListbox, NativeState};
+pub use popup::{Placement, TriggerView};
 pub use row::RowView;
+pub use select::Select;
 pub use r#virtual::{InvalidRowHeight, RowHeight, VirtualListbox, VirtualState};
