@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use behaviors::Direction;
 use behaviors::overlay::{Edge, Within};
 use behaviors::popup::{Change, CloseReason, Input, Opener, OpeningKey, PopupKind, PopupPolicy};
 use rune::{Cx, El, Key, KeyEvent, Transition, Tx};
@@ -15,7 +16,8 @@ use crate::tooltip::{self, Tooltip};
 /// - A press, Space or Return on the trigger toggles it.
 /// - Focus opens on its first Tab stop, else on the popover itself.
 /// - Tab runs trigger, popover, then what follows the trigger, and closes it on the way out.
-///   Shift-Tab from its first stop returns to the trigger.
+///   Shift-Tab from its first stop returns to the trigger, and Shift-Tab from the trigger
+///   closes it and moves to what comes before the trigger.
 /// - Escape closes it and returns focus to the trigger. It is heard with focus inside, and
 ///   through the layer's root with focus elsewhere on the page.
 /// - Focus leaving it closes it on the next frame: Tab out, or a press elsewhere, which goes
@@ -264,9 +266,15 @@ impl<S: 'static> Wiring<S> {
             return true;
         }
         let Spot { window, id, .. } = self.spot;
-        let enters =
-            !self.modal && ev.key == Key::Tab && !ev.mods.shift && (window.read)(s).is_open(id);
-        if enters {
+        if self.modal || ev.key != Key::Tab || !(window.read)(s).is_open(id) {
+            return false;
+        }
+        if ev.mods.shift {
+            // From a level's first stop Rune wraps Shift-Tab to the last one in tree order,
+            // the popover's end edge, which reads as Tab leaving it forward. Closing first
+            // lets the replayed key walk a tree without the popover.
+            self.apply(s, Input::Close(CloseReason::Tab(Direction::Backward)), tx);
+        } else {
             (window.write)(s).entering(id, tx.clock());
             tx.focus(self.keys.edge(Edge::Start), true);
             tx.send_key(KeyEvent {
@@ -274,6 +282,6 @@ impl<S: 'static> Wiring<S> {
                 mods: ev.mods,
             });
         }
-        enters
+        true
     }
 }

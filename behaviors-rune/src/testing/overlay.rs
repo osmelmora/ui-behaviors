@@ -361,6 +361,15 @@ impl<S: 'static> PopoverCheck<'_, S> {
         self.run
             .focused("Tab from the last stop", &f.after_key, true)?;
 
+        self.open_by_keyboard("reopen for Shift-Tab")?;
+        self.run
+            .key("Shift-Tab back to the trigger", Key::Tab, SHIFT)?;
+        self.run
+            .key("Shift-Tab from the open trigger", Key::Tab, SHIFT)?;
+        self.expect_open_with_expanded_trigger("Shift-Tab from the open trigger", false)?;
+        self.run
+            .focused("Shift-Tab from the open trigger", &f.before_key, true)?;
+
         self.run.click("a press opens", &f.trigger_key)?;
         self.expect_open_with_expanded_trigger("a press opens", true)?;
         self.run.focused("a press opens", first, false)?;

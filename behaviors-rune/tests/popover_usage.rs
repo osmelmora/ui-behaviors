@@ -888,3 +888,111 @@ mod names_rune_cannot_tell_apart {
         );
     }
 }
+
+mod trigger_is_its_levels_first_stop {
+    use behaviors::Overlays;
+    use behaviors_rune::{Dialog, Layer, Popover, Window, window};
+    use rune::{Cx, El, Env, Key, Runtime, Transition, col, text};
+
+    use crate::common::drive::*;
+
+    const WINDOW: Window<App> = window!(App => overlays);
+
+    #[derive(Default)]
+    struct App {
+        overlays: Overlays,
+        in_dialog: bool,
+    }
+
+    fn filters(s: &App, cx: &mut Cx<App>, layer: &mut Layer<App>) -> El {
+        Popover::new("filters", WINDOW)
+            .transition(Transition::none())
+            .surface(|_| col().size(200.0, 80.0))
+            .view(s, cx, "Filters", layer, |_, _, inner| {
+                col()
+                    .child(button(&inner.key("ripe")))
+                    .child(button(&inner.key("last")))
+            })
+    }
+
+    fn view(s: &App, cx: &mut Cx<App>) -> El {
+        let mut layer = Layer::new(WINDOW, s);
+        let first = if s.in_dialog {
+            Dialog::new("settings", WINDOW)
+                .transition(Transition::none())
+                .surface(|_| col().size(240.0, 160.0))
+                .view(s, cx, "Settings", &mut layer, |s, cx, inner| {
+                    col()
+                        .child(inner.title(text("Settings")))
+                        .child(filters(s, cx, inner))
+                        .child(button("d-mid"))
+                        .child(button("d-end"))
+                })
+        } else {
+            filters(s, cx, &mut layer)
+        };
+        let page = col().child(first).child(button("mid")).child(button("end"));
+        layer
+            .mount(page)
+            .unwrap_or_else(|error| text(error.to_string()).key("mount-error"))
+    }
+
+    fn runtime(in_dialog: bool) -> Runtime<App> {
+        let app = App {
+            in_dialog,
+            ..App::default()
+        };
+        let mut rt = Runtime::new(app, view, (480.0, 420.0), Env::default());
+        rt.poll = Some(|s: &mut App, now, tx| WINDOW.poll(s, now, tx));
+        rt.set_full_keyboard_access(true);
+        rt.frame(0.0);
+        if in_dialog {
+            focus(&mut rt, "settings");
+            plain(&mut rt, Key::Enter);
+            assert_eq!(focused(&rt), "filters(ring)");
+        }
+        rt
+    }
+
+    fn shift_tab(rt: &mut Runtime<App>) {
+        key(rt, Key::Tab, SHIFT);
+        settle(rt);
+    }
+
+    fn assert_shift_tab_from_the_open_trigger_wraps_as_with_the_popover_closed(
+        in_dialog: bool,
+        wraps_to: &str,
+    ) {
+        let mut rt = runtime(in_dialog);
+        focus(&mut rt, "filters");
+        shift_tab(&mut rt);
+        assert_eq!(focused(&rt), wraps_to, "with the popover closed");
+
+        let mut rt = runtime(in_dialog);
+        focus(&mut rt, "filters");
+        plain(&mut rt, Key::Enter);
+        settle(&mut rt);
+        assert_eq!(focused(&rt), "filters/ripe(ring)");
+        shift_tab(&mut rt);
+        assert_eq!(focused(&rt), "filters(ring)");
+        assert!(mounted(&rt, "filters-popup"));
+
+        shift_tab(&mut rt);
+        assert_eq!(focused(&rt), wraps_to, "with the popover open");
+        assert!(!mounted(&rt, "filters-popup"), "focus left it backward");
+        assert_eq!(in_dialog, mounted(&rt, "settings-popup"));
+    }
+
+    #[test]
+    fn shift_tab_from_the_open_trigger_first_on_the_page_wraps_backward() {
+        assert_shift_tab_from_the_open_trigger_wraps_as_with_the_popover_closed(false, "end(ring)");
+    }
+
+    #[test]
+    fn shift_tab_from_the_open_trigger_first_in_a_dialog_wraps_backward_inside_it() {
+        assert_shift_tab_from_the_open_trigger_wraps_as_with_the_popover_closed(
+            true,
+            "d-end(ring)",
+        );
+    }
+}
