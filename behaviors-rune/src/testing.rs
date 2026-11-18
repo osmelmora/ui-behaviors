@@ -8,8 +8,12 @@
 //! report: how many assertions passed, and each missing property. A caller pins that list, so
 //! a Rune that gains one shows up as a test diff.
 
+mod overlay;
 mod popup;
 
+pub use overlay::{
+    DialogPattern, OverlayFixture, PopoverPattern, SelectInDialogPattern, TooltipPattern,
+};
 pub use popup::{
     ExpectedMenuItem, ExpectedMenuKind, MenuButtonPattern, PopupFixture, SelectPattern,
 };
@@ -76,6 +80,25 @@ pub enum Pattern {
     /// A menu button with action, checkbox and radio items. At this Rune revision it ends in
     /// `UnsupportedSemantics` listing `HasPopup` and `ExpandedWhileOpen`.
     MenuButton(MenuButtonPattern),
+    /// A non-modal popover: toggle, flow Tab order, Escape, focus-out with the press going
+    /// through, and what counts as inside. At this Rune revision it ends in
+    /// `UnsupportedSemantics` listing `UnseenOutsidePress`, `HasPopup` and `Controls`.
+    Popover(PopoverPattern),
+    /// A modal dialog. At this Rune revision it ends in `UnsupportedSemantics` listing
+    /// `ExpandedWhileOpen` and `HasPopup`.
+    Dialog(DialogPattern),
+    /// An alert dialog: a dialog that no outside press closes and that opens on its cancel
+    /// action. It ends as `Dialog` does.
+    AlertDialog(DialogPattern),
+    /// A tooltip on hover and keyboard focus, with the warm group and a second trigger. It
+    /// ends in `UnsupportedSemantics` listing `TooltipReadOnce`, which no headless run can
+    /// verify.
+    Tooltip(TooltipPattern),
+    /// A select inside a dialog: two modals, one level of Escape each, Tab moving on inside
+    /// the dialog, and both closing in one commit. It ends in `UnsupportedSemantics` listing
+    /// `ParentModalHidden` and the select's own `HasPopup`, `Controls` and
+    /// `ExpandedWhileOpen`.
+    SelectInDialog(SelectInDialogPattern),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -90,6 +113,14 @@ pub enum MissingSemantics {
     /// A trigger's `expanded` while its popup is open: an open Rune modal leaves only itself in
     /// the tree, so the trigger is absent until it closes.
     ExpandedWhileOpen,
+    /// The outer dialog while an inner modal is open: Rune's tree keeps only the inner one.
+    ParentModalHidden,
+    /// Not a property but a behavior Rune gives no way to see: a press outside a non-modal
+    /// popup that moves no focus (on a `preserve_focus_on_press` control) leaves it open.
+    UnseenOutsidePress,
+    /// Unverified, not known to be missing: whether a screen reader reads a tooltip's words
+    /// once. The tooltip is in the tree as an element and again as its trigger's description.
+    TooltipReadOnce,
 }
 
 /// One property a pattern requires and the tree doesn't have.
@@ -152,6 +183,11 @@ pub fn check_pattern<S: 'static>(
         .result(),
         Pattern::Select(p) => popup::check_select(rt, &p),
         Pattern::MenuButton(p) => popup::check_menu(rt, &p),
+        Pattern::Popover(p) => overlay::check_popover(rt, &p),
+        Pattern::Dialog(p) => overlay::check_dialog(rt, &p, false),
+        Pattern::AlertDialog(p) => overlay::check_dialog(rt, &p, true),
+        Pattern::Tooltip(p) => overlay::check_tooltip(rt, &p),
+        Pattern::SelectInDialog(p) => overlay::check_select_in_dialog(rt, &p),
         Pattern::SingleListbox(p) => {
             let mut checker = Checker {
                 rt,
