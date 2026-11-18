@@ -1,3 +1,9 @@
+//! [`Popup::apply`] returns one [`Change`] per transition that happened, and `None` for an
+//! open while open, a close while closed, or a dismissal the policy refuses. So a host can
+//! send every event it sees and act only on what comes back.
+
+use crate::Direction;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupKind {
     Menu,
@@ -24,6 +30,12 @@ pub enum OutsidePress {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModalOutsidePress {
+    Ignore,
+    Dismiss,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabMode {
     /// Tab closes the popup and focus moves on from the trigger.
     Close,
@@ -36,33 +48,84 @@ pub enum TabMode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FocusOnOpen {
+pub enum ModalTab {
+    Close,
+    Trap,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NonModalTab {
+    Close,
+    Flow,
+    Native,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpeningKey {
+    Enter,
+    Space,
+    Down,
+    Up,
+    Home,
+    End,
+    AltDown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opener {
+    Keyboard(OpeningKey),
+    Press,
+    Programmatic,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InitialFocus {
     /// Focus stays where it is (a combobox's input, a tooltip's trigger).
     Keep,
+    /// The popup itself, with no item highlighted.
+    Surface,
     First,
-    Selected,
-    /// The popup names the element.
-    Explicit,
+    Last,
+    SelectedOrFirst,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FocusOnOpen {
+    /// A press focuses the popup itself, Up the last item, anything else the first.
+    Menu,
+    /// Home the first option, End the last, anything else the value's option.
+    Select,
+    Fixed(InitialFocus),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FocusReturn {
     Never,
-    /// Back to the trigger unless the user already moved focus elsewhere.
-    IfFocusStillInside,
     Always,
+    /// By why it closed: see [`PopupPolicy::return_plan`].
+    ByReason,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DismissPolicy {
     pub escape: Escape,
     pub outside_press: OutsidePress,
+    pub focus_out: bool,
+    pub window_blur: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModalDismissPolicy {
+    pub escape: Escape,
+    pub outside_press: ModalOutsidePress,
+    pub window_blur: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupPolicy {
     Modal {
-        dismiss: DismissPolicy,
+        dismiss: ModalDismissPolicy,
+        tab: ModalTab,
         focus_on_open: FocusOnOpen,
         focus_return: FocusReturn,
     },
@@ -74,53 +137,113 @@ pub enum PopupPolicy {
     },
 }
 
+/// What an outside press landed on. A renderer that blocks the press reports `Blocked`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NonModalTab {
-    Close,
-    Flow,
-    Native,
+pub enum OutsideTarget {
+    Blocked,
+    Focusable,
+    NonFocusable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseReason {
+    Escape,
+    Tab(Direction),
+    OutsidePress(OutsideTarget),
+    Selection,
+    TriggerPress,
+    FocusOut,
+    WindowBlur,
+    Programmatic,
+    Disabled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReturnTarget {
+    /// Leave focus where it is.
+    None,
+    Trigger,
+    /// The trigger, unless the closing change already moved focus (a pick that focused a field).
+    UnlessMoved,
+    /// The trigger, then the host's own Tab from it in this direction.
+    ContinueTab(Direction),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReturnPlan {
+    pub target: ReturnTarget,
+    /// Show the focus ring: a key closed the popup, and Tab closed it or the keyboard opened it.
+    pub visible: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Closed,
+    Open { by: Opener },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Input {
+    Open(Opener),
+    Close(CloseReason),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Opened {
+        by: Opener,
+        focus: InitialFocus,
+        /// Show the focus ring: the keyboard opened it.
+        visible: bool,
+    },
+    Closed {
+        opened_by: Opener,
+        reason: CloseReason,
+    },
 }
 
 impl PopupPolicy {
     pub fn preset(kind: PopupKind) -> Self {
-        let dismiss = DismissPolicy {
+        let dismiss = |focus_out, window_blur| DismissPolicy {
             escape: Escape::Dismiss,
             outside_press: OutsidePress::DismissAndPassThrough,
+            focus_out,
+            window_blur,
         };
-        let non_modal = |tab, focus_on_open, focus_return| PopupPolicy::NonModal {
-            dismiss,
-            tab,
+        let list = |focus_on_open| PopupPolicy::Modal {
+            dismiss: ModalDismissPolicy {
+                escape: Escape::Dismiss,
+                outside_press: ModalOutsidePress::Dismiss,
+                window_blur: true,
+            },
+            tab: ModalTab::Close,
             focus_on_open,
-            focus_return,
+            focus_return: FocusReturn::ByReason,
+        };
+        let hint = PopupPolicy::NonModal {
+            dismiss: dismiss(true, true),
+            tab: NonModalTab::Native,
+            focus_on_open: FocusOnOpen::Fixed(InitialFocus::Keep),
+            focus_return: FocusReturn::Never,
         };
         match kind {
-            PopupKind::Menu => non_modal(
-                NonModalTab::Close,
-                FocusOnOpen::First,
-                FocusReturn::IfFocusStillInside,
-            ),
-            PopupKind::Select => non_modal(
-                NonModalTab::Close,
-                FocusOnOpen::Selected,
-                FocusReturn::IfFocusStillInside,
-            ),
-            PopupKind::Combobox => {
-                non_modal(NonModalTab::Native, FocusOnOpen::Keep, FocusReturn::Never)
-            }
-            PopupKind::Popover => non_modal(
-                NonModalTab::Flow,
-                FocusOnOpen::First,
-                FocusReturn::IfFocusStillInside,
-            ),
-            PopupKind::Tooltip => {
-                non_modal(NonModalTab::Native, FocusOnOpen::Keep, FocusReturn::Never)
-            }
+            PopupKind::Menu => list(FocusOnOpen::Menu),
+            PopupKind::Select => list(FocusOnOpen::Select),
+            PopupKind::Combobox | PopupKind::Tooltip => hint,
+            PopupKind::Popover => PopupPolicy::NonModal {
+                dismiss: dismiss(true, false),
+                tab: NonModalTab::Flow,
+                focus_on_open: FocusOnOpen::Fixed(InitialFocus::First),
+                focus_return: FocusReturn::ByReason,
+            },
             PopupKind::Dialog => PopupPolicy::Modal {
-                dismiss: DismissPolicy {
+                dismiss: ModalDismissPolicy {
                     escape: Escape::Dismiss,
-                    outside_press: OutsidePress::DismissAndConsume,
+                    outside_press: ModalOutsidePress::Dismiss,
+                    window_blur: false,
                 },
-                focus_on_open: FocusOnOpen::First,
+                tab: ModalTab::Trap,
+                focus_on_open: FocusOnOpen::Fixed(InitialFocus::First),
                 focus_return: FocusReturn::Always,
             },
         }
@@ -128,12 +251,169 @@ impl PopupPolicy {
 
     pub fn tab_mode(self) -> TabMode {
         match self {
-            PopupPolicy::Modal { .. } => TabMode::Trap,
+            PopupPolicy::Modal { tab, .. } => match tab {
+                ModalTab::Close => TabMode::Close,
+                ModalTab::Trap => TabMode::Trap,
+            },
             PopupPolicy::NonModal { tab, .. } => match tab {
                 NonModalTab::Close => TabMode::Close,
                 NonModalTab::Flow => TabMode::Flow,
                 NonModalTab::Native => TabMode::Native,
             },
+        }
+    }
+
+    pub fn outside_press(self) -> OutsidePress {
+        match self {
+            PopupPolicy::Modal { dismiss, .. } => match dismiss.outside_press {
+                ModalOutsidePress::Ignore => OutsidePress::Ignore,
+                ModalOutsidePress::Dismiss => OutsidePress::DismissAndConsume,
+            },
+            PopupPolicy::NonModal { dismiss, .. } => dismiss.outside_press,
+        }
+    }
+
+    pub fn initial_focus(self, by: Opener) -> InitialFocus {
+        let (PopupPolicy::Modal { focus_on_open, .. }
+        | PopupPolicy::NonModal { focus_on_open, .. }) = self;
+        match (focus_on_open, by) {
+            (FocusOnOpen::Fixed(focus), _) => focus,
+            (FocusOnOpen::Menu, Opener::Press) => InitialFocus::Surface,
+            (FocusOnOpen::Menu, Opener::Keyboard(OpeningKey::Up)) => InitialFocus::Last,
+            (FocusOnOpen::Menu, _) => InitialFocus::First,
+            (FocusOnOpen::Select, Opener::Keyboard(OpeningKey::Home)) => InitialFocus::First,
+            (FocusOnOpen::Select, Opener::Keyboard(OpeningKey::End)) => InitialFocus::Last,
+            (FocusOnOpen::Select, _) => InitialFocus::SelectedOrFirst,
+        }
+    }
+
+    /// Where focus goes, and with what ring, as a popup opened by `opened_by` closes for
+    /// `reason`, by a key when `closed_by_key`.
+    ///
+    /// Tab always restores the trigger and continues from it, whatever `focus_return` says.
+    /// For the other reasons `Never` and `Always` are flat, and `ByReason` returns to the trigger after Escape, a
+    /// trigger press or an outside press that reached nothing focusable; yields to focus the
+    /// closing change moved after a selection or a programmatic close; and leaves focus alone
+    /// when it already went elsewhere (focus out, window blur, a press on something focusable)
+    /// or the trigger can't take it (disabled).
+    pub fn return_plan(
+        self,
+        opened_by: Opener,
+        reason: CloseReason,
+        closed_by_key: bool,
+    ) -> ReturnPlan {
+        let (PopupPolicy::Modal { focus_return, .. } | PopupPolicy::NonModal { focus_return, .. }) =
+            self;
+        let target = match (reason, focus_return) {
+            (CloseReason::Tab(direction), _) => ReturnTarget::ContinueTab(direction),
+            (_, FocusReturn::Never) => ReturnTarget::None,
+            (_, FocusReturn::Always) => ReturnTarget::Trigger,
+            (
+                CloseReason::Escape
+                | CloseReason::TriggerPress
+                | CloseReason::OutsidePress(OutsideTarget::Blocked | OutsideTarget::NonFocusable),
+                FocusReturn::ByReason,
+            ) => ReturnTarget::Trigger,
+            (CloseReason::Selection | CloseReason::Programmatic, FocusReturn::ByReason) => {
+                ReturnTarget::UnlessMoved
+            }
+            (
+                CloseReason::OutsidePress(OutsideTarget::Focusable)
+                | CloseReason::FocusOut
+                | CloseReason::WindowBlur
+                | CloseReason::Disabled,
+                FocusReturn::ByReason,
+            ) => ReturnTarget::None,
+        };
+        let ring = match target {
+            ReturnTarget::None => false,
+            ReturnTarget::ContinueTab(_) => true,
+            ReturnTarget::Trigger | ReturnTarget::UnlessMoved => {
+                matches!(opened_by, Opener::Keyboard(_))
+            }
+        };
+        ReturnPlan {
+            target,
+            visible: closed_by_key && ring,
+        }
+    }
+
+    fn allows(self, reason: CloseReason) -> bool {
+        match reason {
+            CloseReason::Escape => {
+                let (PopupPolicy::Modal {
+                    dismiss: ModalDismissPolicy { escape, .. },
+                    ..
+                }
+                | PopupPolicy::NonModal {
+                    dismiss: DismissPolicy { escape, .. },
+                    ..
+                }) = self;
+                escape == Escape::Dismiss
+            }
+            CloseReason::Tab(_) => self.tab_mode() == TabMode::Close,
+            CloseReason::OutsidePress(_) => self.outside_press() != OutsidePress::Ignore,
+            CloseReason::FocusOut => match self {
+                PopupPolicy::Modal { .. } => false,
+                PopupPolicy::NonModal { dismiss, .. } => dismiss.focus_out,
+            },
+            CloseReason::WindowBlur => match self {
+                PopupPolicy::Modal { dismiss, .. } => dismiss.window_blur,
+                PopupPolicy::NonModal { dismiss, .. } => dismiss.window_blur,
+            },
+            CloseReason::Selection
+            | CloseReason::TriggerPress
+            | CloseReason::Programmatic
+            | CloseReason::Disabled => true,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Popup {
+    policy: PopupPolicy,
+    phase: Phase,
+}
+
+impl Popup {
+    pub fn new(policy: PopupPolicy) -> Self {
+        Popup {
+            policy,
+            phase: Phase::Closed,
+        }
+    }
+
+    pub fn policy(&self) -> PopupPolicy {
+        self.policy
+    }
+
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    pub fn is_open(&self) -> bool {
+        matches!(self.phase, Phase::Open { .. })
+    }
+
+    /// One transition, or `None` when `input` changes nothing: the host then moves no focus.
+    pub fn apply(&mut self, input: Input) -> Option<Change> {
+        match (self.phase, input) {
+            (Phase::Closed, Input::Open(by)) => {
+                self.phase = Phase::Open { by };
+                Some(Change::Opened {
+                    by,
+                    focus: self.policy.initial_focus(by),
+                    visible: matches!(by, Opener::Keyboard(_)),
+                })
+            }
+            (Phase::Open { by }, Input::Close(reason)) if self.policy.allows(reason) => {
+                self.phase = Phase::Closed;
+                Some(Change::Closed {
+                    opened_by: by,
+                    reason,
+                })
+            }
+            _ => None,
         }
     }
 }
