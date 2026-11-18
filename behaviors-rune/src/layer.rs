@@ -4,7 +4,7 @@ use std::rc::Rc;
 use behaviors::overlay::{Escaped, Overlays, PopupId, Within};
 use rune::{El, Key, KeyEvent, Tx, el};
 
-use crate::keys;
+use crate::keys::{self, Keys};
 use crate::popup;
 
 /// Where the app keeps its window's [`Overlays`]: two paths into the root state, as a
@@ -97,6 +97,10 @@ pub(crate) fn escape_at<S: 'static>(
 struct ModalChain(Vec<El>);
 
 impl ModalChain {
+    fn leaf(modal: El) -> Self {
+        ModalChain(vec![modal])
+    }
+
     fn level<S>(modal: El, inner: Layer<S>) -> (Self, Vec<LayerError>) {
         let mut chain = vec![modal];
         chain.extend(inner.nonmodal);
@@ -106,7 +110,19 @@ impl ModalChain {
 }
 
 type OnWindowFocus<S> = Rc<dyn Fn(&mut S, bool, &mut Tx)>;
-type OnKey<S> = Rc<dyn Fn(&mut S, &KeyEvent, &mut Tx) -> bool>;
+pub(crate) type OnKey<S> = Rc<dyn Fn(&mut S, &KeyEvent, &mut Tx) -> bool>;
+
+/// A named part of a popup's content, which the popup's descriptor and its content both refer
+/// to: an alert dialog's cancel action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PartKey(pub &'static str);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Parts {
+    pub(crate) title: bool,
+    pub(crate) description: bool,
+    pub(crate) cancels: Vec<PartKey>,
+}
 
 /// One level of the window's overlays while the view builds it: the page, or the content of
 /// one open popup. Rune has no portals, so tree order is the only lever. An overlay is
@@ -131,6 +147,8 @@ pub struct Layer<S> {
     within: Within,
     nonmodal: Vec<El>,
     modal: Option<ModalChain>,
+    parts: Parts,
+    field_key: OnKey<S>,
     errors: Vec<LayerError>,
     window_focus: Option<OnWindowFocus<S>>,
     on_key: Option<OnKey<S>>,
@@ -144,6 +162,17 @@ pub enum LayerError {
     /// Two modals were opened from one level in one view. The window's `Overlays` never keeps
     /// both open, so a view that builds both read state from somewhere else.
     TwoModals { level: Option<&'static str> },
+    /// A dialog's content marked no title with [`Layer::title`], so the dialog has no name.
+    Untitled { dialog: &'static str },
+    /// An alert dialog's content didn't mark its cancel part exactly once with
+    /// [`Layer::cancel`], so focus has no least destructive action to open on.
+    CancelPart {
+        dialog: &'static str,
+        cancel: &'static str,
+        marked: usize,
+    },
+    /// A part of a popup's content was declared at the page level.
+    OutsidePopup { part: &'static str },
 }
 
 impl fmt::Display for LayerError {
@@ -152,6 +181,24 @@ impl fmt::Display for LayerError {
             LayerError::PollMissing => write!(f, "the app's poll doesn't call Window::poll"),
             LayerError::TwoModals { level } => {
                 write!(f, "two modals opened from {}", level.unwrap_or("the page"))
+            }
+            LayerError::Untitled { dialog } => {
+                write!(
+                    f,
+                    "dialog {dialog:?} has no title: mark one with Layer::title"
+                )
+            }
+            LayerError::CancelPart {
+                dialog,
+                cancel,
+                marked,
+            } => write!(
+                f,
+                "alert dialog {dialog:?} marked its cancel part {cancel:?} {marked} times: \
+                 mark it once with Layer::cancel"
+            ),
+            LayerError::OutsidePopup { part } => {
+                write!(f, "Layer::{part} names a part of a popup's content")
             }
         }
     }
@@ -162,7 +209,10 @@ impl std::error::Error for LayerError {}
 impl LayerError {
     fn is_miswiring(&self) -> bool {
         match self {
-            LayerError::PollMissing => true,
+            LayerError::PollMissing
+            | LayerError::Untitled { .. }
+            | LayerError::CancelPart { .. }
+            | LayerError::OutsidePopup { .. } => true,
             LayerError::TwoModals { .. } => false,
         }
     }
@@ -171,7 +221,10 @@ impl LayerError {
 impl<S: 'static> Layer<S> {
     /// The page level, for the view's root. `s` is the view's state.
     pub fn new(window: Window<S>, s: &S) -> Self {
-        let mut layer = Layer::at(window, Within::PAGE);
+        let page_key: OnKey<S> = Rc::new(move |s, ev, tx| {
+            escape_at(window, Within::PAGE, s, ev, tx) == EscapeAt::ClosedAbove
+        });
+        let mut layer = Layer::at(window, Within::PAGE, page_key);
         if (window.read)(s).poll_missing() {
             layer.errors.push(LayerError::PollMissing);
         }
@@ -191,6 +244,54 @@ impl<S: 'static> Layer<S> {
     /// A non-modal overlay the kit builds itself (a toast), at this level.
     pub fn overlay(&mut self, overlay: El) {
         self.nonmodal.push(overlay);
+    }
+
+    /// A key for an element of this popup's content, owned by the popup: focus on it counts as
+    /// inside. At the page level it is `name` itself.
+    pub fn key(&self, name: &str) -> String {
+        match self.within.parent() {
+            Some(PopupId(scope)) => Keys::new(scope).part(name),
+            None => name.to_owned(),
+        }
+    }
+
+    /// The dialog's title, in a dialog's content: the dialog is labelled by it. Required.
+    pub fn title(&mut self, title: El) -> El {
+        self.parts.title = true;
+        match self.content_keys_or_fail("title") {
+            Some(keys) => title.key(keys.title()),
+            None => title,
+        }
+    }
+
+    /// The dialog's description, in a dialog's content: the dialog is described by it.
+    pub fn description(&mut self, description: El) -> El {
+        self.parts.description = true;
+        match self.content_keys_or_fail("description") {
+            Some(keys) => description.key(keys.description()),
+            None => description,
+        }
+    }
+
+    /// An alert dialog's cancel action, the least destructive one: focus opens on it. `part`
+    /// is the one given to [`Dialog::alert`](crate::Dialog::alert), and an alert dialog's
+    /// content must mark it exactly once. The action is keyed under the dialog and always
+    /// enabled, since cancelling has to be possible.
+    pub fn cancel(&mut self, part: PartKey, action: El) -> El {
+        self.parts.cancels.push(part);
+        match self.content_keys_or_fail("cancel") {
+            Some(keys) => action.key(keys.part(part.0)).disabled(false).autofocus(),
+            None => action,
+        }
+    }
+
+    /// A text field in this level's content. A focused field runs no `on_key`, so without
+    /// this its Escape goes past the popup's own handling: a dialog can't refuse it without
+    /// losing focus, and a popover or a tooltip misses it. It sets the field's `on_input_key`
+    /// and lets every key but a handled Escape through to the editor.
+    pub fn field(&self, field: El) -> El {
+        let field_key = self.field_key.clone();
+        field.on_input_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| field_key(s, ev, tx))
     }
 
     /// The app's own window-focus handler. Rune delivers window focus to the view's root only,
@@ -239,13 +340,29 @@ impl<S: 'static> Layer<S> {
             }))
     }
 
-    pub(crate) fn nest(&self, id: PopupId) -> Layer<S> {
-        Layer::at(self.window, Within::popup(id))
+    pub(crate) fn nest(&self, id: PopupId, field_key: OnKey<S>) -> Layer<S> {
+        Layer::at(self.window, Within::popup(id), field_key)
+    }
+
+    pub(crate) fn parts(&self) -> &Parts {
+        &self.parts
+    }
+
+    pub(crate) fn fail(&mut self, error: LayerError) {
+        self.errors.push(error);
+    }
+
+    pub(crate) fn push_leaf_modal(&mut self, modal: El) {
+        self.set_modal(ModalChain::leaf(modal));
     }
 
     pub(crate) fn push_modal(&mut self, modal: El, inner: Layer<S>) {
         let (chain, errors) = ModalChain::level(modal, inner);
         self.errors.extend(errors);
+        self.set_modal(chain);
+    }
+
+    fn set_modal(&mut self, chain: ModalChain) {
         if self.modal.is_some() {
             self.errors.push(LayerError::TwoModals {
                 level: self.within.parent().map(|PopupId(scope)| scope),
@@ -254,15 +371,25 @@ impl<S: 'static> Layer<S> {
         self.modal = Some(chain);
     }
 
-    fn at(window: Window<S>, within: Within) -> Self {
+    fn at(window: Window<S>, within: Within, field_key: OnKey<S>) -> Self {
         Layer {
             window,
             within,
             nonmodal: Vec::new(),
             modal: None,
+            parts: Parts::default(),
+            field_key,
             errors: Vec::new(),
             window_focus: None,
             on_key: None,
         }
+    }
+
+    fn content_keys_or_fail(&mut self, part: &'static str) -> Option<Keys> {
+        let scope = self.within.parent().map(|PopupId(scope)| scope);
+        if scope.is_none() {
+            self.errors.push(LayerError::OutsidePopup { part });
+        }
+        scope.map(Keys::new)
     }
 }

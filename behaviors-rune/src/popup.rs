@@ -8,7 +8,7 @@ use behaviors::popup::{
     Change, CloseReason, OutsidePress, OutsideTarget, Popup, PopupPolicy, ReturnPlan, ReturnTarget,
 };
 use behaviors::{Collection, Direction, Effect};
-use rune::{Align, Color, El, Key, KeyEvent, Mods, ScrollSpec, Side, Transition, Tx, text};
+use rune::{Align, Color, El, Key, KeyEvent, Mods, ScrollSpec, Side, Transition, Tx, el, text};
 
 use crate::keys::Keys;
 use crate::layer::Window;
@@ -43,7 +43,7 @@ pub struct TriggerView<'a> {
     pub disabled: bool,
 }
 
-type RenderTrigger<S> = Rc<dyn for<'a> Fn(&S, &TriggerView<'a>) -> El>;
+pub(crate) type RenderTrigger<S> = Rc<dyn for<'a> Fn(&S, &TriggerView<'a>) -> El>;
 
 pub(crate) struct Chrome<S> {
     pub(crate) trigger: RenderTrigger<S>,
@@ -249,6 +249,40 @@ pub(crate) fn placed<S: 'static>(
         (window.write)(s).place(key, site, tx.clock());
         tx.live_only();
     })
+}
+
+pub(crate) fn button_trigger<S>(
+    render: &RenderTrigger<S>,
+    s: &S,
+    keys: Keys,
+    name: &str,
+    open: bool,
+) -> El {
+    let view = TriggerView {
+        name,
+        value: None,
+        open,
+        disabled: false,
+    };
+    render(s, &view)
+        .key(keys.owner())
+        .role("button")
+        .label(name)
+        .expanded(open)
+        .focusable(true)
+}
+
+/// Whether `ev` is a plain Return, not a repeat. Rune presses a focused button on Space only
+/// and sends Return to the window's default button, so a trigger that opens on Return as the
+/// library's other triggers do takes it in its own `on_key`.
+pub(crate) fn is_return(ev: &KeyEvent, tx: &Tx) -> bool {
+    ev.key == Key::Enter && ev.mods == Mods::default() && !tx.key_repeat()
+}
+
+pub(crate) fn centered(modal: El) -> El {
+    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center()
+        .child(modal)
 }
 
 pub(crate) fn row_of_element<C>(rows: &C, keys: Keys) -> HashMap<String, C::Key>

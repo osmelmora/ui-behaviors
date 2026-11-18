@@ -76,6 +76,18 @@ impl Keys {
         PopupId(self.scope)
     }
 
+    pub(crate) fn part(self, name: &str) -> String {
+        format!("{}/{name}", self.scope)
+    }
+
+    pub(crate) fn title(self) -> String {
+        self.part("title")
+    }
+
+    pub(crate) fn description(self) -> String {
+        self.part("description")
+    }
+
     pub(crate) fn popup(self) -> String {
         format!("{}{SURFACE}", self.scope)
     }

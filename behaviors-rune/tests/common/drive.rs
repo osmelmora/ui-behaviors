@@ -1,0 +1,115 @@
+use rune::{Key, KeyEvent, Mods, Runtime};
+use serde_json::Value;
+
+pub const FRAME: f64 = 1.0 / 60.0;
+
+pub const SHIFT: Mods = Mods {
+    shift: true,
+    ctrl: false,
+    alt: false,
+    cmd: false,
+    logo: false,
+};
+
+pub fn key<S: 'static>(rt: &mut Runtime<S>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    frames_for_a_resent_tab_and_the_poll_after_a_focus_move(rt);
+}
+
+pub fn frames_for_a_resent_tab_and_the_poll_after_a_focus_move<S: 'static>(rt: &mut Runtime<S>) {
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+}
+
+pub fn plain<S: 'static>(rt: &mut Runtime<S>, k: Key) {
+    key(rt, k, Mods::default());
+}
+
+pub fn space<S: 'static>(rt: &mut Runtime<S>) {
+    plain(rt, Key::Text(" ".into()));
+}
+
+pub fn typed<S: 'static>(rt: &mut Runtime<S>, text: &str) {
+    plain(rt, Key::Text(text.into()));
+}
+
+pub fn focus<S: 'static>(rt: &mut Runtime<S>, key: &'static str) {
+    rt.update(move |_, tx| tx.focus(key, true));
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+}
+
+pub fn focused<S: 'static>(rt: &Runtime<S>) -> String {
+    rt.elements()
+        .into_iter()
+        .filter(|e| e.focused)
+        .map(|e| {
+            let ring = if e.focus_visible { "(ring)" } else { "" };
+            format!("{}{ring}", e.key.unwrap_or_default())
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+pub fn rect<S: 'static>(rt: &Runtime<S>, key: &str) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        .unwrap_or_else(|| panic!("no element keyed {key}"))
+        .rect
+}
+
+pub fn center<S: 'static>(rt: &Runtime<S>, key: &str) -> (f32, f32) {
+    let r = rect(rt, key);
+    (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0)
+}
+
+pub fn hover<S: 'static>(rt: &mut Runtime<S>, key: &str) {
+    let (x, y) = center(rt, key);
+    rt.pointer_move(x, y);
+    rt.frame(FRAME);
+}
+
+pub fn click<S: 'static>(rt: &mut Runtime<S>, key: &str) {
+    hover(rt, key);
+    let (x, y) = center(rt, key);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+}
+
+pub fn find<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
+    if v["key"] == key {
+        return Some(v);
+    }
+    v["children"].as_array()?.iter().find_map(|c| find(c, key))
+}
+
+pub fn node<S: 'static>(rt: &Runtime<S>, key: &str) -> Value {
+    find(&rt.accessibility_json(), key)
+        .unwrap_or_else(|| panic!("no node keyed {key}"))
+        .clone()
+}
+
+pub fn has<S: 'static>(rt: &Runtime<S>, key: &str) -> bool {
+    find(&rt.accessibility_json(), key).is_some()
+}
+
+pub fn states(v: &Value) -> Vec<&str> {
+    v["states"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+pub fn button(key: &str) -> rune::El {
+    rune::el()
+        .key(key)
+        .role("button")
+        .label(key)
+        .focusable(true)
+        .size(120.0, 24.0)
+}

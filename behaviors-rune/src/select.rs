@@ -150,8 +150,7 @@ where
         };
         let trigger = popup::placed(trigger, self.wiring.window, keys.owner(), site);
         if view.open {
-            let inner = layer.nest(keys.id());
-            layer.push_modal(self.list(s, cx, &popup, within), inner);
+            layer.push_leaf_modal(self.list(s, cx, &popup, within));
         }
         if view.disabled {
             return trigger;

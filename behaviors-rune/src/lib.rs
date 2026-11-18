@@ -6,6 +6,9 @@
 //!
 //! - [`Select`] and [`MenuButton`]: a trigger and, while open, a modal popup mounted through a
 //!   [`Layer`]. `behaviors` owns every key, on the trigger and in the popup.
+//! - [`Dialog`] and its alert form: a modal that builds its content with its own [`Layer`]
+//!   level. Popups built in that content nest in it, mount in the order Rune needs, and close
+//!   before it does.
 //!
 //! Every popup's open phase lives in the app's [`behaviors::Overlays`], one per window, reached
 //! through a [`Window`]. The app returns [`Layer::mount`] as its view root and calls
@@ -20,6 +23,7 @@
 //! in the accessibility tree, so a popup's trigger and its `expanded` state read only while it
 //! is closed.
 
+mod dialog;
 mod keys;
 mod layer;
 mod lens;
@@ -31,7 +35,8 @@ mod select;
 pub mod testing;
 mod r#virtual;
 
-pub use layer::{Layer, LayerError, Window};
+pub use dialog::Dialog;
+pub use layer::{Layer, LayerError, PartKey, Window};
 pub use lens::Lens;
 pub use menu::{MenuButton, MenuItemView};
 pub use native::{NativeListbox, NativeState};
