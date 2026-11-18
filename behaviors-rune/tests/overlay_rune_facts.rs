@@ -316,6 +316,86 @@ mod inside {
     }
 }
 
+mod focus_names {
+    use super::*;
+
+    #[derive(Default)]
+    struct S {
+        focused: Vec<Option<String>>,
+    }
+
+    fn unkeyed(label: &str) -> El {
+        el().role("button")
+            .label(label)
+            .focusable(true)
+            .size(80.0, 20.0)
+    }
+
+    fn view(_: &S, _: &mut Cx<S>) -> El {
+        col()
+            .key("root")
+            .child(
+                el().key("popup")
+                    .child(unkeyed("unkeyed in the popup"))
+                    .child(el().key("tools").child(button("close"))),
+            )
+            .child(
+                el().key("page")
+                    .child(unkeyed("unkeyed on the page"))
+                    .child(el().key("footer").child(button("close"))),
+            )
+    }
+
+    fn poll(s: &mut S, _: f64, tx: &mut Tx) -> bool {
+        let focused = tx.focused().map(str::to_owned);
+        if s.focused.last() != Some(&focused) {
+            s.focused.push(focused);
+        }
+        false
+    }
+
+    fn press_under(rt: &mut Runtime<S>, parent: &str, leaf: impl Fn(&str) -> bool) {
+        let target = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.path.contains(parent) && e.focusable && leaf(&e.path))
+            .unwrap_or_else(|| panic!("nothing focusable under {parent}"));
+        let [x, y, w, h] = target.rect;
+        click_at(rt, x + w / 2.0, y + h / 2.0);
+        frame(rt);
+    }
+
+    fn runtime() -> Runtime<S> {
+        let mut rt = Runtime::new(S::default(), view, (400.0, 300.0), Env::default());
+        rt.poll = Some(poll);
+        rt.frame(0.0);
+        rt
+    }
+
+    #[test]
+    fn unkeyed_elements_under_different_parents_read_as_the_same_index() {
+        let mut rt = runtime();
+        press_under(&mut rt, "popup", |path| !path.contains("close"));
+        press_under(&mut rt, "page", |path| !path.contains("close"));
+        assert_eq!(
+            rt.state.focused,
+            [None, Some("#0".to_owned())],
+            "poll saw one name and no move between the two"
+        );
+        assert!(focused(&rt).is_empty(), "the focused element has no key");
+    }
+
+    #[test]
+    fn elements_sharing_a_leaf_key_under_different_parents_read_alike() {
+        let mut rt = runtime();
+        press_under(&mut rt, "tools", |_| true);
+        press_under(&mut rt, "footer", |_| true);
+        assert_eq!(rt.state.focused, [None, Some("close".to_owned())]);
+        let on = rt.elements().into_iter().find(|e| e.focused).unwrap();
+        assert!(on.path.contains("footer"), "{}", on.path);
+    }
+}
+
 mod centered {
     use super::*;
 

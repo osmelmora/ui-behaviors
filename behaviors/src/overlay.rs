@@ -73,9 +73,11 @@ pub enum Part<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FocusAt<'a> {
     Nothing,
+    /// An element the host has no name for, or names by position only. Nothing tells it from
+    /// another such element, so it is inside no popup.
+    Unkeyed,
     Element {
-        /// The host's name for the element, compared only for equality. An unkeyed element's
-        /// name is whatever the host calls it.
+        /// The host's name for the element, compared only for equality.
         key: &'a str,
         part: Part<'a>,
     },
@@ -84,7 +86,7 @@ pub enum FocusAt<'a> {
 impl<'a> FocusAt<'a> {
     fn key(self) -> Option<&'a str> {
         match self {
-            FocusAt::Nothing => None,
+            FocusAt::Nothing | FocusAt::Unkeyed => None,
             FocusAt::Element { key, .. } => Some(key),
         }
     }
@@ -155,6 +157,10 @@ pub struct Polled {
     pub shown: Option<Shown>,
     /// When to run `poll` again for a timer, on the same clock as `now`.
     pub wake: Option<f64>,
+    /// Focus left this popup for an element the host can't name ([`FocusAt::Unkeyed`]) on an
+    /// input the popup saw, so the element is likely in its content. The popup closes all the
+    /// same. Reported once per window, for the host to tell the developer to key the control.
+    pub unkeyed_focus: Option<PopupId>,
     /// State the view reads changed.
     pub changed: bool,
 }
@@ -182,6 +188,7 @@ pub struct Overlays {
     tooltips: TooltipGroup,
     at_last_poll: FocusAtLastPoll,
     health: Health,
+    reported_unkeyed_focus: bool,
 }
 
 /// The open popups in open order: a popup joins after its parent.
@@ -258,7 +265,9 @@ struct Watch {
     had_focus: bool,
     flow: Flow,
     pointer_over: bool,
-    heard_key: bool,
+    /// Since the last poll its surface heard a key, or a popup open inside it heard one or
+    /// was closed by its widget, which only an input it took does.
+    saw_input: bool,
     observed: Option<String>,
 }
 
@@ -414,6 +423,7 @@ impl Overlays {
                 open.session = popup.session();
             }
             (Some(_), Phase::Closed) => {
+                self.note_input(Within::popup(id));
                 self.close_descendants(id, now, &mut closed);
                 self.open.leave(id);
             }
@@ -483,12 +493,11 @@ impl Overlays {
         }
     }
 
-    /// Popup `id`'s surface heard a key, which it does only while focus is inside it.
+    /// Popup `id`'s surface heard a key, which it does only while focus is inside it. The
+    /// popups it is open in saw that key too.
     pub fn heard_key(&mut self, id: PopupId, now: f64) {
         self.health.input(now);
-        if let Some(open) = self.open.get_mut(id) {
-            open.watch.heard_key = true;
-        }
+        self.note_input(Within::popup(id));
     }
 
     /// The pointer entered or left a tooltip's trigger or its content. The host reports the
@@ -583,13 +592,16 @@ impl Overlays {
     ///    - **owned:** its trigger, surface, edges and content keyed under it, a library
     ///      trigger built within it ([`Overlays::set_sites`]), or anything inside an open
     ///      descendant, which is everything while a modal descendant is open;
-    ///    - **observed:** focus moved since the last poll and the popup saw the input that
-    ///      moved it. Either its surface heard a key ([`Overlays::heard_key`]), or the pointer
-    ///      was over its surface ([`Overlays::pointer_over`]) and focus arrived without the
-    ///      ring. The verdict holds while focus stays on that element.
+    ///    - **observed:** focus moved since the last poll, onto an element the host can name,
+    ///      and the popup saw the input that moved it. Either its surface heard a key
+    ///      ([`Overlays::heard_key`]), or a popup open inside it heard one or was closed by
+    ///      its widget ([`Overlays::commit`]), or the pointer was over its surface
+    ///      ([`Overlays::pointer_over`]) and focus arrived without the ring. The verdict
+    ///      holds while focus stays on that element.
     ///
-    ///    Anything else is outside, an element the host can't name and no focus at all
-    ///    included.
+    ///    Anything else is outside, no focus at all included. So is an element the host
+    ///    can't name ([`FocusAt::Unkeyed`]), wherever it is: nothing tells it from the same
+    ///    name elsewhere, and a verdict kept for it would hold on the page too.
     /// 3. **Tooltip focus.** Keyboard focus resting on a tooltip trigger shows its tooltip at
     ///    once, whenever the trigger's site is known. Once that tooltip hides for any reason
     ///    (Escape, a press, a takeover), it stays hidden until focus moves. Focus arriving
@@ -604,7 +616,15 @@ impl Overlays {
         let moved = at.key() != self.at_last_poll.key.as_deref();
 
         for open in self.open.parents_first_mut() {
-            open.watch.observe(at, ring, moved);
+            let saw = open.watch.observe(at, ring, moved);
+            let left_for_unkeyed = saw
+                && at == FocusAt::Unkeyed
+                && open.watch.had_focus
+                && open.policy.watches_focus();
+            if left_for_unkeyed && !self.reported_unkeyed_focus {
+                self.reported_unkeyed_focus = true;
+                out.unkeyed_focus = Some(open.id);
+            }
         }
         let watched: Vec<PopupId> = self
             .open
@@ -709,6 +729,14 @@ impl Overlays {
             .sites
             .get(key)
             .is_some_and(|site| self.in_subtree(site.within, level))
+    }
+
+    fn note_input(&mut self, level: Within) {
+        let mut level = level;
+        while let Some(open) = level.parent().and_then(|id| self.open.get_mut(id)) {
+            open.watch.saw_input = true;
+            level = Within(open.parent);
+        }
     }
 
     fn tooltip_focus(
@@ -841,12 +869,13 @@ impl Open {
 }
 
 impl Watch {
-    fn observe(&mut self, at: FocusAt<'_>, ring: bool, moved: bool) {
+    fn observe(&mut self, at: FocusAt<'_>, ring: bool, moved: bool) -> bool {
+        let saw = moved && (self.saw_input || (self.pointer_over && !ring));
         if moved {
-            let saw = self.heard_key || (self.pointer_over && !ring);
             self.observed = at.key().filter(|_| saw).map(str::to_owned);
         }
-        self.heard_key = false;
+        self.saw_input = false;
+        saw
     }
 }
 

@@ -25,9 +25,16 @@ use crate::tooltip::{self, Tooltip};
 /// **What counts as inside.** Rune tells a library which element has focus, not where it is.
 /// So focus is inside when the popover owns the key (its own parts, keys made with
 /// [`Layer::key`] in its content, widgets built in its content), or when it saw the input that
-/// moved focus: a key pressed with focus inside it, or a press with the pointer over it. An
-/// app-keyed or unkeyed control in the content therefore works by pointer and keyboard. Three
-/// cases read wrong:
+/// moved focus: a key pressed with focus inside it, a press with the pointer over it, or a
+/// pick in a Select or Menu Button open inside it. An app-keyed control in the content
+/// therefore works by pointer and keyboard. These cases read wrong:
+/// - **Key every focusable control in the content**, best with [`Layer::key`]. Rune names an
+///   unkeyed element by its position among its siblings, a name that elements on the page
+///   share. So focus on an unkeyed control always counts as outside, and the popover closes.
+///   Debug builds print a warning the first time that happens.
+/// - A control in the content and one on the page that share an app key read alike. Focus
+///   moving from the one inside to the one on the page is not seen, and the popover stays
+///   open. Keys made with [`Layer::key`] can't collide with the page's.
 /// - A text field must be wrapped with [`Layer::field`]. A raw field hides its keys from the
 ///   popover, so Tab from it onto an app-keyed control closes the popover, and its Escape
 ///   only blurs the field.

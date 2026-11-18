@@ -117,10 +117,19 @@ impl Keys {
     }
 }
 
+/// Rune names an unkeyed element `#n`, its index among its siblings, so two of them under
+/// different parents read alike.
+pub(crate) fn is_unkeyed(focused: &str) -> bool {
+    focused.starts_with('#')
+}
+
 pub(crate) fn focus_at(focused: Option<&str>) -> FocusAt<'_> {
     let Some(key) = focused else {
         return FocusAt::Nothing;
     };
+    if is_unkeyed(key) {
+        return FocusAt::Unkeyed;
+    }
     let part = if let Some((scope, _)) = key.split_once('/') {
         Part::Content(scope)
     } else if let Some(scope) = key.strip_suffix(SURFACE) {

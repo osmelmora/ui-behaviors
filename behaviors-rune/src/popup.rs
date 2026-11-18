@@ -10,7 +10,7 @@ use behaviors::popup::{
 use behaviors::{Collection, Direction, Effect};
 use rune::{Align, Color, El, Key, KeyEvent, Mods, ScrollSpec, Side, Transition, Tx, el, text};
 
-use crate::keys::Keys;
+use crate::keys::{self, Keys};
 use crate::layer::Window;
 use crate::tooltip::Tooltip;
 
@@ -226,12 +226,21 @@ pub(crate) fn carry_polled(tx: &mut Tx, polled: Polled) -> bool {
             FocusMove::HideRing => {
                 // Rune names an unkeyed element by its place among its siblings, which
                 // `Tx::focus` can't address: its ring stays.
-                let named = tx.focused().filter(|key| !key.starts_with('#'));
+                let named = tx.focused().filter(|key| !keys::is_unkeyed(key));
                 if let Some(key) = named.map(str::to_owned) {
                     tx.focus(key, false);
                 }
             }
         }
+    }
+    if cfg!(debug_assertions)
+        && let Some(PopupId(popup)) = polled.unkeyed_focus
+    {
+        eprintln!(
+            "behaviors: focus left popup {popup:?} for an unkeyed element, which Rune names by \
+             position, so the popup can't tell it from the page and closes. If the element is \
+             in the popup's content, key it with Layer::key."
+        );
     }
     if polled.shown.is_some_and(|shown| shown.instant) {
         tx.instant();

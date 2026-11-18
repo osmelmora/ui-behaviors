@@ -410,7 +410,7 @@ fn focus_on_anything_a_popover_neither_owns_nor_saw_arrive_closes_it() {
     let cases: [(&str, Setup, FocusAt<'_>); 7] = [
         ("an app element", nothing, el("email")),
         ("nothing", nothing, FocusAt::Nothing),
-        ("an element the host can't name", nothing, el("#3")),
+        ("an element the host can't name", nothing, FocusAt::Unkeyed),
         (
             "content keyed under another scope",
             nothing,
@@ -494,11 +494,11 @@ fn a_focus_move_the_popover_saw_the_input_for_counts_as_inside() {
             heard_key: false,
             pointer_over: false,
             ring: false,
-            at: el("#3"),
+            at: FocusAt::Unkeyed,
             open: false,
         },
         Case {
-            name: "an app shortcut heard inside that moved focus out: the known miss",
+            name: "limitation: an app shortcut heard inside that moved focus out",
             heard_key: true,
             pointer_over: true,
             ring: true,
@@ -518,8 +518,16 @@ fn a_focus_move_the_popover_saw_the_input_for_counts_as_inside() {
             heard_key: false,
             pointer_over: true,
             ring: false,
-            at: el("#0"),
-            open: true,
+            at: FocusAt::Unkeyed,
+            open: false,
+        },
+        Case {
+            name: "Tab onto an unkeyed control",
+            heard_key: true,
+            pointer_over: false,
+            ring: true,
+            at: FocusAt::Unkeyed,
+            open: false,
         },
     ];
     for case in cases {
@@ -911,4 +919,61 @@ fn a_trigger_built_in_a_popup_that_is_not_open_hangs_its_popup_off_the_page() {
     );
     let _ = overlays.set_sites([("filters", built_in(within("closed")))], 0.0);
     assert_eq!(tree(&overlays), [("settings", None), ("filters", None)]);
+}
+
+#[test]
+fn an_input_a_popup_inside_took_counts_for_the_popups_it_is_open_in() {
+    type Input = fn(&mut Overlays);
+    let inputs: [(&str, Input); 3] = [
+        ("a pick that closed a list", |o| {
+            close(o, "inner", select(), CloseReason::Selection);
+        }),
+        ("a key a popover's surface heard", |o| {
+            close(o, "inner", select(), CloseReason::Escape);
+            open(o, "inner", within("pop"), popover(), ENTER);
+            let _ = o.poll(0.0, content("inner", "inner/first"), true);
+            o.heard_key(PopupId("inner"), 0.0)
+        }),
+        ("a key heard two levels down, before both closed", |o| {
+            open(o, "sub", within("inner"), select(), ENTER);
+            let _ = o.poll(0.0, content("sub", "sub/row/1"), true);
+            o.heard_key(PopupId("sub"), 0.0);
+            let _ = o.window_blur(0.0);
+        }),
+    ];
+    for (name, input) in inputs {
+        let mut overlays = focused_popover();
+        open(&mut overlays, "inner", within("pop"), select(), ENTER);
+        let _ = overlays.poll(0.0, content("inner", "inner/row/1"), true);
+        input(&mut overlays);
+        let _ = overlays.poll(0.0, el("apply"), true);
+        assert!(overlays.is_open(PopupId("pop")), "{name}");
+
+        let _ = overlays.poll(0.0, el("after"), true);
+        assert!(
+            !overlays.is_open(PopupId("pop")),
+            "{name}: the next move is judged afresh"
+        );
+    }
+}
+
+#[test]
+fn focus_leaving_for_an_unkeyed_element_on_an_input_the_popup_saw_is_reported_once() {
+    let mut overlays = focused_popover();
+    overlays.heard_key(PopupId("pop"), 0.0);
+    let polled = overlays.poll(0.0, FocusAt::Unkeyed, true);
+    assert_eq!(polled.closed, [gone("pop", ENTER, CloseReason::FocusOut)]);
+    assert_eq!(polled.unkeyed_focus, Some(PopupId("pop")));
+
+    open(&mut overlays, "pop", PAGE, popover(), ENTER);
+    let _ = overlays.poll(0.0, content("pop", "pop/first"), true);
+    overlays.heard_key(PopupId("pop"), 0.0);
+    let polled = overlays.poll(0.0, FocusAt::Unkeyed, true);
+    assert_eq!(polled.closed.len(), 1);
+    assert_eq!(polled.unkeyed_focus, None, "once per window");
+
+    let mut overlays = focused_popover();
+    let polled = overlays.poll(0.0, FocusAt::Unkeyed, false);
+    assert_eq!(polled.closed.len(), 1);
+    assert_eq!(polled.unkeyed_focus, None, "an input it never saw");
 }

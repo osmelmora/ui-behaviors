@@ -92,7 +92,6 @@ fn filters_content(s: &App, cx: &mut Cx<App>, inner: &mut Layer<App>) -> El {
             .child(button(&inner.key("ripe")))
             .child(button("apply"))
             .child(inner.field(field("name", &s.name).on_edit(|s: &mut App| &mut s.name)))
-            .child(el().key("inner-unkeyed").child(unkeyed("unkeyed inside")))
             .child(fruit().view(s, cx, "Fruit", inner))
             .child(button(&inner.key("last"))),
     }
@@ -234,7 +233,7 @@ fn an_empty_popover_rests_focus_on_itself() {
 #[test]
 fn tab_runs_through_the_popover_then_closes_it_and_moves_past_the_trigger() {
     let mut rt = opened(Content::Full);
-    for stop in ["apply(ring)", "name(ring)", "(ring)", "fruit(ring)"] {
+    for stop in ["apply(ring)", "name(ring)", "fruit(ring)"] {
         plain(&mut rt, Key::Tab);
         assert_eq!(focused(&rt), stop);
         assert!(open(&rt), "open on {stop}");
@@ -326,7 +325,7 @@ fn a_press_on_empty_space_or_an_unkeyed_page_control_closes_it() {
 #[test]
 fn a_press_on_anything_inside_keeps_it_open() {
     let mut rt = opened(Content::Full);
-    for target in ["filters/last", "apply", "name", "inner-unkeyed", "apply"] {
+    for target in ["filters/last", "apply", "name", "apply"] {
         click(&mut rt, target);
         settle(&mut rt);
         assert!(open(&rt), "{target}");
@@ -370,12 +369,12 @@ fn focus_leaving_by_keyboard_closes_it_while_the_pointer_rests_inside() {
 }
 
 #[test]
-fn an_app_shortcut_that_moves_focus_out_keeps_it_open_until_focus_moves_again() {
+fn limitation_an_app_shortcut_heard_inside_that_moves_focus_out_leaves_it_open() {
     let mut rt = opened(Content::Full);
     typed(&mut rt, "j");
     settle(&mut rt);
     assert_eq!(focused(&rt), "after(ring)");
-    assert!(open(&rt), "the documented miss");
+    assert!(open(&rt), "the popover heard the key that moved focus");
 
     focus(&mut rt, "before");
     assert!(!open(&rt));
@@ -533,7 +532,7 @@ fn a_popover_inside_a_dialog_sits_under_its_trigger_and_takes_the_first_escape()
 #[test]
 fn tab_out_of_a_popover_inside_a_dialog_moves_on_inside_the_dialog() {
     let mut rt = in_dialog();
-    for _ in 0..6 {
+    for _ in 0..5 {
         plain(&mut rt, Key::Tab);
     }
     settle(&mut rt);
@@ -644,6 +643,248 @@ mod trigger_moves_between_levels {
         assert!(
             !mounted(&rt, "filters-popup"),
             "the popover inside the dialog closed with it, not a frame later when focus left"
+        );
+    }
+}
+
+mod widgets_inside_move_focus_inside {
+    use behaviors::menu::Invocation;
+    use behaviors::{Menu, Overlays, Select};
+    use behaviors_rune::{Layer, MenuButton, Popover, Select as RuneSelect, Window, lens, window};
+    use rune::{Cx, El, Env, Key, Runtime, Transition, Tx, col, text};
+
+    use crate::common::drive::*;
+    use crate::common::{Command, FRUIT, Fruit, Group, commands};
+
+    const WINDOW: Window<App> = window!(App => overlays);
+
+    struct App {
+        overlays: Overlays,
+        commands: Vec<Command>,
+        edit: Menu<&'static str, Group>,
+        fruits: Vec<Fruit>,
+        fruit: Select<&'static str>,
+        log: Vec<String>,
+    }
+
+    fn edit() -> MenuButton<App, Vec<Command>> {
+        MenuButton::new("edit", WINDOW, lens!(App => commands, edit))
+            .transition(Transition::none())
+            .trigger(|_, t| text(t.name.to_owned()).size(100.0, 24.0))
+            .surface(|_| col().w(160.0).padding(4.0))
+            .item(|_, item| text(item.label.to_string()).h(24.0))
+            .on_invoke(|s: &mut App, invocation, tx: &mut Tx| {
+                let (Invocation::Action(key)
+                | Invocation::Checkbox { key, .. }
+                | Invocation::Radio { key, .. }) = invocation;
+                s.log.push(key.to_owned());
+                tx.focus("apply", true);
+            })
+    }
+
+    fn fruit() -> RuneSelect<App, Vec<Fruit>> {
+        RuneSelect::new("fruit", WINDOW, lens!(App => fruits, fruit))
+            .transition(Transition::none())
+            .trigger(|_, t| text(t.name.to_owned()).size(100.0, 24.0))
+            .surface(|_| col().w(160.0).padding(4.0))
+            .row(|_, row| text(row.label.to_string()).h(24.0))
+            .on_change(|s: &mut App, value, tx: &mut Tx| {
+                s.log.push(value.to_owned());
+                tx.focus("apply", true);
+            })
+    }
+
+    fn view(s: &App, cx: &mut Cx<App>) -> El {
+        let mut layer = Layer::new(WINDOW, s);
+        let popover = Popover::new("filters", WINDOW)
+            .transition(Transition::none())
+            .surface(|_| col().size(220.0, 140.0))
+            .view(s, cx, "Filters", &mut layer, |s, cx, inner| {
+                col()
+                    .child(edit().view(s, cx, "Edit", inner))
+                    .child(fruit().view(s, cx, "Fruit", inner))
+                    .child(button("apply"))
+            });
+        let page = col()
+            .child(button("before"))
+            .child(popover)
+            .child(button("after"));
+        layer
+            .mount(page)
+            .unwrap_or_else(|error| text(error.to_string()).key("mount-error"))
+    }
+
+    fn opened() -> Runtime<App> {
+        let app = App {
+            overlays: Overlays::new(),
+            commands: commands(),
+            edit: Menu::new(),
+            fruits: FRUIT.map(|(name, enabled)| Fruit { name, enabled }).into(),
+            fruit: Select::new(Some("Banana")),
+            log: Vec::new(),
+        };
+        let mut rt = Runtime::new(app, view, (480.0, 420.0), Env::default());
+        rt.poll = Some(|s: &mut App, now, tx| WINDOW.poll(s, now, tx));
+        rt.set_full_keyboard_access(true);
+        rt.frame(0.0);
+        focus(&mut rt, "filters");
+        plain(&mut rt, Key::Enter);
+        settle(&mut rt);
+        assert!(mounted(&rt, "filters-popup"));
+        rt
+    }
+
+    #[test]
+    fn a_menu_item_whose_action_focuses_an_app_keyed_control_inside_keeps_it_open() {
+        let mut rt = opened();
+        focus(&mut rt, "edit");
+        plain(&mut rt, Key::Down);
+        settle(&mut rt);
+        assert!(mounted(&rt, "edit-popup"));
+        plain(&mut rt, Key::Enter);
+        settle(&mut rt);
+        assert_eq!(rt.state.log, ["Cut"]);
+        assert_eq!(focused(&rt), "apply(ring)");
+        assert!(mounted(&rt, "filters-popup"), "the menu heard the key");
+    }
+
+    #[test]
+    fn a_pressed_menu_item_whose_action_focuses_inside_keeps_it_open() {
+        let mut rt = opened();
+        click(&mut rt, "edit");
+        settle(&mut rt);
+        assert!(mounted(&rt, "edit-popup"));
+        click(&mut rt, "edit/row/Cut");
+        settle(&mut rt);
+        assert_eq!(rt.state.log, ["Cut"]);
+        assert_eq!(focused(&rt), "apply(ring)");
+        assert!(mounted(&rt, "filters-popup"), "the menu took the press");
+    }
+
+    #[test]
+    fn a_select_choice_whose_change_focuses_an_app_keyed_control_inside_keeps_it_open() {
+        let mut rt = opened();
+        focus(&mut rt, "fruit");
+        plain(&mut rt, Key::Down);
+        settle(&mut rt);
+        plain(&mut rt, Key::Down);
+        plain(&mut rt, Key::Enter);
+        settle(&mut rt);
+        assert_eq!(rt.state.log.len(), 1);
+        assert_eq!(focused(&rt), "apply(ring)");
+        assert!(mounted(&rt, "filters-popup"), "the list heard the key");
+    }
+}
+
+mod names_rune_cannot_tell_apart {
+    use behaviors::Overlays;
+    use behaviors_rune::{Layer, Popover, Window, window};
+    use rune::{Cx, El, Env, Runtime, Transition, col, el, text};
+
+    use crate::common::drive::*;
+
+    const WINDOW: Window<App> = window!(App => overlays);
+
+    #[derive(Default)]
+    struct App {
+        overlays: Overlays,
+        presses: Vec<&'static str>,
+    }
+
+    fn pressable(el: El, name: &'static str) -> El {
+        el.on_press(move |s: &mut App| s.presses.push(name))
+    }
+
+    fn unkeyed(label: &'static str) -> El {
+        let button = el()
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .size(120.0, 24.0);
+        pressable(button, label)
+    }
+
+    fn view(s: &App, cx: &mut Cx<App>) -> El {
+        let mut layer = Layer::new(WINDOW, s);
+        let popover = Popover::new("filters", WINDOW)
+            .transition(Transition::none())
+            .surface(|_| col().size(200.0, 120.0))
+            .view(s, cx, "Filters", &mut layer, |_, _, inner| {
+                col()
+                    .child(button(&inner.key("ripe")))
+                    .child(el().key("unkeyed-inside").child(unkeyed("inside")))
+                    .child(
+                        el().key("tools")
+                            .child(pressable(button("close"), "close inside")),
+                    )
+            });
+        let page = col()
+            .child(button("before"))
+            .child(popover)
+            .child(button("after"))
+            .child(el().key("far").size(100.0, 100.0))
+            .child(
+                el().key("footer")
+                    .child(pressable(button("close"), "close on the page")),
+            );
+        layer
+            .mount(page)
+            .unwrap_or_else(|error| text(error.to_string()).key("mount-error"))
+    }
+
+    fn opened() -> Runtime<App> {
+        let mut rt = Runtime::new(App::default(), view, (480.0, 420.0), Env::default());
+        rt.poll = Some(|s: &mut App, now, tx| WINDOW.poll(s, now, tx));
+        rt.set_full_keyboard_access(true);
+        rt.frame(0.0);
+        click(&mut rt, "filters");
+        settle(&mut rt);
+        assert!(open(&rt));
+        rt
+    }
+
+    fn open(rt: &Runtime<App>) -> bool {
+        mounted(rt, "filters-popup")
+    }
+
+    fn press_the_one_keyed_close_under(rt: &mut Runtime<App>, ancestor: &str) {
+        let close = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.path.contains(ancestor) && e.key.as_deref() == Some("close"))
+            .unwrap_or_else(|| panic!("no close under {ancestor}"));
+        let [x, y, w, h] = close.rect;
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        rt.pointer_move(x, y);
+        rt.frame(FRAME);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(rt);
+    }
+
+    #[test]
+    fn focus_on_an_unkeyed_control_inside_closes_the_popover() {
+        let mut rt = opened();
+        click(&mut rt, "unkeyed-inside");
+        settle(&mut rt);
+        assert_eq!(rt.state.presses, ["inside"]);
+        assert!(
+            !open(&rt),
+            "an unkeyed control reads like any other: it must not hold the popover open"
+        );
+    }
+
+    #[test]
+    fn limitation_a_page_control_keyed_like_one_inside_leaves_the_popover_open() {
+        let mut rt = opened();
+        press_the_one_keyed_close_under(&mut rt, "filters-popup");
+        assert!(open(&rt), "a press inside keeps it open");
+
+        press_the_one_keyed_close_under(&mut rt, "footer");
+        assert_eq!(rt.state.presses, ["close inside", "close on the page"]);
+        assert!(
+            open(&rt),
+            "Rune names both controls `close`, so focus is not seen to move"
         );
     }
 }
