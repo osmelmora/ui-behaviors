@@ -68,8 +68,7 @@ fn with_triggers(within: Within) -> Overlays {
         within,
         tooltip: true,
     };
-    overlays.place("save", site, 0.0);
-    overlays.place("open", site, 0.0);
+    let _ = overlays.set_sites([("save", site), ("open", site)], 0.0);
     overlays
 }
 
@@ -445,4 +444,90 @@ fn a_pressed_trigger_that_went_away_with_its_popup_holds_no_hover_off_when_it_re
     open_popup(&mut overlays, "settings", PAGE, PopupKind::Dialog);
     let _ = overlays.tooltip_hover("done", inside, TipPart::Trigger, true, 5.0);
     assert_eq!(overlays.next_wake(), Some(5.6));
+}
+
+#[test]
+fn keyboard_focus_resting_on_a_trigger_shows_its_tooltip_once_its_site_arrives() {
+    let mut overlays = Overlays::new();
+    assert_eq!(overlays.poll(1.0, el("save"), true).shown, None);
+    let site = Site {
+        within: PAGE,
+        tooltip: true,
+    };
+    let shown = Some(Shown {
+        trigger: "save",
+        instant: true,
+    });
+    assert_eq!(overlays.set_sites([("save", site)], 1.0), (shown, true));
+    assert_eq!(overlays.tooltip(), Some("save"));
+    assert_eq!(overlays.set_sites([("save", site)], 1.0), (None, false));
+
+    let mut overlays = Overlays::new();
+    let _ = overlays.poll(1.0, el("save"), false);
+    assert_eq!(overlays.set_sites([("save", site)], 1.0), (None, false));
+    assert_eq!(overlays.poll(1.1, el("save"), false).shown, None);
+    assert_eq!(
+        overlays.tooltip(),
+        None,
+        "focus without the ring shows nothing"
+    );
+}
+
+#[test]
+fn a_tooltip_that_hid_under_resting_focus_stays_hidden_until_focus_moves() {
+    type Hide = fn(&mut Overlays);
+    let hides: [(&str, Hide); 4] = [
+        ("Escape", |o| {
+            assert!(matches!(o.escape(PAGE, 1.1), Escaped::Closed(_)));
+        }),
+        ("a reported press", |o| {
+            assert!(o.tooltip_pressed("save", 1.1));
+        }),
+        ("window blur", |o| {
+            assert_eq!(o.window_blur(1.1).len(), 1);
+        }),
+        ("another trigger's hover taking over, then leaving", |o| {
+            assert!(enter(o, "open", 1.1).is_some());
+            leave(o, "open", 1.15);
+            assert_eq!(o.poll(1.3, el("save"), true).closed.len(), 1);
+        }),
+    ];
+    for (name, hide) in hides {
+        let mut overlays = with_triggers(PAGE);
+        assert!(
+            overlays.poll(1.0, el("save"), true).shown.is_some(),
+            "{name}"
+        );
+        hide(&mut overlays);
+        assert_eq!(overlays.poll(1.4, el("save"), true).shown, None, "{name}");
+        assert_eq!(overlays.tooltip(), None, "{name}: focus still rests there");
+
+        let _ = overlays.poll(1.5, el("elsewhere"), true);
+        assert!(
+            overlays.poll(1.6, el("save"), true).shown.is_some(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_trigger_that_loses_its_tooltip_or_leaves_the_view_hides_it() {
+    let with_tooltip = |tooltip| Site {
+        within: PAGE,
+        tooltip,
+    };
+    type Table = Vec<(&'static str, Site)>;
+    let tables: [(&str, Table); 2] = [
+        (
+            "built without its tooltip",
+            vec![("save", with_tooltip(false))],
+        ),
+        ("not built", vec![("open", with_tooltip(true))]),
+    ];
+    for (name, table) in tables {
+        let mut overlays = shown_by_hover();
+        assert_eq!(overlays.set_sites(table, 2.0), (None, true), "{name}");
+        assert_eq!(overlays.tooltip(), None, "{name}");
+        assert_eq!(overlays.next_wake(), None, "{name}");
+    }
 }

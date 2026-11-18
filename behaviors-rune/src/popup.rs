@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::fmt::Display;
 use std::rc::Rc;
 
-use behaviors::overlay::{Closed, Edge, FocusMove, Overlay, Polled, PopupId, Site, Within};
+use behaviors::overlay::{Closed, Edge, FocusMove, Overlay, Polled, PopupId, Within};
 use behaviors::popup::{
     Change, CloseReason, OutsidePress, OutsideTarget, Popup, PopupPolicy, ReturnPlan, ReturnTarget,
 };
@@ -240,18 +240,6 @@ pub(crate) fn carry_polled(tx: &mut Tx, polled: Polled) -> bool {
         tx.wake_at(due);
     }
     polled.changed
-}
-
-pub(crate) fn placed<S: 'static>(
-    trigger: El,
-    window: Window<S>,
-    key: &'static str,
-    site: Site,
-) -> El {
-    trigger.on_layout_tx(move |s: &mut S, _rect, tx: &mut Tx| {
-        (window.write)(s).place(key, site, tx.clock());
-        tx.live_only();
-    })
 }
 
 pub(crate) fn button_trigger<S>(

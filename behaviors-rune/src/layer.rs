@@ -1,8 +1,9 @@
 use std::fmt;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use behaviors::overlay::{Escaped, Overlays, PopupId, Within};
-use rune::{El, Key, KeyEvent, Tx, el};
+use behaviors::overlay::{Escaped, Overlays, PopupId, Site, Within};
+use rune::{El, Key, KeyEvent, Transition, Tx, el};
 
 use crate::keys::{self, Keys};
 use crate::popup;
@@ -101,12 +102,37 @@ impl ModalChain {
         ModalChain(vec![modal])
     }
 
-    fn level<S>(modal: El, inner: Layer<S>) -> (Self, Vec<LayerError>) {
+    fn level(modal: El, nonmodal: Vec<El>, inner: Option<ModalChain>) -> Self {
         let mut chain = vec![modal];
-        chain.extend(inner.nonmodal);
-        chain.extend(inner.modal.into_iter().flat_map(|inner| inner.0));
-        (ModalChain(chain), inner.errors)
+        chain.extend(nonmodal);
+        chain.extend(inner.into_iter().flat_map(|inner| inner.0));
+        ModalChain(chain)
     }
+}
+
+/// Hands the window the frame's site table. Rune reports an element's layout once when it
+/// mounts, through the handler built with it. The table's digest keys this element, so a
+/// changed table mounts a new one, whose report carries that table. With no transition the
+/// old one leaves at once: an element still exiting would be reused under its old key.
+fn sites_report<S: 'static>(window: Window<S>, mut sites: Vec<(&'static str, Site)>) -> El {
+    sites.sort_unstable_by_key(|(key, _)| *key);
+    let mut digest = DefaultHasher::new();
+    for (key, site) in &sites {
+        (key, site.within, site.tooltip).hash(&mut digest);
+    }
+    el().key(format!("behaviors/sites/{:016x}", digest.finish()))
+        .size(0.0, 0.0)
+        .a11y_hidden()
+        .transition(Transition::none())
+        .on_layout_tx(move |s: &mut S, _, tx: &mut Tx| {
+            let (shown, changed) = (window.write)(s).set_sites(sites.iter().copied(), tx.clock());
+            if shown.is_some_and(|shown| shown.instant) {
+                tx.instant();
+            }
+            if !changed {
+                tx.live_only();
+            }
+        })
 }
 
 type OnWindowFocus<S> = Rc<dyn Fn(&mut S, bool, &mut Tx)>;
@@ -147,6 +173,7 @@ pub struct Layer<S> {
     within: Within,
     nonmodal: Vec<El>,
     modal: Option<ModalChain>,
+    sites: Vec<(&'static str, Site)>,
     parts: Parts,
     field_key: OnKey<S>,
     errors: Vec<LayerError>,
@@ -323,6 +350,7 @@ impl<S: 'static> Layer<S> {
             .w_full()
             .h_full()
             .child(page.w_full().h_full())
+            .child(sites_report(window, self.sites))
             .children(self.nonmodal)
             .children(self.modal.map(|chain| chain.0).unwrap_or_default())
             .on_window_focus(move |s: &mut S, focused: bool, tx: &mut Tx| {
@@ -352,10 +380,20 @@ impl<S: 'static> Layer<S> {
         self.errors.push(error);
     }
 
+    /// The view built the library trigger keyed `key` at this level.
+    pub(crate) fn site(&mut self, key: &'static str, tooltip: bool) {
+        let site = Site {
+            within: self.within,
+            tooltip,
+        };
+        self.sites.push((key, site));
+    }
+
     pub(crate) fn push_nonmodal(&mut self, surface: El, inner: Layer<S>) {
         self.nonmodal.push(surface);
         self.nonmodal.extend(inner.nonmodal);
         self.errors.extend(inner.errors);
+        self.sites.extend(inner.sites);
         self.hoist_modal_opened_in_nonmodal(inner.modal);
     }
 
@@ -370,9 +408,9 @@ impl<S: 'static> Layer<S> {
     }
 
     pub(crate) fn push_modal(&mut self, modal: El, inner: Layer<S>) {
-        let (chain, errors) = ModalChain::level(modal, inner);
-        self.errors.extend(errors);
-        self.set_modal(chain);
+        self.errors.extend(inner.errors);
+        self.sites.extend(inner.sites);
+        self.set_modal(ModalChain::level(modal, inner.nonmodal, inner.modal));
     }
 
     fn set_modal(&mut self, chain: ModalChain) {
@@ -390,6 +428,7 @@ impl<S: 'static> Layer<S> {
             within,
             nonmodal: Vec::new(),
             modal: None,
+            sites: Vec::new(),
             parts: Parts::default(),
             field_key,
             errors: Vec::new(),

@@ -561,3 +561,89 @@ fn closing_the_dialog_closes_the_popover_open_inside_it() {
     plain(&mut rt, Key::Enter);
     assert!(has(&rt, "settings-popup") && !open(&rt));
 }
+
+mod trigger_moves_between_levels {
+    use behaviors::Overlays;
+    use behaviors::popup::{CloseReason, Input, Opener};
+    use behaviors_rune::{Dialog, Layer, Popover, Window, window};
+    use rune::{Cx, El, Env, Key, Runtime, Transition, col, text};
+
+    use crate::common::drive::*;
+
+    const WINDOW: Window<App> = window!(App => overlays);
+
+    struct App {
+        overlays: Overlays,
+        trigger_in_dialog: bool,
+    }
+
+    fn dialog() -> Dialog<App> {
+        Dialog::new("dialog", WINDOW)
+            .transition(Transition::none())
+            .surface(|_| col().size(240.0, 120.0))
+    }
+
+    fn popover(s: &App, cx: &mut Cx<App>, layer: &mut Layer<App>) -> El {
+        Popover::new("filters", WINDOW)
+            .transition(Transition::none())
+            .surface(|_| col().size(120.0, 80.0))
+            .view(s, cx, "Filters", layer, |_, _, inner| {
+                col().child(button(&inner.key("first")))
+            })
+    }
+
+    fn view(s: &App, cx: &mut Cx<App>) -> El {
+        let mut layer = Layer::new(WINDOW, s);
+        let dialog = dialog().view(s, cx, "Dialog", &mut layer, |s, cx, inner| {
+            let body = col()
+                .child(inner.title(text("Dialog")))
+                .child(button("dialog-first"));
+            if s.trigger_in_dialog {
+                body.child(popover(s, cx, inner))
+            } else {
+                body
+            }
+        });
+        let page = col().child(dialog);
+        let page = if s.trigger_in_dialog {
+            page
+        } else {
+            page.child(popover(s, cx, &mut layer))
+        };
+        layer.mount(page).unwrap()
+    }
+
+    #[test]
+    fn an_open_popover_whose_trigger_moved_into_a_dialog_closes_with_that_dialog() {
+        let app = App {
+            overlays: Overlays::new(),
+            trigger_in_dialog: false,
+        };
+        let mut rt = Runtime::new(app, view, (400.0, 300.0), Env::default());
+        rt.poll = Some(|s: &mut App, now, tx| WINDOW.poll(s, now, tx));
+        rt.set_full_keyboard_access(true);
+        rt.frame(0.0);
+        focus(&mut rt, "filters");
+        plain(&mut rt, Key::Enter);
+        settle(&mut rt);
+        assert!(mounted(&rt, "filters-popup"));
+
+        rt.update(|s, tx| {
+            s.trigger_in_dialog = true;
+            dialog().dispatch(s, Input::Open(Opener::Programmatic), tx);
+        });
+        settle(&mut rt);
+        assert!(mounted(&rt, "filters-popup"), "it moved with its trigger");
+
+        rt.update(|s, tx| {
+            dialog().dispatch(s, Input::Close(CloseReason::Programmatic), tx);
+            s.trigger_in_dialog = false;
+        });
+        rt.frame(FRAME);
+        assert!(!mounted(&rt, "dialog-popup"));
+        assert!(
+            !mounted(&rt, "filters-popup"),
+            "the popover inside the dialog closed with it, not a frame later when focus left"
+        );
+    }
+}

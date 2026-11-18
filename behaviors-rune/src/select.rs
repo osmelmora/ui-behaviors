@@ -152,7 +152,7 @@ where
             None => trigger,
         };
         let tooltip = self.chrome.tooltip.as_ref();
-        let trigger = tooltip::place_trigger(trigger, s, layer, self.wiring.window, keys, tooltip);
+        let trigger = tooltip::place_trigger(trigger, s, layer, keys, tooltip);
         if view.open {
             layer.push_leaf_modal(self.list(s, cx, &popup, within));
         }

@@ -341,16 +341,18 @@ fn focus_on_what_a_popover_owns_keeps_it_open() {
             content("pop", "pop/more"),
         ),
         (
-            "a library trigger laid out within it",
+            "a library trigger built within it",
             |o| {
-                o.place(
-                    "fruit",
-                    Site {
-                        within: within("pop"),
-                        tooltip: false,
-                    },
+                let _ = o.set_sites(
+                    [(
+                        "fruit",
+                        Site {
+                            within: within("pop"),
+                            tooltip: false,
+                        },
+                    )],
                     0.0,
-                )
+                );
             },
             el("fruit"),
         ),
@@ -379,12 +381,14 @@ fn focus_on_what_a_popover_owns_keeps_it_open() {
             "a trigger within a popover open inside it",
             |o| {
                 open(o, "nested", within("pop"), popover(), Opener::Press);
-                o.place(
-                    "fruit",
-                    Site {
-                        within: within("nested"),
-                        tooltip: false,
-                    },
+                let _ = o.set_sites(
+                    [(
+                        "fruit",
+                        Site {
+                            within: within("nested"),
+                            tooltip: false,
+                        },
+                    )],
                     0.0,
                 );
             },
@@ -418,16 +422,18 @@ fn focus_on_anything_a_popover_neither_owns_nor_saw_arrive_closes_it() {
             edge("other", "other-end", Edge::End),
         ),
         (
-            "a library trigger laid out at the page",
+            "a library trigger built at the page",
             |o| {
-                o.place(
-                    "fruit",
-                    Site {
-                        within: PAGE,
-                        tooltip: false,
-                    },
+                let _ = o.set_sites(
+                    [(
+                        "fruit",
+                        Site {
+                            within: PAGE,
+                            tooltip: false,
+                        },
+                    )],
                     0.0,
-                )
+                );
             },
             el("fruit"),
         ),
@@ -438,8 +444,8 @@ fn focus_on_anything_a_popover_neither_owns_nor_saw_arrive_closes_it() {
                     within,
                     tooltip: false,
                 };
-                o.place("fruit", site(within("pop")), 0.0);
-                o.place("fruit", site(PAGE), 0.0);
+                let _ = o.set_sites([("fruit", site(within("pop")))], 0.0);
+                let _ = o.set_sites([("fruit", site(PAGE))], 0.0);
             },
             el("fruit"),
         ),
@@ -771,15 +777,17 @@ fn every_library_input_checks_for_the_poll() {
         tooltip: true,
     };
     let inputs: [(&str, InputAt); 8] = [
-        ("place", |o, now| {
-            o.place(
-                "save",
-                Site {
-                    within: PAGE,
-                    tooltip: true,
-                },
+        ("set sites", |o, now| {
+            let _ = o.set_sites(
+                [(
+                    "save",
+                    Site {
+                        within: PAGE,
+                        tooltip: true,
+                    },
+                )],
                 now,
-            )
+            );
         }),
         ("tooltip hover", |o, now| {
             let _ = o.tooltip_hover(
@@ -807,11 +815,100 @@ fn every_library_input_checks_for_the_poll() {
     ];
     for (name, input) in inputs {
         let mut overlays = Overlays::new();
-        overlays.place("save", site, 0.0);
+        let _ = overlays.set_sites([("save", site)], 0.0);
         let _ = overlays.poll(1.0, FocusAt::Nothing, false);
         input(&mut overlays, 1.0);
         assert!(!overlays.poll_missing(), "{name} in the poll's frame");
         input(&mut overlays, 2.0);
         assert!(overlays.poll_missing(), "{name} in a frame with no poll");
     }
+}
+
+fn built_in(level: Within) -> Site {
+    Site {
+        within: level,
+        tooltip: false,
+    }
+}
+
+#[test]
+fn an_open_popup_follows_its_trigger_to_another_level() {
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "filters", PAGE, popover(), Opener::Press);
+    open(
+        &mut overlays,
+        "ripe",
+        within("filters"),
+        popover(),
+        Opener::Press,
+    );
+    open(&mut overlays, "settings", PAGE, dialog(), ENTER);
+
+    let moved = overlays.set_sites(
+        [
+            ("filters", built_in(within("settings"))),
+            ("ripe", built_in(within("filters"))),
+            ("settings", built_in(PAGE)),
+        ],
+        0.0,
+    );
+    assert_eq!(moved, (None, true));
+    assert_eq!(
+        tree(&overlays),
+        [
+            ("settings", None),
+            ("filters", Some("settings")),
+            ("ripe", Some("filters")),
+        ],
+        "every parent still comes before its children"
+    );
+    assert_eq!(
+        close(&mut overlays, "settings", dialog(), CloseReason::Escape),
+        [
+            gone("ripe", Opener::Press, CloseReason::ParentClose),
+            gone("filters", Opener::Press, CloseReason::ParentClose),
+        ]
+        .map(cascaded),
+        "the dialog's close takes the popover that moved into it"
+    );
+}
+
+#[test]
+fn a_site_table_replaces_the_last_one_and_the_same_table_changes_nothing() {
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "settings", PAGE, dialog(), ENTER);
+    open(&mut overlays, "about", within("settings"), dialog(), ENTER);
+    let table = [
+        ("settings", built_in(PAGE)),
+        ("fruit", built_in(within("settings"))),
+    ];
+    assert_eq!(overlays.set_sites(table, 0.0), (None, false));
+    assert_eq!(overlays.set_sites(table, 0.0), (None, false));
+    assert_eq!(overlays.site("fruit"), Some(built_in(within("settings"))));
+    assert_eq!(
+        tree(&overlays),
+        [("settings", None), ("about", Some("settings"))],
+        "a popup whose trigger the view doesn't build keeps its level"
+    );
+
+    assert_eq!(
+        overlays.set_sites([("settings", built_in(PAGE))], 0.0),
+        (None, false)
+    );
+    assert_eq!(overlays.site("fruit"), None, "a trigger left out is gone");
+}
+
+#[test]
+fn a_trigger_built_in_a_popup_that_is_not_open_hangs_its_popup_off_the_page() {
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "settings", PAGE, dialog(), ENTER);
+    open(
+        &mut overlays,
+        "filters",
+        within("settings"),
+        popover(),
+        Opener::Press,
+    );
+    let _ = overlays.set_sites([("filters", built_in(within("closed")))], 0.0);
+    assert_eq!(tree(&overlays), [("settings", None), ("filters", None)]);
 }

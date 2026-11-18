@@ -90,7 +90,8 @@ impl<'a> FocusAt<'a> {
     }
 }
 
-/// Where a library trigger sits, as the host reports it whenever the trigger is laid out.
+/// Where the view last built a library trigger. The host reports every trigger of a frame
+/// together ([`Overlays::set_sites`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Site {
     pub within: Within,
@@ -215,6 +216,25 @@ impl OpenTree {
     fn leave(&mut self, id: PopupId) {
         self.0.retain(|open| open.id != id);
     }
+
+    /// Hangs `id` under `parent`, then moves whatever now comes before its parent to just
+    /// after it. A popup left with no open parent hangs off the page.
+    fn move_under(&mut self, id: PopupId, parent: Option<PopupId>) {
+        let mut waiting = std::mem::take(&mut self.0);
+        for open in waiting.iter_mut().filter(|open| open.id == id) {
+            open.parent = parent;
+        }
+        while let Some(next) = waiting
+            .iter()
+            .position(|open| open.parent.is_none_or(|parent| self.get(parent).is_some()))
+        {
+            self.0.push(waiting.remove(next));
+        }
+        for mut open in waiting {
+            open.parent = None;
+            self.0.push(open);
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -327,7 +347,7 @@ impl Overlays {
         self.tooltips.shown().map(|(trigger, _)| trigger)
     }
 
-    /// Where the trigger keyed `key` was last laid out.
+    /// Where the view last built the trigger keyed `key`.
     pub fn site(&self, key: &str) -> Option<Site> {
         self.sites.get(key).copied()
     }
@@ -409,10 +429,41 @@ impl Overlays {
             .collect()
     }
 
-    /// The host laid out the trigger keyed `key` at `site`. Repeatable.
-    pub fn place(&mut self, key: &'static str, site: Site, now: f64) {
+    /// The view built these library triggers, and no others: the frame's whole table, which
+    /// replaces the last one. Repeatable.
+    ///
+    /// - A trigger the view no longer builds, or builds without its tooltip, loses its site,
+    ///   and a tooltip showing for it hides.
+    /// - An open popup whose trigger moved to another level moves under that level's popup, so
+    ///   that popup's close takes it along. A popup opened with no trigger in the view keeps
+    ///   the level it was committed with.
+    /// - Keyboard focus resting on a trigger that now has a tooltip shows it, as `poll` would.
+    ///
+    /// Returns the tooltip that started showing and whether state the view reads changed.
+    pub fn set_sites(
+        &mut self,
+        sites: impl IntoIterator<Item = (&'static str, Site)>,
+        now: f64,
+    ) -> (Option<Shown>, bool) {
         self.health.input(now);
-        self.sites.insert(key, site);
+        self.sites = sites.into_iter().collect();
+        let moved = self.follow_triggers();
+        let mut tips = Vec::new();
+        let sites = &self.sites;
+        self.tooltips.resite(
+            |trigger| {
+                let site = sites.get(trigger).filter(|site| site.tooltip)?;
+                Some(site.within)
+            },
+            now,
+            &mut tips,
+        );
+        if self.at_last_poll.ring
+            && let Some((trigger, within)) = self.tooltip_trigger(self.at_last_poll.key.as_deref())
+        {
+            self.tooltips.focus(trigger, within, now, &mut tips);
+        }
+        (shown(&tips), moved || !tips.is_empty())
     }
 
     /// A flow popup's trigger sent Tab into it: the next end-edge landing means it has no
@@ -530,7 +581,7 @@ impl Overlays {
     ///    move) when focus was inside it at the last poll and isn't now. So a popup opened
     ///    without focus moving in stays until focus has been inside once. Inside is:
     ///    - **owned:** its trigger, surface, edges and content keyed under it, a library
-    ///      trigger laid out within it ([`Overlays::place`]), or anything inside an open
+    ///      trigger built within it ([`Overlays::set_sites`]), or anything inside an open
     ///      descendant, which is everything while a modal descendant is open;
     ///    - **observed:** focus moved since the last poll and the popup saw the input that
     ///      moved it. Either its surface heard a key ([`Overlays::heard_key`]), or the pointer
@@ -539,10 +590,11 @@ impl Overlays {
     ///
     ///    Anything else is outside, an element the host can't name and no focus at all
     ///    included.
-    /// 3. **Tooltip focus.** Keyboard focus arriving on a tooltip trigger opens its tooltip at
-    ///    once. Focus arriving there without the ring, or the ring dropping, is a press: the
-    ///    tooltip hides. A tooltip hides when focus leaves its trigger, unless the pointer
-    ///    holds it.
+    /// 3. **Tooltip focus.** Keyboard focus resting on a tooltip trigger shows its tooltip at
+    ///    once, whenever the trigger's site is known. Once that tooltip hides for any reason
+    ///    (Escape, a press, a takeover), it stays hidden until focus moves. Focus arriving
+    ///    there without the ring, or the ring dropping, is a press: the tooltip hides. A
+    ///    tooltip hides when focus leaves its trigger, unless the pointer holds it.
     /// 4. **Timers.** A tooltip's open delay and leave grace.
     ///
     /// Outermost popups are judged first, so a parent's close takes its children with it.
@@ -667,25 +719,38 @@ impl Overlays {
         now: f64,
         out: &mut Vec<TipChange>,
     ) {
-        let trigger = |key: Option<&str>| {
-            let (key, site) = self.sites.get_key_value(key?)?;
-            site.tooltip.then_some((*key, site.within))
-        };
-        let (was, is) = (trigger(self.at_last_poll.key.as_deref()), trigger(at.key()));
-        if let Some((left, _)) = was
-            && moved
-        {
-            self.tooltips.blurred(left, now, out);
+        if moved {
+            self.tooltips.focus_moved(now, out);
         }
-        let Some((trigger, within)) = is else {
+        let Some((trigger, within)) = self.tooltip_trigger(at.key()) else {
             return;
         };
-        match (moved, ring) {
-            (true, true) => self.tooltips.focus(trigger, within, now, out),
-            (true, false) => self.tooltips.pressed(trigger, now, out),
-            (false, false) if self.at_last_poll.ring => self.tooltips.pressed(trigger, now, out),
-            (false, _) => {}
+        if ring {
+            self.tooltips.focus(trigger, within, now, out);
+        } else if moved || self.at_last_poll.ring {
+            self.tooltips.pressed(trigger, now, out);
         }
+    }
+
+    fn tooltip_trigger(&self, key: Option<&str>) -> Option<(&'static str, Within)> {
+        let (key, site) = self.sites.get_key_value(key?)?;
+        site.tooltip.then_some((*key, site.within))
+    }
+
+    fn follow_triggers(&mut self) -> bool {
+        let moved: Vec<(PopupId, Option<PopupId>)> = self
+            .open
+            .parents_first()
+            .filter_map(|open| {
+                let site = self.sites.get(open.id.0)?;
+                let parent = site.within.parent().filter(|parent| self.is_open(*parent));
+                (parent != open.parent).then_some((open.id, parent))
+            })
+            .collect();
+        for (id, parent) in &moved {
+            self.open.move_under(*id, *parent);
+        }
+        !moved.is_empty()
     }
 
     fn modals_taken_over_under(&self, parent: Option<PopupId>) -> Vec<PopupId> {

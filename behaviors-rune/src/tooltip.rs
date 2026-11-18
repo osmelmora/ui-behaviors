@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
-use behaviors::overlay::{Site, Within};
+use behaviors::overlay::Within;
 use behaviors::tooltip::TipPart;
 use rune::{Align, El, Side, Transition, Tx};
 
 use crate::keys::Keys;
 use crate::layer::{Layer, Window};
-use crate::popup::{self, Placement};
+use crate::popup::Placement;
 
 type OnPress<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 
@@ -78,19 +78,12 @@ impl<S: 'static> Tooltip<S> {
     }
 
     /// Gives `element` this tooltip, keyed `trigger`, and while the tooltip shows, puts it
-    /// into `layer`. It sets the element's key, `on_hover_change` and `on_layout`, and with
+    /// into `layer`. It sets the element's key and `on_hover_change`, and with
     /// [`Tooltip::on_press`] its press handler: an element that needs its own of those must
     /// be wrapped.
     pub fn view(&self, s: &S, layer: &mut Layer<S>, trigger: &'static str, element: El) -> El {
         let keys = Keys::new(trigger);
-        let element = place_trigger(
-            element.key(trigger),
-            s,
-            layer,
-            self.window,
-            keys,
-            Some(self),
-        );
+        let element = place_trigger(element.key(trigger), s, layer, keys, Some(self));
         let Some(press) = self.press.clone() else {
             return element;
         };
@@ -128,15 +121,10 @@ pub(crate) fn place_trigger<S: 'static>(
     trigger: El,
     s: &S,
     layer: &mut Layer<S>,
-    window: Window<S>,
     keys: Keys,
     tooltip: Option<&Tooltip<S>>,
 ) -> El {
-    let site = Site {
-        within: layer.within(),
-        tooltip: tooltip.is_some(),
-    };
-    let trigger = popup::placed(trigger, window, keys.owner(), site);
+    layer.site(keys.owner(), tooltip.is_some());
     match tooltip {
         Some(tooltip) => tooltip.attach(s, layer, keys, trigger),
         None => trigger,

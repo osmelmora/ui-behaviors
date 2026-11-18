@@ -59,6 +59,9 @@ pub(crate) struct TooltipGroup {
     stage: Stage,
     pointer: Option<Pointer>,
     last_press: Option<Press>,
+    /// The trigger whose tooltip hid while keyboard focus held it, or that was pressed: focus
+    /// resting there shows nothing more until it moves.
+    focus_spent_on: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -124,6 +127,7 @@ impl TooltipGroup {
             stage: Stage::Idle,
             pointer: None,
             last_press: None,
+            focus_spent_on: None,
         }
     }
 
@@ -169,6 +173,7 @@ impl TooltipGroup {
         }
     }
 
+    /// Keyboard focus rests on `trigger`. Repeatable: it shows the tooltip once per stay.
     pub(crate) fn focus(
         &mut self,
         trigger: &'static str,
@@ -176,24 +181,62 @@ impl TooltipGroup {
         now: f64,
         out: &mut Vec<TipChange>,
     ) {
-        self.show(trigger, within, Opener::Focus, now, out);
+        if self.focus_spent_on != Some(trigger) {
+            self.show(trigger, within, Opener::Focus, now, out);
+        }
     }
 
-    pub(crate) fn blurred(&mut self, trigger: &'static str, now: f64, out: &mut Vec<TipChange>) {
-        let Stage::Shown(shown) = &mut self.stage else {
-            return;
-        };
-        if shown.trigger != trigger || !shown.held.focus {
-            return;
+    pub(crate) fn focus_moved(&mut self, now: f64, out: &mut Vec<TipChange>) {
+        if let Stage::Shown(shown) = &mut self.stage
+            && shown.held.focus
+        {
+            shown.held.focus = false;
+            if !shown.held.any() {
+                self.hide(CloseReason::FocusOut, now, out);
+            }
         }
-        shown.held.focus = false;
-        if !shown.held.any() {
-            self.hide(CloseReason::FocusOut, now, out);
+        self.focus_spent_on = None;
+    }
+
+    /// The view rebuilt its triggers. `level` says where each tooltip trigger sits now, and
+    /// `None` for one that is gone or lost its tooltip, which drops what the group kept for it.
+    pub(crate) fn resite(
+        &mut self,
+        level: impl Fn(&str) -> Option<Within>,
+        now: f64,
+        out: &mut Vec<TipChange>,
+    ) {
+        self.pointer = self.pointer.and_then(|pointer| {
+            Some(Pointer {
+                within: level(pointer.trigger)?,
+                ..pointer
+            })
+        });
+        let gone = match &mut self.stage {
+            Stage::Idle => false,
+            Stage::Waiting(waiting) => match level(waiting.trigger) {
+                Some(within) => {
+                    waiting.within = within;
+                    false
+                }
+                None => true,
+            },
+            Stage::Shown(shown) => match level(shown.trigger) {
+                Some(within) => {
+                    shown.within = within;
+                    false
+                }
+                None => true,
+            },
+        };
+        if gone {
+            self.close(CloseReason::Disabled, now, out);
         }
     }
 
     pub(crate) fn pressed(&mut self, trigger: &'static str, now: f64, out: &mut Vec<TipChange>) {
         self.last_press = Some(Press { trigger, at: now });
+        self.focus_spent_on = Some(trigger);
         if let Some(pointer) = &mut self.pointer
             && pointer.trigger == trigger
         {
@@ -344,6 +387,9 @@ impl TooltipGroup {
         let Some(Change::Closed { opened_by, .. }) = shown.popup.apply(Input::Close(reason)) else {
             return;
         };
+        if shown.held.focus {
+            self.focus_spent_on = Some(shown.trigger);
+        }
         out.push(TipChange::Hidden {
             trigger: shown.trigger,
             opened_by,

@@ -440,3 +440,85 @@ fn an_app_with_only_tooltips_that_forgot_the_poll_is_stopped_at_the_next_mount()
     rt.update(|s: &mut App, _| s.saves += 1);
     rt.frame(FRAME);
 }
+
+mod on_a_dialogs_first_stop {
+    use behaviors::Overlays;
+    use behaviors_rune::{Dialog, Layer, Popover, Tooltip, Window, window};
+    use rune::{Cx, El, Env, Key, Runtime, Transition, col, text};
+
+    use crate::common::drive::*;
+
+    const WINDOW: Window<App> = window!(App => overlays);
+
+    struct App {
+        overlays: Overlays,
+        help_has_tooltip: bool,
+    }
+
+    fn dialog() -> Dialog<App> {
+        Dialog::new("dialog", WINDOW)
+            .transition(Transition::none())
+            .surface(|_| col().size(200.0, 100.0))
+    }
+
+    fn help(s: &App, cx: &mut Cx<App>, layer: &mut Layer<App>) -> El {
+        let help = Popover::new("help", WINDOW).trigger(|_, _| button("help"));
+        let help = if s.help_has_tooltip {
+            help.tooltip(
+                Tooltip::new(WINDOW)
+                    .transition(Transition::none())
+                    .content(|_| text("Help")),
+            )
+        } else {
+            help
+        };
+        help.view(s, cx, "Help", layer, |_, _, _| col())
+    }
+
+    fn view(s: &App, cx: &mut Cx<App>) -> El {
+        let mut layer = Layer::new(WINDOW, s);
+        let open = dialog().view(s, cx, "Dialog", &mut layer, |s, cx, inner| {
+            let help = help(s, cx, inner);
+            col()
+                .child(inner.title(text("Dialog")))
+                .child(help)
+                .child(button("done"))
+        });
+        layer.mount(col().child(open)).unwrap()
+    }
+
+    fn dialog_opened_from_the_keyboard() -> Runtime<App> {
+        let app = App {
+            overlays: Overlays::new(),
+            help_has_tooltip: true,
+        };
+        let mut rt = Runtime::new(app, view, (400.0, 300.0), Env::default());
+        rt.poll = Some(|s: &mut App, now, tx| WINDOW.poll(s, now, tx));
+        rt.set_full_keyboard_access(true);
+        rt.frame(0.0);
+        focus(&mut rt, "dialog");
+        plain(&mut rt, Key::Enter);
+        rt
+    }
+
+    #[test]
+    fn keyboard_focus_a_dialog_opens_on_shows_that_triggers_tooltip() {
+        let mut rt = dialog_opened_from_the_keyboard();
+        settle(&mut rt);
+        assert_eq!(focused(&rt), "help(ring)");
+        assert!(mounted(&rt, "help-tooltip"));
+    }
+
+    #[test]
+    fn a_trigger_that_lost_its_tooltip_leaves_escape_to_the_dialog() {
+        let mut rt = dialog_opened_from_the_keyboard();
+        focus(&mut rt, "help");
+        focus(&mut rt, "done");
+        rt.update(|s, _| s.help_has_tooltip = false);
+        settle(&mut rt);
+        focus(&mut rt, "help");
+        assert!(!mounted(&rt, "help-tooltip"));
+        plain(&mut rt, Key::Escape);
+        assert!(!mounted(&rt, "dialog-popup"), "Escape closed the dialog");
+    }
+}

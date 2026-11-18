@@ -655,6 +655,100 @@ mod layout {
     }
 }
 
+mod layout_sentinel {
+    use super::*;
+
+    #[derive(Default)]
+    struct S {
+        table: u8,
+        other: u8,
+        reports: Vec<Report>,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct Report {
+        table_built: u8,
+        clock: f64,
+    }
+
+    fn view(s: &S, _: &mut Cx<S>) -> El {
+        let table = s.table;
+        let sentinel = el()
+            .key(format!("sentinel/{table}"))
+            .size(0.0, 0.0)
+            .a11y_hidden()
+            .transition(Transition::none())
+            .on_layout_tx(move |s: &mut S, _, tx: &mut Tx| {
+                s.reports.push(Report {
+                    table_built: table,
+                    clock: tx.clock(),
+                });
+                tx.live_only();
+            });
+        el().key("root")
+            .w_full()
+            .h_full()
+            .child(col().child(button("a")).child(text(s.other.to_string())))
+            .child(sentinel)
+    }
+
+    fn runtime() -> Runtime<S> {
+        let mut rt = Runtime::new(S::default(), view, (400.0, 300.0), Env::default());
+        rt.frame(0.0);
+        rt
+    }
+
+    fn tables(rt: &Runtime<S>) -> Vec<u8> {
+        rt.state.reports.iter().map(|r| r.table_built).collect()
+    }
+
+    #[test]
+    fn on_layout_fires_once_for_a_freshly_keyed_zero_size_element() {
+        let mut rt = runtime();
+        for _ in 0..3 {
+            frame(&mut rt);
+        }
+        assert_eq!(tables(&rt), [0]);
+        assert!(!ax_keys(&rt).iter().any(|key| key == "sentinel/0"));
+    }
+
+    #[test]
+    fn a_changed_key_remounts_and_reports_a_frame_later_through_the_latest_handler() {
+        let mut rt = runtime();
+        frame(&mut rt);
+        rt.update(|s: &mut S, _| s.table = 1);
+        frame(&mut rt);
+        assert_eq!(
+            tables(&rt),
+            [0],
+            "the frame that mounts it only queues the report"
+        );
+        frame(&mut rt);
+        assert_eq!(tables(&rt), [0, 1]);
+        assert!(
+            rt.elements()
+                .iter()
+                .all(|e| e.key.as_deref() != Some("sentinel/0")),
+            "with no transition the old one is gone at once"
+        );
+
+        rt.update(|s: &mut S, _| s.table = 0);
+        frame(&mut rt);
+        frame(&mut rt);
+        assert_eq!(tables(&rt), [0, 1, 0], "a key seen before is fresh again");
+    }
+
+    #[test]
+    fn an_unchanged_key_reports_nothing_when_the_view_runs_again() {
+        let mut rt = runtime();
+        rt.update(|s: &mut S, _| s.other = 1);
+        for _ in 0..3 {
+            frame(&mut rt);
+        }
+        assert_eq!(tables(&rt), [0]);
+    }
+}
+
 mod edges {
     use super::*;
 

@@ -117,7 +117,7 @@ impl<S: 'static> Dialog<S> {
         let open = layer.overlays(s).is_open(self.keys.id());
         let trigger = popup::button_trigger(&self.trigger, s, self.keys, name, open);
         let tooltip = self.tooltip.as_ref();
-        let trigger = tooltip::place_trigger(trigger, s, layer, self.window, self.keys, tooltip);
+        let trigger = tooltip::place_trigger(trigger, s, layer, self.keys, tooltip);
         if open {
             let on_key = self.wiring(within).on_key();
             let mut inner = layer.nest(self.keys.id(), on_key.clone());
