@@ -113,3 +113,17 @@ pub fn button(key: &str) -> rune::El {
         .focusable(true)
         .size(120.0, 24.0)
 }
+
+pub fn mounted<S: 'static>(rt: &Runtime<S>, key: &str) -> bool {
+    rt.elements()
+        .into_iter()
+        .any(|e| e.key.as_deref() == Some(key) && !e.exiting)
+}
+
+const FRAMES_FOR_A_FOCUS_MOVE_POLL_MAKES_IN_STEPS: usize = 3;
+
+pub fn settle<S: 'static>(rt: &mut Runtime<S>) {
+    for _ in 0..FRAMES_FOR_A_FOCUS_MOVE_POLL_MAKES_IN_STEPS {
+        rt.frame(FRAME);
+    }
+}

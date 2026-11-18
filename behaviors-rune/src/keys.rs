@@ -88,6 +88,13 @@ impl Keys {
         self.part("description")
     }
 
+    pub(crate) fn edge(self, edge: Edge) -> String {
+        match edge {
+            Edge::Start => format!("{}{EDGE_START}", self.scope),
+            Edge::End => format!("{}{EDGE_END}", self.scope),
+        }
+    }
+
     pub(crate) fn popup(self) -> String {
         format!("{}{SURFACE}", self.scope)
     }

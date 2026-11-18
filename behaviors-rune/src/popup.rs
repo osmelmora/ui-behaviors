@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::fmt::Display;
 use std::rc::Rc;
 
-use behaviors::overlay::{Closed, FocusMove, Overlay, Polled, PopupId, Site, Within};
+use behaviors::overlay::{Closed, Edge, FocusMove, Overlay, Polled, PopupId, Site, Within};
 use behaviors::popup::{
     Change, CloseReason, OutsidePress, OutsideTarget, Popup, PopupPolicy, ReturnPlan, ReturnTarget,
 };
@@ -270,6 +270,15 @@ pub(crate) fn button_trigger<S>(
         .label(name)
         .expanded(open)
         .focusable(true)
+}
+
+/// A flow popover's edge stop: focusable, out of the accessibility tree, and one point square,
+/// since Rune can't focus an element with no area.
+pub(crate) fn edge(keys: Keys, edge: Edge) -> El {
+    el().key(keys.edge(edge))
+        .focusable(true)
+        .size(1.0, 1.0)
+        .a11y_hidden()
 }
 
 /// Whether `ev` is a plain Return, not a repeat. Rune presses a focused button on Space only

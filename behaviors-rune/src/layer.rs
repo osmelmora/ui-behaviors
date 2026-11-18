@@ -352,6 +352,19 @@ impl<S: 'static> Layer<S> {
         self.errors.push(error);
     }
 
+    pub(crate) fn push_nonmodal(&mut self, surface: El, inner: Layer<S>) {
+        self.nonmodal.push(surface);
+        self.nonmodal.extend(inner.nonmodal);
+        self.errors.extend(inner.errors);
+        self.hoist_modal_opened_in_nonmodal(inner.modal);
+    }
+
+    fn hoist_modal_opened_in_nonmodal(&mut self, modal: Option<ModalChain>) {
+        if let Some(chain) = modal {
+            self.set_modal(chain);
+        }
+    }
+
     pub(crate) fn push_leaf_modal(&mut self, modal: El) {
         self.set_modal(ModalChain::leaf(modal));
     }
