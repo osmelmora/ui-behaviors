@@ -606,7 +606,9 @@ impl Overlays {
     ///    once, whenever the trigger's site is known. Once that tooltip hides for any reason
     ///    (Escape, a press, a takeover), it stays hidden until focus moves. Focus arriving
     ///    there without the ring, or the ring dropping, is a press: the tooltip hides. A
-    ///    tooltip hides when focus leaves its trigger, unless the pointer holds it.
+    ///    tooltip hides when focus leaves its trigger, unless the pointer holds it. The ring
+    ///    is judged as this poll leaves it: a ring that [`FocusMove::HideRing`] takes away
+    ///    in the same poll is no ring.
     /// 4. **Timers.** A tooltip's open delay and leave grace.
     ///
     /// Outermost popups are judged first, so a parent's close takes its children with it.
@@ -638,15 +640,16 @@ impl Overlays {
             }
         }
 
+        let ring_this_poll_leaves = ring && !out.moves.contains(&FocusMove::HideRing);
         let mut tips = Vec::new();
-        self.tooltip_focus(at, ring, moved, now, &mut tips);
+        self.tooltip_focus(at, ring_this_poll_leaves, moved, now, &mut tips);
         self.tooltips.tick(now, &mut tips);
         out.shown = shown(&tips);
         out.closed.extend(tips.into_iter().filter_map(hidden));
 
         self.at_last_poll = FocusAtLastPoll {
             key: at.key().map(str::to_owned),
-            ring,
+            ring: ring_this_poll_leaves,
         };
         out.wake = self.next_wake();
         out.changed = !out.closed.is_empty() || out.shown.is_some();

@@ -8,8 +8,6 @@ use crate::keys::Keys;
 use crate::layer::{Layer, Window};
 use crate::popup::Placement;
 
-type OnPress<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
-
 /// A tooltip: our own non-modal `tooltip` overlay beside its trigger, not `El::help`, which
 /// never shows on keyboard focus. A cheap descriptor.
 ///
@@ -29,13 +27,21 @@ type OnPress<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 /// Give it to a library widget with its `.tooltip(..)`: [`Select`](crate::Select),
 /// [`MenuButton`](crate::MenuButton), [`Popover`](crate::Popover) and
 /// [`Dialog`](crate::Dialog) own their trigger's handlers, so their press hides it exactly.
-/// For any other element use [`Tooltip::view`].
+///
+/// For any other element, the tooltip has to hear the element's press to hide on it, and
+/// Rune runs one press handler per element. So the press goes through the tooltip:
+/// - [`Tooltip::view`] takes what a press on the element does and installs the one handler
+///   that hides the tooltip and then runs it. A pointer press, a second press and Space on
+///   the focused element all hide the tooltip.
+/// - [`Tooltip::view_without_press`] is for an element with no press handler at all (a
+///   label, an icon). The tooltip then reads a press from focus arriving without its ring,
+///   a frame later. A press handler set on such an element yourself runs, but a press that
+///   moves no focus leaves the tooltip showing.
 pub struct Tooltip<S> {
     window: Window<S>,
     content: Rc<dyn Fn(&S) -> El>,
     placement: Placement,
     transition: Option<Transition>,
-    press: Option<OnPress<S>>,
 }
 
 impl<S: 'static> Tooltip<S> {
@@ -49,7 +55,6 @@ impl<S: 'static> Tooltip<S> {
                 gap: 4.0,
             },
             transition: None,
-            press: None,
         }
     }
 
@@ -69,29 +74,38 @@ impl<S: 'static> Tooltip<S> {
         self
     }
 
-    /// What a press on the element given to [`Tooltip::view`] does. The tooltip installs the
-    /// element's press handler, hides itself, then runs this. Without it the tooltip installs
-    /// no press handler and reads a press from focus arriving without its ring, a frame later.
-    pub fn on_press(mut self, press: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
-        self.press = Some(Rc::new(press));
-        self
+    /// Gives the pressable `element` this tooltip, keyed `trigger`, and while the tooltip
+    /// shows, puts it into `layer`. `on_press` is what a press on the element does. The
+    /// tooltip sets the element's key, its `on_hover_change`, and its press handler, which
+    /// hides the tooltip and then runs `on_press`: an element that needs its own
+    /// `on_hover_change` must be wrapped.
+    pub fn view(
+        &self,
+        s: &S,
+        layer: &mut Layer<S>,
+        trigger: &'static str,
+        element: El,
+        on_press: impl Fn(&mut S, &mut Tx) + 'static,
+    ) -> El {
+        let window = self.window;
+        self.view_without_press(s, layer, trigger, element)
+            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                hide_and_hold_hover_off(window, trigger, s, tx);
+                on_press(s, tx);
+            })
     }
 
-    /// Gives `element` this tooltip, keyed `trigger`, and while the tooltip shows, puts it
-    /// into `layer`. It sets the element's key and `on_hover_change`, and with
-    /// [`Tooltip::on_press`] its press handler: an element that needs its own of those must
-    /// be wrapped.
-    pub fn view(&self, s: &S, layer: &mut Layer<S>, trigger: &'static str, element: El) -> El {
+    /// [`Tooltip::view`] for an element that nothing presses. It sets the element's key and
+    /// `on_hover_change` and no press handler.
+    pub fn view_without_press(
+        &self,
+        s: &S,
+        layer: &mut Layer<S>,
+        trigger: &'static str,
+        element: El,
+    ) -> El {
         let keys = Keys::new(trigger);
-        let element = place_trigger(element.key(trigger), s, layer, keys, Some(self));
-        let Some(press) = self.press.clone() else {
-            return element;
-        };
-        let window = self.window;
-        element.on_press_tx(move |s: &mut S, tx: &mut Tx| {
-            hide_and_hold_hover_off(window, trigger, s, tx);
-            press(s, tx);
-        })
+        place_trigger(element.key(trigger), s, layer, keys, Some(self))
     }
 
     fn attach(&self, s: &S, layer: &mut Layer<S>, keys: Keys, trigger: El) -> El {

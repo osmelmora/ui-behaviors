@@ -25,6 +25,7 @@ struct App {
     edit: Menu<&'static str, Group>,
     note: TextEdit,
     saves: usize,
+    imports: usize,
 }
 
 fn tip(words: &'static str) -> Tooltip<App> {
@@ -72,17 +73,28 @@ fn trigger(label: &str) -> El {
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     let mut layer = Layer::new(WINDOW, s);
-    let save = tip("Saves the file")
-        .on_press(|s: &mut App, _| s.saves += 1)
-        .view(s, &mut layer, "save", trigger(&format!("Save {}", s.saves)));
-    let open = tip("Opens a file").view(s, &mut layer, "open", trigger("Open"));
+    let save = tip("Saves the file").view(
+        s,
+        &mut layer,
+        "save",
+        trigger(&format!("Save {}", s.saves)),
+        |s: &mut App, _| s.saves += 1,
+    );
+    let open = tip("Opens a file").view_without_press(s, &mut layer, "open", trigger("Open"));
+    let import = tip("Imports a file").view(
+        s,
+        &mut layer,
+        "import",
+        trigger("Import"),
+        |s: &mut App, _| s.imports += 1,
+    );
     let fruit = fruit().view(s, cx, "Fruit", &mut layer);
     let edit = edit().view(s, cx, "Edit", &mut layer);
     let filters = filters().view(s, cx, "Filters", &mut layer, |_, _, inner| {
         col().child(button(&inner.key("ripe")))
     });
     let settings = settings().view(s, cx, "Settings", &mut layer, |s, _, inner| {
-        let apply = tip("Applies them").view(s, inner, "apply", trigger("Apply"));
+        let apply = tip("Applies them").view_without_press(s, inner, "apply", trigger("Apply"));
         col()
             .child(inner.title(text("Settings")))
             .child(button("first"))
@@ -114,6 +126,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .child(settings)
                 .child(note),
         )
+        .child(el().size(100.0, 60.0))
+        .child(import)
         .child(el().key("far").size(100.0, 24.0));
     layer
         .mount(page)
@@ -129,6 +143,7 @@ fn app() -> App {
         edit: Menu::new(),
         note: TextEdit::default(),
         saves: 0,
+        imports: 0,
     }
 }
 
@@ -439,6 +454,99 @@ fn an_app_with_only_tooltips_that_forgot_the_poll_is_stopped_at_the_next_mount()
     hover(&mut rt, "save");
     rt.update(|s: &mut App, _| s.saves += 1);
     rt.frame(FRAME);
+}
+
+#[test]
+fn a_second_press_on_a_raw_trigger_that_keeps_focus_hides_its_tooltip_again() {
+    let mut rt = shown_by_hover("import");
+    click(&mut rt, "import");
+    settle(&mut rt);
+    assert!(!shows(&rt, "import"), "the first press hides it");
+    assert_eq!(focused(&rt), "import");
+
+    leave(&mut rt);
+    wait(&mut rt, 1.0);
+    hover(&mut rt, "import");
+    wait(&mut rt, DELAY);
+    assert!(shows(&rt, "import"), "hover shows it again");
+    click(&mut rt, "import");
+    settle(&mut rt);
+    assert_eq!(rt.state.imports, 2);
+    assert!(
+        !shows(&rt, "import"),
+        "focus didn't move, the press still hides it"
+    );
+}
+
+#[test]
+fn space_on_a_focused_raw_trigger_hides_its_tooltip() {
+    let mut rt = runtime();
+    focus(&mut rt, "import");
+    assert!(shows(&rt, "import"));
+    space(&mut rt);
+    settle(&mut rt);
+    assert_eq!(rt.state.imports, 1);
+    assert!(!shows(&rt, "import"));
+}
+
+mod on_a_popovers_first_stop {
+    use behaviors::Overlays;
+    use behaviors_rune::{Layer, Popover, Tooltip, Window, window};
+    use rune::{Cx, El, Env, Runtime, Transition, col, text};
+
+    use crate::common::drive::*;
+
+    const WINDOW: Window<App> = window!(App => overlays);
+
+    #[derive(Default)]
+    struct App {
+        overlays: Overlays,
+    }
+
+    fn view(s: &App, cx: &mut Cx<App>) -> El {
+        let mut layer = Layer::new(WINDOW, s);
+        let popover = Popover::new("filters", WINDOW)
+            .transition(Transition::none())
+            .surface(|_| col().size(200.0, 120.0).padding(30.0))
+            .view(s, cx, "Filters", &mut layer, |s, _, inner| {
+                let ripe = Tooltip::new(WINDOW)
+                    .transition(Transition::none())
+                    .content(|_| col().size(100.0, 20.0).child(text("Only ripe ones")))
+                    .view_without_press(s, inner, "ripe", button("ripe"));
+                col().child(ripe)
+            });
+        let page = col()
+            .child(button("before"))
+            .child(popover)
+            .child(button("after"));
+        layer
+            .mount(page)
+            .unwrap_or_else(|error| text(error.to_string()).key("mount-error"))
+    }
+
+    #[test]
+    fn a_press_that_opens_the_popover_never_shows_its_first_stops_tooltip() {
+        let mut rt = Runtime::new(App::default(), view, (480.0, 420.0), Env::default());
+        rt.poll = Some(|s: &mut App, now, tx| WINDOW.poll(s, now, tx));
+        rt.set_full_keyboard_access(true);
+        rt.frame(0.0);
+        hover(&mut rt, "filters");
+        let (x, y) = center(&rt, "filters");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        let shown_in_frames: Vec<usize> = (0..8)
+            .filter(|_| {
+                rt.frame(FRAME);
+                mounted(&rt, "ripe-tooltip")
+            })
+            .collect();
+        assert_eq!(
+            focused(&rt),
+            "ripe",
+            "focus is on the first stop, with no ring"
+        );
+        assert_eq!(shown_in_frames, [] as [usize; 0]);
+    }
 }
 
 mod on_a_dialogs_first_stop {

@@ -126,8 +126,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Shows::Popover => popover(s, cx, &mut layer),
         Shows::Tooltips => row()
             .gap(20.0)
-            .child(tip("Saves the file").view(s, &mut layer, "save", button("Save")))
-            .child(tip("Opens a file").view(s, &mut layer, "open", button("Open"))),
+            .child(tip("Saves the file").view_without_press(s, &mut layer, "save", button("Save")))
+            .child(tip("Opens a file").view_without_press(s, &mut layer, "open", button("Open"))),
         Shows::Dialog | Shows::AlertDialog | Shows::SelectInDialog => dialog(s, cx, &mut layer),
     };
     let unkeyed = el()

@@ -977,3 +977,32 @@ fn focus_leaving_for_an_unkeyed_element_on_an_input_the_popup_saw_is_reported_on
     assert_eq!(polled.closed.len(), 1);
     assert_eq!(polled.unkeyed_focus, None, "an input it never saw");
 }
+
+#[test]
+fn a_ring_the_poll_takes_away_shows_no_tooltip_on_a_popovers_first_stop() {
+    let first_stop_has_a_tooltip = [(
+        "pop/first",
+        Site {
+            within: within("pop"),
+            tooltip: true,
+        },
+    )];
+    let mut overlays = Overlays::new();
+    let _ = overlays.set_sites(first_stop_has_a_tooltip, 0.0);
+    open(&mut overlays, "pop", PAGE, popover(), Opener::Press);
+    let _ = overlays.poll(0.0, START, false);
+    let landed = overlays.poll(0.0, FIRST, true);
+    assert_eq!(landed.moves, [FocusMove::HideRing]);
+    assert_eq!(landed.shown, None, "the replayed Tab's ring is about to go");
+    let rested = overlays.poll(0.0, FIRST, false);
+    assert_eq!((rested.shown, rested.closed.len()), (None, 0));
+    assert_eq!(overlays.tooltip(), None);
+
+    let mut overlays = Overlays::new();
+    let _ = overlays.set_sites(first_stop_has_a_tooltip, 0.0);
+    open(&mut overlays, "pop", PAGE, popover(), ENTER);
+    let _ = overlays.poll(0.0, START, true);
+    let landed = overlays.poll(0.0, FIRST, true);
+    assert_eq!(landed.moves, []);
+    assert!(landed.shown.is_some(), "a keyboard open keeps its ring");
+}
