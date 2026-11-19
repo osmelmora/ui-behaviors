@@ -230,7 +230,7 @@ const WINDOW_MARGIN: f32 = 8.0;
 #[derive(Clone, Copy)]
 pub(crate) enum OpenedFrom<'a> {
     Trigger,
-    Area { name: &'a str },
+    Area { name: &'a str, anchor: &'a str },
 }
 
 pub(crate) enum ItemRenderer<S, K, G> {
@@ -391,9 +391,9 @@ where
                 self.root_placement,
                 surface.labelled_by(keys.owner()),
             ),
-            (Level::Root, OpenedFrom::Area { name }) => (
+            (Level::Root, OpenedFrom::Area { name, anchor }) => (
                 keys.popup(),
-                keys.point_anchor(),
+                anchor.to_owned(),
                 self.root_placement,
                 surface.label(name),
             ),

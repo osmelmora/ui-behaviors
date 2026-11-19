@@ -1,7 +1,7 @@
 use std::num::NonZeroUsize;
 
 use behaviors::menu::{
-    Input, Invocation, ItemKind, Level, MenuTiming, Outcome, PointerInput, Target,
+    Anchor, Input, Invocation, ItemKind, Level, MenuTiming, Outcome, PointerInput, Target,
 };
 use behaviors::overlay::{Overlays, PopupId, Within};
 use behaviors::popup::{Change, CloseReason, Opener, OpeningKey, OutsideTarget, Popup};
@@ -1016,15 +1016,24 @@ fn a_menu_opened_at_a_point_keeps_it_and_opens_by_its_opener() {
     let mut menu = Fixture::new(LTR);
     let out = menu.apply(Input::OpenAt(Opener::Press, AT));
     assert_eq!(effects(&out), ["focus menu"]);
-    assert_eq!(menu.menu.point(&menu.popup), Some(AT));
+    assert_eq!(menu.menu.anchor(&menu.popup), Some(&Anchor::Point(AT)));
     assert_eq!(menu.shape(), "root:-");
 
     let mut menu = Fixture::new(LTR);
     let out = menu.apply(Input::OpenAt(MENU_KEY, AT));
     assert_eq!(effects(&out), ["focus New ring", "reveal New"]);
 
+    let mut menu = Fixture::new(LTR);
+    let out = menu.apply(Input::OpenOn(MENU_KEY, "second".into()));
+    assert_eq!(effects(&out), ["focus New ring", "reveal New"]);
+    assert_eq!(
+        menu.menu.anchor(&menu.popup),
+        Some(&Anchor::Element("second".into())),
+        "the element that held focus, as the host named it"
+    );
+
     let menu = Fixture::open_by_keyboard(LTR);
-    assert_eq!(menu.menu.point(&menu.popup), None, "a menu on its trigger");
+    assert_eq!(menu.menu.anchor(&menu.popup), None, "a menu on its trigger");
 }
 
 #[test]
@@ -1045,7 +1054,7 @@ fn opening_at_a_point_while_open_starts_afresh_there() {
         })
     ));
     assert_eq!(effects(&out), ["focus menu"]);
-    assert_eq!(menu.menu.point(&menu.popup), Some(there));
+    assert_eq!(menu.menu.anchor(&menu.popup), Some(&Anchor::Point(there)));
     assert_eq!(
         menu.shape(),
         "root:-",
@@ -1092,8 +1101,8 @@ fn a_secondary_press_does_nothing_over_the_menu_reopens_in_its_area_and_closes_e
     ));
     assert_eq!(effects(&out), ["focus menu"]);
     assert_eq!(
-        menu.menu.point(&menu.popup),
-        Some(Point { x: 250.0, y: 180.0 })
+        menu.menu.anchor(&menu.popup),
+        Some(&Anchor::Point(Point { x: 250.0, y: 180.0 }))
     );
     assert_eq!(menu.shape(), "root:-");
 
@@ -1127,7 +1136,10 @@ fn a_levels_rect_stands_across_a_reopen_until_the_host_reports_another() {
         out.consume && out.popup.is_none() && out.effects.is_empty(),
         "the host reported no new rect, so the menu is still where it was"
     );
-    assert_eq!(menu.menu.point(&menu.popup), Some(off_the_menu));
+    assert_eq!(
+        menu.menu.anchor(&menu.popup),
+        Some(&Anchor::Point(off_the_menu))
+    );
 }
 
 #[test]
@@ -1335,9 +1347,9 @@ fn two_popups_sharing_one_menu_state_never_read_each_others_open_tree() {
         .overlays
         .popup(FILES, Menu::<&'static str, Sort>::policy());
     assert_eq!(
-        shared.menu.point(&files),
+        shared.menu.anchor(&files),
         None,
-        "nor does a point outlive its open"
+        "nor does an anchor outlive its open"
     );
 }
 

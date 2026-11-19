@@ -1,11 +1,12 @@
 use crate::collection::Collection;
+use crate::menu::Anchor;
 use crate::safe_area::{Point, Rect, SafeArea, Verdict};
 use crate::typeahead::Typeahead;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Tree<K> {
     pub(crate) root: LevelState<K>,
-    pub(crate) point: Option<Point>,
+    pub(crate) anchor: Option<Anchor>,
     pub(crate) pointer: PointerAt<K>,
 }
 
@@ -13,7 +14,7 @@ impl<K> Default for Tree<K> {
     fn default() -> Self {
         Tree {
             root: LevelState::default(),
-            point: None,
+            anchor: None,
             pointer: PointerAt {
                 at: None,
                 over: None,

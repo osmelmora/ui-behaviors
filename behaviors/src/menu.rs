@@ -151,12 +151,25 @@ impl Default for MenuTiming {
     }
 }
 
+/// What a context menu opened on, for the host to anchor it to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Anchor {
+    /// A point, in window points: where the pointer pressed.
+    Point(Point),
+    /// An element, by the host's own name for it: the one that held focus when the keyboard
+    /// opened the menu.
+    Element(String),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input<K> {
     Open(Opener),
     /// Open at a point, in window points: a context menu. While open it opens there afresh,
     /// so its submenus close and focus goes where the opener says.
     OpenAt(Opener, Point),
+    /// Open on an element the host names: a context menu the keyboard opened, on the element
+    /// that held focus. While open it opens afresh, as [`Input::OpenAt`] does.
+    OpenOn(Opener, String),
     Close(CloseReason),
     /// The user pressed the item holding this key, at any open level. A submenu row opens its
     /// submenu and keeps focus.
@@ -276,7 +289,7 @@ impl<K, G> Outcome<K, G> {
 
 /// The menu's content and its open tree. Its open phase is a [`Popup`] the caller passes in,
 /// which the window's [`Overlays`](crate::overlay::Overlays) stores. Everything one open
-/// shows (highlights, typeahead, open submenus, hover intent, a context menu's point) belongs
+/// shows (highlights, typeahead, open submenus, hover intent, a context menu's anchor) belongs
 /// to one session of that popup, so it starts fresh however the last one ended. Two popups
 /// that share one `Menu` never read each other's, because a session names its popup.
 #[derive(Clone, Debug)]
@@ -398,9 +411,10 @@ where
         }
     }
 
-    /// Where a context menu opened, in window points. `None` for a menu on its trigger.
-    pub fn point(&self, popup: &Popup) -> Option<Point> {
-        self.tree_of(popup)?.point
+    /// What a context menu opened on. `None` for a menu on its trigger, and for a context
+    /// menu opened with a bare [`Input::Open`].
+    pub fn anchor(&self, popup: &Popup) -> Option<&Anchor> {
+        self.tree_of(popup)?.anchor.as_ref()
     }
 
     /// Where the host last laid `popup`'s area out ([`Input::AreaLaidOut`]).
@@ -452,12 +466,9 @@ where
     ) -> Outcome<K, G> {
         match input {
             Input::Open(by) => self.open(rows, popup, by, None),
-            Input::OpenAt(by, at) => {
-                if self.disabled {
-                    return Outcome::passed();
-                }
-                let _ = popup.apply(popup::Input::Close(CloseReason::Takeover));
-                self.open(rows, popup, by, Some(at))
+            Input::OpenAt(by, at) => self.open_afresh(rows, popup, by, Anchor::Point(at)),
+            Input::OpenOn(by, element) => {
+                self.open_afresh(rows, popup, by, Anchor::Element(element))
             }
             Input::Close(reason) => self.close(popup, reason),
             Input::Activate(key) => {
@@ -861,12 +872,26 @@ where
         }
     }
 
+    fn open_afresh<C: MenuCollection<Key = K, Group = G> + ?Sized>(
+        &mut self,
+        rows: &C,
+        popup: &mut Popup,
+        by: Opener,
+        on: Anchor,
+    ) -> Outcome<K, G> {
+        if self.disabled {
+            return Outcome::passed();
+        }
+        let _ = popup.apply(popup::Input::Close(CloseReason::Takeover));
+        self.open(rows, popup, by, Some(on))
+    }
+
     fn open<C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &mut self,
         rows: &C,
         popup: &mut Popup,
         by: Opener,
-        at: Option<Point>,
+        on: Option<Anchor>,
     ) -> Outcome<K, G> {
         if self.disabled {
             return Outcome::passed();
@@ -876,7 +901,7 @@ where
         else {
             return Outcome::passed();
         };
-        self.tree(popup).point = at;
+        self.tree(popup).anchor = on;
         let last = rows.len().checked_sub(1);
         let to = match focus {
             InitialFocus::First => last.map(|_| 0),

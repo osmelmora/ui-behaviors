@@ -106,6 +106,51 @@ fn the_menu_key_and_shift_f10_open_on_the_first_item_at_the_focused_elements_bot
 }
 
 #[test]
+fn right_to_left_the_keyboard_opens_the_menu_under_the_focused_element_at_its_right_edge() {
+    for (opener, mods) in [
+        (Key::ContextMenu, Mods::default()),
+        (Key::Function(10), SHIFT),
+    ] {
+        let mut rt = runtime(App {
+            area: Some(AreaIn::Page),
+            rtl: true,
+            ..App::default()
+        });
+        focus(&mut rt, "second");
+        let [x, y, w, h] = rect(&rt, "second");
+        key(&mut rt, opener.clone(), mods);
+
+        assert_eq!(focused(&rt), "files/row/New(ring)", "{opener:?}");
+        let [menu_x, menu_y, menu_w, _] = rect(&rt, "files-popup");
+        assert!(
+            close_to((menu_x + menu_w, menu_y), (x + w, y + h)),
+            "{opener:?}: the menu at {:?}, the element at {:?}",
+            [menu_x, menu_y, menu_w],
+            [x, y, w, h]
+        );
+    }
+}
+
+#[test]
+fn with_no_room_below_the_keyboard_opens_the_menu_above_the_focused_element_not_over_it() {
+    let mut rt = runtime(App {
+        area: Some(AreaIn::Scroller),
+        ..App::default()
+    });
+    focus(&mut rt, "second");
+    let [x, y, _, h] = rect(&rt, "second");
+    key(&mut rt, Key::ContextMenu, Mods::default());
+
+    let [menu_x, menu_y, _, menu_h] = rect(&rt, "files-popup");
+    assert!(y + h + menu_h > SIZE.1, "no room under the element at {y}");
+    assert!(
+        close_to((menu_x, menu_y + menu_h), (x, y)),
+        "the menu's bottom is the element's top: {:?}",
+        [menu_x, menu_y, menu_h]
+    );
+}
+
+#[test]
 fn a_right_click_inside_the_area_while_open_moves_the_menu_there_in_one_frame() {
     for animated in [false, true] {
         let mut rt = runtime(App {

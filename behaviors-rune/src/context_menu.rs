@@ -1,12 +1,13 @@
 use std::fmt::Display;
 use std::rc::Rc;
 
-use behaviors::menu::{Input, Invocation};
+use behaviors::menu::{Anchor, Input, Invocation};
 use behaviors::popup::{Opener, OpeningKey};
 use behaviors::safe_area::{Point, Rect};
 use behaviors::{Menu as State, MenuCollection};
 use rune::{Align, Cx, El, Side, Transition, Tx, el};
 
+use crate::keys;
 use crate::layer::{Layer, Window};
 use crate::lens::Lens;
 use crate::menu::{ItemRenderer, MenuItemView, MenuPopup, OpenedFrom};
@@ -17,8 +18,8 @@ use crate::popup::{Placement, ReturnTo};
 /// instead of from a trigger. A cheap descriptor: build it where needed.
 ///
 /// - **Opening.** A right-click in the area opens it at the pointer, with focus on the menu
-///   itself. The Menu key or Shift+F10, with focus anywhere in the area, opens it at the
-///   focused element's bottom left, on its first item.
+///   itself. The Menu key or Shift+F10, with focus anywhere in the area, opens it under the
+///   focused element, on its first item.
 /// - **Closing.** Escape, a press outside, activating an action, Tab and a window blur close
 ///   it. Focus goes back to whatever held it before the open. A right-click doesn't focus the
 ///   area, so after one that is wherever focus was, or nowhere. Tab moves on from there.
@@ -27,7 +28,10 @@ use crate::popup::{Placement, ReturnTo};
 ///   nothing. Anywhere else it closes the menu, and opens no other: Rune leaves the page
 ///   inert under a modal, so nothing tells which area the pointer is over.
 /// - **Placement.** Below the point and starting at it, flipped and kept in the window by
-///   Rune. Under [`Layer::rtl`] it opens toward the point's left.
+///   Rune. Under [`Layer::rtl`] it opens toward the point's left. A keyboard open is placed
+///   the same way against the focused element itself: under it with their left edges
+///   aligned, or their right edges under [`Layer::rtl`]. A focused element with no key of
+///   its own can't be anchored to, and the menu opens at its bottom left corner.
 ///
 /// **The area** keeps its own children and handlers, except three the menu sets: its key,
 /// which is the scope, its `on_secondary_press` and its `on_drawn_layout`. The menu follows
@@ -81,8 +85,9 @@ where
         self
     }
 
-    /// Which side of the point the menu opens on and how it aligns to it. The gap is always
-    /// zero: the menu starts at the pointer.
+    /// Which side of the point, or of the focused element for a keyboard open, the menu
+    /// opens on and how it aligns to it. The gap is always zero: the menu starts at the
+    /// pointer.
     pub fn placement(mut self, side: Side, align: Align) -> Self {
         self.menu.root_placement = Placement {
             side,
@@ -121,15 +126,25 @@ where
         layer.site(keys.owner(), false);
         if popup.is_open() {
             let (_, menu) = (wiring.lens.read)(s);
-            let corner = menu.area(&popup).map(|area| Point {
-                x: area.x,
-                y: area.y,
-            });
-            let at = menu.point(&popup).or(corner).unwrap_or_default();
-            // Rune positions an anchored element only against one mounted before it, and
-            // the layer mounts a level's overlays before its modal.
-            layer.overlay(point_anchor(keys.point_anchor(), at));
-            let opened_from = OpenedFrom::Area { name };
+            let point = keys.point_anchor();
+            let anchor = match menu.anchor(&popup) {
+                Some(Anchor::Element(focused)) => focused.as_str(),
+                on_a_point => {
+                    let at = match (on_a_point, menu.area(&popup)) {
+                        (Some(Anchor::Point(at)), _) => *at,
+                        (_, Some(area)) => Point {
+                            x: area.x,
+                            y: area.y,
+                        },
+                        (_, None) => Point::default(),
+                    };
+                    // Rune positions an anchored element only against one mounted before
+                    // it, and the layer mounts a level's overlays before its modal.
+                    layer.overlay(point_anchor(point.clone(), at));
+                    point.as_str()
+                }
+            };
+            let opened_from = OpenedFrom::Area { name, anchor };
             self.menu.push(s, cx, &popup, within, opened_from, layer);
         }
         let (on_secondary, on_drawn) = (wiring.clone(), wiring.clone());
@@ -140,15 +155,18 @@ where
                 tx.live_only();
             })
             .on_secondary_press(move |s: &mut S, press, tx: &mut Tx| {
-                let by = match tx.by_keys() {
-                    true => Opener::Keyboard(OpeningKey::ContextMenu),
-                    false => Opener::Press,
-                };
                 let at = Point {
                     x: press.x,
                     y: press.y,
                 };
-                on_secondary.apply(s, within, Input::OpenAt(by, at), tx);
+                let by_keys = Opener::Keyboard(OpeningKey::ContextMenu);
+                let focused = tx.focused().filter(|focused| !keys::is_unkeyed(focused));
+                let input = match (tx.by_keys(), focused) {
+                    (true, Some(focused)) => Input::OpenOn(by_keys, focused.to_owned()),
+                    (true, None) => Input::OpenAt(by_keys, at),
+                    (false, _) => Input::OpenAt(Opener::Press, at),
+                };
+                on_secondary.apply(s, within, input, tx);
             })
     }
 
