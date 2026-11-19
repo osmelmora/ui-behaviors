@@ -124,8 +124,8 @@ impl Keys {
         self.part("at")
     }
 
-    pub(crate) fn pointer_observer(self) -> String {
-        self.part("pointer")
+    pub(crate) fn right_click_observer(self) -> String {
+        self.part("right-clicks")
     }
 
     pub(crate) fn tick(self, n: u64) -> String {

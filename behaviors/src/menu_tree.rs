@@ -100,6 +100,14 @@ impl<K> Opened<K> {
             self.crossing = Some(crossing);
         }
     }
+
+    pub(crate) fn judge_crossing_over_a_sibling(&mut self, at: Point, now: f64, rest: f64) {
+        if let (Some(crossing), Some(submenu)) = (&mut self.crossing, self.child.rect)
+            && crossing.track(at, submenu, now, rest) != Verdict::Holds
+        {
+            self.crossing = None;
+        }
+    }
 }
 
 impl<K: Clone + Eq> LevelState<K> {
@@ -212,15 +220,15 @@ impl<K: Clone + Eq> Tree<K> {
         self.root.next_wake()
     }
 
-    pub(crate) fn moved(&mut self, at: Point, now: f64, rest: f64) {
-        if self.pointer.at.replace(at) == Some(at) {
-            return;
-        }
+    pub(crate) fn record_pointer(&mut self, at: Point) {
+        self.pointer.at = Some(at);
         let mut level = Some(&mut self.root);
         while let Some(opened) = level.and_then(LevelState::opened_mut) {
-            if let (Some(crossing), Some(submenu)) = (&mut opened.crossing, opened.child.rect)
-                && crossing.track(at, submenu, now, rest) != Verdict::Holds
-            {
+            let arrived = opened
+                .child
+                .rect
+                .is_some_and(|submenu| submenu.contains(at));
+            if arrived {
                 opened.crossing = None;
             }
             level = Some(&mut opened.child);

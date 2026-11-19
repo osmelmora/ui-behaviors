@@ -706,3 +706,23 @@ fn a_list_too_long_for_the_window_scrolls_its_highlighted_option_into_view() {
         "Cherry at {option:?} is inside the list at {list:?}"
     );
 }
+
+#[test]
+fn the_wheel_scrolls_a_long_menu_buttons_menu() {
+    use behaviors::menu::{CloseOnSelect, ItemKind};
+
+    let mut s = app(Show::Menu, None);
+    s.commands = (0..40)
+        .map(|i| common::Command {
+            name: Box::leak(format!("Row {i}").into_boxed_str()),
+            kind: ItemKind::Action,
+            enabled: true,
+            close: CloseOnSelect::ByKind,
+        })
+        .collect();
+    let mut rt = runtime(s);
+    common::drive::click(&mut rt, "edit");
+    common::drive::settle(&mut rt);
+    let scrolled = common::drive::wheel_scrolls(&mut rt, "edit-popup", "edit/row/Row 0");
+    assert!(scrolled > 50.0, "the menu scrolled by {scrolled}");
+}

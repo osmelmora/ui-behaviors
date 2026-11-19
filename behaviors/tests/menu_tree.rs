@@ -749,8 +749,8 @@ impl Side {
 
 #[derive(Clone, Copy, Debug)]
 enum Reported {
-    WindowThenRow,
-    RowThenWindow,
+    SurfaceThenRow,
+    RowThenSurface,
 }
 
 impl Fixture {
@@ -762,8 +762,8 @@ impl Fixture {
         reported: Reported,
     ) -> Vec<String> {
         let outs = match reported {
-            Reported::WindowThenRow => [self.moved(x, y, now), self.over(row, x, y, now)],
-            Reported::RowThenWindow => [self.over(row, x, y, now), self.moved(x, y, now)],
+            Reported::SurfaceThenRow => [self.moved(x, y, now), self.over(row, x, y, now)],
+            Reported::RowThenSurface => [self.over(row, x, y, now), self.moved(x, y, now)],
         };
         outs.iter().flat_map(effects).collect()
     }
@@ -786,7 +786,7 @@ fn crossing(side: Side, reported: Reported) -> Fixture {
 #[test]
 fn a_pointer_crossing_a_sibling_toward_the_open_submenu_changes_nothing() {
     for side in [Side::Right, Side::FlippedLeft] {
-        for reported in [Reported::WindowThenRow, Reported::RowThenWindow] {
+        for reported in [Reported::SurfaceThenRow, Reported::RowThenSurface] {
             let mut menu = crossing(side, reported);
             assert_eq!(menu.wake(), Some(2.3), "the rest timer is armed");
 
@@ -799,8 +799,8 @@ fn a_pointer_crossing_a_sibling_toward_the_open_submenu_changes_nothing() {
 }
 
 #[test]
-fn the_window_wide_move_and_the_rows_own_report_of_it_come_in_either_order() {
-    for reported in [Reported::WindowThenRow, Reported::RowThenWindow] {
+fn a_move_reported_by_its_row_and_again_as_a_bare_point_comes_in_either_order() {
+    for reported in [Reported::SurfaceThenRow, Reported::RowThenSurface] {
         let mut menu = crossing(Side::Right, reported);
         let focus = menu.moves_over("Export", (62.0, 55.0), 2.1, reported);
         assert_eq!(focus, ["focus Export"], "{reported:?}");
@@ -811,7 +811,7 @@ fn the_window_wide_move_and_the_rows_own_report_of_it_come_in_either_order() {
 #[test]
 fn a_move_out_of_the_triangle_hands_the_highlight_to_the_row_under_the_pointer() {
     for side in [Side::Right, Side::FlippedLeft] {
-        let mut menu = crossing(side, Reported::WindowThenRow);
+        let mut menu = crossing(side, Reported::SurfaceThenRow);
         let out = menu.over("Export", side.x(62.0), 55.0, 2.1);
         assert!(out.changed);
         assert_eq!(effects(&out), ["focus Export"]);
@@ -821,26 +821,34 @@ fn a_move_out_of_the_triangle_hands_the_highlight_to_the_row_under_the_pointer()
 }
 
 #[test]
-fn a_crossing_that_leaves_the_triangle_between_rows_ends_and_the_submenu_stays() {
-    let mut menu = crossing(Side::Right, Reported::WindowThenRow);
+fn a_move_off_the_rows_never_ends_a_crossing_nor_rearms_its_rest_timer() {
+    let mut menu = crossing(Side::Right, Reported::SurfaceThenRow);
     let _ = menu.left("Export", 2.1);
     let out = menu.moved(62.0, 300.0, 2.1);
     assert!(!out.changed && out.effects.is_empty());
-    assert_eq!(menu.wake(), None, "no crossing is left to rest out");
+    assert_eq!(menu.wake(), Some(2.3), "the rest timer runs on");
     assert_eq!(menu.shape(), "root:Share> | Share:-");
 
-    let out = menu.over("Quit", 62.0, 110.0, 2.2);
+    let back = menu.over("Export", 80.0, 50.0, 2.2);
+    assert!(
+        !back.changed && back.effects.is_empty(),
+        "inside the triangle, and closer than the last move over a row"
+    );
+    assert_eq!(menu.shape(), "root:Share> | Share:-");
+    assert_eq!(menu.wake(), Some(2.5));
+
+    let out = menu.over("Quit", 62.0, 110.0, 2.25);
     assert_eq!(
         effects(&out),
         ["focus Quit"],
-        "nothing guards the siblings now"
+        "a sibling outside the triangle takes over"
     );
     assert_eq!(menu.shape(), "root:Quit");
 }
 
 #[test]
 fn a_crossing_that_rests_for_the_rest_time_gives_up_to_the_row_under_the_pointer() {
-    let mut menu = crossing(Side::Right, Reported::WindowThenRow);
+    let mut menu = crossing(Side::Right, Reported::SurfaceThenRow);
     let _ = menu.over("Export", 80.0, 50.0, 2.1);
     assert_eq!(menu.wake(), Some(2.4));
 
@@ -860,7 +868,7 @@ fn a_crossing_that_rests_for_the_rest_time_gives_up_to_the_row_under_the_pointer
 
 #[test]
 fn a_crossing_that_rests_out_between_rows_ends_and_the_submenu_stays() {
-    let mut menu = crossing(Side::Right, Reported::WindowThenRow);
+    let mut menu = crossing(Side::Right, Reported::SurfaceThenRow);
     let _ = menu.left("Export", 2.1);
     let out = menu.tick(5.0);
     assert!(!out.changed && out.effects.is_empty());
@@ -870,7 +878,7 @@ fn a_crossing_that_rests_out_between_rows_ends_and_the_submenu_stays() {
 
 #[test]
 fn a_move_into_the_submenu_ends_the_crossing_without_a_switch() {
-    for reported in [Reported::WindowThenRow, Reported::RowThenWindow] {
+    for reported in [Reported::SurfaceThenRow, Reported::RowThenSurface] {
         let mut menu = crossing(Side::Right, reported);
         let _ = menu.over("Export", 80.0, 50.0, 2.1);
 
@@ -887,7 +895,7 @@ fn a_move_into_the_submenu_ends_the_crossing_without_a_switch() {
 
 #[test]
 fn a_move_into_the_submenus_own_padding_ends_the_crossing_too() {
-    let mut menu = crossing(Side::Right, Reported::WindowThenRow);
+    let mut menu = crossing(Side::Right, Reported::SurfaceThenRow);
     let out = menu.moved(106.0, 22.0, 2.1);
     assert!(!out.changed && out.effects.is_empty());
     let _ = menu.left("Export", 2.1);
@@ -898,7 +906,7 @@ fn a_move_into_the_submenus_own_padding_ends_the_crossing_too() {
 
 #[test]
 fn a_move_to_where_the_pointer_already_is_does_not_rearm_the_rest_timer() {
-    let mut menu = crossing(Side::Right, Reported::WindowThenRow);
+    let mut menu = crossing(Side::Right, Reported::SurfaceThenRow);
     let _ = menu.over("Export", 80.0, 50.0, 2.1);
     let _ = menu.over("Export", 80.0, 50.0, 2.35);
     let _ = menu.moved(80.0, 50.0, 2.35);
@@ -907,7 +915,7 @@ fn a_move_to_where_the_pointer_already_is_does_not_rearm_the_rest_timer() {
 
 #[test]
 fn moving_back_onto_the_open_submenus_row_keeps_it_and_ends_the_crossing() {
-    for reported in [Reported::WindowThenRow, Reported::RowThenWindow] {
+    for reported in [Reported::SurfaceThenRow, Reported::RowThenSurface] {
         let mut menu = crossing(Side::Right, reported);
         let focus = menu.moves_over("Share", (60.0, 30.0), 2.1, reported);
         assert_eq!(focus, ["focus Share"], "{reported:?}");

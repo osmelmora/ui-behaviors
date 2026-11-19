@@ -179,17 +179,18 @@ pub enum Input<K> {
 
 /// What the pointer did over an open menu, as the host reports it. Points are window points.
 ///
-/// A host reports a move over a row twice, as [`PointerInput::Over`] from the row and as
-/// [`PointerInput::Moved`] from wherever it watches the whole window, in either order. It
-/// reports a row the pointer left after the move that took the pointer off it.
+/// A host reports a move over a row as [`PointerInput::Over`], and may report the same move
+/// as [`PointerInput::Moved`] too, in either order. It reports a row the pointer left after
+/// the move that took the pointer off it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PointerInput<K> {
     /// The pointer moved to `at`, which is over the row keyed `row`, at any open level.
     Over { row: K, at: Point },
     /// The pointer left the row holding this key.
     Left(K),
-    /// The pointer moved to this point, anywhere in the window: over a row, between two
-    /// levels, or off the menu.
+    /// The pointer moved to this point, wherever the host sees it: over a row, in a gap
+    /// beside one, or off the menu. Only the point is recorded, as where a crossing starts
+    /// from if the pointer just left a row.
     Moved(Point),
     /// A secondary press (a right-click) while the menu is open. Over the menu it does
     /// nothing. Inside `area`, a context menu's, the menu opens afresh at `at`. Anywhere
@@ -653,9 +654,11 @@ where
     ///   submenu. So does moving from that row straight onto a sibling. A crossing needs the
     ///   submenu's layout ([`Input::LaidOut`]), and there is none before the host reported it.
     /// - **While a crossing holds,** a move over a sibling of the open submenu's row changes
-    ///   nothing, and each move that holds re-arms the rest timer. A move into the submenu
-    ///   ends the crossing: it arrived. A move that leaves the triangle or backs off ends it
-    ///   too, and from then on a move over a sibling takes over as usual.
+    ///   nothing, and each one that holds re-arms the rest timer. Only those moves judge the
+    ///   crossing. One outside the triangle, or one that backs off, ends it and the sibling
+    ///   takes over. A move over a gap or off the menus never ends it, so a pointer that
+    ///   slips off the menus and comes back closer still holds. A point inside the submenu
+    ///   ends it: the pointer arrived.
     /// - **A row that reports the pointer where it reported it last** changes nothing: the
     ///   pointer rests there, and takes nothing back from the keyboard.
     /// - **Secondary press.** See [`PointerInput::Secondary`].
@@ -694,9 +697,9 @@ where
                     }
                 };
             }
-            PointerInput::Moved(at) => tree.moved(at, now, timing.rest),
+            PointerInput::Moved(at) => tree.record_pointer(at),
             PointerInput::Over { row, at } => {
-                tree.moved(at, now, timing.rest);
+                tree.record_pointer(at);
                 let over = OverRow {
                     row: row.clone(),
                     at,
@@ -721,6 +724,8 @@ where
                         opened.crossing = None;
                     } else if came_from.as_ref() == Some(&opened.cursor.key) {
                         opened.try_start_crossing(Some(at), now, timing.rest);
+                    } else {
+                        opened.judge_crossing_over_a_sibling(at, now, timing.rest);
                     }
                 }
                 let arrived = came_from.as_ref() != Some(&row);

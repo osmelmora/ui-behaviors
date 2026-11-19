@@ -3,9 +3,9 @@ mod common;
 use behaviors::safe_area::{EDGE_PAD, Point, in_triangle};
 use common::drive::{
     FRAME, SHIFT, click, focus, focused, has, hover, key, mounted, node, plain, rect, settle,
-    space, states,
+    space, states, wheel_scrolls,
 };
-use common::menus::{ACTIVE_MARK_PREFIX, App, SIZE, entry, leaf, runtime};
+use common::menus::{ACTIVE_MARK_PREFIX, App, SIZE, entry, forty_rows, leaf, runtime};
 use rune::{Key, Runtime};
 
 const JUST_PAST_OPEN_DELAY: f64 = 0.1005;
@@ -481,7 +481,7 @@ fn a_crossing_that_turns_back_hands_the_highlight_to_the_sibling_at_once() {
 }
 
 #[test]
-fn a_crossing_that_leaves_the_area_off_the_menus_is_over_when_the_pointer_comes_back() {
+fn a_crossing_that_slips_off_the_menus_still_holds_when_the_pointer_comes_back_closer() {
     let mut rt = opened_by_press(App::default());
     hover_open(&mut rt, "Share");
     let path = crossing(&rt);
@@ -491,6 +491,9 @@ fn a_crossing_that_leaves_the_area_off_the_menus_is_over_when_the_pointer_comes_
     share_holds(&rt);
 
     move_to(&mut rt, path.comes_back_closer);
+    share_holds(&rt);
+
+    move_to(&mut rt, path.turns_back);
     export_took_over(&rt);
 }
 
@@ -649,11 +652,8 @@ fn the_default_item_renderer_fills_the_active_item_and_no_other() {
 
 #[test]
 fn a_row_far_down_a_long_submenu_is_scrolled_into_view() {
-    let long = (0..40)
-        .map(|i| leaf(Box::leak(format!("Row {i}").into_boxed_str())))
-        .collect();
     let mut entries = common::menus::entries();
-    entries.push(entry("Long", long));
+    entries.push(entry("Long", forty_rows()));
     let mut rt = opened_by_keyboard(App {
         entries,
         ..App::default()
@@ -680,6 +680,32 @@ fn a_row_far_down_a_long_submenu_is_scrolled_into_view() {
         row[1] >= submenu[1] && row[1] + row[3] <= submenu[1] + submenu[3],
         "the row at {row:?} shows inside the submenu at {submenu:?}"
     );
+}
+
+#[test]
+fn the_wheel_scrolls_a_long_menu() {
+    let mut rt = runtime(App {
+        entries: forty_rows(),
+        ..App::default()
+    });
+    click(&mut rt, "edit");
+    settle(&mut rt);
+    let scrolled = wheel_scrolls(&mut rt, "edit-popup", "edit/row/Row 0");
+    assert!(scrolled > 50.0, "the menu scrolled by {scrolled}");
+}
+
+#[test]
+fn the_wheel_scrolls_a_long_submenu() {
+    let mut entries = common::menus::entries();
+    entries.push(entry("Long", forty_rows()));
+    let mut rt = opened_by_keyboard(App {
+        entries,
+        ..App::default()
+    });
+    keys(&mut rt, &[Key::End, Key::Right]);
+    settle(&mut rt);
+    let scrolled = wheel_scrolls(&mut rt, "edit/sub/Long", "edit/row/Row 0");
+    assert!(scrolled > 50.0, "the submenu scrolled by {scrolled}");
 }
 
 #[test]

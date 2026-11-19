@@ -5,8 +5,9 @@ use behaviors::popup::Opener;
 use behaviors::safe_area::Point;
 use common::drive::{
     FRAME, SHIFT, click, focus, focused, hover, key, mounted, node, plain, rect, settle, states,
+    wheel_scrolls,
 };
-use common::menus::{ACTIVE_MARK_PREFIX, App, AreaIn, SIZE, edit, files, runtime};
+use common::menus::{ACTIVE_MARK_PREFIX, App, AreaIn, SIZE, edit, files, forty_rows, runtime};
 use rune::{Key, Mods, Runtime};
 
 fn with_area() -> Runtime<App> {
@@ -185,6 +186,20 @@ fn a_right_click_over_the_open_menu_does_nothing() {
         assert_eq!(menu_corner(&rt), before, "over {over}");
         assert!(mounted(&rt, "files/sub/Share"));
     }
+}
+
+#[test]
+fn the_wheel_scrolls_a_long_context_menu() {
+    let mut rt = runtime(App {
+        area: Some(AreaIn::Page),
+        entries: forty_rows(),
+        ..App::default()
+    });
+    let at = in_area(&rt, 40.0);
+    right_click(&mut rt, at);
+    settle(&mut rt);
+    let scrolled = wheel_scrolls(&mut rt, "files-popup", "files/row/Row 0");
+    assert!(scrolled > 50.0, "the menu scrolled by {scrolled}");
 }
 
 #[test]

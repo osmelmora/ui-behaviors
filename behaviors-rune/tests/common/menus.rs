@@ -74,6 +74,12 @@ pub fn leaf(name: &'static str) -> Entry {
     entry(name, Vec::new())
 }
 
+pub fn forty_rows() -> Vec<Entry> {
+    (0..40)
+        .map(|i| leaf(Box::leak(format!("Row {i}").into_boxed_str())))
+        .collect()
+}
+
 pub fn entries() -> Vec<Entry> {
     let deep = entry("Deep", vec![leaf("Leaf")]);
     let more = entry("More", vec![leaf("Wrap"), leaf("Name"), leaf("Size"), deep]);

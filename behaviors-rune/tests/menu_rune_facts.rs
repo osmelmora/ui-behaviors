@@ -2,7 +2,8 @@ mod common;
 
 use common::drive::{FRAME, TIMER_FRAME};
 use rune::{
-    Align, Cx, Direction, El, Env, Key, KeyEvent, Mods, Runtime, Side, Transition, Tx, col, el,
+    Align, Cx, Direction, El, Env, Key, KeyEvent, Mods, Runtime, ScrollSpec, Side, Transition, Tx,
+    col, el,
 };
 
 const WINDOW: (f32, f32) = (400.0, 300.0);
@@ -922,4 +923,222 @@ fn a_tick_element_that_moves_with_its_menu_answers_again_for_the_same_ring() {
         [1, 1],
         "so whatever a tick runs has to be repeatable"
     );
+}
+
+/// A long modal menu that scrolls, opened at the point of a right-click, with a long submenu
+/// beside its second row and an element that hears right-clicks across the whole window.
+#[derive(Default)]
+struct Wheel {
+    menu: Option<(f32, f32)>,
+    hears: RightClicks,
+    pointer_is_over: [bool; 2],
+    log: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum RightClicks {
+    #[default]
+    Unheard,
+    HeardByAnElementMountedLast,
+    HeardOnlyWhileThePointerIsOffTheMenus,
+    HeardBelowRaisedMenus,
+}
+
+fn long_menu(key: &'static str, level: usize, hears: RightClicks) -> El {
+    let rows = (0..40).map(move |i| {
+        el().key(format!("{key}/{i}"))
+            .focusable(true)
+            .size(100.0, 20.0)
+            .on_pointer_move_local(|_: &mut Wheel, _, tx| tx.live_only())
+    });
+    let menu = col()
+        .key(key)
+        .role("menu")
+        .focus_group()
+        .focusable(true)
+        .tab_index(-1)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .max_h(120.0)
+        .transition(Transition::none())
+        .children(rows);
+    match hears {
+        RightClicks::HeardOnlyWhileThePointerIsOffTheMenus => {
+            menu.on_hover_change(move |s: &mut Wheel, inside, _| s.pointer_is_over[level] = inside)
+        }
+        RightClicks::HeardBelowRaisedMenus => menu.raise(),
+        RightClicks::Unheard | RightClicks::HeardByAnElementMountedLast => menu,
+    }
+}
+
+fn wheel_view(s: &Wheel, _: &mut Cx<Wheel>) -> El {
+    let area = el()
+        .key("area")
+        .absolute(0.0, 0.0)
+        .size(WINDOW.0, WINDOW.1)
+        .on_secondary_press(|s: &mut Wheel, p, tx| {
+            s.menu = Some((p.x, p.y));
+            tx.focus("ctx", false);
+        });
+    let root = col().w_full().h_full().child(area);
+    let Some((x, y)) = s.menu else {
+        return root;
+    };
+    let point = el()
+        .key("point")
+        .absolute(x, y)
+        .size(0.0, 0.0)
+        .transition(Transition::none());
+    let menu = long_menu("ctx", 0, s.hears)
+        .anchored_fit("point", Side::Bottom, Align::Start, 0.0)
+        .modal(true, |s: &mut Wheel| {
+            s.log.push("dismiss".into());
+            s.menu = None;
+        });
+    let sub = long_menu("sub", 1, s.hears).anchored_fit("ctx/1", Side::Right, Align::Start, 0.0);
+    let root = root.child(point).child(menu).child(sub);
+    let observer = el()
+        .key("observer")
+        .absolute(0.0, 0.0)
+        .size(WINDOW.0, WINDOW.1)
+        .transition(Transition::none())
+        .on_secondary_press(|s: &mut Wheel, p, _| {
+            s.log.push(format!("observer ({}, {})", p.x, p.y));
+        });
+    match s.hears {
+        RightClicks::Unheard => root,
+        RightClicks::HeardOnlyWhileThePointerIsOffTheMenus if s.pointer_is_over.contains(&true) => {
+            root
+        }
+        RightClicks::HeardByAnElementMountedLast
+        | RightClicks::HeardOnlyWhileThePointerIsOffTheMenus
+        | RightClicks::HeardBelowRaisedMenus => root.child(observer),
+    }
+}
+
+fn long_menu_opened_at(hears: RightClicks, at: (f32, f32)) -> Runtime<Wheel> {
+    let app = Wheel {
+        hears,
+        ..Wheel::default()
+    };
+    let mut rt = Runtime::new(app, wheel_view, WINDOW, Env::default());
+    rt.frame(0.0);
+    rt.pointer_move(at.0, at.1);
+    rt.frame(FRAME);
+    right_click(&mut rt, at);
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    rt.state.log.clear();
+    rt
+}
+
+fn wheel(rt: &mut Runtime<Wheel>, (x, y): (f32, f32)) {
+    rt.wheel(x, y, -60.0);
+    for _ in 0..10 {
+        rt.frame(FRAME);
+    }
+}
+
+fn scrolled_by(rt: &Runtime<Wheel>, menu: &str) -> f32 {
+    rect(rt, menu)[1] - rect(rt, &format!("{menu}/0"))[1]
+}
+
+const OFF_THE_MENUS: (f32, f32) = (300.0, 250.0);
+
+#[test]
+fn an_element_that_covers_the_window_and_is_mounted_after_a_menu_takes_the_wheel_over_it() {
+    for (hears, scrolls) in [
+        (RightClicks::Unheard, 60.0),
+        (RightClicks::HeardByAnElementMountedLast, 0.0),
+    ] {
+        let mut rt = long_menu_opened_at(hears, (100.0, 50.0));
+        let over_the_menu = inside(rect(&rt, "ctx"));
+        rt.pointer_move(over_the_menu.0, over_the_menu.1);
+        rt.frame(FRAME);
+        wheel(&mut rt, over_the_menu);
+        assert_eq!(scrolled_by(&rt, "ctx"), scrolls, "{hears:?}");
+    }
+}
+
+#[test]
+fn an_observer_unmounted_while_the_pointer_is_over_a_menu_lets_the_wheel_through_after_a_move() {
+    let mut rt = long_menu_opened_at(
+        RightClicks::HeardOnlyWhileThePointerIsOffTheMenus,
+        (100.0, 50.0),
+    );
+    assert_eq!(
+        rt.state.pointer_is_over,
+        [true, false],
+        "a menu that opens under a resting pointer reports its hover with no move"
+    );
+    for menu in ["ctx", "sub"] {
+        let over = inside(rect(&rt, menu));
+        rt.pointer_move(over.0, over.1);
+        rt.frame(FRAME);
+        wheel(&mut rt, over);
+        assert_eq!(scrolled_by(&rt, menu), 60.0, "{menu}");
+        right_click(&mut rt, over);
+        assert!(rt.state.log.is_empty(), "over {menu}: {:?}", rt.state.log);
+    }
+    rt.pointer_move(OFF_THE_MENUS.0, OFF_THE_MENUS.1);
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    right_click(&mut rt, OFF_THE_MENUS);
+    assert_eq!(rt.state.log, ["observer (300, 250)"]);
+}
+
+#[test]
+fn that_observer_still_covers_a_menu_for_a_press_or_a_wheel_that_no_move_came_before() {
+    let below_the_window_room = (100.0, 280.0);
+    let mut rt = long_menu_opened_at(
+        RightClicks::HeardOnlyWhileThePointerIsOffTheMenus,
+        below_the_window_room,
+    );
+    let menu = rect(&rt, "ctx");
+    assert_eq!(menu[1] + menu[3], 280.0, "the menu flipped above the point");
+    assert_eq!(
+        rt.state.pointer_is_over,
+        [false, false],
+        "the pointer rests on the menu's bottom edge, which is outside it"
+    );
+
+    let over_the_menu = inside(menu);
+    right_click(&mut rt, over_the_menu);
+    assert_eq!(
+        rt.state.log,
+        [format!(
+            "observer ({}, {})",
+            over_the_menu.0, over_the_menu.1
+        )],
+        "hover follows moves only, so the observer is still mounted over the menu"
+    );
+    wheel(&mut rt, over_the_menu);
+    assert_eq!(scrolled_by(&rt, "ctx"), 0.0);
+}
+
+#[test]
+fn raised_menus_take_the_wheel_and_the_pointer_above_an_observer_mounted_after_them() {
+    let mut rt = long_menu_opened_at(RightClicks::HeardBelowRaisedMenus, (100.0, 50.0));
+    assert_eq!(rect(&rt, "ctx")[..2], [100.0, 50.0], "still at its anchor");
+    let (menu, sub) = (rect(&rt, "ctx"), rect(&rt, "sub"));
+    assert_eq!(
+        sub[0],
+        menu[0] + menu[2],
+        "the submenu still beside its row"
+    );
+
+    for menu in ["ctx", "sub"] {
+        let over = inside(rect(&rt, menu));
+        wheel(&mut rt, over);
+        assert_eq!(scrolled_by(&rt, menu), 60.0, "{menu}, with no move first");
+        right_click(&mut rt, over);
+        assert!(rt.state.log.is_empty(), "over {menu}: {:?}", rt.state.log);
+    }
+
+    right_click(&mut rt, OFF_THE_MENUS);
+    assert_eq!(rt.state.log, ["observer (300, 250)"]);
+    rt.state.log.clear();
+    click(&mut rt, OFF_THE_MENUS);
+    assert_eq!(rt.state.log, ["dismiss"], "a left press still dismisses");
 }

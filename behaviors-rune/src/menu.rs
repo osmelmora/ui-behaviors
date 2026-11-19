@@ -318,7 +318,19 @@ where
                 .layout_size(layer::WINDOW_FILLING_ROOT)
                 .map(|[_, height]| height - 2.0 * WINDOW_MARGIN),
         };
-        let mut surfaces = levels.iter().map(|level| self.level(&open, level));
+        let right_clicks = self.right_click_observer(opened_from, within);
+        // Rune gives the wheel and a right-click to the topmost element under the pointer
+        // that takes input (`runtime/input/hit.rs`), and the observer covers the window.
+        // Raised, a surface stays above it, so the wheel scrolls the menu and a right-click
+        // over the menu never reaches the observer.
+        let observed = right_clicks.is_some();
+        let above_the_observer = |surface: El| match observed {
+            true => surface.raise(),
+            false => surface,
+        };
+        let mut surfaces = levels
+            .iter()
+            .map(|level| above_the_observer(self.level(&open, level)));
         let Some(root) = surfaces.next() else {
             return;
         };
@@ -329,7 +341,9 @@ where
         for submenu in surfaces {
             inside.overlay(submenu);
         }
-        inside.overlay(self.observer(opened_from, within));
+        if let Some(observer) = right_clicks {
+            inside.overlay(observer);
+        }
         let answer = wiring.clone();
         let ticker = layer::ticker(wiring.window, s, keys, move |s: &mut S, tx: &mut Tx| {
             answer.tick(s, tx, within)
@@ -405,7 +419,7 @@ where
             placement,
             self.transition,
         );
-        let (on_key, on_layout) = (wiring.clone(), wiring.clone());
+        let (on_key, on_layout, on_move) = (wiring.clone(), wiring.clone(), wiring.clone());
         let (heard_in, laid_out) = (open.level.clone(), open.level.clone());
         let row_key_by_element = menu.row_key_by_element.clone();
         surface
@@ -438,33 +452,34 @@ where
                 on_layout.apply(s, within, input, tx);
                 tx.live_only();
             })
-    }
-
-    fn observer(&self, opened_from: OpenedFrom<'_>, within: Within) -> El {
-        let (on_move, on_secondary) = (self.wiring.clone(), self.wiring.clone());
-        let observer = el()
-            .key(self.wiring.keys.pointer_observer())
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .a11y_hidden()
-            .transition(Transition::none())
             .on_pointer_move_local(move |s: &mut S, ev, tx: &mut Tx| {
                 let at = Point {
                     x: ev.window_x,
                     y: ev.window_y,
                 };
                 on_move.pointer(s, tx, within, PointerInput::Moved(at));
-            });
+            })
+    }
+
+    fn right_click_observer(&self, opened_from: OpenedFrom<'_>, within: Within) -> Option<El> {
         let OpenedFrom::Area { area, .. } = opened_from else {
-            return observer;
+            return None;
         };
-        observer.on_secondary_press(move |s: &mut S, press, tx: &mut Tx| {
-            tx.instant();
-            let at = Point {
-                x: press.x,
-                y: press.y,
-            };
-            on_secondary.pointer(s, tx, within, PointerInput::Secondary { at, area });
-        })
+        let on_secondary = self.wiring.clone();
+        let observer = el()
+            .key(self.wiring.keys.right_click_observer())
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .a11y_hidden()
+            .transition(Transition::none())
+            .on_secondary_press(move |s: &mut S, press, tx: &mut Tx| {
+                tx.instant();
+                let at = Point {
+                    x: press.x,
+                    y: press.y,
+                };
+                on_secondary.pointer(s, tx, within, PointerInput::Secondary { at, area });
+            });
+        Some(observer)
     }
 
     pub(crate) fn dispatch(&self, s: &mut S, input: Input<C::Key>, tx: &mut Tx) {

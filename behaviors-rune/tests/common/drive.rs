@@ -73,6 +73,20 @@ pub fn hover<S: 'static>(rt: &mut Runtime<S>, key: &str) {
     rt.frame(FRAME);
 }
 
+/// How far the wheel scrolled the rows of `surface`, read off `first_row`, after a wheel
+/// over the middle of `surface`.
+pub fn wheel_scrolls<S: 'static>(rt: &mut Runtime<S>, surface: &str, first_row: &str) -> f32 {
+    let before = rect(rt, first_row)[1];
+    let (x, y) = center(rt, surface);
+    rt.pointer_move(x, y);
+    rt.frame(FRAME);
+    rt.wheel(x, y, -200.0);
+    for _ in 0..10 {
+        rt.frame(FRAME);
+    }
+    before - rect(rt, first_row)[1]
+}
+
 pub fn click<S: 'static>(rt: &mut Runtime<S>, key: &str) {
     hover(rt, key);
     let (x, y) = center(rt, key);
