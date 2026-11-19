@@ -27,8 +27,9 @@
 //! reaches its own state through a [`Lens`]. `view` takes the view's `Cx<S>`, which pins `S` to
 //! the root at compile time.
 //!
-//! Rune has no setters for `controls`, `haspopup`, `orientation`, `multiselectable`,
-//! `required` or `owns`, so this adapter emits none of them. An open modal leaves only itself
+//! Rune has no setters for `controls`, `haspopup`, `autocomplete`, `orientation`,
+//! `multiselectable`, `required` or `owns`, so this adapter emits none of them. A text field
+//! keeps the editor's role, so a combobox's `combobox` role is on the element around it. An open modal leaves only itself
 //! in the accessibility tree, so a popup's trigger and its `expanded` state read only while it
 //! is closed.
 

@@ -17,7 +17,9 @@ pub struct RowView<'a, K> {
     /// Virtual mode: this row is the active descendant; paint it. Native mode: always `false`,
     /// since Rune focuses the row itself and paints its focus ring. In a [`Select`](crate::Select)
     /// it is the option the keyboard last landed on; the adapter already paints the option
-    /// that has focus with `focus_highlight`, which also follows the pointer.
+    /// that has focus with `focus_highlight`, which also follows the pointer. In a
+    /// [`Combobox`](crate::Combobox) it is the highlighted option, from the keyboard or the
+    /// pointer: paint it, since focus stays in the field and no option has a ring.
     pub active: bool,
     pub disabled: bool,
 }

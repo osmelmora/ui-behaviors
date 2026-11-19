@@ -714,9 +714,12 @@ mod announce {
         say(&mut rt, "3 results");
         assert_eq!(
             announced(&rt),
-            [("3 results\u{200B}".to_owned(), polite)],
-            "the same words again are said again, so a caller that wants silence stays quiet"
+            [("3 results\u{200B}".to_owned(), polite.clone())],
+            "every other announcement ends in a zero-width space, so the same words said \
+             again still change the node: a caller that wants silence stays quiet"
         );
+        say(&mut rt, "2 results");
+        assert_eq!(announced(&rt), [("2 results".to_owned(), polite)]);
     }
 
     #[test]
