@@ -1919,6 +1919,30 @@ fn a_count_is_announced_when_it_changes_and_never_otherwise() {
             said: vec![results(1)],
         },
         Case {
+            name: "a clear that leaves the count as the open showed it is silent",
+            config: STRICT,
+            steps: &[ALT_DOWN, Act(Action::Clear)],
+            said: vec![],
+        },
+        Case {
+            name: "a value the app sets that leaves that count is silent",
+            config: STRICT,
+            steps: &[ALT_DOWN, Set(Value::Option("Cherry"))],
+            said: vec![],
+        },
+        Case {
+            name: "typing that leaves the count as the open showed it is silent",
+            config: UNFILTERED,
+            steps: &[ALT_DOWN, TypedTo("b")],
+            said: vec![],
+        },
+        Case {
+            name: "typing that changes the count an open showed is said",
+            config: STRICT,
+            steps: &[ALT_DOWN, TypedTo("b")],
+            said: vec![results(2)],
+        },
+        Case {
             name: "a clear that changes what is listed is said",
             config: STRICT,
             steps: &[TypedTo("b"), Act(Action::Clear)],

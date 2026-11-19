@@ -427,8 +427,7 @@ enum Highlight<K> {
 struct OneOpen<K> {
     session: Session,
     highlight: Highlight<K>,
-    listed_at_last_read: Option<usize>,
-    count_announced: Option<usize>,
+    count_shown: Option<usize>,
     last_revealed: Option<(K, usize)>,
     may_lack_focus_for_one_poll: bool,
 }
@@ -438,8 +437,7 @@ impl<K: Clone + Eq + Hash + Debug> OneOpen<K> {
         OneOpen {
             session,
             highlight: Highlight::None,
-            listed_at_last_read: None,
-            count_announced: None,
+            count_shown: None,
             last_revealed: None,
             may_lack_focus_for_one_poll: false,
         }
@@ -475,21 +473,35 @@ impl<K: Clone + Eq + Hash + Debug> OneOpen<K> {
         })
     }
 
-    fn count_differs_from_last_read(&mut self, count: usize) -> bool {
-        let last = self.listed_at_last_read.replace(count);
-        last.is_some_and(|last| last != count)
-    }
-
-    fn announce_a_new_count(&mut self, count: usize) -> Option<Effect<ListTarget<K>>> {
-        if self.count_announced == Some(count) {
-            return None;
+    fn show_count(&mut self, count: usize, reading: Reading) -> CountShown {
+        match self.count_shown.replace(count) {
+            None if matches!(reading, Reading::Typed { .. }) => CountShown::FirstForTypedText,
+            None => CountShown::FirstUnasked,
+            Some(before) if before != count => CountShown::Changed,
+            Some(_) => CountShown::Same,
         }
-        self.count_announced = Some(count);
-        Some(Effect::Announce(match NonZeroUsize::new(count) {
-            Some(count) => Announcement::ResultCount(count),
-            None => Announcement::NoResults,
-        }))
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CountShown {
+    FirstForTypedText,
+    FirstUnasked,
+    Changed,
+    Same,
+}
+
+impl CountShown {
+    fn is_said(self) -> bool {
+        matches!(self, CountShown::FirstForTypedText | CountShown::Changed)
+    }
+}
+
+fn count_announcement<T>(count: usize) -> Effect<T> {
+    Effect::Announce(match NonZeroUsize::new(count) {
+        Some(count) => Announcement::ResultCount(count),
+        None => Announcement::NoResults,
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1145,12 +1157,11 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
             .get_or_insert_with(|| OneOpen::fresh(popup.session()));
         let highlight_moved = open.settle_highlight(&view, resting, query_changed);
         out.effects.extend(open.reveal_a_moved_highlight(&view));
-        let count = view.len();
-        let count_changed = open.count_differs_from_last_read(count);
-        if query_changed || count_changed {
-            out.effects.extend(open.announce_a_new_count(count));
+        let count = open.show_count(view.len(), reading);
+        if count.is_said() {
+            out.effects.push(count_announcement(view.len()));
         }
-        out.changed = query_changed || count_changed || highlight_moved;
+        out.changed = query_changed || count == CountShown::Changed || highlight_moved;
         out
     }
 

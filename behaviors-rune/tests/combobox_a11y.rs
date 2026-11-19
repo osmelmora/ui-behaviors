@@ -132,6 +132,28 @@ fn moving_hovering_and_closing_announce_nothing() {
 }
 
 #[test]
+fn a_clear_on_an_open_unfiltered_list_announces_nothing() {
+    let (mut rt, mut ear) = listening(STRICT, Value::Option("Apple"));
+    ear.key(&mut rt, Key::Down, ALT);
+    assert_eq!(options(&rt, "fruit").len(), 5);
+    click(&mut rt, "fruit/clear");
+    ear.frames(&mut rt, 3);
+    assert_eq!(rt.state.log, ["empty"]);
+    assert_eq!(options(&rt, "fruit").len(), 5);
+    assert_eq!(ear.heard, [] as [&str; 0], "the count did not change");
+}
+
+#[test]
+fn a_value_the_app_sets_on_an_open_unfiltered_list_announces_nothing() {
+    let (mut rt, mut ear) = listening(STRICT, Value::Option("Apple"));
+    ear.key(&mut rt, Key::Down, ALT);
+    rt.update(|s, tx| fruit().set_value(s, Value::Option("Cherry"), tx).unwrap());
+    ear.frames(&mut rt, 3);
+    assert_eq!(selected(&rt, "fruit"), ["Cherry"]);
+    assert_eq!(ear.heard, [] as [&str; 0], "the count did not change");
+}
+
+#[test]
 fn each_open_announces_its_first_count_again() {
     let (mut rt, mut ear) = listening(STRICT, Value::Empty);
     ear.type_text(&mut rt, "b");

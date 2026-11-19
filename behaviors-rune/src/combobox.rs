@@ -155,6 +155,10 @@ pub struct ComboboxParts {
 /// `WINDOW.poll_with(s, now, tx, &[&|s, now, tx| fruit().poll(s, now, tx)])`. An app that
 /// forgets is told by [`Layer::mount`] ([`LayerError::ComboboxPollMissing`]).
 ///
+/// The count of listed options is announced when typed text opens the list, and after that
+/// whenever it changes while the list is open. An open by a key, a press or an expand shows
+/// its count without saying it.
+///
 /// A press on the field's text can't open the list: Rune hands it to the editor and runs no
 /// handler. A press on the label opens it and leaves an open list alone. The trigger
 /// toggles it. So does a press on the combobox element's own padding, because Rune runs an
