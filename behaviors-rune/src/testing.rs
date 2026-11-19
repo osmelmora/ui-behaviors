@@ -12,6 +12,7 @@ mod combobox;
 mod menus;
 mod overlay;
 mod popup;
+mod tabs;
 
 pub use combobox::{ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase};
 pub use menus::{ContextMenuPattern, SubmenuPattern};
@@ -20,6 +21,9 @@ pub use overlay::{
 };
 pub use popup::{
     ExpectedMenuItem, ExpectedMenuKind, MenuButtonPattern, PopupFixture, SelectPattern,
+};
+pub use tabs::{
+    AppSelect, ExpectedActivation, ExpectedOrientation, ExpectedPanel, ExpectedTab, TabsPattern,
 };
 
 use rune::{Key, KeyEvent, Mods, Runtime};
@@ -119,6 +123,14 @@ pub enum Pattern {
     /// it. It ends in `UnsupportedSemantics` listing `UnseenOutsidePress`, `PressToOpen`,
     /// `AutoComplete`, `Controls`, `HasPopup` and `FieldComboboxRole`.
     Combobox(Box<ComboboxPattern>),
+    /// A tab strip and its panel, automatic or manual, horizontal or vertical, left to right
+    /// or right to left, wrapping or not: the arrows along the axis only, disabled tabs
+    /// focused and never selected, no typeahead, keys with a modifier left to the app, Enter
+    /// and Space selecting once and never pressing the default button, the selected tab as the
+    /// one Tab stop, Tab into and out of the panel, the panel's name, the pointer, and an
+    /// app-made selection. It ends in `UnsupportedSemantics` listing `Controls`, and
+    /// `Orientation` for a vertical strip.
+    Tabs(Box<TabsPattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -223,6 +235,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Submenu(p) => menus::check_submenu(rt, &p),
         Pattern::ContextMenu(p) => menus::check_context_menu(rt, &p),
         Pattern::Combobox(p) => combobox::check(rt, &p),
+        Pattern::Tabs(p) => tabs::check(rt, &p),
         Pattern::SingleListbox(p) => {
             let mut checker = Checker {
                 rt,
