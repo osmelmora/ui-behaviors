@@ -1142,3 +1142,93 @@ fn raised_menus_take_the_wheel_and_the_pointer_above_an_observer_mounted_after_t
     click(&mut rt, OFF_THE_MENUS);
     assert_eq!(rt.state.log, ["dismiss"], "a left press still dismisses");
 }
+
+/// Content 120 points tall inside a scroll view 48 points tall.
+#[derive(Default)]
+struct Clipped {
+    laid_out: Option<[f32; 4]>,
+    drawn: Option<[f32; 4]>,
+    right_clicks: usize,
+}
+
+fn clipped_view(_: &Clipped, _: &mut Cx<Clipped>) -> El {
+    let content = el()
+        .key("content")
+        .size(300.0, 120.0)
+        .on_layout(|s: &mut Clipped, rect| s.laid_out = Some(rect))
+        .on_drawn_layout(|s: &mut Clipped, rect| s.drawn = Some(rect))
+        .on_secondary_press(|s: &mut Clipped, _, _| s.right_clicks += 1);
+    let scroll_view = col()
+        .key("scroll-view")
+        .absolute(20.0, 20.0)
+        .size(300.0, 48.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(content);
+    col().w_full().h_full().child(scroll_view)
+}
+
+#[test]
+fn no_layout_report_clips_an_element_to_its_scroll_view_though_its_presses_are_clipped() {
+    let mut rt = Runtime::new(Clipped::default(), clipped_view, WINDOW, Env::default());
+    rt.frame(0.0);
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    let whole = [20.0, 20.0, 300.0, 120.0];
+    assert_eq!(rt.state.laid_out, Some(whole));
+    assert_eq!(rt.state.drawn, Some(whole));
+    assert_eq!(rect(&rt, "content"), whole);
+
+    right_click(&mut rt, (30.0, 30.0));
+    assert_eq!(rt.state.right_clicks, 1);
+    let below_the_scroll_view = (30.0, 100.0);
+    right_click(&mut rt, below_the_scroll_view);
+    assert_eq!(rt.state.right_clicks, 1, "the hidden part takes no press");
+}
+
+#[test]
+fn a_drawn_layout_report_follows_a_scroll_and_cx_layout_does_not() {
+    #[derive(Default)]
+    struct Scrolled {
+        drawn: Option<[f32; 4]>,
+        read_in_the_view: Option<[f32; 4]>,
+    }
+    fn view(_: &Scrolled, cx: &mut Cx<Scrolled>) -> El {
+        let read = cx.layout("content");
+        let content = el().key("content").size(300.0, 120.0).on_drawn_layout(
+            move |s: &mut Scrolled, rect| {
+                s.drawn = Some(rect);
+                s.read_in_the_view = read;
+            },
+        );
+        let scroll_view = col()
+            .key("scroll-view")
+            .absolute(20.0, 20.0)
+            .size(300.0, 100.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(el().size(10.0, 80.0))
+            .child(content)
+            .child(el().size(10.0, 400.0));
+        col().w_full().h_full().child(scroll_view)
+    }
+    let mut rt = Runtime::new(Scrolled::default(), view, WINDOW, Env::default());
+    rt.frame(0.0);
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    assert_eq!(rt.state.drawn, Some([20.0, 100.0, 300.0, 120.0]));
+
+    rt.wheel(30.0, 30.0, -50.0);
+    for _ in 0..10 {
+        rt.frame(FRAME);
+    }
+    assert_eq!(rt.state.drawn, Some([20.0, 50.0, 300.0, 120.0]));
+    assert_eq!(rect(&rt, "content"), [20.0, 50.0, 300.0, 120.0]);
+    assert_eq!(
+        rt.state.read_in_the_view,
+        Some([20.0, 100.0, 300.0, 120.0]),
+        "`Cx::layout` is where layout put it, before scrolling"
+    );
+}

@@ -26,7 +26,6 @@ impl<K> Default for Tree<K> {
 pub(crate) struct LevelState<K> {
     pub(crate) highlight: Highlight<K>,
     pub(crate) typeahead: Typeahead,
-    pub(crate) rect: Option<Rect>,
 }
 
 impl<K> Default for LevelState<K> {
@@ -34,7 +33,6 @@ impl<K> Default for LevelState<K> {
         LevelState {
             highlight: Highlight::NoRowYet,
             typeahead: Typeahead::default(),
-            rect: None,
         }
     }
 }
@@ -91,8 +89,14 @@ pub(crate) struct OverRow<K> {
 }
 
 impl<K> Opened<K> {
-    pub(crate) fn try_start_crossing(&mut self, at: Option<Point>, now: f64, rest: f64) {
-        let (Some(at), Some(submenu), None) = (at, self.child.rect, self.crossing) else {
+    pub(crate) fn try_start_crossing(
+        &mut self,
+        at: Option<Point>,
+        submenu: Option<Rect>,
+        now: f64,
+        rest: f64,
+    ) {
+        let (Some(at), Some(submenu), None) = (at, submenu, self.crossing) else {
             return;
         };
         let mut crossing = SafeArea::start(at);
@@ -101,8 +105,14 @@ impl<K> Opened<K> {
         }
     }
 
-    pub(crate) fn judge_crossing_over_a_sibling(&mut self, at: Point, now: f64, rest: f64) {
-        if let (Some(crossing), Some(submenu)) = (&mut self.crossing, self.child.rect)
+    pub(crate) fn judge_crossing_over_a_sibling(
+        &mut self,
+        at: Point,
+        submenu: Option<Rect>,
+        now: f64,
+        rest: f64,
+    ) {
+        if let (Some(crossing), Some(submenu)) = (&mut self.crossing, submenu)
             && crossing.track(at, submenu, now, rest) != Verdict::Holds
         {
             self.crossing = None;
@@ -220,14 +230,11 @@ impl<K: Clone + Eq> Tree<K> {
         self.root.next_wake()
     }
 
-    pub(crate) fn record_pointer(&mut self, at: Point) {
+    pub(crate) fn record_pointer(&mut self, at: Point, submenu_of: impl Fn(&K) -> Option<Rect>) {
         self.pointer.at = Some(at);
         let mut level = Some(&mut self.root);
         while let Some(opened) = level.and_then(LevelState::opened_mut) {
-            let arrived = opened
-                .child
-                .rect
-                .is_some_and(|submenu| submenu.contains(at));
+            let arrived = submenu_of(&opened.cursor.key).is_some_and(|rect| rect.contains(at));
             if arrived {
                 opened.crossing = None;
             }

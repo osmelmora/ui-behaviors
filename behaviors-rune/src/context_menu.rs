@@ -29,8 +29,13 @@ use crate::popup::{Placement, ReturnTo};
 /// - **Placement.** Below the point and starting at it, flipped and kept in the window by
 ///   Rune. Under [`Layer::rtl`] it opens toward the point's left.
 ///
-/// The area keeps its own children and handlers, except two the menu sets: its key, which is
-/// the scope, and its `on_secondary_press`. Long press on touch is not supported.
+/// **The area** keeps its own children and handlers, except three the menu sets: its key,
+/// which is the scope, its `on_secondary_press` and its `on_drawn_layout`. The menu follows
+/// where the area shows, so it works in a scrolled page. Make the area the element that
+/// shows: a scroll view, not content taller than the scroll view around it. Rune reports
+/// where an element is drawn, not which part its scroll view clips, so while the menu is open
+/// a right-click on the hidden part of such content still counts as inside the area. Long
+/// press on touch is not supported.
 ///
 /// At most one menu is open in a window, so opening this one closes an open menu button's.
 pub struct ContextMenu<S, C: MenuCollection + ?Sized> {
@@ -104,7 +109,8 @@ where
     }
 
     /// `area`, wired as the menu's area: keyed by the scope, with the secondary press that
-    /// opens the menu. While open, the menu, named `name`, goes into `layer`.
+    /// opens the menu and the report of where it shows. While open, the menu, named `name`,
+    /// goes into `layer`.
     pub fn view(&self, s: &S, cx: &Cx<S>, name: &str, area: El, layer: &mut Layer<S>) -> El {
         let wiring = &self.menu.wiring;
         let keys = wiring.keys;
@@ -115,8 +121,7 @@ where
         layer.site(keys.owner(), false);
         if popup.is_open() {
             let (_, menu) = (wiring.lens.read)(s);
-            let laid_out = cx.layout(keys.owner()).map(Rect::from_xywh);
-            let corner = laid_out.map(|area| Point {
+            let corner = menu.area(&popup).map(|area| Point {
                 x: area.x,
                 y: area.y,
             });
@@ -124,14 +129,16 @@ where
             // Rune positions an anchored element only against one mounted before it, and
             // the layer mounts a level's overlays before its modal.
             layer.overlay(point_anchor(keys.point_anchor(), at));
-            let opened_from = OpenedFrom::Area {
-                name,
-                area: laid_out,
-            };
+            let opened_from = OpenedFrom::Area { name };
             self.menu.push(s, cx, &popup, within, opened_from, layer);
         }
-        let on_secondary = wiring.clone();
+        let (on_secondary, on_drawn) = (wiring.clone(), wiring.clone());
         area.key(keys.owner())
+            .on_drawn_layout_tx(move |s: &mut S, rect: [f32; 4], tx: &mut Tx| {
+                let input = Input::AreaLaidOut(Rect::from_xywh(rect));
+                on_drawn.apply(s, within, input, tx);
+                tx.live_only();
+            })
             .on_secondary_press(move |s: &mut S, press, tx: &mut Tx| {
                 let by = match tx.by_keys() {
                     true => Opener::Keyboard(OpeningKey::ContextMenu),
@@ -147,8 +154,8 @@ where
 
     /// For a Rune handler of the app's: open it at a point with [`Input::OpenAt`], close it,
     /// set checked state, disable it. An [`Input::Open`] names no point and opens it at the
-    /// area's corner. Carries out the focus the transition asks for, and calls `on_invoke`
-    /// only for a user's activation.
+    /// corner the area shows at. Carries out the focus the transition asks for, and calls
+    /// `on_invoke` only for a user's activation.
     pub fn dispatch(&self, s: &mut S, input: Input<C::Key>, tx: &mut Tx) {
         self.menu.dispatch(s, input, tx)
     }

@@ -235,6 +235,10 @@ impl Session {
             ..self
         }
     }
+
+    pub(crate) fn popup(self) -> Option<PopupId> {
+        self.popup
+    }
 }
 
 /// State a widget keeps for one [`Session`] of its popup: a cursor, a typeahead query. It reads

@@ -230,7 +230,7 @@ const WINDOW_MARGIN: f32 = 8.0;
 #[derive(Clone, Copy)]
 pub(crate) enum OpenedFrom<'a> {
     Trigger,
-    Area { name: &'a str, area: Option<Rect> },
+    Area { name: &'a str },
 }
 
 pub(crate) enum ItemRenderer<S, K, G> {
@@ -391,7 +391,7 @@ where
                 self.root_placement,
                 surface.labelled_by(keys.owner()),
             ),
-            (Level::Root, OpenedFrom::Area { name, .. }) => (
+            (Level::Root, OpenedFrom::Area { name }) => (
                 keys.popup(),
                 keys.point_anchor(),
                 self.root_placement,
@@ -462,7 +462,7 @@ where
     }
 
     fn right_click_observer(&self, opened_from: OpenedFrom<'_>, within: Within) -> Option<El> {
-        let OpenedFrom::Area { area, .. } = opened_from else {
+        let OpenedFrom::Area { .. } = opened_from else {
             return None;
         };
         let on_secondary = self.wiring.clone();
@@ -477,7 +477,7 @@ where
                     x: press.x,
                     y: press.y,
                 };
-                on_secondary.pointer(s, tx, within, PointerInput::Secondary { at, area });
+                on_secondary.pointer(s, tx, within, PointerInput::Secondary(at));
             });
         Some(observer)
     }

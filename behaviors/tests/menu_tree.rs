@@ -1057,27 +1057,23 @@ fn opening_at_a_point_while_open_starts_afresh_there() {
 #[test]
 fn a_secondary_press_does_nothing_over_the_menu_reopens_in_its_area_and_closes_elsewhere() {
     let area = Some(Rect::from_xywh([0.0, 0.0, 300.0, 200.0]));
-    let open = || {
+    let open = |area: Option<Rect>| {
         let mut menu = Fixture::new(LTR);
+        if let Some(area) = area {
+            let _ = menu.apply(Input::AreaLaidOut(area));
+        }
         let _ = menu.apply(Input::OpenAt(Opener::Press, AT));
         menu.laid_out(ROOT, Rect::from_xywh([40.0, 50.0, 100.0, 120.0]));
         let _ = menu.apply(Input::Activate("Share"));
         menu.laid_out(sub("Share"), Rect::from_xywh([144.0, 70.0, 100.0, 60.0]));
         menu
     };
-    let secondary = |menu: &mut Fixture, x, y, area| {
-        menu.pointer(
-            PointerInput::Secondary {
-                at: Point { x, y },
-                area,
-            },
-            3.0,
-        )
-    };
+    let secondary =
+        |menu: &mut Fixture, x, y| menu.pointer(PointerInput::Secondary(Point { x, y }), 3.0);
 
     for (what, x, y) in [("the root", 60.0, 60.0), ("the submenu", 200.0, 100.0)] {
-        let mut menu = open();
-        let out = secondary(&mut menu, x, y, area);
+        let mut menu = open(area);
+        let out = secondary(&mut menu, x, y);
         assert!(
             out.consume && out.popup.is_none() && out.effects.is_empty(),
             "over {what}"
@@ -1085,8 +1081,8 @@ fn a_secondary_press_does_nothing_over_the_menu_reopens_in_its_area_and_closes_e
         assert_eq!(menu.shape(), "root:Share> | Share:-");
     }
 
-    let mut menu = open();
-    let out = secondary(&mut menu, 250.0, 180.0, area);
+    let mut menu = open(area);
+    let out = secondary(&mut menu, 250.0, 180.0);
     assert!(matches!(
         out.popup,
         Some(Change::Opened {
@@ -1102,8 +1098,8 @@ fn a_secondary_press_does_nothing_over_the_menu_reopens_in_its_area_and_closes_e
     assert_eq!(menu.shape(), "root:-");
 
     for area in [area, None] {
-        let mut menu = open();
-        let out = secondary(&mut menu, 350.0, 250.0, area);
+        let mut menu = open(area);
+        let out = secondary(&mut menu, 350.0, 250.0);
         assert!(out.consume);
         assert_eq!(
             closed(&out),
@@ -1113,17 +1109,79 @@ fn a_secondary_press_does_nothing_over_the_menu_reopens_in_its_area_and_closes_e
 }
 
 #[test]
-fn laying_a_level_out_is_repeatable_and_a_closed_level_takes_no_layout() {
+fn a_levels_rect_stands_across_a_reopen_until_the_host_reports_another() {
+    let mut menu = Fixture::new(LTR);
+    let _ = menu.apply(Input::AreaLaidOut(Rect::from_xywh([
+        0.0, 0.0, 300.0, 200.0,
+    ])));
+    let _ = menu.apply(Input::OpenAt(Opener::Press, AT));
+    menu.laid_out(ROOT, Rect::from_xywh([40.0, 50.0, 100.0, 120.0]));
+
+    let off_the_menu = Point { x: 250.0, y: 180.0 };
+    let reopened = menu.pointer(PointerInput::Secondary(off_the_menu), 3.0);
+    assert!(matches!(reopened.popup, Some(Change::Opened { .. })));
+
+    let over_the_rect = Point { x: 60.0, y: 60.0 };
+    let out = menu.pointer(PointerInput::Secondary(over_the_rect), 3.1);
+    assert!(
+        out.consume && out.popup.is_none() && out.effects.is_empty(),
+        "the host reported no new rect, so the menu is still where it was"
+    );
+    assert_eq!(menu.menu.point(&menu.popup), Some(off_the_menu));
+}
+
+#[test]
+fn laying_a_level_out_is_repeatable_and_a_closed_levels_rect_serves_its_next_open() {
     let mut menu = Fixture::open_by_keyboard(LTR);
     let rect = Rect::from_xywh([0.0, 0.0, 100.0, 120.0]);
     menu.laid_out(ROOT, rect);
     menu.laid_out(ROOT, rect);
-    let out = menu.apply(Input::LaidOut {
-        level: sub("Share"),
-        rect,
+    menu.laid_out(sub("Share"), SHARE_SUBMENU_ON_THE_RIGHT);
+    assert_eq!(menu.shape(), "root:New", "a layout opens nothing");
+
+    let _ = menu.over("Share", 60.0, 30.0, 1.0);
+    let _ = menu.tick(1.1);
+    let _ = menu.over("Export", 62.0, 41.0, 2.0);
+    assert_eq!(
+        menu.shape(),
+        "root:Share> | Share:-",
+        "the crossing is to the rect reported before Share opened"
+    );
+    assert_eq!(menu.wake(), Some(2.3));
+}
+
+#[test]
+fn the_area_and_the_level_rects_are_each_popups_own() {
+    let mut shared = Shared {
+        overlays: Overlays::new(),
+        rows: rows(),
+        menu: Menu::new(),
+    };
+    let area = Rect::from_xywh([0.0, 0.0, 300.0, 200.0]);
+    shared.drive(FILES, |rows, menu, popup| {
+        let _ = menu.apply(rows, popup, Input::AreaLaidOut(area));
+        let _ = menu.apply(rows, popup, Input::OpenAt(Opener::Press, AT));
+        let rect = Rect::from_xywh([40.0, 50.0, 100.0, 120.0]);
+        let _ = menu.apply(rows, popup, Input::LaidOut { level: ROOT, rect });
+        assert_eq!(menu.area(popup), Some(area));
     });
-    assert!(!out.consume, "Share isn't open");
-    assert_eq!(menu.shape(), "root:New");
+
+    let out = shared.drive(EDIT, |rows, menu, popup| {
+        assert_eq!(menu.area(popup), None);
+        let _ = menu.apply(rows, popup, Input::Open(Opener::Press));
+        let over_the_other_menus_rect = Point { x: 60.0, y: 60.0 };
+        menu.pointer(
+            rows,
+            popup,
+            PointerInput::Secondary(over_the_other_menus_rect),
+            1.0,
+        )
+    });
+    assert_eq!(
+        closed(&out),
+        Some(CloseReason::OutsidePress(OutsideTarget::Blocked)),
+        "neither over this popup's menu nor in an area of its own"
+    );
 }
 
 #[test]

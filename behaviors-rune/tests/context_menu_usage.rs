@@ -411,3 +411,141 @@ fn a_disabled_context_menu_does_not_open() {
     right_click(&mut rt, at);
     assert!(!mounted(&rt, "files-popup"));
 }
+
+fn in_a_page_scrolled_by_100() -> Runtime<App> {
+    let mut rt = runtime(App {
+        area: Some(AreaIn::Scroller),
+        ..App::default()
+    });
+    let unscrolled = rect(&rt, "files");
+    let [x, y, _, _] = rect(&rt, "scroller");
+    rt.wheel(x + 20.0, y + 20.0, -100.0);
+    settle(&mut rt);
+    let shows_at = rect(&rt, "files");
+    assert!(
+        (shows_at[1] - (unscrolled[1] - 100.0)).abs() < 1.0,
+        "{shows_at:?}"
+    );
+    rt
+}
+
+#[test]
+fn in_a_scrolled_page_a_right_click_inside_the_area_moves_the_open_menu_there() {
+    let mut rt = in_a_page_scrolled_by_100();
+    let [x, y, _, _] = rect(&rt, "files");
+    let first = (x + 40.0, y + 10.0);
+    right_click(&mut rt, first);
+    assert!(close_to(menu_corner(&rt), first), "{:?}", menu_corner(&rt));
+
+    let second = (x + 250.0, y + 30.0);
+    right_click(&mut rt, second);
+    assert!(mounted(&rt, "files-popup"), "inside the area as it shows");
+    assert!(close_to(menu_corner(&rt), second), "{:?}", menu_corner(&rt));
+}
+
+#[test]
+fn in_a_scrolled_page_a_right_click_below_the_area_closes_the_open_menu() {
+    let mut rt = in_a_page_scrolled_by_100();
+    let [x, y, _, h] = rect(&rt, "files");
+    right_click(&mut rt, (x + 200.0, y + 10.0));
+    assert!(mounted(&rt, "files-popup"));
+
+    let below_the_area_as_it_shows = (x + 20.0, y + h + 20.0);
+    right_click(&mut rt, below_the_area_as_it_shows);
+    assert!(!mounted(&rt, "files-popup"));
+}
+
+#[test]
+fn in_a_scrolled_page_a_menu_opened_with_no_point_opens_at_the_corner_the_area_shows_at() {
+    let mut rt = in_a_page_scrolled_by_100();
+    let [x, y, _, _] = rect(&rt, "files");
+    rt.update(|s, tx| files().dispatch(s, Input::Open(Opener::Programmatic), tx));
+    settle(&mut rt);
+    assert!(close_to(menu_corner(&rt), (x, y)), "{:?}", menu_corner(&rt));
+}
+
+#[test]
+fn a_menu_that_opens_again_within_half_a_point_still_takes_no_right_click_over_itself() {
+    let mut rt = runtime(App {
+        area: Some(AreaIn::WholeWindow),
+        ..App::default()
+    });
+    let y = 120.0;
+    right_click(&mut rt, (470.0, y));
+    let [menu_x, _, menu_w, _] = rect(&rt, "files-popup");
+    let just_past_its_right_edge = (menu_x + menu_w + 0.4, y);
+    right_click(&mut rt, just_past_its_right_edge);
+    let reopened = rect(&rt, "files-popup");
+    assert!(
+        (reopened[0] - menu_x).abs() < 0.5,
+        "its right edge is at the point, under half a point from where it was: {reopened:?}"
+    );
+
+    let [x, y, w, h] = rect(&rt, "files/row/Export");
+    right_click(&mut rt, (x + w / 2.0, y + h / 2.0));
+    assert!(mounted(&rt, "files-popup"));
+    assert_eq!(rect(&rt, "files-popup"), reopened);
+}
+
+#[test]
+fn a_menu_that_opens_again_at_the_same_point_still_takes_no_right_click_over_itself() {
+    let mut rt = with_area();
+    let at = in_area(&rt, 40.0);
+    right_click(&mut rt, at);
+    let menu = rect(&rt, "files-popup");
+    rt.update(move |s, tx| {
+        let at = Point { x: at.0, y: at.1 };
+        files().dispatch(s, Input::OpenAt(Opener::Press, at), tx);
+    });
+    settle(&mut rt);
+    assert_eq!(rect(&rt, "files-popup"), menu);
+
+    let [x, y, w, h] = rect(&rt, "files/row/Export");
+    right_click(&mut rt, (x + w / 2.0, y + h / 2.0));
+    assert!(mounted(&rt, "files-popup"));
+    assert_eq!(rect(&rt, "files-popup"), menu);
+}
+
+/// A limitation. Rune reports where an element is drawn, not the part its scroll view
+/// shows, so the hidden part of an area still counts as the area while the menu is open.
+#[test]
+fn an_area_taller_than_its_scroll_view_counts_its_hidden_part_as_inside_while_the_menu_is_open() {
+    let mut rt = runtime(App {
+        area: Some(AreaIn::ScrollViewShorterThanTheArea),
+        ..App::default()
+    });
+    let (viewport, area) = (rect(&rt, "viewport"), rect(&rt, "files"));
+    let in_the_hidden_part = (area[0] + 240.0, viewport[1] + viewport[3] + 20.0);
+    assert!(in_the_hidden_part.1 < area[1] + area[3], "{area:?}");
+
+    right_click(&mut rt, in_the_hidden_part);
+    assert!(
+        !mounted(&rt, "files-popup"),
+        "closed, Rune clips the area to its scroll view"
+    );
+
+    right_click(&mut rt, (area[0] + 10.0, viewport[1] + 30.0));
+    assert!(mounted(&rt, "files-popup"));
+    right_click(&mut rt, in_the_hidden_part);
+    assert!(
+        close_to(menu_corner(&rt), in_the_hidden_part),
+        "open, the menu moves there: {:?}",
+        menu_corner(&rt)
+    );
+}
+
+#[test]
+fn a_scroll_view_that_is_itself_the_area_closes_the_menu_on_a_right_click_below_it() {
+    let mut rt = runtime(App {
+        area: Some(AreaIn::ItselfAScrollView),
+        ..App::default()
+    });
+    let [x, y, _, h] = rect(&rt, "files");
+    assert_eq!(h, 48.0);
+    let below_the_scroll_view = (x + 240.0, y + h + 20.0);
+
+    right_click(&mut rt, (x + 10.0, y + 30.0));
+    assert!(mounted(&rt, "files-popup"));
+    right_click(&mut rt, below_the_scroll_view);
+    assert!(!mounted(&rt, "files-popup"));
+}

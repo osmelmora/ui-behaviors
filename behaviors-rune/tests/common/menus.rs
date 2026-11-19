@@ -5,7 +5,7 @@ use behaviors::{Item, Menu, MenuItem, Overlays};
 use behaviors_rune::{
     ContextMenu, Dialog, Layer, MenuButton, MenuItemView, Popover, Window, lens, window,
 };
-use rune::{Cx, El, Env, Runtime, Transition, Tx, col, el, row, text};
+use rune::{Cx, El, Env, Runtime, ScrollSpec, Transition, Tx, col, el, row, text};
 
 use super::drive::button;
 
@@ -117,6 +117,15 @@ pub struct App {
 pub enum AreaIn {
     Page,
     Dialog,
+    /// The scroll view `scroller`, 200 points tall, with 150 points above the area and 400
+    /// below it.
+    Scroller,
+    /// The area is the whole page.
+    WholeWindow,
+    /// The scroll view `viewport`, 48 points tall, around the 120-point area.
+    ScrollViewShorterThanTheArea,
+    /// The area is itself a scroll view 48 points tall, around 120 points of content.
+    ItselfAScrollView,
 }
 
 impl Default for App {
@@ -181,16 +190,29 @@ pub fn files() -> ContextMenu<App, Vec<Entry>> {
         .on_invoke(invoked)
 }
 
+const AREA: (f32, f32) = (300.0, 120.0);
+
 fn area(s: &App, cx: &mut Cx<App>, layer: &mut Layer<App>) -> El {
-    let area = col()
-        .size(300.0, 120.0)
+    let content = col()
+        .size(AREA.0, AREA.1)
         .child(button("first"))
         .child(button("second"));
+    let area = match s.area {
+        Some(AreaIn::WholeWindow) => content.size(SIZE.0, SIZE.1),
+        Some(AreaIn::ItselfAScrollView) => scroll_view(AREA.0, 48.0).child(content),
+        _ => content,
+    };
     let menu = match s.animated {
         true => files(),
         false => files().transition(Transition::none()),
     };
     menu.view(s, cx, "File actions", area, layer)
+}
+
+fn scroll_view(w: f32, h: f32) -> El {
+    col().size(w, h).scroll(ScrollSpec {
+        stick_bottom: false,
+    })
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -229,6 +251,22 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                     .child(area(s, cx, &mut layer)),
             )
         }
+        Some(AreaIn::Scroller) => {
+            let off_the_windows_edge = el().size(20.0, 1.0);
+            let scroller = scroll_view(400.0, 200.0)
+                .key("scroller")
+                .child(el().size(10.0, 150.0))
+                .child(area(s, cx, &mut layer))
+                .child(el().size(10.0, 400.0));
+            page.child(row().child(off_the_windows_edge).child(scroller))
+        }
+        Some(AreaIn::WholeWindow) => col().child(area(s, cx, &mut layer)),
+        Some(AreaIn::ScrollViewShorterThanTheArea) => page.child(
+            scroll_view(AREA.0, 48.0)
+                .key("viewport")
+                .child(area(s, cx, &mut layer)),
+        ),
+        Some(AreaIn::ItselfAScrollView) => page.child(area(s, cx, &mut layer)),
         Some(AreaIn::Dialog) => page.child(
             Dialog::new("settings", WINDOW)
                 .transition(Transition::none())

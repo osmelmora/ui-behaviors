@@ -20,6 +20,7 @@ use std::hash::Hash;
 use std::num::NonZeroUsize;
 
 use crate::menu_tree::{Cursor, Highlight, LevelState, Opened, OverRow, Tree};
+use crate::overlay::PopupId;
 use crate::popup::{
     self, Change, CloseReason, InitialFocus, Opener, OpeningKey, OutsideTarget, Popup, PopupKind,
     PopupPolicy, Scoped,
@@ -170,11 +171,16 @@ pub enum Input<K> {
         key: K,
     },
     SetDisabled(bool),
-    /// The host laid `level`'s surface out at `rect`, in window points. Repeatable.
+    /// The host laid `level`'s surface out at `rect`, in window points. Repeatable. The rect
+    /// stands until the next report, across opens: a host reports a surface when it shows and
+    /// when it moves, and one that opens again where it was reports nothing.
     LaidOut {
         level: Level<K>,
         rect: Rect,
     },
+    /// The host laid a context menu's area out at this rect, in window points as it shows.
+    /// Repeatable, and it stands like a level's.
+    AreaLaidOut(Rect),
 }
 
 /// What the pointer did over an open menu, as the host reports it. Points are window points.
@@ -192,10 +198,10 @@ pub enum PointerInput<K> {
     /// beside one, or off the menu. Only the point is recorded, as where a crossing starts
     /// from if the pointer just left a row.
     Moved(Point),
-    /// A secondary press (a right-click) while the menu is open. Over the menu it does
-    /// nothing. Inside `area`, a context menu's, the menu opens afresh at `at`. Anywhere
-    /// else it closes the menu.
-    Secondary { at: Point, area: Option<Rect> },
+    /// A secondary press (a right-click) at this point while the menu is open. Over the menu
+    /// it does nothing. Inside the area ([`Input::AreaLaidOut`]) the menu opens afresh
+    /// there. Anywhere else it closes the menu.
+    Secondary(Point),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -276,6 +282,7 @@ impl<K, G> Outcome<K, G> {
 #[derive(Clone, Debug)]
 pub struct Menu<K, G> {
     open: Scoped<Tree<K>>,
+    laid_out: HashMap<Option<PopupId>, LaidOut<K>>,
     checks: HashSet<K>,
     radios: HashMap<G, K>,
     disabled: bool,
@@ -289,6 +296,23 @@ where
 {
     fn default() -> Self {
         Menu::new()
+    }
+}
+
+/// Where the host last laid one popup's menu out. It is no part of an open's tree: the
+/// surfaces of a menu that opens again where it was report nothing new.
+#[derive(Clone, Debug)]
+struct LaidOut<K> {
+    area: Option<Rect>,
+    levels: HashMap<Level<K>, Rect>,
+}
+
+impl<K> Default for LaidOut<K> {
+    fn default() -> Self {
+        LaidOut {
+            area: None,
+            levels: HashMap::new(),
+        }
     }
 }
 
@@ -310,6 +334,7 @@ where
     pub fn with_timing(timing: MenuTiming) -> Self {
         Menu {
             open: Scoped::default(),
+            laid_out: HashMap::new(),
             checks: HashSet::new(),
             radios: HashMap::new(),
             disabled: false,
@@ -376,6 +401,11 @@ where
     /// Where a context menu opened, in window points. `None` for a menu on its trigger.
     pub fn point(&self, popup: &Popup) -> Option<Point> {
         self.tree_of(popup)?.point
+    }
+
+    /// Where the host last laid `popup`'s area out ([`Input::AreaLaidOut`]).
+    pub fn area(&self, popup: &Popup) -> Option<Rect> {
+        self.laid_out.get(&popup.session().popup())?.area
     }
 
     /// The tree's next timer, on the clock its inputs come on: a submenu row's open delay, or
@@ -464,13 +494,12 @@ where
                 }
             }
             Input::LaidOut { level, rect } => {
-                let open = self.prune_stale_levels(rows, popup);
-                let depth = self
-                    .depth_of(popup, &level)
-                    .filter(|depth| *depth < open.len());
-                let level = depth.and_then(|depth| self.tree(popup).level_mut(depth));
-                let laid_out = level.map(|level| level.rect = Some(rect));
-                Outcome::taken_if(laid_out.is_some())
+                self.laid_out_mut(popup).levels.insert(level, rect);
+                Outcome::taken()
+            }
+            Input::AreaLaidOut(rect) => {
+                self.laid_out_mut(popup).area = Some(rect);
+                Outcome::taken()
             }
         }
     }
@@ -677,29 +706,18 @@ where
             return Outcome::passed();
         }
         let timing = self.timing;
-        let tree = self.tree(popup);
+        let laid_out = self.laid_out.get(&popup.session().popup());
+        let submenu_of = |trigger: &K| {
+            let rect = laid_out?.levels.get(&Level::Sub(trigger.clone()))?;
+            Some(*rect)
+        };
+        let tree = self.open.get_or_insert_with(popup.session(), Tree::default);
         let mut effects = Vec::new();
         match input {
-            PointerInput::Secondary { at, area } => {
-                let over_menu =
-                    |level: &LevelState<K>| level.rect.is_some_and(|rect| rect.contains(at));
-                return if tree.levels().any(over_menu) {
-                    Outcome {
-                        consume: true,
-                        ..Outcome::passed()
-                    }
-                } else if area.is_some_and(|area| area.contains(at)) {
-                    self.apply(rows, popup, Input::OpenAt(Opener::Press, at))
-                } else {
-                    Outcome {
-                        consume: true,
-                        ..self.close(popup, CloseReason::OutsidePress(OutsideTarget::Blocked))
-                    }
-                };
-            }
-            PointerInput::Moved(at) => tree.record_pointer(at),
+            PointerInput::Secondary(at) => return self.secondary_press(rows, popup, at),
+            PointerInput::Moved(at) => tree.record_pointer(at, submenu_of),
             PointerInput::Over { row, at } => {
-                tree.record_pointer(at);
+                tree.record_pointer(at, submenu_of);
                 let over = OverRow {
                     row: row.clone(),
                     at,
@@ -723,9 +741,11 @@ where
                     if opened.cursor.key == row {
                         opened.crossing = None;
                     } else if came_from.as_ref() == Some(&opened.cursor.key) {
-                        opened.try_start_crossing(Some(at), now, timing.rest);
+                        let submenu = submenu_of(&opened.cursor.key);
+                        opened.try_start_crossing(Some(at), submenu, now, timing.rest);
                     } else {
-                        opened.judge_crossing_over_a_sibling(at, now, timing.rest);
+                        let submenu = submenu_of(&opened.cursor.key);
+                        opened.judge_crossing_over_a_sibling(at, submenu, now, timing.rest);
                     }
                 }
                 let arrived = came_from.as_ref() != Some(&row);
@@ -749,7 +769,7 @@ where
                         pending.opens_at = None;
                     }
                     Some(Highlight::Open(opened)) if opened.cursor.key == row => {
-                        opened.try_start_crossing(at, now, timing.rest);
+                        opened.try_start_crossing(at, submenu_of(&row), now, timing.rest);
                     }
                     _ => {}
                 }
@@ -810,6 +830,34 @@ where
             changed: opened_one || !effects.is_empty(),
             effects,
             ..Outcome::passed()
+        }
+    }
+
+    fn secondary_press<C: MenuCollection<Key = K, Group = G> + ?Sized>(
+        &mut self,
+        rows: &C,
+        popup: &mut Popup,
+        at: Point,
+    ) -> Outcome<K, G> {
+        let laid_out = self.laid_out.get(&popup.session().popup());
+        let holds = |rect: Option<&Rect>| rect.is_some_and(|rect| rect.contains(at));
+        let over_the_menu = self
+            .levels(rows, popup)
+            .iter()
+            .any(|open| holds(laid_out.and_then(|laid_out| laid_out.levels.get(&open.level))));
+        let in_the_area = holds(laid_out.and_then(|laid_out| laid_out.area.as_ref()));
+        if over_the_menu {
+            Outcome {
+                consume: true,
+                ..Outcome::passed()
+            }
+        } else if in_the_area {
+            self.apply(rows, popup, Input::OpenAt(Opener::Press, at))
+        } else {
+            Outcome {
+                consume: true,
+                ..self.close(popup, CloseReason::OutsidePress(OutsideTarget::Blocked))
+            }
         }
     }
 
@@ -982,6 +1030,10 @@ where
 
     fn set_radio(&mut self, group: G, key: K) -> bool {
         self.radios.insert(group, key.clone()) != Some(key)
+    }
+
+    fn laid_out_mut(&mut self, popup: &Popup) -> &mut LaidOut<K> {
+        self.laid_out.entry(popup.session().popup()).or_default()
     }
 
     fn tree_of(&self, popup: &Popup) -> Option<&Tree<K>> {
