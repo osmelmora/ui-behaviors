@@ -36,7 +36,7 @@ impl RowHeight {
     /// Rows a page moves: the rows that fit the viewport, less one kept in view, at least one.
     /// A row fits within Rune's half-point tolerance, so this is the farthest fully visible row
     /// Rune core's native paging lands on.
-    fn page_stride(self, viewport: Option<f32>) -> NonZeroUsize {
+    pub(crate) fn page_stride(self, viewport: Option<f32>) -> NonZeroUsize {
         let fit = viewport.map_or(0.0, |h| ((h + 0.5) / self.0).floor()) as usize;
         NonZeroUsize::new(fit.saturating_sub(1)).unwrap_or(NonZeroUsize::MIN)
     }

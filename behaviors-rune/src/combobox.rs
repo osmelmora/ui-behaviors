@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt::{Debug, Display};
 use std::hash::Hash;
 use std::num::NonZeroUsize;
@@ -11,8 +12,8 @@ use behaviors::overlay::Within;
 use behaviors::popup::Session;
 use behaviors::{Announcement, Collection, Combobox as Machine, Effect, ListTarget};
 use rune::{
-    Cx, El, Key, KeyEvent, LiveRegion, ScrollSpec, TextEdit, TextStyle, Transition, Tx, text,
-    text_input,
+    Cx, El, GrowthSpec, Key, KeyEvent, LiveRegion, ScrollSpec, TextEdit, TextStyle, Transition, Tx,
+    col, el, text, text_input,
 };
 
 use crate::keys::{self, Keys};
@@ -20,6 +21,7 @@ use crate::layer::{Layer, OnKey, Window};
 use crate::lens::Lens;
 use crate::popup::{self, Placement, Spot};
 use crate::row::{self, Render, RowView};
+use crate::r#virtual::RowHeight;
 
 const PAGE: NonZeroUsize = NonZeroUsize::new(10).unwrap();
 
@@ -156,8 +158,15 @@ pub struct Combobox<S, C: Collection + ?Sized> {
     render: Render<S, C::Key>,
     trigger: RenderTrigger<S>,
     clear: (String, RenderPart<S>),
+    rows: Mount,
     placement: Placement,
     transition: Option<Transition>,
+}
+
+#[derive(Clone, Copy)]
+enum Mount {
+    All,
+    Virtual(RowHeight),
 }
 
 struct Wiring<S, C: Collection + ?Sized> {
@@ -207,10 +216,11 @@ where
             },
             style: TextStyle::new(14.0, 400.0),
             field: Rc::new(|_, field| field),
-            surface: Rc::new(|_| rune::col()),
+            surface: Rc::new(|_| col()),
             render: row::label_only(),
             trigger: Rc::new(|_, open| text(if open { "▴" } else { "▾" })),
             clear: ("Clear".to_owned(), Rc::new(|_| text("×"))),
+            rows: Mount::All,
             placement: Placement::default(),
             transition: None,
         }
@@ -257,6 +267,16 @@ where
         self
     }
 
+    /// Build only the options near the list's viewport, each `height` tall, for long lists.
+    /// The surface needs a bounded height to scroll in. PageUp and PageDown then move by the
+    /// options that fit it. The highlighted option is read from a copy that is always built,
+    /// and what a real screen reader says for it while it is scrolled out of view has not
+    /// been checked on any platform.
+    pub fn virtual_rows(mut self, height: RowHeight) -> Self {
+        self.rows = Mount::Virtual(height);
+        self
+    }
+
     pub fn placement(mut self, placement: Placement) -> Self {
         self.placement = placement;
         self
@@ -296,7 +316,6 @@ where
         layer: &mut Layer<S>,
         layout: impl FnOnce(ComboboxParts) -> El,
     ) -> El {
-        let _ = cx;
         let wiring = &self.wiring;
         let keys = wiring.keys;
         let within = layer.within();
@@ -305,7 +324,14 @@ where
             .overlays(s)
             .popup(keys.id(), Machine::<C::Key>::policy());
         let (rows, state) = (wiring.lens.read)(s);
-        let view = state.machine.presentation(rows, &popup);
+        let view = Rc::new(state.machine.presentation(rows, &popup));
+        let page = match self.rows {
+            Mount::All => PAGE,
+            Mount::Virtual(height) => {
+                let viewport = cx.layout_size(&keys.popup()).map(|[_, h]| h);
+                height.page_stride(viewport)
+            }
+        };
         let (open, disabled) = (view.is_open(), state.machine.disabled());
         let named_by = keys.part("label");
         layer.site(keys.owner(), false);
@@ -320,12 +346,16 @@ where
             .on_edit(move |s: &mut S| &mut (lens.split)(s).1.editor)
             .on_input_change(move |s: &mut S, tx: &mut Tx| on_change.record_unseen_edit(s, tx))
             .on_input_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                let handled = on_key.field_key(s, ev, tx, within, &level_key);
+                let handled = on_key.field_key(s, ev, tx, within, page, &level_key);
                 (lens.split)(s).1.snapshot_field_before_next_change();
                 handled
             });
-        let field = match view.highlighted() {
-            Some(index) => field.active_descendant(keys.row(view.key(index))),
+        let descendant = view.highlighted().map(|index| match self.rows {
+            Mount::All => keys.row(view.key(index)),
+            Mount::Virtual(_) => keys.pinned_option(view.key(index)),
+        });
+        let field = match descendant {
+            Some(key) => field.active_descendant(key),
             None => field,
         };
         let pressed = |part: El, action: fn() -> Action<C::Key>| {
@@ -408,39 +438,15 @@ where
 
     /// Its `focus_group` exists only so Rune reports unselected options as unselected:
     /// nothing in it takes focus, so core's group navigation never runs.
-    fn list(&self, s: &S, view: &Presentation<C::Key>, named_by: &str, within: Within) -> El {
-        let wiring = &self.wiring;
-        let keys = wiring.keys;
-        let (rows, _) = (wiring.lens.read)(s);
+    fn list(&self, s: &S, view: &Rc<Presentation<C::Key>>, named_by: &str, within: Within) -> El {
+        let keys = self.wiring.keys;
         let len = view.len();
-        let options = (0..len).map(|index| {
-            let key = view.key(index);
-            let row = RowView {
-                index,
-                key,
-                label: rows.label(view.source_index(index)),
-                selected: view.selected() == Some(index),
-                active: view.highlighted() == Some(index),
-                disabled: view.disabled(index),
-            };
-            let option = row::option((self.render)(s, &row), keys, &row, len).focusable(false);
-            if row.disabled {
-                return option;
-            }
-            let (on_move, on_press) = (wiring.clone(), wiring.clone());
-            let (moved_over, pressed) = (key.clone(), key.clone());
-            option
-                .on_pointer_move_local(move |s: &mut S, _, tx: &mut Tx| {
-                    let told = on_move.apply(s, tx, within, Input::Hover(moved_over.clone()));
-                    if !told.changed {
-                        tx.live_only();
-                    }
-                })
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                    let choose = Action::Choose(pressed.clone());
-                    on_press.run(s, tx, within, Input::Action(choose));
-                })
-        });
+        let option = option_builder(
+            self.wiring.clone(),
+            self.render.clone(),
+            view.clone(),
+            within,
+        );
         let Placement { side, align, gap } = self.placement;
         let surface = (self.surface)(s)
             .key(keys.popup())
@@ -454,12 +460,103 @@ where
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .anchored_fit(keys.part("box"), side, align, gap)
-            .children(options);
+            .anchored_fit(keys.part("box"), side, align, gap);
+        let surface = match self.rows {
+            Mount::All => surface.children((0..len).map(|index| option(s, index))),
+            Mount::Virtual(height) => {
+                surface.child(virtual_rows_with_a_pinned_copy_of_the_highlight(
+                    s,
+                    keys,
+                    view,
+                    height.points(),
+                    option,
+                ))
+            }
+        };
         match self.transition {
             Some(transition) => surface.transition(transition),
             None => surface,
         }
+    }
+}
+
+fn virtual_rows_with_a_pinned_copy_of_the_highlight<S: 'static, K>(
+    s: &S,
+    keys: Keys,
+    view: &Rc<Presentation<K>>,
+    height: f32,
+    option: impl Fn(&S, usize) -> El + 'static,
+) -> El
+where
+    K: Clone + Eq + Hash + Debug + Display + 'static,
+{
+    let highlighted = view.highlighted();
+    let pinned_copy = highlighted.map(|index| {
+        option(s, index)
+            .key(keys.pinned_option(view.key(index)))
+            .h(height)
+            .w_full()
+            .absolute(0.0, index as f32 * height)
+    });
+    let keyed = view.clone();
+    let blank_where_highlighted = col()
+        .key(keys.stack())
+        .w_full()
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            view.len(),
+            height,
+            move |_: &S, index| Cow::Owned(keys.row(keyed.key(index))),
+            move |s: &S, index| match highlighted == Some(index) {
+                true => el().w_full().h(height).a11y_hidden(),
+                false => option(s, index).h(height),
+            },
+        );
+    col()
+        .w_full()
+        .instant_changes()
+        .child(blank_where_highlighted)
+        .children(pinned_copy)
+}
+
+fn option_builder<S: 'static, C>(
+    wiring: Wiring<S, C>,
+    render: Render<S, C::Key>,
+    view: Rc<Presentation<C::Key>>,
+    within: Within,
+) -> impl Fn(&S, usize) -> El + 'static
+where
+    C: Collection + ?Sized + 'static,
+    C::Key: Display + 'static,
+{
+    move |s: &S, index: usize| {
+        let (rows, _) = (wiring.lens.read)(s);
+        let key = view.key(index);
+        let row = RowView {
+            index,
+            key,
+            label: rows.label(view.source_index(index)),
+            selected: view.selected() == Some(index),
+            active: view.highlighted() == Some(index),
+            disabled: view.disabled(index),
+        };
+        let option = row::option(render(s, &row), wiring.keys, &row, view.len()).focusable(false);
+        if row.disabled {
+            return option;
+        }
+        let (on_move, on_press) = (wiring.clone(), wiring.clone());
+        let (moved_over, pressed) = (key.clone(), key.clone());
+        option
+            .on_pointer_move_local(move |s: &mut S, _, tx: &mut Tx| {
+                let told = on_move.apply(s, tx, within, Input::Hover(moved_over.clone()));
+                if !told.changed {
+                    tx.live_only();
+                }
+            })
+            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                let choose = Action::Choose(pressed.clone());
+                on_press.run(s, tx, within, Input::Action(choose));
+            })
     }
 }
 
@@ -515,6 +612,7 @@ where
         ev: &KeyEvent,
         tx: &mut Tx,
         within: Within,
+        page: NonZeroUsize,
         level_key: &OnKey<S>,
     ) -> bool {
         let composing = (self.lens.read)(s).1.editor.is_composing();
@@ -534,7 +632,7 @@ where
         let input = Input::Key {
             press,
             composing,
-            page: PAGE,
+            page,
         };
         self.run(s, tx, within, input)
     }

@@ -1,7 +1,11 @@
-use behaviors::Overlays;
+use std::fmt::Display;
+
 use behaviors::combobox::{Combobox as Machine, Config, Value};
 use behaviors::popup::{CloseReason, Input};
-use behaviors_rune::{Combobox, ComboboxState, Dialog, Layer, Tooltip, Window, lens, window};
+use behaviors::{Item, Overlays};
+use behaviors_rune::{
+    Combobox, ComboboxState, Dialog, Layer, RowHeight, Tooltip, Window, lens, window,
+};
 use rune::{Cx, El, Env, Runtime, Transition, Tx, col, el, row, text};
 use serde_json::Value as Json;
 
@@ -16,8 +20,43 @@ pub enum Place {
     Dialog,
 }
 
+pub struct Town {
+    pub id: u32,
+    pub name: String,
+}
+
+impl Item for Town {
+    type Key = u32;
+    fn key(&self) -> u32 {
+        self.id
+    }
+    fn label(&self) -> &str {
+        &self.name
+    }
+    fn disabled(&self) -> bool {
+        self.id % 10 == 3
+    }
+}
+
+pub const TOWNS: u32 = 600;
+pub const TOWN_ROW: f32 = 24.0;
+pub const TOWNS_IN_VIEW: usize = 5;
+
+pub fn town_name(id: u32) -> String {
+    format!("Town {id:03}")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Rows {
+    All,
+    Virtual,
+}
+
 pub struct App {
     pub overlays: Overlays,
+    pub towns: Vec<Town>,
+    pub town: ComboboxState<u32>,
+    pub town_rows: Rows,
     pub fruits: Vec<Fruit>,
     pub fruit: ComboboxState<&'static str>,
     pub cities: Vec<Fruit>,
@@ -36,7 +75,7 @@ pub fn fruits() -> Vec<Fruit> {
     FRUIT.map(|(name, enabled)| Fruit { name, enabled }).into()
 }
 
-fn said(value: &Value<&'static str>) -> String {
+fn said<K: Display>(value: &Value<K>) -> String {
     match value {
         Value::Empty => "empty".to_owned(),
         Value::Option(key) => format!("option:{key}"),
@@ -75,6 +114,15 @@ pub fn city() -> Combobox<App, Vec<Fruit>> {
         .row(|_, option| text(option.label.to_string()).h(24.0))
         .transition(Transition::none())
         .on_change(|s: &mut App, value, _| s.log.push(format!("city {}", said(&value))))
+}
+
+pub fn town() -> Combobox<App, Vec<Town>> {
+    Combobox::new("town", WINDOW, lens!(App => towns, town))
+        .field(|_, field| field.size(160.0, 24.0))
+        .surface(|_| col().w(200.0).max_h(TOWN_ROW * TOWNS_IN_VIEW as f32))
+        .row(|_, option| text(option.label.to_string()).h(TOWN_ROW))
+        .transition(Transition::none())
+        .on_change(|s: &mut App, value, _| s.log.push(format!("town {}", said(&value))))
 }
 
 fn settings() -> Dialog<App> {
@@ -130,6 +178,13 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let city = city().view(s, cx, text("City"), &mut layer, |parts| {
         row().child(parts.label).child(parts.field)
     });
+    let town = match s.town_rows {
+        Rows::All => town(),
+        Rows::Virtual => town().virtual_rows(RowHeight::fixed(TOWN_ROW).expect("a height")),
+    };
+    let town = town.view(s, cx, text("Town"), &mut layer, |parts| {
+        row().child(parts.label).child(parts.field)
+    });
     let log = el()
         .key("log")
         .role("status")
@@ -141,6 +196,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(control)
         .child(button("after"))
         .child(city)
+        .child(town)
         .child(hint)
         .child(keeps_focus)
         .child(log);
@@ -159,8 +215,18 @@ pub fn app(config: Config, value: Value<&'static str>) -> App {
         })
         .into();
     let city = Machine::new(&cities, Value::Empty, Config::default()).expect("no value");
+    let towns: Vec<Town> = (0..TOWNS)
+        .map(|id| Town {
+            id,
+            name: town_name(id),
+        })
+        .collect();
+    let town = Machine::new(&towns, Value::Empty, Config::default()).expect("no value");
     App {
         overlays: Overlays::new(),
+        town: ComboboxState::new(town),
+        towns,
+        town_rows: Rows::Virtual,
         fruit: ComboboxState::new(fruit),
         fruits,
         city: ComboboxState::new(city),
@@ -190,9 +256,11 @@ pub fn runtime(app: App) -> Runtime<App> {
             s,
             now,
             tx,
-            &[&|s, now, tx| fruit().poll(s, now, tx), &|s, now, tx| {
-                city().poll(s, now, tx)
-            }],
+            &[
+                &|s, now, tx| fruit().poll(s, now, tx),
+                &|s, now, tx| city().poll(s, now, tx),
+                &|s, now, tx| town().poll(s, now, tx),
+            ],
         )
     });
     rt
@@ -201,7 +269,14 @@ pub fn runtime(app: App) -> Runtime<App> {
 pub fn runtime_whose_poll_forgets_the_fruit_combobox(app: App) -> Runtime<App> {
     let mut rt = mounted(app);
     rt.poll = Some(|s: &mut App, now, tx| {
-        WINDOW.poll_with(s, now, tx, &[&|s, now, tx| city().poll(s, now, tx)])
+        WINDOW.poll_with(
+            s,
+            now,
+            tx,
+            &[&|s, now, tx| city().poll(s, now, tx), &|s, now, tx| {
+                town().poll(s, now, tx)
+            }],
+        )
     });
     rt
 }
