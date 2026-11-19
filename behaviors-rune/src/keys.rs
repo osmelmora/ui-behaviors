@@ -116,23 +116,18 @@ impl Keys {
         format!("{}/active/{id}", self.scope)
     }
 
-    /// The surface of the submenu that the row keyed `trigger` opens. It is under the scope,
-    /// so focus on it is inside the menu's popup.
     pub(crate) fn submenu(self, trigger: &impl Display) -> String {
         format!("{}/sub/{trigger}", self.scope)
     }
 
-    /// A context menu's zero-size anchor, at the point it opened at.
-    pub(crate) fn point(self) -> String {
+    pub(crate) fn point_anchor(self) -> String {
         self.part("at")
     }
 
-    /// An open menu's full-window pointer observer.
-    pub(crate) fn pointer(self) -> String {
+    pub(crate) fn pointer_observer(self) -> String {
         self.part("pointer")
     }
 
-    /// The element that answers the `n`th ring of the popup's own timer.
     pub(crate) fn tick(self, n: u64) -> String {
         format!("{}/tick/{n}", self.scope)
     }

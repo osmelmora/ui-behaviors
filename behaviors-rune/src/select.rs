@@ -284,7 +284,7 @@ where
             ListTarget::Item(key) => Some(self.keys.row(key)),
             ListTarget::Owner => None,
         });
-        let to = ReturnTo::Key(self.keys.owner());
+        let to = ReturnTo::Trigger(self.keys.owner());
         popup::carry_return(tx, to, State::<C::Key>::policy(), out.popup);
         if out.value == ValueChange::User
             && let Some(change) = &self.change

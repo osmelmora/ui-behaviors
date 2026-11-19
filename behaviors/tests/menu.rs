@@ -520,7 +520,8 @@ fn outcomes_carry_the_popup_change_and_the_focus_to_move() {
     assert_eq!(
         run(&mut m, &rows, Trigger(KeyName::Up)),
         Outcome {
-            handled: true,
+            consume: true,
+            changed: true,
             checks_changed: false,
             invocation: None,
             popup: Some(Change::Opened {
@@ -538,7 +539,8 @@ fn outcomes_carry_the_popup_change_and_the_focus_to_move() {
     assert_eq!(
         run(&mut m, &rows, Key(KeyName::Enter)),
         Outcome {
-            handled: true,
+            consume: true,
+            changed: true,
             checks_changed: false,
             invocation: Some(CUT),
             popup: closing(Opener::Keyboard(OpeningKey::Up), CloseReason::Selection),
@@ -558,7 +560,8 @@ fn outcomes_carry_the_popup_change_and_the_focus_to_move() {
     assert_eq!(
         run(&mut m, &rows, Press("Hidden")),
         Outcome {
-            handled: true,
+            consume: true,
+            changed: true,
             checks_changed: true,
             invocation: Some(hidden(true)),
             popup: None,
@@ -646,7 +649,7 @@ fn typeahead_pauses_for_a_second() {
         let _ = run(&mut m, &rows, Open(ENTER));
         for &(text, now) in typed {
             let out = m.on_popup_key(&rows, &press(KeyName::Text(text), now), PAGE);
-            assert!(out.handled, "{typed:?}: text is consumed, match or not");
+            assert!(out.consume, "{typed:?}: text is consumed, match or not");
         }
         assert_eq!(active(&m, &rows), Some(want), "{typed:?}");
     }
@@ -696,13 +699,13 @@ fn held_keys_activate_once_and_navigation_repeats() {
     let mut m = State::new();
     for key in [KeyName::Enter, KeyName::Space, KeyName::Down, KeyName::Up] {
         let out = m.on_trigger_key(&rows, &held(key));
-        assert!(out.handled && !m.popup().is_open(), "{key:?}");
+        assert!(out.consume && !m.popup().is_open(), "{key:?}");
     }
     let _ = run(&mut m, &rows, Open(ENTER));
     for key in [KeyName::Enter, KeyName::Space] {
         let out = m.on_popup_key(&rows, &held(key), PAGE);
         assert!(
-            out.handled && out.invocation.is_none() && m.popup().is_open(),
+            out.consume && out.invocation.is_none() && m.popup().is_open(),
             "{key:?}"
         );
     }
@@ -802,9 +805,9 @@ fn a_disabled_checked_item_stays_checked_and_focusable() {
     let _ = run(&mut m, &rows, Trigger(KeyName::Up));
     assert_eq!(active(&m, &rows), Some("Size"), "focusable");
     let out = run(&mut m, &rows, Key(KeyName::Enter));
-    assert!(out.handled && out.invocation.is_none() && !out.checks_changed);
+    assert!(out.consume && out.invocation.is_none() && !out.checks_changed);
     let out = run(&mut m, &rows, Press("Hidden"));
-    assert!(out.handled && out.invocation.is_none());
+    assert!(out.consume && out.invocation.is_none());
     assert_eq!(
         m.checked(&rows, 2),
         Some(true),
@@ -831,7 +834,7 @@ fn an_empty_menu_focuses_itself_and_still_closes() {
         KeyName::Text("c"),
     ] {
         let out = run(&mut m, &rows, Key(key));
-        assert!(out.handled && out.effects.is_empty(), "{key:?}");
+        assert!(out.consume && out.effects.is_empty(), "{key:?}");
     }
     assert!(run(&mut m, &rows, Key(KeyName::Tab)).popup.is_some());
     assert!(!m.popup().is_open());
@@ -845,7 +848,7 @@ fn a_disabled_menu_cannot_open_and_closes_if_open() {
     assert!(m.disabled());
     for input in [Open(Opener::Press), Open(ENTER), Trigger(KeyName::Enter)] {
         let out = run(&mut m, &rows, input);
-        assert!(!out.handled && !m.popup().is_open());
+        assert!(!out.consume && !m.popup().is_open());
     }
     let _ = m.apply(&rows, Input::SetDisabled(false));
     let _ = run(&mut m, &rows, Open(ENTER));
@@ -886,9 +889,9 @@ fn keys_the_menu_does_not_own_pass_through() {
     ];
     for press in trigger {
         let out = m.on_trigger_key(&rows, &press);
-        assert!(!out.handled && !m.popup().is_open(), "{press:?}");
+        assert!(!out.consume && !m.popup().is_open(), "{press:?}");
     }
-    assert!(!run(&mut m, &rows, Key(KeyName::Down)).handled);
+    assert!(!run(&mut m, &rows, Key(KeyName::Down)).consume);
 
     let _ = run(&mut m, &rows, Open(ENTER));
     let popup = [
@@ -901,9 +904,9 @@ fn keys_the_menu_does_not_own_pass_through() {
     ];
     for press in popup {
         let out = m.on_popup_key(&rows, &press, PAGE);
-        assert!(!out.handled && m.popup().is_open(), "{press:?}");
+        assert!(!out.consume && m.popup().is_open(), "{press:?}");
     }
     assert_eq!(active(&m, &rows), Some("Cut"));
-    assert!(!run(&mut m, &rows, Trigger(KeyName::Enter)).handled);
-    assert!(!run(&mut m, &rows, Press("Gone")).handled);
+    assert!(!run(&mut m, &rows, Trigger(KeyName::Enter)).consume);
+    assert!(!run(&mut m, &rows, Press("Gone")).consume);
 }

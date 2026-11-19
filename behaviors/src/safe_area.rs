@@ -1,10 +1,3 @@
-//! vercel's safe area (`foundation/popups/safe-area.ts`) as plain geometry and time. While a
-//! submenu is open and the pointer heads from its trigger row toward it, the rows it crosses on
-//! the way take neither the highlight nor the submenu. The area is the triangle from where the
-//! pointer left the trigger row to the submenu's near edge, padded 8 points above and below.
-//! The pointer has to keep closing in on that edge, and the area expires once the pointer has
-//! rested 300 ms.
-//!
 //! Points and rects are the host's window points, the same space for both. Time is seconds on
 //! the host's clock.
 
@@ -36,9 +29,9 @@ impl Rect {
     }
 }
 
-/// vercel's triangle pad above and below the submenu's near edge.
+/// The triangle's pad above and below the submenu's near edge.
 pub const EDGE_PAD: f32 = 8.0;
-/// vercel's slack for "still closing in": a point may sit this much farther from the near
+/// The slack for "still closing in": a point may sit this much farther from the near
 /// edge than the last one.
 pub const PROGRESS_SLACK: f32 = 1.0;
 
@@ -55,8 +48,10 @@ pub struct SafeArea {
 pub enum Verdict {
     /// Inside the triangle and closing in: rows under the pointer change nothing.
     Holds,
-    /// Outside it, moving away, or rested out: the row under the pointer takes over.
-    Gone,
+    /// In the submenu: the crossing is over, and nothing takes over.
+    Arrived,
+    /// Outside the triangle, moving away, or rested out: the row under the pointer takes over.
+    Left,
 }
 
 impl SafeArea {
@@ -74,10 +69,14 @@ impl SafeArea {
     /// The triangle runs from the apex to the submenu's near edge: its left edge when the
     /// submenu starts at or right of the apex, else its right edge. A move holds when it is
     /// inside the triangle and no more than [`PROGRESS_SLACK`] farther from that edge than the
-    /// last move. A move that holds re-arms the rest timer to `now + rest`. Any other move, and
-    /// any move once the timer ran out, is [`Verdict::Gone`]: the area is spent and the caller
-    /// drops it.
+    /// last move. A move that holds re-arms the rest timer to `now + rest`. A move into the
+    /// submenu is [`Verdict::Arrived`]. Any other move, and any move once the timer ran out, is
+    /// [`Verdict::Left`]. After either the area is spent and the caller drops it.
     pub fn track(&mut self, p: Point, submenu: Rect, now: f64, rest: f64) -> Verdict {
+        if submenu.contains(p) {
+            self.rests_at = None;
+            return Verdict::Arrived;
+        }
         let rested = self.expired(now);
         let near = if submenu.x >= self.apex.x {
             submenu.x
@@ -100,7 +99,7 @@ impl SafeArea {
         self.last = p;
         if rested || !inside || !closing_in {
             self.rests_at = None;
-            return Verdict::Gone;
+            return Verdict::Left;
         }
         self.rests_at = Some(now + rest);
         Verdict::Holds

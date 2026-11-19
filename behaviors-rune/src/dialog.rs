@@ -307,7 +307,7 @@ impl<S: 'static> Wiring<S> {
                 }
             }
             change => {
-                let to = ReturnTo::Key(self.keys.owner());
+                let to = ReturnTo::Trigger(self.keys.owner());
                 popup::carry_return(tx, to, self.spot.policy, change)
             }
         }

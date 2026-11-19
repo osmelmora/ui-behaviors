@@ -5,11 +5,12 @@ use common::drive::{
     FRAME, SHIFT, click, focus, focused, has, hover, key, mounted, node, plain, rect, settle,
     space, states,
 };
-use common::menus::{ACTIVE, App, SIZE, entry, leaf, runtime};
+use common::menus::{ACTIVE_MARK_PREFIX, App, SIZE, entry, leaf, runtime};
 use rune::{Key, Runtime};
 
-/// The menu, opened from the keyboard: focus on its first row.
-fn opened(app: App) -> Runtime<App> {
+const JUST_PAST_OPEN_DELAY: f64 = 0.1005;
+
+fn opened_by_keyboard(app: App) -> Runtime<App> {
     let mut rt = runtime(app);
     focus(&mut rt, "edit");
     plain(&mut rt, Key::Down);
@@ -17,8 +18,7 @@ fn opened(app: App) -> Runtime<App> {
     rt
 }
 
-/// The menu, opened by a press: focus on the menu itself.
-fn pressed(app: App) -> Runtime<App> {
+fn opened_by_press(app: App) -> Runtime<App> {
     let mut rt = runtime(app);
     click(&mut rt, "edit");
     assert_eq!(focused(&rt), "edit-popup");
@@ -31,12 +31,11 @@ fn keys(rt: &mut Runtime<App>, keys: &[Key]) {
     }
 }
 
-/// The rows the item renderer was told are active, in tree order.
 fn active(rt: &Runtime<App>) -> Vec<String> {
     rt.elements()
         .into_iter()
         .filter(|e| !e.exiting)
-        .filter_map(|e| e.key?.strip_prefix(ACTIVE).map(str::to_owned))
+        .filter_map(|e| e.key?.strip_prefix(ACTIVE_MARK_PREFIX).map(str::to_owned))
         .collect()
 }
 
@@ -45,10 +44,9 @@ fn move_to(rt: &mut Runtime<App>, (x, y): (f32, f32)) {
     rt.frame(FRAME);
 }
 
-/// Rests the pointer on `row` until its submenu is open and laid out.
 fn hover_open(rt: &mut Runtime<App>, row: &str) {
     hover(rt, &format!("edit/row/{row}"));
-    rt.frame(0.1005);
+    rt.frame(JUST_PAST_OPEN_DELAY);
     settle(rt);
     assert!(mounted(rt, &format!("edit/sub/{row}")), "{row} opened");
 }
@@ -56,7 +54,7 @@ fn hover_open(rt: &mut Runtime<App>, row: &str) {
 #[test]
 fn the_forward_arrow_enter_and_space_open_a_submenu_on_its_first_enabled_item() {
     for opening in ["Right", "Enter", "Space"] {
-        let mut rt = opened(App::default());
+        let mut rt = opened_by_keyboard(App::default());
         plain(&mut rt, Key::Down);
         let row = node(&rt, "edit/row/Share");
         assert_eq!(row["role"], "menu-item");
@@ -88,7 +86,7 @@ fn the_forward_arrow_enter_and_space_open_a_submenu_on_its_first_enabled_item() 
 
 #[test]
 fn a_submenu_whose_items_are_all_disabled_takes_focus_itself() {
-    let mut rt = opened(App::default());
+    let mut rt = opened_by_keyboard(App::default());
     keys(&mut rt, &[Key::End, Key::Up, Key::Right]);
     assert_eq!(focused(&rt), "edit/sub/Empty(ring)");
     plain(&mut rt, Key::Down);
@@ -99,7 +97,7 @@ fn a_submenu_whose_items_are_all_disabled_takes_focus_itself() {
 
 #[test]
 fn a_disabled_submenu_item_takes_focus_and_never_opens() {
-    let mut rt = opened(App::default());
+    let mut rt = opened_by_keyboard(App::default());
     keys(&mut rt, &[Key::Down, Key::Down, Key::Down]);
     assert_eq!(focused(&rt), "edit/row/Locked(ring)");
     keys(&mut rt, &[Key::Right, Key::Enter]);
@@ -114,7 +112,7 @@ fn a_disabled_submenu_item_takes_focus_and_never_opens() {
 #[test]
 fn the_backward_arrow_and_escape_close_one_level_at_a_time_down_to_three_deep() {
     for closing in [Key::Left, Key::Escape] {
-        let mut rt = opened(App::default());
+        let mut rt = opened_by_keyboard(App::default());
         keys(
             &mut rt,
             &[
@@ -165,7 +163,7 @@ fn tab_two_levels_down_closes_the_whole_menu_and_moves_on_from_the_trigger() {
         (rune::Mods::default(), "after(ring)"),
         (SHIFT, "before(ring)"),
     ] {
-        let mut rt = opened(App::default());
+        let mut rt = opened_by_keyboard(App::default());
         keys(&mut rt, &[Key::Down, Key::Right, Key::Down, Key::Right]);
         assert_eq!(focused(&rt), "edit/row/Wrap(ring)");
         key(&mut rt, Key::Tab, mods);
@@ -177,7 +175,7 @@ fn tab_two_levels_down_closes_the_whole_menu_and_moves_on_from_the_trigger() {
 
 #[test]
 fn an_action_two_levels_down_closes_the_whole_menu_and_a_checkable_item_keeps_it_open() {
-    let mut rt = opened(App::default());
+    let mut rt = opened_by_keyboard(App::default());
     keys(&mut rt, &[Key::Down, Key::Right, Key::Down, Key::Right]);
     space(&mut rt);
     assert_eq!(rt.state.log, ["Wrap"]);
@@ -202,7 +200,7 @@ fn an_action_two_levels_down_closes_the_whole_menu_and_a_checkable_item_keeps_it
 
 #[test]
 fn right_to_left_the_arrows_swap_and_a_submenu_opens_to_its_rows_left() {
-    let mut rt = opened(App {
+    let mut rt = opened_by_keyboard(App {
         rtl: true,
         ..App::default()
     });
@@ -225,7 +223,7 @@ fn right_to_left_the_arrows_swap_and_a_submenu_opens_to_its_rows_left() {
     assert_eq!(focused(&rt), "edit/row/Share(ring)");
     assert!(!mounted(&rt, "edit/sub/Share"));
 
-    let ltr = opened(App::default());
+    let ltr = opened_by_keyboard(App::default());
     let mut ltr = ltr;
     keys(&mut ltr, &[Key::Down, Key::Right]);
     let (row, submenu) = (rect(&ltr, "edit/row/Share"), rect(&ltr, "edit/sub/Share"));
@@ -238,7 +236,7 @@ fn right_to_left_the_arrows_swap_and_a_submenu_opens_to_its_rows_left() {
 
 #[test]
 fn hovering_an_item_highlights_and_focuses_it_with_no_ring() {
-    let mut rt = pressed(App::default());
+    let mut rt = opened_by_press(App::default());
     assert!(active(&rt).is_empty());
     hover(&mut rt, "edit/row/Quit");
     assert_eq!(focused(&rt), "edit/row/Quit");
@@ -256,7 +254,7 @@ fn hovering_an_item_highlights_and_focuses_it_with_no_ring() {
 
 #[test]
 fn resting_the_pointer_on_a_submenu_item_opens_it_after_100_ms_with_focus_on_the_item() {
-    let mut rt = pressed(App::default());
+    let mut rt = opened_by_press(App::default());
     hover(&mut rt, "edit/row/Share");
     assert_eq!(focused(&rt), "edit/row/Share");
 
@@ -282,7 +280,7 @@ fn resting_the_pointer_on_a_submenu_item_opens_it_after_100_ms_with_focus_on_the
 
 #[test]
 fn one_long_frame_past_the_delay_opens_the_submenu_within_that_frame() {
-    let mut rt = pressed(App::default());
+    let mut rt = opened_by_press(App::default());
     hover(&mut rt, "edit/row/Share");
     rt.frame(1.0);
     assert!(mounted(&rt, "edit/sub/Share"));
@@ -290,7 +288,7 @@ fn one_long_frame_past_the_delay_opens_the_submenu_within_that_frame() {
 
 #[test]
 fn leaving_a_submenu_item_before_the_delay_opens_nothing() {
-    let mut rt = pressed(App::default());
+    let mut rt = opened_by_press(App::default());
     hover(&mut rt, "edit/row/Share");
     rt.frame(0.05);
     hover(&mut rt, "edit/row/New");
@@ -302,7 +300,7 @@ fn leaving_a_submenu_item_before_the_delay_opens_nothing() {
 
 #[test]
 fn moving_off_the_menu_before_the_delay_opens_nothing() {
-    let mut rt = pressed(App::default());
+    let mut rt = opened_by_press(App::default());
     hover(&mut rt, "edit/row/Share");
     rt.frame(0.05);
     move_to(&mut rt, (600.0, 380.0));
@@ -315,7 +313,7 @@ fn moving_off_the_menu_before_the_delay_opens_nothing() {
 #[test]
 fn a_hover_that_was_pending_when_the_menu_closed_never_opens_anything() {
     for close in ["Escape", "window blur"] {
-        let mut rt = pressed(App::default());
+        let mut rt = opened_by_press(App::default());
         rt.window_focus(true);
         hover(&mut rt, "edit/row/Share");
         rt.frame(0.05);
@@ -342,7 +340,7 @@ fn a_hover_that_was_pending_when_the_menu_closed_never_opens_anything() {
 
 #[test]
 fn hovering_another_submenu_item_closes_the_open_one_and_opens_its_own_after_the_delay() {
-    let mut rt = pressed(App::default());
+    let mut rt = opened_by_press(App::default());
     hover_open(&mut rt, "Export");
     hover(&mut rt, "edit/row/Share");
     assert!(
@@ -357,28 +355,20 @@ fn hovering_another_submenu_item_closes_the_open_one_and_opens_its_own_after_the
     );
     assert!(!mounted(&rt, "edit/sub/Share"));
     assert_eq!(active(&rt), ["Share"]);
-    rt.frame(0.1005);
+    rt.frame(JUST_PAST_OPEN_DELAY);
     settle(&mut rt);
     assert!(mounted(&rt, "edit/sub/Share"));
 }
 
-/// The points of a crossing from Share to its open submenu over Export, the item below it,
-/// derived from where Rune laid the three out. Panics when the layout can't hold such a
-/// path, so a crossing test never passes on a path that crosses nothing.
-struct Crossing {
-    /// The first point outside Share, inside Export: the triangle's apex.
+struct CrossingPath {
     leaves: (f32, f32),
-    /// Further along inside Export, closer to the submenu and inside the triangle.
     heads_there: (f32, f32),
-    /// Still inside Export, back toward where the pointer came from.
     turns_back: (f32, f32),
-    /// Off every menu and outside the triangle.
     off_the_menus: (f32, f32),
-    /// Inside Export and the triangle again, closer to the submenu than `heads_there`.
     comes_back_closer: (f32, f32),
 }
 
-fn crossing(rt: &Runtime<App>) -> Crossing {
+fn crossing(rt: &Runtime<App>) -> CrossingPath {
     let (share, export) = (rect(rt, "edit/row/Share"), rect(rt, "edit/row/Export"));
     let submenu = rect(rt, "edit/sub/Share");
     let opens_rightward = submenu[0] >= share[0] + share[2] / 2.0;
@@ -388,7 +378,7 @@ fn crossing(rt: &Runtime<App>) -> Crossing {
     };
     let toward =
         |fraction: f32| share[0] + share[2] / 2.0 + (near - share[0] - share[2] / 2.0) * fraction;
-    let crossing = Crossing {
+    let crossing = CrossingPath {
         leaves: (toward(0.0), export[1] + 1.0),
         heads_there: (toward(0.6), export[1] + export[3] / 2.0),
         turns_back: (toward(0.2), export[1] + export[3] / 2.0),
@@ -452,7 +442,7 @@ fn export_took_over(rt: &Runtime<App>) {
 
 #[test]
 fn a_pointer_crossing_a_sibling_on_its_way_to_the_open_submenu_changes_nothing() {
-    let mut rt = pressed(App::default());
+    let mut rt = opened_by_press(App::default());
     hover_open(&mut rt, "Share");
     let path = crossing(&rt);
 
@@ -476,7 +466,7 @@ fn a_pointer_crossing_a_sibling_on_its_way_to_the_open_submenu_changes_nothing()
 
 #[test]
 fn a_crossing_that_turns_back_hands_the_highlight_to_the_sibling_at_once() {
-    let mut rt = pressed(App::default());
+    let mut rt = opened_by_press(App::default());
     hover_open(&mut rt, "Share");
     let path = crossing(&rt);
     move_to(&mut rt, path.leaves);
@@ -485,14 +475,14 @@ fn a_crossing_that_turns_back_hands_the_highlight_to_the_sibling_at_once() {
 
     move_to(&mut rt, path.turns_back);
     export_took_over(&rt);
-    rt.frame(0.1005);
+    rt.frame(JUST_PAST_OPEN_DELAY);
     settle(&mut rt);
     assert!(mounted(&rt, "edit/sub/Export"), "Export then opens its own");
 }
 
 #[test]
 fn a_crossing_that_leaves_the_area_off_the_menus_is_over_when_the_pointer_comes_back() {
-    let mut rt = pressed(App::default());
+    let mut rt = opened_by_press(App::default());
     hover_open(&mut rt, "Share");
     let path = crossing(&rt);
     move_to(&mut rt, path.leaves);
@@ -506,7 +496,7 @@ fn a_crossing_that_leaves_the_area_off_the_menus_is_over_when_the_pointer_comes_
 
 #[test]
 fn a_crossing_that_rests_300_ms_gives_up_to_the_sibling_under_the_pointer() {
-    let mut rt = pressed(App::default());
+    let mut rt = opened_by_press(App::default());
     hover_open(&mut rt, "Share");
     let path = crossing(&rt);
     move_to(&mut rt, path.leaves);
@@ -521,7 +511,7 @@ fn a_crossing_that_rests_300_ms_gives_up_to_the_sibling_under_the_pointer() {
 
 #[test]
 fn a_submenu_that_flips_to_the_other_side_is_crossed_to_the_same_way() {
-    let mut rt = pressed(App {
+    let mut rt = opened_by_press(App {
         indent: SIZE.0 - 160.0,
         ..App::default()
     });
@@ -542,7 +532,7 @@ fn a_submenu_that_flips_to_the_other_side_is_crossed_to_the_same_way() {
 
 #[test]
 fn a_press_on_a_submenu_item_opens_it_and_keeps_focus_and_a_second_press_keeps_it_open() {
-    let mut rt = pressed(App::default());
+    let mut rt = opened_by_press(App::default());
     click(&mut rt, "edit/row/Share");
     assert!(mounted(&rt, "edit/sub/Share"));
     assert_eq!(focused(&rt), "edit/row/Share");
@@ -559,7 +549,7 @@ fn a_press_on_a_submenu_item_opens_it_and_keeps_focus_and_a_second_press_keeps_i
 
 #[test]
 fn escape_in_the_root_closes_a_submenu_the_pointer_opened_with_the_menu() {
-    let mut rt = pressed(App::default());
+    let mut rt = opened_by_press(App::default());
     hover_open(&mut rt, "Share");
     plain(&mut rt, Key::Escape);
     assert!(!mounted(&rt, "edit-popup") && !mounted(&rt, "edit/sub/Share"));
@@ -569,7 +559,7 @@ fn escape_in_the_root_closes_a_submenu_the_pointer_opened_with_the_menu() {
 #[test]
 fn a_press_outside_and_a_window_blur_close_every_level() {
     for close in ["outside press", "window blur"] {
-        let mut rt = opened(App::default());
+        let mut rt = opened_by_keyboard(App::default());
         rt.window_focus(true);
         keys(&mut rt, &[Key::Down, Key::Right, Key::Down, Key::Right]);
         assert!(mounted(&rt, "edit/sub/More"));
@@ -613,7 +603,7 @@ fn a_menu_in_a_popover_keeps_the_popover_open_while_focus_is_in_a_submenu() {
 
 #[test]
 fn a_pointer_move_that_changes_nothing_does_not_run_the_view_again() {
-    let mut rt = pressed(App::default());
+    let mut rt = opened_by_press(App::default());
     hover(&mut rt, "edit/row/New");
     let [x, y, _, _] = rect(&rt, "edit/row/New");
     let before = rt.state.views.get();
@@ -633,7 +623,7 @@ fn a_pointer_move_that_changes_nothing_does_not_run_the_view_again() {
 
 #[test]
 fn the_default_item_renderer_fills_the_active_item_and_no_other() {
-    let mut rt = opened(App {
+    let mut rt = opened_by_keyboard(App {
         default_item: true,
         ..App::default()
     });
@@ -664,7 +654,7 @@ fn a_row_far_down_a_long_submenu_is_scrolled_into_view() {
         .collect();
     let mut entries = common::menus::entries();
     entries.push(entry("Long", long));
-    let mut rt = opened(App {
+    let mut rt = opened_by_keyboard(App {
         entries,
         ..App::default()
     });
@@ -697,7 +687,7 @@ fn a_row_far_down_a_long_submenu_is_scrolled_into_view() {
 fn two_rows_with_one_key_in_the_open_levels_stop_the_mount() {
     let mut entries = common::menus::entries();
     entries[1].sub.push(leaf("New"));
-    let mut rt = opened(App {
+    let mut rt = opened_by_keyboard(App {
         entries,
         ..App::default()
     });

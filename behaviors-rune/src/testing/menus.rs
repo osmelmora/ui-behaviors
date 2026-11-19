@@ -1,16 +1,7 @@
-//! `Pattern::Submenu` and `Pattern::ContextMenu`. Both drive the app through keys, the pointer
-//! (moves, presses, right-clicks) and virtual time, and read the accessibility tree and
-//! `elements()`. The points of a pointer path come from where the app laid its items out, so
-//! the same checks run left to right and right to left, and a layout that can't hold the path
-//! fails as a fixture error instead of passing on a path that crosses nothing.
-//!
-//! Timed steps move the clock in single frames and never wait for the tree to settle across
-//! a deadline, so what shows just before a delay and just after it are both asserted.
-
 use rune::{Key, Runtime};
 use serde_json::Value;
 
-use super::overlay::{PLAIN, Run, SHIFT};
+use super::overlay::{PLAIN, PatternRun, SHIFT};
 use super::{
     ExpectedMenuItem, ExpectedMenuKind, FRAME, MissingSemantics, PatternError, PatternReport,
     PopupFixture, all, states,
@@ -18,9 +9,8 @@ use super::{
 
 const MENU: &str = "menu";
 const ITEM_ROLES: [&str; 3] = ["menu-item", "menu-item-check-box", "menu-item-radio"];
-/// The pad above and below a submenu's near edge that a crossing may pass through.
-const CROSSING_PAD: f32 = 8.0;
-/// Just short of a delay, and from there just past it.
+const REFERENCE_PAD: f32 = 8.0;
+const ABOVE_THE_AREAS_BOTTOM: f32 = 20.0;
 const SHORT_OF: f64 = 0.0005;
 const PAST: f64 = 0.001;
 
@@ -44,9 +34,9 @@ pub struct SubmenuPattern {
     /// The fixture's layer is right to left ([`Layer::rtl`](crate::Layer::rtl)): the arrows
     /// that open and close a submenu swap, and a submenu opens to its item's left.
     pub rtl: bool,
-    /// Seconds the pointer rests on a submenu item before its submenu opens. vercel's: 0.1.
+    /// Seconds the pointer rests on a submenu item before its submenu opens.
     pub open_delay: f64,
-    /// Seconds a crossing may rest before it gives up. vercel's: 0.3.
+    /// Seconds a crossing may rest before it gives up.
     pub rest: f64,
 }
 
@@ -120,9 +110,7 @@ fn strictly_inside([x, y, w, h]: [f32; 4], (px, py): (f32, f32)) -> bool {
     px > x && px < x + w && py > y && py < y + h
 }
 
-/// Whether `p` is inside the triangle `a b c`, edges included, by which side of each edge it
-/// lies on.
-fn in_triangle(a: (f32, f32), b: (f32, f32), c: (f32, f32), p: (f32, f32)) -> bool {
+fn reference_in_triangle(a: (f32, f32), b: (f32, f32), c: (f32, f32), p: (f32, f32)) -> bool {
     let side = |from: (f32, f32), to: (f32, f32)| {
         (p.0 - to.0) * (from.1 - to.1) - (from.0 - to.0) * (p.1 - to.1)
     };
@@ -130,8 +118,7 @@ fn in_triangle(a: (f32, f32), b: (f32, f32), c: (f32, f32), p: (f32, f32)) -> bo
     !(sides.iter().any(|s| *s < 0.0) && sides.iter().any(|s| *s > 0.0))
 }
 
-impl<S: 'static> Run<'_, S> {
-    /// The tree as it is now, with no frame run.
+impl<S: 'static> PatternRun<'_, S> {
     fn tree(&self) -> Value {
         self.rt.accessibility_json()
     }
@@ -157,8 +144,7 @@ impl<S: 'static> Run<'_, S> {
         )
     }
 
-    /// Focus is on the one node named `name`, with or without the ring.
-    fn focus_on(
+    fn expect_focus_on(
         &mut self,
         step: &str,
         tree: &Value,
@@ -241,7 +227,6 @@ impl<S: 'static> Run<'_, S> {
         )
     }
 
-    /// Escape until no menu is open.
     fn close_menus(&mut self, step: &str) -> Result<Value, PatternError> {
         let mut tree = self.settle(step)?;
         for _ in 0..8 {
@@ -255,18 +240,24 @@ impl<S: 'static> Run<'_, S> {
     }
 }
 
-/// Which of the fixture's items each check uses.
+struct SubmenuKeys {
+    into: Key,
+    out_of: Key,
+}
+
 struct Plan<'a> {
-    /// The submenu item the checks open and cross from, then the first enabled submenu item
-    /// of each level under it.
     chain: Vec<&'a ExpectedMenuItem>,
-    /// The root item right after the chain's first.
     below: &'a ExpectedMenuItem,
     sibling: &'a ExpectedMenuItem,
     disabled: Option<&'a ExpectedMenuItem>,
-    /// How many levels of the chain to open to reach the action, and the action.
-    action: (usize, &'a ExpectedMenuItem),
-    checkbox: Option<(usize, &'a ExpectedMenuItem)>,
+    action: ItemAtDepth<'a>,
+    checkbox: Option<ItemAtDepth<'a>>,
+}
+
+#[derive(Clone, Copy)]
+struct ItemAtDepth<'a> {
+    depth: usize,
+    item: &'a ExpectedMenuItem,
 }
 
 impl<'a> Plan<'a> {
@@ -298,7 +289,10 @@ impl<'a> Plan<'a> {
         let along = |wanted: fn(&ExpectedMenuItem) -> bool| {
             chain.iter().enumerate().rev().find_map(|(depth, level)| {
                 let item = submenu_items(level).iter().find(|item| wanted(item))?;
-                Some((depth + 1, item))
+                Some(ItemAtDepth {
+                    depth: depth + 1,
+                    item,
+                })
             })
         };
         let action =
@@ -333,8 +327,6 @@ fn names_of(items: &[ExpectedMenuItem]) -> Vec<&str> {
     items.iter().map(|item| item.name.as_str()).collect()
 }
 
-/// Where focus lands when the keyboard opens `item`'s submenu: its first enabled item, or the
-/// submenu itself, which is named by `item`, when it has none.
 fn lands_on(item: &ExpectedMenuItem) -> &str {
     submenu_items(item)
         .iter()
@@ -347,7 +339,7 @@ pub(super) fn check_submenu<S: 'static>(
     p: &SubmenuPattern,
 ) -> Result<PatternReport, PatternError> {
     let mut check = SubmenuCheck {
-        run: Run::new(rt),
+        run: PatternRun::new(rt),
         p,
         plan: Plan::of(p)?,
     };
@@ -367,18 +359,14 @@ pub(super) fn check_submenu<S: 'static>(
 }
 
 struct SubmenuCheck<'a, S: 'static> {
-    run: Run<'a, S>,
+    run: PatternRun<'a, S>,
     p: &'a SubmenuPattern,
     plan: Plan<'a>,
 }
 
-/// The points of a pointer path from an open submenu's item over the item below it.
 struct Crossing {
-    /// The first point off the submenu's item, just inside the item below.
     leaves: (f32, f32),
-    /// Further on inside the item below, closer to the submenu and still heading for it.
     heads_there: (f32, f32),
-    /// Inside the item below, back toward where the pointer came from.
     turns_back: (f32, f32),
 }
 
@@ -392,15 +380,19 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
         self.plan.chain[0]
     }
 
-    /// The keys that open a submenu and close one.
-    fn inline(&self) -> (Key, Key) {
+    fn submenu_keys(&self) -> SubmenuKeys {
         match self.p.rtl {
-            false => (Key::Right, Key::Left),
-            true => (Key::Left, Key::Right),
+            false => SubmenuKeys {
+                into: Key::Right,
+                out_of: Key::Left,
+            },
+            true => SubmenuKeys {
+                into: Key::Left,
+                out_of: Key::Right,
+            },
         }
     }
 
-    /// The open menus' names when the chain is open `depth` levels down.
     fn open_to(&self, depth: usize) -> Vec<&'a str> {
         let chain = self.plan.chain[..depth]
             .iter()
@@ -415,7 +407,7 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
         let tree = self.run.key(step, Key::Enter, PLAIN)?;
         self.run.open_menus(step, &tree, &[self.root()])?;
         self.run
-            .focus_on(step, &tree, &self.p.items[0].name, true)?;
+            .expect_focus_on(step, &tree, &self.p.items[0].name, true)?;
         Ok(tree)
     }
 
@@ -426,7 +418,6 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
         Ok(tree)
     }
 
-    /// Down, from wherever focus is in a level of `len` items, until it is on `name`.
     fn go_to(&mut self, step: &str, name: &str, len: usize) -> Result<Value, PatternError> {
         let mut tree = self.run.settle(step)?;
         for _ in 0..len {
@@ -435,13 +426,12 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
             }
             tree = self.run.key(step, Key::Down, PLAIN)?;
         }
-        self.run.focus_on(step, &tree, name, true)?;
+        self.run.expect_focus_on(step, &tree, name, true)?;
         Ok(tree)
     }
 
-    /// From the open root, opens the chain `depth` levels down with the keyboard.
     fn descend(&mut self, step: &str, depth: usize) -> Result<Value, PatternError> {
-        let (into, _) = self.inline();
+        let SubmenuKeys { into, .. } = self.submenu_keys();
         let mut items: &[ExpectedMenuItem] = &self.p.items;
         let mut tree = self.run.settle(step)?;
         for level in 0..depth {
@@ -450,13 +440,13 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
             tree = self.run.key(step, into.clone(), PLAIN)?;
             let open = self.open_to(level + 1);
             self.run.open_menus(step, &tree, &open)?;
-            self.run.focus_on(step, &tree, lands_on(trigger), true)?;
+            self.run
+                .expect_focus_on(step, &tree, lands_on(trigger), true)?;
             items = submenu_items(trigger);
         }
         Ok(tree)
     }
 
-    /// Rests the pointer on the root item `name` until its submenu shows.
     fn hover_open(&mut self, step: &str, name: &str) -> Result<Value, PatternError> {
         let tree = self.run.tree();
         let at = middle(bounds(self.run.item(step, &tree, name)?));
@@ -469,7 +459,7 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
 
     fn keys(&mut self) -> Result<(), PatternError> {
         let f = &self.p.fixture;
-        let (into, out_of) = self.inline();
+        let SubmenuKeys { into, out_of } = self.submenu_keys();
         let parent = self.parent();
         let deepest = self.plan.chain.len();
 
@@ -527,7 +517,8 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
             let step = format!("{opener} on {}", parent.name);
             let tree = self.run.key(&step, open, PLAIN)?;
             self.run.open_menus(&step, &tree, &self.open_to(1))?;
-            self.run.focus_on(&step, &tree, lands_on(parent), true)?;
+            self.run
+                .expect_focus_on(&step, &tree, lands_on(parent), true)?;
             let item = self.run.item(&step, &tree, &parent.name)?;
             self.run.check(
                 &format!("{step}: expanded while its submenu is open"),
@@ -544,12 +535,12 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
                 self.run
                     .missing(&submenu_key, MissingSemantics::Owns, &item_key);
             }
-            self.placement(&step, &tree)?;
+            self.expect_placement(&step, &tree)?;
 
             let step = format!("{closer} in {}'s submenu", parent.name);
             let tree = self.run.key(&step, close, PLAIN)?;
             self.run.open_menus(&step, &tree, &[self.root()])?;
-            self.run.focus_on(&step, &tree, &parent.name, true)?;
+            self.run.expect_focus_on(&step, &tree, &parent.name, true)?;
         }
 
         let step = format!("the forward arrow, {deepest} submenus deep");
@@ -559,15 +550,14 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
             let tree = self.run.key(&step, out_of.clone(), PLAIN)?;
             self.run.open_menus(&step, &tree, &self.open_to(depth))?;
             self.run
-                .focus_on(&step, &tree, &self.plan.chain[depth].name, true)?;
+                .expect_focus_on(&step, &tree, &self.plan.chain[depth].name, true)?;
         }
         let step = "the backward arrow in the root";
         let tree = self.run.key(step, out_of, PLAIN)?;
         self.run.open_menus(step, &tree, &[self.root()])
     }
 
-    /// The submenu's near edge meets its item's far edge, on the side the layout runs toward.
-    fn placement(&mut self, step: &str, tree: &Value) -> Result<(), PatternError> {
+    fn expect_placement(&mut self, step: &str, tree: &Value) -> Result<(), PatternError> {
         let name = &self.parent().name;
         let item = bounds(self.run.item(step, tree, name)?);
         let submenu = bounds(self.run.menu(step, tree, name)?);
@@ -586,7 +576,7 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
         let Some(disabled) = self.plan.disabled else {
             return Ok(());
         };
-        let (into, _) = self.inline();
+        let SubmenuKeys { into, .. } = self.submenu_keys();
         self.open_by_key("before the disabled submenu item")?;
         self.go_to(
             "to the disabled submenu item",
@@ -601,13 +591,18 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
             let step = format!("{name} on the disabled {}", disabled.name);
             let tree = self.run.key(&step, key, PLAIN)?;
             self.run.open_menus(&step, &tree, &[self.root()])?;
-            self.run.focus_on(&step, &tree, &disabled.name, true)?;
+            self.run
+                .expect_focus_on(&step, &tree, &disabled.name, true)?;
         }
         Ok(())
     }
 
     fn checkable_item(&mut self) -> Result<(), PatternError> {
-        let Some((depth, checkbox)) = self.plan.checkbox else {
+        let Some(ItemAtDepth {
+            depth,
+            item: checkbox,
+        }) = self.plan.checkbox
+        else {
             return Ok(());
         };
         let level = submenu_items(self.plan.chain[depth - 1]);
@@ -620,7 +615,8 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
         let step = format!("Space on the checkbox {}", checkbox.name);
         let tree = self.run.space(&step)?;
         self.run.open_menus(&step, &tree, &self.open_to(depth))?;
-        self.run.focus_on(&step, &tree, &checkbox.name, true)?;
+        self.run
+            .expect_focus_on(&step, &tree, &checkbox.name, true)?;
         let now = states(self.run.item(&step, &tree, &checkbox.name)?).contains(&"checked");
         self.run
             .check(&format!("{step}: its checked state flips"), !was, now)
@@ -645,7 +641,10 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
 
     fn action(&mut self) -> Result<(), PatternError> {
         let f = &self.p.fixture;
-        let (depth, action) = self.plan.action;
+        let ItemAtDepth {
+            depth,
+            item: action,
+        } = self.plan.action;
         let level = submenu_items(self.plan.chain[depth - 1]);
         self.open_by_key("before the action")?;
         self.descend("to the action's submenu", depth)?;
@@ -666,7 +665,7 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
         let step = format!("the pointer moves onto {name}");
         let tree = self.run.move_to(at);
         self.run.open_menus(&step, &tree, &[self.root()])?;
-        self.run.focus_on(&step, &tree, name, false)?;
+        self.run.expect_focus_on(&step, &tree, name, false)?;
 
         let step = format!("just short of the open delay on {name}");
         self.run.rt.frame(self.p.open_delay - SHORT_OF);
@@ -677,8 +676,8 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
         self.run.rt.frame(PAST);
         let tree = self.run.frames(2);
         self.run.open_menus(&step, &tree, &[self.root(), name])?;
-        self.run.focus_on(&step, &tree, name, false)?;
-        self.placement(&step, &tree)
+        self.run.expect_focus_on(&step, &tree, name, false)?;
+        self.expect_placement(&step, &tree)
     }
 
     fn root_escape(&mut self) -> Result<(), PatternError> {
@@ -691,7 +690,6 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
         self.run.focused(step, &self.p.fixture.trigger_key, false)
     }
 
-    /// The path over the item below the open submenu's, from where the app laid them out.
     fn crossing(&mut self, tree: &Value) -> Result<Crossing, PatternError> {
         let (name, below) = (&self.parent().name, &self.plan.below.name);
         let item = bounds(self.run.item("the crossing", tree, name)?);
@@ -715,10 +713,10 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
                 && !strictly_inside(item, *at)
                 && !strictly_inside(submenu, *at)
         });
-        let heads_for_the_submenu = in_triangle(
+        let heads_for_the_submenu = reference_in_triangle(
             crossing.leaves,
-            (near, submenu[1] - CROSSING_PAD),
-            (near, submenu[1] + submenu[3] + CROSSING_PAD),
+            (near, submenu[1] - REFERENCE_PAD),
+            (near, submenu[1] + submenu[3] + REFERENCE_PAD),
             crossing.heads_there,
         );
         if !(over_the_item_below && heads_for_the_submenu) {
@@ -731,7 +729,6 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
         Ok(crossing)
     }
 
-    /// The submenu is open by hover and the pointer is on its way to it over the item below.
     fn crossing_under_way(&mut self) -> Result<Crossing, PatternError> {
         let (name, below) = (&self.parent().name, &self.plan.below.name);
         self.open_by_press("before the crossing")?;
@@ -749,7 +746,7 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
         ] {
             let tree = self.run.move_to(at);
             self.run.open_menus(&step, &tree, &[self.root(), name])?;
-            self.run.focus_on(&step, &tree, name, false)?;
+            self.run.expect_focus_on(&step, &tree, name, false)?;
         }
         Ok(path)
     }
@@ -762,13 +759,13 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
         self.run.rt.frame(self.p.rest - SHORT_OF);
         let tree = self.run.tree();
         self.run.open_menus(&step, &tree, &[self.root(), name])?;
-        self.run.focus_on(&step, &tree, name, false)?;
+        self.run.expect_focus_on(&step, &tree, name, false)?;
 
         let step = format!("two frames past the rest time over {below}");
         self.run.rt.frame(PAST);
         let tree = self.run.frames(2);
         self.run.open_menus(&step, &tree, &[self.root()])?;
-        self.run.focus_on(&step, &tree, below, false)
+        self.run.expect_focus_on(&step, &tree, below, false)
     }
 
     fn crossing_turns_back(&mut self) -> Result<(), PatternError> {
@@ -777,7 +774,7 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
         let step = format!("the pointer turns back over {below}");
         let tree = self.run.move_to(path.turns_back);
         self.run.open_menus(&step, &tree, &[self.root()])?;
-        self.run.focus_on(&step, &tree, below, false)
+        self.run.expect_focus_on(&step, &tree, below, false)
     }
 
     fn sibling_switch(&mut self) -> Result<(), PatternError> {
@@ -797,7 +794,7 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
         let step = format!("the pointer moves on over {sibling}, away from the submenu");
         let tree = self.run.move_to((x + away, y));
         self.run.open_menus(&step, &tree, &[self.root()])?;
-        self.run.focus_on(&step, &tree, sibling, false)?;
+        self.run.expect_focus_on(&step, &tree, sibling, false)?;
 
         let step = format!("just short of the open delay on {sibling}");
         self.run.rt.frame(self.p.open_delay - SHORT_OF);
@@ -812,13 +809,17 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
 
     fn press_in_a_submenu(&mut self) -> Result<(), PatternError> {
         let f = &self.p.fixture;
-        let (name, (depth, action)) = (&self.parent().name, self.plan.action);
+        let name = &self.parent().name;
+        let ItemAtDepth {
+            depth,
+            item: action,
+        } = self.plan.action;
         let step = format!("a press on {name}");
         let tree = self.open_by_press(&step)?;
         let at = middle(bounds(self.run.item(&step, &tree, name)?));
         let tree = self.run.press_at(&step, at)?;
         self.run.open_menus(&step, &tree, &[self.root(), name])?;
-        self.run.focus_on(&step, &tree, name, false)?;
+        self.run.expect_focus_on(&step, &tree, name, false)?;
 
         let again = format!("a second press on {name}");
         let tree = self.run.press_at(&again, at)?;
@@ -867,7 +868,7 @@ pub(super) fn check_context_menu<S: 'static>(
             )
         })?;
     let mut check = ContextMenuCheck {
-        run: Run::new(rt),
+        run: PatternRun::new(rt),
         p,
         first,
     };
@@ -885,7 +886,7 @@ pub(super) fn check_context_menu<S: 'static>(
 }
 
 struct ContextMenuCheck<'a, S: 'static> {
-    run: Run<'a, S>,
+    run: PatternRun<'a, S>,
     p: &'a ContextMenuPattern,
     first: &'a ExpectedMenuItem,
 }
@@ -905,7 +906,6 @@ impl<S: 'static> ContextMenuCheck<'_, S> {
         Ok(rects[0])
     }
 
-    /// A point of the area, `across` from its left edge and 20 points above its bottom edge.
     fn in_area(&mut self, step: &str, across: f32) -> Result<(f32, f32), PatternError> {
         let [x, y, w, h] = self.rect(step, &self.p.area_key)?;
         if w < 200.0 || h < 80.0 {
@@ -914,11 +914,15 @@ impl<S: 'static> ContextMenuCheck<'_, S> {
                 format!("{:?}", [x, y, w, h]),
             ));
         }
-        Ok((x + across, y + h - 20.0))
+        Ok((x + across, y + h - ABOVE_THE_AREAS_BOTTOM))
     }
 
-    /// One menu with the pattern's name, its top left corner at `at`.
-    fn open_at(&mut self, step: &str, tree: &Value, at: (f32, f32)) -> Result<(), PatternError> {
+    fn expect_open_at(
+        &mut self,
+        step: &str,
+        tree: &Value,
+        at: (f32, f32),
+    ) -> Result<(), PatternError> {
         let p = self.p;
         self.run.open_menus(step, tree, &[&p.name])?;
         let [x, y, _, _] = bounds(self.run.menu(step, tree, &p.name)?);
@@ -941,8 +945,8 @@ impl<S: 'static> ContextMenuCheck<'_, S> {
 
         let step = "a right-click in the area";
         let tree = self.run.right_click(at);
-        self.open_at(step, &tree, at)?;
-        self.run.focus_on(step, &tree, &p.name, false)?;
+        self.expect_open_at(step, &tree, at)?;
+        self.run.expect_focus_on(step, &tree, &p.name, false)?;
         let menu = self.run.menu(step, &tree, &p.name)?;
         self.run.check(
             &format!("{step}: the menu is modal"),
@@ -977,8 +981,9 @@ impl<S: 'static> ContextMenuCheck<'_, S> {
 
             let step = format!("{name} inside the area");
             let tree = self.run.key(&step, key, mods)?;
-            self.open_at(&step, &tree, (x, y + h))?;
-            self.run.focus_on(&step, &tree, &self.first.name, true)?;
+            self.expect_open_at(&step, &tree, (x, y + h))?;
+            self.run
+                .expect_focus_on(&step, &tree, &self.first.name, true)?;
 
             let step = format!("Escape after {name}");
             let tree = self.run.key(&step, Key::Escape, PLAIN)?;
@@ -1002,14 +1007,14 @@ impl<S: 'static> ContextMenuCheck<'_, S> {
 
         let step = "a second right-click in the area, one frame on";
         let tree = self.run.right_click(second);
-        self.open_at(step, &tree, second)?;
+        self.expect_open_at(step, &tree, second)?;
         let tree = self.run.settle(step)?;
-        self.run.focus_on(step, &tree, &p.name, false)?;
+        self.run.expect_focus_on(step, &tree, &p.name, false)?;
 
         let step = "a right-click over the open menu";
         let over = middle(bounds(self.run.item(step, &tree, &self.first.name)?));
         let tree = self.run.right_click(over);
-        self.open_at(step, &tree, second)?;
+        self.expect_open_at(step, &tree, second)?;
 
         let step = "a right-click outside the area";
         let outside = self.run.point(step, &p.outside_key)?;

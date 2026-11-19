@@ -108,9 +108,6 @@ pub(crate) fn trigger<S>(
         .disabled(view.disabled)
 }
 
-/// A popup list's box: keyed, a focus group that takes focus itself only when asked, a
-/// scroller, and anchored to `anchor`, where Rune flips it, shifts it and keeps it in the
-/// window.
 pub(crate) fn list_surface(
     el: El,
     key: String,
@@ -178,16 +175,10 @@ pub(crate) fn carry_effects<T>(
     }
 }
 
-/// Where a closing popup's focus goes back to. The pure plan says when focus returns and
-/// with what ring, and this says to what.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReturnTo {
-    /// The element with this key: the popup's trigger.
-    Key(&'static str),
-    /// Whatever held focus before the popup opened, which Rune's modal puts back as it
-    /// unmounts. A context menu has no trigger, and a right-click never focuses its area. A
-    /// Tab sent in the closing handler arrives after that restore and moves on from there.
-    Restored,
+    Trigger(&'static str),
+    ModalRestores,
 }
 
 pub(crate) fn carry_return(tx: &mut Tx, to: ReturnTo, policy: PopupPolicy, change: Option<Change>) {
@@ -200,14 +191,16 @@ pub(crate) fn carry_return(tx: &mut Tx, to: ReturnTo, policy: PopupPolicy, chang
 fn carry_plan(tx: &mut Tx, to: ReturnTo, ReturnPlan { target, visible }: ReturnPlan) {
     match (target, to) {
         (ReturnTarget::None, _)
-        | (ReturnTarget::Trigger | ReturnTarget::UnlessMoved, ReturnTo::Restored) => {}
-        (ReturnTarget::Trigger, ReturnTo::Key(trigger)) => tx.focus(trigger, visible),
-        (ReturnTarget::UnlessMoved, ReturnTo::Key(trigger)) => tx.return_focus(trigger, visible),
-        (ReturnTarget::ContinueTab(direction), ReturnTo::Key(trigger)) => {
+        | (ReturnTarget::Trigger | ReturnTarget::UnlessMoved, ReturnTo::ModalRestores) => {}
+        (ReturnTarget::Trigger, ReturnTo::Trigger(trigger)) => tx.focus(trigger, visible),
+        (ReturnTarget::UnlessMoved, ReturnTo::Trigger(trigger)) => {
+            tx.return_focus(trigger, visible)
+        }
+        (ReturnTarget::ContinueTab(direction), ReturnTo::Trigger(trigger)) => {
             tx.return_focus(trigger, visible);
             send_tab(tx, direction);
         }
-        (ReturnTarget::ContinueTab(direction), ReturnTo::Restored) => send_tab(tx, direction),
+        (ReturnTarget::ContinueTab(direction), ReturnTo::ModalRestores) => send_tab(tx, direction),
     }
 }
 
@@ -251,7 +244,7 @@ pub(crate) fn transact<S, R>(
 pub(crate) fn carry_closed(tx: &mut Tx, closed: &[Closed]) {
     for closed in closed {
         if let Overlay::Popup(PopupId(trigger)) = closed.overlay {
-            carry_plan(tx, ReturnTo::Key(trigger), closed.plan);
+            carry_plan(tx, ReturnTo::Trigger(trigger), closed.plan);
         }
     }
 }
@@ -297,10 +290,6 @@ pub(crate) fn carry_polled(tx: &mut Tx, polled: Polled) -> bool {
     polled.changed
 }
 
-/// How soon after a popup's own timer rang Rune is woken again. The widget's view answers a
-/// ring with a freshly keyed element, whose layout report runs in the frame after the one
-/// that mounted it. Nothing else asks for that frame, so in a long idle stretch the answer
-/// would wait for the next input. Rune floors the wake to one timer frame after the poll.
 const TICK_ANSWER: f64 = 0.001;
 
 pub(crate) fn button_trigger<S>(

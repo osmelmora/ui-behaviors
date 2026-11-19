@@ -27,7 +27,6 @@ fn submenu(name: &str, items: Vec<ExpectedMenuItem>) -> ExpectedMenuItem {
     item(name, ExpectedMenuKind::Submenu(items))
 }
 
-/// The fixture's commands (`common::menus::entries`), as the user should meet them.
 fn items() -> Vec<ExpectedMenuItem> {
     let sort = |name, checked| {
         let group = "sort".into();

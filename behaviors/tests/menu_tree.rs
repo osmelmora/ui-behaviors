@@ -44,12 +44,7 @@ impl MenuItem for Entry {
     }
 }
 
-/// A row from its name: `!` first disables it, and rows given under it make it a submenu.
-fn row(name: &'static str, sub: Vec<Entry>) -> Entry {
-    let (key, disabled) = match name.strip_prefix('!') {
-        Some(key) => (key, true),
-        None => (name, false),
-    };
+fn row(key: &'static str, sub: Vec<Entry>) -> Entry {
     let kind = match key {
         _ if !sub.is_empty() => ItemKind::Submenu,
         "Wrap" => ItemKind::Checkbox,
@@ -59,8 +54,15 @@ fn row(name: &'static str, sub: Vec<Entry>) -> Entry {
     Entry {
         key,
         kind,
-        disabled,
+        disabled: false,
         sub,
+    }
+}
+
+fn disabled(entry: Entry) -> Entry {
+    Entry {
+        disabled: true,
+        ..entry
     }
 }
 
@@ -68,23 +70,18 @@ fn item(name: &'static str) -> Entry {
     row(name, Vec::new())
 }
 
-/// ```text
-/// New
-/// Share   > !Chat  Mail  More > Wrap  Name  Size  Deep > Leaf
-/// Export  > PDF  PNG
-/// !Locked > Never
-/// Empty   > !Gone  !Lost
-/// Quit
-/// ```
 fn rows() -> Vec<Entry> {
     let deep = row("Deep", vec![item("Leaf")]);
     let more = row("More", vec![item("Wrap"), item("Name"), item("Size"), deep]);
     vec![
         item("New"),
-        row("Share", vec![item("!Chat"), item("Mail"), more]),
+        row("Share", vec![disabled(item("Chat")), item("Mail"), more]),
         row("Export", vec![item("PDF"), item("PNG")]),
-        row("!Locked", vec![item("Never")]),
-        row("Empty", vec![item("!Gone"), item("!Lost")]),
+        disabled(row("Locked", vec![item("Never")])),
+        row(
+            "Empty",
+            vec![disabled(item("Gone")), disabled(item("Lost"))],
+        ),
         item("Quit"),
     ]
 }
@@ -100,6 +97,8 @@ const RTL: LayoutDirection = LayoutDirection::RightToLeft;
 fn sub(trigger: &'static str) -> Level<&'static str> {
     Level::Sub(trigger)
 }
+
+const OFF_EVERY_LAID_OUT_RECT: (f32, f32) = (-1000.0, -1000.0);
 
 struct Fixture {
     rows: Vec<Entry>,
@@ -120,8 +119,7 @@ impl Fixture {
         }
     }
 
-    /// Open by the keyboard, so the root starts on `New`.
-    fn open(dir: LayoutDirection) -> Self {
+    fn open_by_keyboard(dir: LayoutDirection) -> Self {
         let mut fixture = Fixture::new(dir);
         let _ = fixture.apply(Input::Open(DOWN));
         fixture
@@ -148,7 +146,6 @@ impl Fixture {
         )
     }
 
-    /// Keys in the root, then in whatever level the last one opened or left focus in.
     fn keys(&mut self, path: &[(Level<&'static str>, KeyName<'static>)]) -> Out {
         let mut last = None;
         for (level, key) in path {
@@ -166,11 +163,10 @@ impl Fixture {
         self.pointer(PointerInput::Over { row, at }, now)
     }
 
-    /// The pointer moves onto `row`, at a point no test lays anything out at and no earlier
-    /// hover used.
     fn hover(&mut self, row: &'static str, now: f64) -> Out {
         self.hovers += 1.0;
-        self.over(row, -1000.0 - self.hovers, -1000.0, now)
+        let (x, y) = OFF_EVERY_LAID_OUT_RECT;
+        self.over(row, x - self.hovers, y, now)
     }
 
     fn left(&mut self, row: &'static str, now: f64) -> Out {
@@ -187,15 +183,13 @@ impl Fixture {
 
     fn laid_out(&mut self, level: Level<&'static str>, rect: Rect) {
         let out = self.apply(Input::LaidOut { level, rect });
-        assert!(out.handled && out.effects.is_empty() && out.popup.is_none());
+        assert!(out.consume && out.effects.is_empty() && out.popup.is_none());
     }
 
     fn wake(&self) -> Option<f64> {
         self.menu.next_wake(&self.popup)
     }
 
-    /// The open levels as `level:highlighted row`, the root first, with `>` on a row whose
-    /// submenu is open.
     fn shape(&self) -> String {
         shape(&self.menu, &self.rows, &self.popup)
     }
@@ -244,21 +238,31 @@ fn closed(out: &Out) -> Option<CloseReason> {
     }
 }
 
-/// The key that opens a submenu and the key that closes one, in `dir`.
-fn inline(dir: LayoutDirection) -> (KeyName<'static>, KeyName<'static>) {
+struct SubmenuKeys {
+    into: KeyName<'static>,
+    out_of: KeyName<'static>,
+}
+
+fn submenu_keys(dir: LayoutDirection) -> SubmenuKeys {
     match dir {
-        LayoutDirection::LeftToRight => (KeyName::Right, KeyName::Left),
-        LayoutDirection::RightToLeft => (KeyName::Left, KeyName::Right),
+        LayoutDirection::LeftToRight => SubmenuKeys {
+            into: KeyName::Right,
+            out_of: KeyName::Left,
+        },
+        LayoutDirection::RightToLeft => SubmenuKeys {
+            into: KeyName::Left,
+            out_of: KeyName::Right,
+        },
     }
 }
 
 #[test]
 fn the_forward_arrow_enter_and_space_open_a_submenu_on_its_first_enabled_row() {
     for dir in [LTR, RTL] {
-        for opening in [inline(dir).0, KeyName::Enter, KeyName::Space] {
-            let mut menu = Fixture::open(dir);
+        for opening in [submenu_keys(dir).into, KeyName::Enter, KeyName::Space] {
+            let mut menu = Fixture::open_by_keyboard(dir);
             let out = menu.keys(&[(ROOT, KeyName::Down), (ROOT, opening)]);
-            assert!(out.handled, "{opening:?} {dir:?}");
+            assert!(out.consume, "{opening:?} {dir:?}");
             assert_eq!(effects(&out), ["focus Mail ring", "reveal Mail"]);
             assert_eq!(out.popup, None);
             assert_eq!(out.invocation, None);
@@ -277,7 +281,7 @@ fn the_forward_arrow_enter_and_space_open_a_submenu_on_its_first_enabled_row() {
 
 #[test]
 fn a_submenu_with_no_enabled_row_opens_with_focus_on_itself() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let out = menu.keys(&[
         (ROOT, KeyName::End),
         (ROOT, KeyName::Up),
@@ -293,15 +297,15 @@ fn a_submenu_with_no_enabled_row_opens_with_focus_on_itself() {
 #[test]
 fn a_disabled_submenu_row_takes_the_opening_keys_and_opens_nothing() {
     for dir in [LTR, RTL] {
-        for opening in [inline(dir).0, KeyName::Enter, KeyName::Space] {
-            let mut menu = Fixture::open(dir);
+        for opening in [submenu_keys(dir).into, KeyName::Enter, KeyName::Space] {
+            let mut menu = Fixture::open_by_keyboard(dir);
             let out = menu.keys(&[
                 (ROOT, KeyName::Down),
                 (ROOT, KeyName::Down),
                 (ROOT, KeyName::Down),
                 (ROOT, opening),
             ]);
-            assert!(out.handled, "{opening:?} {dir:?}");
+            assert!(out.consume, "{opening:?} {dir:?}");
             assert!(out.effects.is_empty());
             assert_eq!(menu.shape(), "root:Locked");
         }
@@ -311,16 +315,16 @@ fn a_disabled_submenu_row_takes_the_opening_keys_and_opens_nothing() {
 #[test]
 fn the_inline_arrows_pass_through_where_there_is_nothing_to_open_or_close() {
     for dir in [LTR, RTL] {
-        let (into, out_of) = inline(dir);
-        let mut menu = Fixture::open(dir);
-        assert!(!menu.key(&ROOT, into).handled, "an action opens nothing");
-        assert!(!menu.key(&ROOT, out_of).handled, "the root has no parent");
+        let SubmenuKeys { into, out_of } = submenu_keys(dir);
+        let mut menu = Fixture::open_by_keyboard(dir);
+        assert!(!menu.key(&ROOT, into).consume, "an action opens nothing");
+        assert!(!menu.key(&ROOT, out_of).consume, "the root has no parent");
         assert_eq!(menu.shape(), "root:New");
 
         let _ = menu.keys(&[(ROOT, KeyName::Down), (ROOT, into)]);
-        assert!(!menu.key(&sub("Share"), into).handled, "Mail is an action");
+        assert!(!menu.key(&sub("Share"), into).consume, "Mail is an action");
         assert!(
-            !menu.key(&sub("Export"), out_of).handled,
+            !menu.key(&sub("Export"), out_of).consume,
             "Export isn't open"
         );
         assert_eq!(menu.shape(), "root:Share> | Share:Mail");
@@ -329,7 +333,7 @@ fn the_inline_arrows_pass_through_where_there_is_nothing_to_open_or_close() {
 
 #[test]
 fn a_held_opening_key_is_consumed_and_opens_nothing() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let _ = menu.key(&ROOT, KeyName::Down);
     for key in [KeyName::Right, KeyName::Enter] {
         let out = menu.press_with(
@@ -341,7 +345,7 @@ fn a_held_opening_key_is_consumed_and_opens_nothing() {
                 now: 0.0,
             },
         );
-        assert!(out.handled && out.effects.is_empty());
+        assert!(out.consume && out.effects.is_empty());
         assert_eq!(menu.shape(), "root:Share");
     }
 }
@@ -349,9 +353,9 @@ fn a_held_opening_key_is_consumed_and_opens_nothing() {
 #[test]
 fn the_backward_arrow_and_escape_close_one_level_and_return_to_its_row() {
     for dir in [LTR, RTL] {
-        let (into, out_of) = inline(dir);
+        let SubmenuKeys { into, out_of } = submenu_keys(dir);
         for closing in [out_of, KeyName::Escape] {
-            let mut menu = Fixture::open(dir);
+            let mut menu = Fixture::open_by_keyboard(dir);
             let _ = menu.keys(&[
                 (ROOT, KeyName::Down),
                 (ROOT, into),
@@ -367,7 +371,7 @@ fn the_backward_arrow_and_escape_close_one_level_and_return_to_its_row() {
             );
 
             let out = menu.key(&sub("Deep"), closing);
-            assert!(out.handled);
+            assert!(out.consume);
             assert_eq!(out.popup, None);
             assert_eq!(effects(&out), ["focus Deep ring", "reveal Deep"]);
             assert_eq!(menu.shape(), "root:Share> | Share:More> | More:Deep");
@@ -385,13 +389,13 @@ fn the_backward_arrow_and_escape_close_one_level_and_return_to_its_row() {
 
 #[test]
 fn escape_in_the_root_closes_the_whole_menu_even_under_a_submenu_the_pointer_opened() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let _ = menu.hover("Share", 1.0);
     let _ = menu.tick(1.1);
     assert_eq!(menu.shape(), "root:Share> | Share:-");
 
     let out = menu.key(&ROOT, KeyName::Escape);
-    assert!(out.handled);
+    assert!(out.consume);
     assert_eq!(closed(&out), Some(CloseReason::Escape));
     assert_eq!(menu.shape(), "");
 }
@@ -406,7 +410,7 @@ fn tab_at_any_depth_closes_the_whole_menu_and_moves_on() {
         (Mods::default(), Direction::Forward),
         (shift, Direction::Backward),
     ] {
-        let mut menu = Fixture::open(LTR);
+        let mut menu = Fixture::open_by_keyboard(LTR);
         let _ = menu.keys(&[
             (ROOT, KeyName::Down),
             (ROOT, KeyName::Right),
@@ -429,7 +433,7 @@ fn tab_at_any_depth_closes_the_whole_menu_and_moves_on() {
 
 #[test]
 fn an_action_two_levels_down_closes_the_whole_menu_and_a_checkable_item_keeps_it() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let _ = menu.keys(&[
         (ROOT, KeyName::Down),
         (ROOT, KeyName::Right),
@@ -478,7 +482,7 @@ fn moving_the_highlight_off_a_row_closes_the_submenu_open_from_it() {
         (KeyName::Text("q"), "root:Quit"),
     ];
     for (key, shape) in cases {
-        let mut menu = Fixture::open(LTR);
+        let mut menu = Fixture::open_by_keyboard(LTR);
         let _ = menu.hover("Share", 1.0);
         let _ = menu.tick(1.1);
         assert_eq!(menu.shape(), "root:Share> | Share:-");
@@ -489,7 +493,7 @@ fn moving_the_highlight_off_a_row_closes_the_submenu_open_from_it() {
 
 #[test]
 fn the_forward_arrow_on_a_row_whose_submenu_the_pointer_opened_moves_into_it() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let _ = menu.hover("Share", 1.0);
     let _ = menu.tick(1.1);
     let out = menu.key(&ROOT, KeyName::Right);
@@ -499,7 +503,7 @@ fn the_forward_arrow_on_a_row_whose_submenu_the_pointer_opened_moves_into_it() {
 
 #[test]
 fn typed_text_searches_the_level_it_is_typed_in() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let _ = menu.keys(&[(ROOT, KeyName::Down), (ROOT, KeyName::Right)]);
     let out = menu.key(&sub("Share"), KeyName::Text("m"));
     assert_eq!(effects(&out), ["focus More ring", "reveal More"]);
@@ -507,7 +511,7 @@ fn typed_text_searches_the_level_it_is_typed_in() {
 
     let out = menu.key(&sub("Share"), KeyName::Text("e"));
     assert!(
-        out.handled && out.effects.is_empty(),
+        out.consume && out.effects.is_empty(),
         "Export is a root row"
     );
 
@@ -518,7 +522,7 @@ fn typed_text_searches_the_level_it_is_typed_in() {
 
 #[test]
 fn real_focus_seen_on_another_row_moves_that_levels_highlight() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let _ = menu.keys(&[(ROOT, KeyName::Down), (ROOT, KeyName::Right)]);
 
     menu.menu
@@ -544,9 +548,9 @@ fn real_focus_seen_on_another_row_moves_that_levels_highlight() {
 
 #[test]
 fn a_pointer_that_moves_onto_a_row_highlights_and_focuses_it_at_once_with_no_ring() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let out = menu.hover("Quit", 1.0);
-    assert!(out.handled);
+    assert!(out.changed);
     assert_eq!(effects(&out), ["focus Quit"]);
     assert_eq!(menu.shape(), "root:Quit");
     assert_eq!(menu.wake(), None, "an action has nothing to open");
@@ -558,16 +562,16 @@ fn a_pointer_that_moves_onto_a_row_highlights_and_focuses_it_at_once_with_no_rin
 
 #[test]
 fn moving_on_over_the_highlighted_row_changes_nothing() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let _ = menu.over("Quit", 10.0, 110.0, 1.0);
     let out = menu.over("Quit", 12.0, 110.0, 1.1);
-    assert!(!out.handled && out.effects.is_empty());
+    assert!(!out.changed && out.effects.is_empty());
     assert_eq!(menu.shape(), "root:Quit");
 }
 
 #[test]
 fn a_move_over_a_row_the_keyboard_left_takes_the_highlight_back() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let _ = menu.over("Quit", 10.0, 110.0, 1.0);
     let _ = menu.key(&ROOT, KeyName::Home);
     assert_eq!(menu.shape(), "root:New");
@@ -579,42 +583,42 @@ fn a_move_over_a_row_the_keyboard_left_takes_the_highlight_back() {
 
 #[test]
 fn a_row_under_a_pointer_that_does_not_move_takes_nothing_from_the_keyboard() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let _ = menu.over("Quit", 10.0, 110.0, 1.0);
     let _ = menu.key(&ROOT, KeyName::Home);
 
     let same_point = menu.over("Quit", 10.0, 110.0, 1.1);
-    assert!(!same_point.handled && same_point.effects.is_empty());
+    assert!(!same_point.changed && same_point.effects.is_empty());
     assert_eq!(menu.shape(), "root:New");
 }
 
 #[test]
 fn a_submenu_row_opens_after_the_pointer_rested_on_it_for_the_open_delay() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let out = menu.hover("Share", 1.0);
     assert_eq!(effects(&out), ["focus Share"]);
     assert_eq!(menu.shape(), "root:Share");
     assert_eq!(menu.wake(), Some(1.1));
 
     let early = menu.tick(1.099);
-    assert!(!early.handled);
+    assert!(!early.changed);
     assert_eq!(menu.shape(), "root:Share", "closed at 99 ms");
 
     let due = menu.tick(1.1);
-    assert!(due.handled);
+    assert!(due.changed);
     assert!(due.effects.is_empty(), "focus stays on the row");
     assert_eq!(due.popup, None);
     assert_eq!(menu.shape(), "root:Share> | Share:-", "open at 100 ms");
     assert_eq!(menu.wake(), None);
 
     let again = menu.tick(1.1);
-    assert!(!again.handled && again.effects.is_empty());
+    assert!(!again.changed && again.effects.is_empty());
     assert_eq!(menu.shape(), "root:Share> | Share:-");
 }
 
 #[test]
 fn the_open_delay_counts_from_the_first_move_over_the_row() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let _ = menu.hover("Share", 1.0);
     let _ = menu.hover("Share", 1.08);
     assert_eq!(
@@ -623,7 +627,7 @@ fn the_open_delay_counts_from_the_first_move_over_the_row() {
         "moving on over it pushes nothing later"
     );
 
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let _ = menu.key(&ROOT, KeyName::Down);
     assert_eq!(menu.wake(), None, "the keyboard starts no delay");
     let out = menu.hover("Share", 2.0);
@@ -637,10 +641,10 @@ fn the_open_delay_counts_from_the_first_move_over_the_row() {
 
 #[test]
 fn leaving_a_submenu_row_before_the_delay_cancels_its_open() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let _ = menu.hover("Share", 1.0);
     let out = menu.left("Share", 1.05);
-    assert!(!out.handled && out.effects.is_empty());
+    assert!(!out.changed && out.effects.is_empty());
     assert_eq!(menu.wake(), None);
     let _ = menu.tick(1.1);
     assert_eq!(
@@ -652,7 +656,7 @@ fn leaving_a_submenu_row_before_the_delay_cancels_its_open() {
 
 #[test]
 fn moving_onto_another_submenu_row_switches_after_the_delay() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let _ = menu.hover("Share", 1.0);
     let _ = menu.tick(1.1);
 
@@ -671,19 +675,19 @@ fn moving_onto_another_submenu_row_switches_after_the_delay() {
 
 #[test]
 fn a_press_on_a_submenu_row_opens_it_and_keeps_focus_and_a_second_press_keeps_it_open() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let out = menu.apply(Input::Activate("Share"));
-    assert!(out.handled);
+    assert!(out.consume);
     assert_eq!(out.invocation, None);
     assert_eq!(effects(&out), ["focus Share"]);
     assert_eq!(menu.shape(), "root:Share> | Share:-");
 
     let again = menu.apply(Input::Activate("Share"));
-    assert!(again.handled && again.effects.is_empty());
+    assert!(again.consume && again.effects.is_empty());
     assert_eq!(menu.shape(), "root:Share> | Share:-");
 
     let locked = menu.apply(Input::Activate("Locked"));
-    assert!(locked.handled && locked.effects.is_empty());
+    assert!(locked.consume && locked.effects.is_empty());
     assert_eq!(
         menu.shape(),
         "root:Share> | Share:-",
@@ -693,9 +697,9 @@ fn a_press_on_a_submenu_row_opens_it_and_keeps_focus_and_a_second_press_keeps_it
 
 #[test]
 fn a_press_reaches_a_row_of_any_open_level_and_of_no_closed_one() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     assert!(
-        !menu.apply(Input::Activate("Wrap")).handled,
+        !menu.apply(Input::Activate("Wrap")).consume,
         "More isn't open"
     );
 
@@ -718,8 +722,9 @@ fn a_press_reaches_a_row_of_any_open_level_and_of_no_closed_one() {
     assert_eq!(closed(&out), Some(CloseReason::Selection));
 }
 
-/// Root rows are 100 wide and 20 tall from the window's corner, and Share's submenu sits
-/// 4 points to their right. The mirror image puts everything left of x = 0.
+const SHARE_SUBMENU_ON_THE_RIGHT: Rect = Rect::from_xywh([104.0, 20.0, 100.0, 60.0]);
+const SHARE_SUBMENU_FLIPPED_LEFT: Rect = Rect::from_xywh([-204.0, 20.0, 100.0, 60.0]);
+
 #[derive(Clone, Copy, Debug)]
 enum Side {
     Right,
@@ -736,13 +741,12 @@ impl Side {
 
     fn share_submenu(self) -> Rect {
         match self {
-            Side::Right => Rect::from_xywh([104.0, 20.0, 100.0, 60.0]),
-            Side::FlippedLeft => Rect::from_xywh([-204.0, 20.0, 100.0, 60.0]),
+            Side::Right => SHARE_SUBMENU_ON_THE_RIGHT,
+            Side::FlippedLeft => SHARE_SUBMENU_FLIPPED_LEFT,
         }
     }
 }
 
-/// The two reports of one move, in the order the host sends them.
 #[derive(Clone, Copy, Debug)]
 enum Reported {
     WindowThenRow,
@@ -750,7 +754,6 @@ enum Reported {
 }
 
 impl Fixture {
-    /// One move over `row`, reported twice. Returns what the two reports asked for.
     fn moves_over(
         &mut self,
         row: &'static str,
@@ -766,10 +769,8 @@ impl Fixture {
     }
 }
 
-/// Share's submenu is open by hover and laid out, and the pointer just went from Share to
-/// Export at `(62, 41)`, which starts the crossing.
 fn crossing(side: Side, reported: Reported) -> Fixture {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let _ = menu.over("Share", side.x(60.0), 30.0, 1.0);
     let _ = menu.tick(1.1);
     menu.laid_out(sub("Share"), side.share_submenu());
@@ -777,7 +778,7 @@ fn crossing(side: Side, reported: Reported) -> Fixture {
     let focus = menu.moves_over("Export", (side.x(62.0), 41.0), 2.0, reported);
     assert!(focus.is_empty(), "{side:?} {reported:?}: {focus:?}");
     let left = menu.left("Share", 2.0);
-    assert!(!left.handled && left.effects.is_empty());
+    assert!(!left.changed && left.effects.is_empty());
     assert_eq!(menu.shape(), "root:Share> | Share:-", "{side:?}");
     menu
 }
@@ -790,7 +791,7 @@ fn a_pointer_crossing_a_sibling_toward_the_open_submenu_changes_nothing() {
             assert_eq!(menu.wake(), Some(2.3), "the rest timer is armed");
 
             let out = menu.over("Export", side.x(80.0), 50.0, 2.1);
-            assert!(!out.handled && out.effects.is_empty());
+            assert!(!out.changed && out.effects.is_empty());
             assert_eq!(menu.shape(), "root:Share> | Share:-");
             assert_eq!(menu.wake(), Some(2.4), "each move that holds re-arms it");
         }
@@ -812,7 +813,7 @@ fn a_move_out_of_the_triangle_hands_the_highlight_to_the_row_under_the_pointer()
     for side in [Side::Right, Side::FlippedLeft] {
         let mut menu = crossing(side, Reported::WindowThenRow);
         let out = menu.over("Export", side.x(62.0), 55.0, 2.1);
-        assert!(out.handled);
+        assert!(out.changed);
         assert_eq!(effects(&out), ["focus Export"]);
         assert_eq!(menu.shape(), "root:Export", "Share's submenu closed");
         assert_eq!(menu.wake(), Some(2.2), "Export's own open delay runs");
@@ -824,7 +825,7 @@ fn a_crossing_that_leaves_the_triangle_between_rows_ends_and_the_submenu_stays()
     let mut menu = crossing(Side::Right, Reported::WindowThenRow);
     let _ = menu.left("Export", 2.1);
     let out = menu.moved(62.0, 300.0, 2.1);
-    assert!(!out.handled && out.effects.is_empty());
+    assert!(!out.changed && out.effects.is_empty());
     assert_eq!(menu.wake(), None, "no crossing is left to rest out");
     assert_eq!(menu.shape(), "root:Share> | Share:-");
 
@@ -844,17 +845,17 @@ fn a_crossing_that_rests_for_the_rest_time_gives_up_to_the_row_under_the_pointer
     assert_eq!(menu.wake(), Some(2.4));
 
     let early = menu.tick(2.399);
-    assert!(!early.handled);
+    assert!(!early.changed);
     assert_eq!(menu.shape(), "root:Share> | Share:-", "held at 299 ms");
 
     let due = menu.tick(2.4);
-    assert!(due.handled);
+    assert!(due.changed);
     assert_eq!(effects(&due), ["focus Export"]);
     assert_eq!(menu.shape(), "root:Export", "given up at 300 ms");
     assert_eq!(menu.wake(), Some(2.5));
 
     let again = menu.tick(2.4);
-    assert!(!again.handled && again.effects.is_empty());
+    assert!(!again.changed && again.effects.is_empty());
 }
 
 #[test]
@@ -862,7 +863,7 @@ fn a_crossing_that_rests_out_between_rows_ends_and_the_submenu_stays() {
     let mut menu = crossing(Side::Right, Reported::WindowThenRow);
     let _ = menu.left("Export", 2.1);
     let out = menu.tick(5.0);
-    assert!(!out.handled && out.effects.is_empty());
+    assert!(!out.changed && out.effects.is_empty());
     assert_eq!(menu.wake(), None);
     assert_eq!(menu.shape(), "root:Share> | Share:-");
 }
@@ -888,7 +889,7 @@ fn a_move_into_the_submenu_ends_the_crossing_without_a_switch() {
 fn a_move_into_the_submenus_own_padding_ends_the_crossing_too() {
     let mut menu = crossing(Side::Right, Reported::WindowThenRow);
     let out = menu.moved(106.0, 22.0, 2.1);
-    assert!(!out.handled && out.effects.is_empty());
+    assert!(!out.changed && out.effects.is_empty());
     let _ = menu.left("Export", 2.1);
     assert_eq!(menu.wake(), None);
     let _ = menu.tick(10.0);
@@ -922,7 +923,7 @@ fn moving_back_onto_the_open_submenus_row_keeps_it_and_ends_the_crossing() {
 
 #[test]
 fn leaving_a_submenus_row_straight_into_the_submenu_starts_no_crossing() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let _ = menu.over("Share", 60.0, 30.0, 1.0);
     let _ = menu.tick(1.1);
     menu.laid_out(sub("Share"), Rect::from_xywh([100.0, 20.0, 100.0, 60.0]));
@@ -935,7 +936,7 @@ fn leaving_a_submenus_row_straight_into_the_submenu_starts_no_crossing() {
 
 #[test]
 fn before_the_submenu_is_laid_out_a_sibling_takes_over_at_once() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let _ = menu.over("Share", 60.0, 30.0, 1.0);
     let _ = menu.tick(1.1);
 
@@ -946,7 +947,7 @@ fn before_the_submenu_is_laid_out_a_sibling_takes_over_at_once() {
 
 #[test]
 fn a_crossing_one_level_down_guards_that_levels_siblings() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let _ = menu.apply(Input::Activate("Share"));
     menu.laid_out(sub("Share"), Rect::from_xywh([104.0, 20.0, 100.0, 60.0]));
     let _ = menu.over("More", 150.0, 70.0, 1.0);
@@ -956,7 +957,7 @@ fn a_crossing_one_level_down_guards_that_levels_siblings() {
 
     let held = menu.over("Mail", 160.0, 59.0, 2.0);
     let _ = menu.left("More", 2.0);
-    assert!(!held.handled);
+    assert!(!held.changed);
     assert_eq!(menu.shape(), "root:Share> | Share:More> | More:-");
 
     let gone = menu.over("Mail", 150.0, 45.0, 2.1);
@@ -966,17 +967,17 @@ fn a_crossing_one_level_down_guards_that_levels_siblings() {
 
 #[test]
 fn a_tick_after_the_menu_closed_or_opened_afresh_opens_nothing() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let _ = menu.hover("Share", 1.0);
     let _ = menu.apply(Input::Close(CloseReason::WindowBlur));
     assert_eq!(menu.wake(), None);
     let out = menu.tick(1.1);
-    assert!(!out.handled && out.effects.is_empty() && out.popup.is_none());
+    assert!(!out.changed && out.effects.is_empty() && out.popup.is_none());
     assert_eq!(menu.shape(), "");
 
     let _ = menu.apply(Input::Open(Opener::Press));
     let out = menu.tick(1.2);
-    assert!(!out.handled);
+    assert!(!out.changed);
     assert_eq!(menu.shape(), "root:-", "the old hover is not this open's");
 }
 
@@ -989,13 +990,13 @@ fn pointer_input_for_a_closed_menu_or_an_unknown_row_changes_nothing() {
         menu.moved(1.0, 1.0, 1.0),
         menu.tick(5.0),
     ] {
-        assert!(!out.handled && out.effects.is_empty() && out.popup.is_none());
+        assert!(!out.changed && out.effects.is_empty() && out.popup.is_none());
     }
     assert!(!menu.popup.is_open());
 
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let out = menu.hover("Mail", 1.0);
-    assert!(!out.handled && out.effects.is_empty(), "Share isn't open");
+    assert!(!out.changed && out.effects.is_empty(), "Share isn't open");
     assert_eq!(menu.shape(), "root:New");
 }
 
@@ -1014,7 +1015,7 @@ fn a_menu_opened_at_a_point_keeps_it_and_opens_by_its_opener() {
     let out = menu.apply(Input::OpenAt(MENU_KEY, AT));
     assert_eq!(effects(&out), ["focus New ring", "reveal New"]);
 
-    let menu = Fixture::open(LTR);
+    let menu = Fixture::open_by_keyboard(LTR);
     assert_eq!(menu.menu.point(&menu.popup), None, "a menu on its trigger");
 }
 
@@ -1070,7 +1071,7 @@ fn a_secondary_press_does_nothing_over_the_menu_reopens_in_its_area_and_closes_e
         let mut menu = open();
         let out = secondary(&mut menu, x, y, area);
         assert!(
-            out.handled && out.popup.is_none() && out.effects.is_empty(),
+            out.consume && out.popup.is_none() && out.effects.is_empty(),
             "over {what}"
         );
         assert_eq!(menu.shape(), "root:Share> | Share:-");
@@ -1095,7 +1096,7 @@ fn a_secondary_press_does_nothing_over_the_menu_reopens_in_its_area_and_closes_e
     for area in [area, None] {
         let mut menu = open();
         let out = secondary(&mut menu, 350.0, 250.0, area);
-        assert!(out.handled);
+        assert!(out.consume);
         assert_eq!(
             closed(&out),
             Some(CloseReason::OutsidePress(OutsideTarget::Blocked))
@@ -1105,7 +1106,7 @@ fn a_secondary_press_does_nothing_over_the_menu_reopens_in_its_area_and_closes_e
 
 #[test]
 fn laying_a_level_out_is_repeatable_and_a_closed_level_takes_no_layout() {
-    let mut menu = Fixture::open(LTR);
+    let mut menu = Fixture::open_by_keyboard(LTR);
     let rect = Rect::from_xywh([0.0, 0.0, 100.0, 120.0]);
     menu.laid_out(ROOT, rect);
     menu.laid_out(ROOT, rect);
@@ -1113,7 +1114,7 @@ fn laying_a_level_out_is_repeatable_and_a_closed_level_takes_no_layout() {
         level: sub("Share"),
         rect,
     });
-    assert!(!out.handled, "Share isn't open");
+    assert!(!out.consume, "Share isn't open");
     assert_eq!(menu.shape(), "root:New");
 }
 
@@ -1131,22 +1132,22 @@ fn checked_state_reads_per_level_and_a_radio_is_found_at_any_depth() {
     assert_eq!(menu.menu.radio(&rows, &Sort), None);
 
     let out = menu.apply(Input::SetRadio { key: "Size" });
-    assert!(out.handled && out.checks_changed);
+    assert!(out.consume && out.checks_changed);
     assert_eq!(menu.menu.radio(&rows, &Sort), Some(&"Size"));
     assert_eq!(menu.menu.checked(more, 2), Some(true));
     assert_eq!(menu.menu.checked(more, 1), Some(false));
 
     assert!(
-        !menu.apply(Input::SetRadio { key: "Leaf" }).handled,
+        !menu.apply(Input::SetRadio { key: "Leaf" }).consume,
         "an action"
     );
-    assert!(!menu.apply(Input::SetRadio { key: "Nowhere" }).handled);
+    assert!(!menu.apply(Input::SetRadio { key: "Nowhere" }).consume);
 }
 
 #[test]
 fn a_level_whose_trigger_row_is_gone_or_no_longer_a_submenu_ends_the_open_path() {
     let deep = || {
-        let mut menu = Fixture::open(LTR);
+        let mut menu = Fixture::open_by_keyboard(LTR);
         let _ = menu.keys(&[
             (ROOT, KeyName::Down),
             (ROOT, KeyName::Right),
@@ -1165,7 +1166,7 @@ fn a_level_whose_trigger_row_is_gone_or_no_longer_a_submenu_ends_the_open_path()
         "the row now at its place"
     );
     let out = menu.key(&sub("More"), KeyName::Down);
-    assert!(!out.handled, "a key for the closed level passes through");
+    assert!(!out.consume, "a key for the closed level passes through");
     let out = menu.key(&sub("Share"), KeyName::Up);
     assert_eq!(effects(&out), ["focus Chat ring", "reveal Chat"]);
 
@@ -1201,8 +1202,6 @@ fn custom_timings_replace_the_defaults() {
 const EDIT: PopupId = PopupId("edit");
 const FILES: PopupId = PopupId("files");
 
-/// One `Menu` state behind two popups of one window, as a menu button and a context menu
-/// over the same lens are.
 struct Shared {
     overlays: Overlays,
     rows: Vec<Entry>,
@@ -1303,7 +1302,7 @@ fn a_menu_another_modal_took_over_reopens_with_no_submenu_and_no_pending_hover()
     assert!(!shared.overlays.is_open(EDIT));
 
     let woke = shared.drive(EDIT, |rows, menu, popup| menu.tick(rows, popup, 1.1));
-    assert!(!woke.handled, "the stale open delay opens nothing");
+    assert!(!woke.changed, "the stale open delay opens nothing");
     assert!(!shared.overlays.is_open(EDIT));
 
     shared.drive(EDIT, |rows, menu, popup| {

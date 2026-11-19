@@ -9,7 +9,7 @@ use rune::{Align, Cx, El, Side, Transition, Tx, el};
 
 use crate::layer::{Layer, Window};
 use crate::lens::Lens;
-use crate::menu::{Host, MenuItemView, MenuPopup};
+use crate::menu::{ItemRenderer, MenuItemView, MenuPopup, OpenedFrom};
 use crate::popup::{Placement, ReturnTo};
 
 /// A context menu over an area of the app's. It is the menu a [`MenuButton`](crate::MenuButton)
@@ -56,7 +56,7 @@ where
         lens: Lens<S, C, State<C::Key, C::Group>>,
     ) -> Self {
         ContextMenu {
-            menu: MenuPopup::new(scope, window, lens, AT_THE_POINT, ReturnTo::Restored),
+            menu: MenuPopup::new(scope, window, lens, AT_THE_POINT, ReturnTo::ModalRestores),
         }
     }
 
@@ -72,14 +72,14 @@ where
         mut self,
         render: impl Fn(&S, &MenuItemView<'_, C::Key, C::Group>) -> El + 'static,
     ) -> Self {
-        self.menu.render = Some(Rc::new(render));
+        self.menu.item = ItemRenderer::Kit(Rc::new(render));
         self
     }
 
     /// Which side of the point the menu opens on and how it aligns to it. The gap is always
     /// zero: the menu starts at the pointer.
     pub fn placement(mut self, side: Side, align: Align) -> Self {
-        self.menu.placement = Placement {
+        self.menu.root_placement = Placement {
             side,
             align,
             ..AT_THE_POINT
@@ -123,12 +123,12 @@ where
             let at = menu.point(&popup).or(corner).unwrap_or_default();
             // Rune positions an anchored element only against one mounted before it, and
             // the layer mounts a level's overlays before its modal.
-            layer.overlay(point_anchor(keys.point(), at));
-            let host = Host::Area {
+            layer.overlay(point_anchor(keys.point_anchor(), at));
+            let opened_from = OpenedFrom::Area {
                 name,
                 area: laid_out,
             };
-            self.menu.push(s, cx, &popup, within, host, layer);
+            self.menu.push(s, cx, &popup, within, opened_from, layer);
         }
         let on_secondary = wiring.clone();
         area.key(keys.owner())
@@ -154,9 +154,6 @@ where
     }
 }
 
-/// The zero-size element the menu is anchored to. The point is in window points, which a
-/// right to left root would mirror to the other side of the window, so the anchor is
-/// unmirrored. The menu itself still mirrors, and opens toward the point's left there.
 fn point_anchor(key: String, at: Point) -> El {
     el().key(key)
         .absolute(at.x, at.y)

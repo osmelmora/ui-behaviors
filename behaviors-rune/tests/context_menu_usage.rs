@@ -6,7 +6,7 @@ use behaviors::safe_area::Point;
 use common::drive::{
     FRAME, SHIFT, click, focus, focused, hover, key, mounted, node, plain, rect, settle, states,
 };
-use common::menus::{ACTIVE, App, AreaIn, SIZE, edit, files, runtime};
+use common::menus::{ACTIVE_MARK_PREFIX, App, AreaIn, SIZE, edit, files, runtime};
 use rune::{Key, Mods, Runtime};
 
 fn with_area() -> Runtime<App> {
@@ -23,10 +23,11 @@ fn right_click(rt: &mut Runtime<App>, (x, y): (f32, f32)) {
     rt.frame(FRAME);
 }
 
-/// A point of the area's empty part, below its two buttons, `dx` from its left edge.
+const BELOW_THE_AREAS_BUTTONS: f32 = 30.0;
+
 fn in_area(rt: &Runtime<App>, dx: f32) -> (f32, f32) {
     let [x, y, _, h] = rect(rt, "files");
-    (x + dx, y + h - 30.0)
+    (x + dx, y + h - BELOW_THE_AREAS_BUTTONS)
 }
 
 fn menu_corner(rt: &Runtime<App>) -> (f32, f32) {
@@ -42,7 +43,7 @@ fn active(rt: &Runtime<App>) -> Vec<String> {
     rt.elements()
         .into_iter()
         .filter(|e| !e.exiting)
-        .filter_map(|e| e.key?.strip_prefix(ACTIVE).map(str::to_owned))
+        .filter_map(|e| e.key?.strip_prefix(ACTIVE_MARK_PREFIX).map(str::to_owned))
         .collect()
 }
 
@@ -206,7 +207,10 @@ fn a_right_click_or_a_press_anywhere_else_closes_the_menu_and_reaches_nothing() 
             }
         }
         assert!(!mounted(&rt, "files-popup"), "{button}");
-        assert_eq!(rt.state.outside, 0, "the {button} press reached nothing");
+        assert_eq!(
+            rt.state.outside_presses, 0,
+            "the {button} press reached nothing"
+        );
         assert_eq!(focused(&rt), "before");
     }
 }

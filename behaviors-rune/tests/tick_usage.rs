@@ -1,15 +1,12 @@
-//! A popup's own timer, end to end: `Window::poll` rings it, and the view answers with an
-//! element keyed by the ring count, in bounded time.
+mod common;
 
 use behaviors::Overlays;
 use behaviors::overlay::{PopupId, Within};
 use behaviors::popup::{Input, Opener, PopupKind, PopupPolicy};
 use behaviors_rune::{Window, window};
+use common::drive::{FRAME, TIMER_FRAME};
 use rune::{Cx, El, Env, Runtime, Transition, Tx, col, el};
 
-const FRAME: f64 = 1.0 / 60.0;
-/// Rune's floor between two timer polls (`window::TIMER_FRAME`).
-const TIMER_FRAME: f64 = 0.016_667;
 const TIMER: PopupId = PopupId("timer");
 
 struct App {
@@ -43,7 +40,6 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     changed
 }
 
-/// A window with one open popup whose own timer is due at `due`.
 fn timer_due(due: f64) -> Runtime<App> {
     let mut overlays = Overlays::new();
     let mut popup = overlays.popup(TIMER, PopupPolicy::preset(PopupKind::Popover));

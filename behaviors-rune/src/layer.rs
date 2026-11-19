@@ -128,37 +128,45 @@ impl ModalChain {
     }
 }
 
-/// Hands the window the frame's site table. Rune reports an element's layout once when it
-/// mounts, through the handler built with it. The table's digest keys this element, so a
-/// changed table mounts a new one, whose report carries that table. With no transition the
-/// old one leaves at once: an element still exiting would be reused under its old key.
+/// An empty element that runs `report` on the frame after the view first builds it under
+/// `key`. Rune's `poll` is one fn pointer the app owns (`runtime.rs:481`) and no element has a
+/// timer, so a mounted element's layout report is the one event that runs code the view
+/// built. A new key mounts a new element, which reports. Rune reports again when the element
+/// moves, so `report` is repeatable. With no transition the old element leaves at once: one
+/// still exiting would be reused under its old key and report nothing.
+pub(crate) fn report_on_the_next_frame<S: 'static>(
+    key: String,
+    report: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    el().key(key)
+        .size(0.0, 0.0)
+        .a11y_hidden()
+        .transition(Transition::none())
+        .on_layout_tx(move |s: &mut S, _, tx: &mut Tx| report(s, tx))
+}
+
+/// Hands the window the frame's site table, keyed by the table's digest: a changed table
+/// reports again.
 fn sites_report<S: 'static>(window: Window<S>, mut sites: Vec<(&'static str, Site)>) -> El {
     sites.sort_unstable_by_key(|(key, _)| *key);
     let mut digest = DefaultHasher::new();
     for (key, site) in &sites {
         (key, site.within, site.tooltip).hash(&mut digest);
     }
-    el().key(format!("behaviors/sites/{:016x}", digest.finish()))
-        .size(0.0, 0.0)
-        .a11y_hidden()
-        .transition(Transition::none())
-        .on_layout_tx(move |s: &mut S, _, tx: &mut Tx| {
-            let (shown, changed) = (window.write)(s).set_sites(sites.iter().copied(), tx.clock());
-            if shown.is_some_and(|shown| shown.instant) {
-                tx.instant();
-            }
-            if !changed {
-                tx.live_only();
-            }
-        })
+    let key = format!("behaviors/sites/{:016x}", digest.finish());
+    report_on_the_next_frame(key, move |s: &mut S, tx: &mut Tx| {
+        let (shown, changed) = (window.write)(s).set_sites(sites.iter().copied(), tx.clock());
+        if shown.is_some_and(|shown| shown.instant) {
+            tx.instant();
+        }
+        if !changed {
+            tx.live_only();
+        }
+    })
 }
 
-/// Answers the rings of open popup `keys`' own timer ([`Overlays::tick_at`]). It is an empty
-/// element keyed by how many times the timer has rung, so each ring mounts a new one, whose
-/// layout report runs `answer` with the frame's clock. `None` before the first ring.
-///
-/// Rune reports an element's layout again when it moves, so `answer` runs more than once for
-/// some rings and has to be repeatable.
+/// Answers each ring of open popup `keys`' own timer ([`Overlays::tick_at`]), keyed by how
+/// many times it has rung. `None` before the first ring.
 pub(crate) fn ticker<S: 'static>(
     window: Window<S>,
     s: &S,
@@ -166,17 +174,10 @@ pub(crate) fn ticker<S: 'static>(
     answer: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> Option<El> {
     let rung = (window.read)(s).ticks(keys.id());
-    (rung > 0).then(|| {
-        el().key(keys.tick(rung))
-            .size(0.0, 0.0)
-            .a11y_hidden()
-            .transition(Transition::none())
-            .on_layout_tx(move |s: &mut S, _, tx: &mut Tx| answer(s, tx))
-    })
+    (rung > 0).then(|| report_on_the_next_frame(keys.tick(rung), answer))
 }
 
-/// The key of the element [`Layer::mount`] returns, which fills the window.
-pub(crate) const ROOT: &str = "behaviors/root";
+pub(crate) const WINDOW_FILLING_ROOT: &str = "behaviors/root";
 
 type OnWindowFocus<S> = Rc<dyn Fn(&mut S, bool, &mut Tx)>;
 pub(crate) type OnKey<S> = Rc<dyn Fn(&mut S, &KeyEvent, &mut Tx) -> bool>;
@@ -434,7 +435,7 @@ impl<S: 'static> Layer<S> {
             LayoutDirection::RightToLeft => el().dir(Direction::Rtl),
         };
         Ok(root
-            .key(ROOT)
+            .key(WINDOW_FILLING_ROOT)
             .w_full()
             .h_full()
             .child(page.w_full().h_full())

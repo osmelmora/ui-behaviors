@@ -105,15 +105,14 @@ pub struct SelectInDialogPattern {
     pub close_dialog_mods: Mods,
 }
 
-/// One pattern check under way: the app it drives and what it has counted so far.
-pub(super) struct Run<'a, S: 'static> {
+pub(super) struct PatternRun<'a, S: 'static> {
     pub(super) rt: &'a mut Runtime<S>,
     pub(super) report: PatternReport,
 }
 
-impl<'a, S: 'static> Run<'a, S> {
+impl<'a, S: 'static> PatternRun<'a, S> {
     pub(super) fn new(rt: &'a mut Runtime<S>) -> Self {
-        Run {
+        PatternRun {
             rt,
             report: PatternReport {
                 assertions: 0,
@@ -323,7 +322,7 @@ pub(super) fn check_popover<S: 'static>(
     p: &PopoverPattern,
 ) -> Result<PatternReport, PatternError> {
     let mut check = PopoverCheck {
-        run: Run::new(rt),
+        run: PatternRun::new(rt),
         p,
     };
     check.run()?;
@@ -331,7 +330,7 @@ pub(super) fn check_popover<S: 'static>(
 }
 
 struct PopoverCheck<'a, S: 'static> {
-    run: Run<'a, S>,
+    run: PatternRun<'a, S>,
     p: &'a PopoverPattern,
 }
 
@@ -486,7 +485,7 @@ pub(super) fn check_dialog<S: 'static>(
     alert: bool,
 ) -> Result<PatternReport, PatternError> {
     let mut check = DialogCheck {
-        run: Run::new(rt),
+        run: PatternRun::new(rt),
         p,
         role: if alert { ALERT_DIALOG } else { DIALOG },
         alert,
@@ -496,7 +495,7 @@ pub(super) fn check_dialog<S: 'static>(
 }
 
 struct DialogCheck<'a, S: 'static> {
-    run: Run<'a, S>,
+    run: PatternRun<'a, S>,
     p: &'a DialogPattern,
     role: &'static str,
     alert: bool,
@@ -617,7 +616,7 @@ pub(super) fn check_tooltip<S: 'static>(
     p: &TooltipPattern,
 ) -> Result<PatternReport, PatternError> {
     let mut check = TooltipCheck {
-        run: Run::new(rt),
+        run: PatternRun::new(rt),
         p,
     };
     check.run()?;
@@ -625,7 +624,7 @@ pub(super) fn check_tooltip<S: 'static>(
 }
 
 struct TooltipCheck<'a, S: 'static> {
-    run: Run<'a, S>,
+    run: PatternRun<'a, S>,
     p: &'a TooltipPattern,
 }
 
@@ -754,7 +753,7 @@ pub(super) fn check_select_in_dialog<S: 'static>(
     p: &SelectInDialogPattern,
 ) -> Result<PatternReport, PatternError> {
     let mut check = NestingCheck {
-        run: Run::new(rt),
+        run: PatternRun::new(rt),
         p,
     };
     check.run()?;
@@ -762,7 +761,7 @@ pub(super) fn check_select_in_dialog<S: 'static>(
 }
 
 struct NestingCheck<'a, S: 'static> {
-    run: Run<'a, S>,
+    run: PatternRun<'a, S>,
     p: &'a SelectInDialogPattern,
 }
 

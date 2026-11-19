@@ -1,6 +1,3 @@
-//! An app with a menu button and a context menu over one tree of commands, for the submenu
-//! and context menu tests.
-
 use std::cell::Cell;
 
 use behaviors::menu::{Invocation, ItemKind};
@@ -14,8 +11,7 @@ use super::drive::button;
 
 pub const WINDOW: Window<App> = window!(App => overlays);
 pub const SIZE: (f32, f32) = (640.0, 400.0);
-/// The key prefix of the mark the fixture's item renderer puts in each active item.
-pub const ACTIVE: &str = "active/";
+pub const ACTIVE_MARK_PREFIX: &str = "active/";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Group {
@@ -52,12 +48,7 @@ impl MenuItem for Entry {
     }
 }
 
-/// A row from its name: `!` first disables it, and rows given under it make it a submenu.
 pub fn entry(name: &'static str, sub: Vec<Entry>) -> Entry {
-    let (name, enabled) = match name.strip_prefix('!') {
-        Some(name) => (name, false),
-        None => (name, true),
-    };
     let kind = match name {
         _ if !sub.is_empty() => ItemKind::Submenu,
         "Wrap" => ItemKind::Checkbox,
@@ -67,8 +58,15 @@ pub fn entry(name: &'static str, sub: Vec<Entry>) -> Entry {
     Entry {
         name,
         kind,
-        enabled,
+        enabled: true,
         sub,
+    }
+}
+
+pub fn disabled(entry: Entry) -> Entry {
+    Entry {
+        enabled: false,
+        ..entry
     }
 }
 
@@ -76,23 +74,18 @@ pub fn leaf(name: &'static str) -> Entry {
     entry(name, Vec::new())
 }
 
-/// ```text
-/// New
-/// Share   > !Chat  Mail  More > Wrap  Name  Size  Deep > Leaf
-/// Export  > PDF  PNG
-/// !Locked > Never
-/// Empty   > !Gone  !Lost
-/// Quit
-/// ```
 pub fn entries() -> Vec<Entry> {
     let deep = entry("Deep", vec![leaf("Leaf")]);
     let more = entry("More", vec![leaf("Wrap"), leaf("Name"), leaf("Size"), deep]);
     vec![
         leaf("New"),
-        entry("Share", vec![leaf("!Chat"), leaf("Mail"), more]),
+        entry("Share", vec![disabled(leaf("Chat")), leaf("Mail"), more]),
         entry("Export", vec![leaf("PDF"), leaf("PNG")]),
-        entry("!Locked", vec![leaf("Never")]),
-        entry("Empty", vec![leaf("!Gone"), leaf("!Lost")]),
+        disabled(entry("Locked", vec![leaf("Never")])),
+        entry(
+            "Empty",
+            vec![disabled(leaf("Gone")), disabled(leaf("Lost"))],
+        ),
         leaf("Quit"),
     ]
 }
@@ -100,23 +93,15 @@ pub fn entries() -> Vec<Entry> {
 pub struct App {
     pub overlays: Overlays,
     pub entries: Vec<Entry>,
-    pub edit: Menu<&'static str, Group>,
+    pub menu_button: Menu<&'static str, Group>,
     pub rtl: bool,
-    /// The menu button sits in a non-modal popover's content.
     pub in_popover: bool,
-    /// Empty space before the menu button, to push it toward the window's far edge.
     pub indent: f32,
-    /// Leave the item renderer at its default.
     pub default_item: bool,
-    /// The context menu's state. It is over the same commands as the menu button.
-    pub files: Menu<&'static str, Group>,
-    /// Where the context menu's area is built, if anywhere.
+    pub context_menu: Menu<&'static str, Group>,
     pub area: Option<AreaIn>,
-    /// An activation asks for focus on the element with this key.
     pub invoke_focuses: Option<&'static str>,
-    /// Presses the page's `outside` button took.
-    pub outside: usize,
-    /// The context menu keeps Rune's default motion.
+    pub outside_presses: usize,
     pub animated: bool,
     pub log: Vec<String>,
     pub views: Cell<usize>,
@@ -125,7 +110,6 @@ pub struct App {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AreaIn {
     Page,
-    /// The content of the dialog `settings`.
     Dialog,
 }
 
@@ -134,15 +118,15 @@ impl Default for App {
         App {
             overlays: Overlays::new(),
             entries: entries(),
-            edit: Menu::new(),
+            menu_button: Menu::new(),
             rtl: false,
             in_popover: false,
             indent: 0.0,
             default_item: false,
-            files: Menu::new(),
+            context_menu: Menu::new(),
             area: None,
             invoke_focuses: None,
-            outside: 0,
+            outside_presses: 0,
             animated: false,
             log: Vec::new(),
             views: Cell::new(0),
@@ -156,7 +140,7 @@ fn item(_: &App, item: &MenuItemView<'_, &'static str, Group>) -> El {
         return label;
     }
     label.child(
-        el().key(format!("{ACTIVE}{}", item.key))
+        el().key(format!("{ACTIVE_MARK_PREFIX}{}", item.key))
             .size(0.0, 0.0)
             .transition(Transition::none()),
     )
@@ -173,7 +157,7 @@ fn invoked(s: &mut App, invocation: Invocation<&'static str, Group>, tx: &mut Tx
 }
 
 pub fn edit(s: &App) -> MenuButton<App, Vec<Entry>> {
-    let menu = MenuButton::new("edit", WINDOW, lens!(App => entries, edit))
+    let menu = MenuButton::new("edit", WINDOW, lens!(App => entries, menu_button))
         .trigger(|_, t| text(t.name.to_owned()).size(120.0, 24.0))
         .surface(|_| col().w(128.0).padding(4.0))
         .transition(Transition::none())
@@ -185,13 +169,12 @@ pub fn edit(s: &App) -> MenuButton<App, Vec<Entry>> {
 }
 
 pub fn files() -> ContextMenu<App, Vec<Entry>> {
-    ContextMenu::new("files", WINDOW, lens!(App => entries, files))
+    ContextMenu::new("files", WINDOW, lens!(App => entries, context_menu))
         .surface(|_| col().w(128.0).padding(4.0))
         .item(item)
         .on_invoke(invoked)
 }
 
-/// The context menu's area: 300 by 120, with two buttons at its top and room below them.
 fn area(s: &App, cx: &mut Cx<App>, layer: &mut Layer<App>) -> El {
     let area = col()
         .size(300.0, 120.0)
@@ -218,8 +201,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         edit(s).view(s, cx, "Edit", &mut layer)
     };
     let outside = button("outside")
-        .label(s.outside.to_string())
-        .on_press(|s: &mut App| s.outside += 1);
+        .label(s.outside_presses.to_string())
+        .on_press(|s: &mut App| s.outside_presses += 1);
     let log = el()
         .key("log")
         .role("status")

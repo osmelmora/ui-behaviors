@@ -32,9 +32,8 @@ const BESIDE_ITS_ROW: Placement = Placement {
 /// its visuals (label, check mark, submenu arrow, shortcut hint); the adapter adds key, role,
 /// name, checked or expanded state, disabled, position, focus and handlers to that element.
 ///
-/// The renderer paints `active`. Rune paints nothing on a focused menu item, because the
-/// library moves focus itself so that a pointer crossing to an open submenu leaves the
-/// highlight where it is. The default renderer fills the active item with Rune's focus color.
+/// The renderer paints `active`. The default renderer fills the active item with Rune's focus
+/// color.
 pub struct MenuItemView<'a, K, G> {
     pub index: usize,
     pub key: &'a K,
@@ -67,12 +66,12 @@ pub(crate) type OnInvoke<S, K, G> = Rc<dyn Fn(&mut S, Invocation<K, G>, &mut Tx)
 /// **Submenus.** An [`ItemKind::Submenu`] row opens a nested `menu`, named by the row and
 /// placed beside it (to its left under [`Layer::rtl`]), to any depth. Right (Left right to
 /// left), Enter and Space open it on its first enabled item. A press opens it, and so does
-/// resting the pointer on the row for 100 ms, both with focus staying on the row. Left (Right)
-/// and Escape close one level. A pointer that leaves the row for its open submenu and crosses
-/// other rows on the way changes nothing while it heads there, and resting 300 ms gives the
-/// crossing up. Activating an action at any level closes the whole menu and focus returns to
-/// the trigger. Tab at any level closes it and moves on. Row keys are unique across the menu
-/// and its submenus.
+/// resting the pointer on the row, both with focus staying on the row. Left (Right) and Escape
+/// close one level. A pointer that leaves the row for its open submenu and crosses other rows
+/// on the way changes nothing while it heads there, and resting gives the crossing up.
+/// Activating an action at any level closes the whole menu and focus returns to the trigger.
+/// Tab at any level closes it and moves on. Row keys are unique across the menu and its
+/// submenus.
 ///
 /// At most one menu is open in a window. Menus are modal, and a modal that opens beside
 /// another closes it first.
@@ -103,7 +102,7 @@ where
                 window,
                 lens,
                 Placement::default(),
-                ReturnTo::Key(scope),
+                ReturnTo::Trigger(scope),
             ),
             trigger: Rc::new(|_, t| text(t.name.to_owned())),
             tooltip: None,
@@ -130,13 +129,13 @@ where
         mut self,
         render: impl Fn(&S, &MenuItemView<'_, C::Key, C::Group>) -> El + 'static,
     ) -> Self {
-        self.menu.render = Some(Rc::new(render));
+        self.menu.item = ItemRenderer::Kit(Rc::new(render));
         self
     }
 
     /// Where the menu sits against the trigger. A submenu sits beside its row.
     pub fn placement(mut self, placement: Placement) -> Self {
-        self.menu.placement = placement;
+        self.menu.root_placement = placement;
         self
     }
 
@@ -182,7 +181,8 @@ where
         let trigger = popup::trigger(&self.trigger, s, keys, "button", &view);
         let trigger = tooltip::place_trigger(trigger, s, layer, keys, self.tooltip.as_ref());
         if view.open {
-            self.menu.push(s, cx, &popup, within, Host::Trigger, layer);
+            self.menu
+                .push(s, cx, &popup, within, OpenedFrom::Trigger, layer);
         }
         if view.disabled {
             return trigger;
@@ -193,9 +193,10 @@ where
                 let Some(press) = keys::press(ev, tx) else {
                     return false;
                 };
-                on_key.run(s, tx, within, |rows, menu, popup| {
+                let told = on_key.run(s, tx, within, |rows, menu, popup| {
                     menu.on_trigger_key(rows, popup, &press)
-                })
+                });
+                told.consume
             })
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
                 tooltip::hide_and_hold_hover_off(on_press.window, on_press.keys.owner(), s, tx);
@@ -210,47 +211,38 @@ where
     }
 }
 
-/// What every level of one open menu is built with.
-struct Build<'a, S, C: MenuCollection + ?Sized> {
+struct OpenMenu<'a, S, C: MenuCollection + ?Sized> {
     s: &'a S,
-    host: Host<'a>,
+    opened_from: OpenedFrom<'a>,
     menu: &'a State<C::Key, C::Group>,
-    /// Each open row's key, by its element's key.
-    row_of: Rc<HashMap<String, C::Key>>,
+    row_key_by_element: Rc<HashMap<String, C::Key>>,
     within: Within,
     dir: LayoutDirection,
     render: Render<S, C::Key, C::Group>,
-    /// The tallest a submenu may be, known once the window has been laid out. Rune bounds an
-    /// anchored popup only along the side it opens on, so a long submenu beside its row would
-    /// run off the window. Bounded, it scrolls.
-    submenu_height: Option<f32>,
+    /// Rune bounds an anchored popup only along the side it opens on, so a long submenu
+    /// beside its row would run off the window. Bounded, it scrolls.
+    submenu_max_height: Option<f32>,
 }
 
 /// The margin Rune keeps between an anchored popup and the window's edge.
 const WINDOW_MARGIN: f32 = 8.0;
 
-/// What opens a menu. It decides what the root level is anchored to and named by, and what a
-/// right-click does while the menu is open.
 #[derive(Clone, Copy)]
-pub(crate) enum Host<'a> {
-    /// A menu button: the root is anchored to its trigger and named by it. A right-click
-    /// reaches nothing, since the page is inert under the modal.
+pub(crate) enum OpenedFrom<'a> {
     Trigger,
-    /// A context menu: the root is anchored to its point and named `name`. A right-click
-    /// inside `area`, the area's rect when it is laid out, opens the menu afresh there, and
-    /// one anywhere else off the menu closes it.
     Area { name: &'a str, area: Option<Rect> },
 }
 
-/// An open menu: every open level's surface and items, the pointer observer and the element
-/// that answers the menu's timers, all driven through one [`Wiring`].
+pub(crate) enum ItemRenderer<S, K, G> {
+    FilledWithFocusColorWhileActive,
+    Kit(Render<S, K, G>),
+}
+
 pub(crate) struct MenuPopup<S, C: MenuCollection + ?Sized> {
     pub(crate) wiring: Wiring<S, C>,
     pub(crate) surface: Rc<dyn Fn(&S) -> El>,
-    /// `None` is the default renderer, which needs the view's focus color.
-    pub(crate) render: Option<Render<S, C::Key, C::Group>>,
-    /// Where the root level sits against what it is anchored to.
-    pub(crate) placement: Placement,
+    pub(crate) item: ItemRenderer<S, C::Key, C::Group>,
+    pub(crate) root_placement: Placement,
     pub(crate) transition: Option<Transition>,
 }
 
@@ -264,7 +256,7 @@ where
         scope: &'static str,
         window: Window<S>,
         lens: Lens<S, C, State<C::Key, C::Group>>,
-        placement: Placement,
+        root_placement: Placement,
         return_to: ReturnTo,
     ) -> Self {
         MenuPopup {
@@ -276,67 +268,57 @@ where
                 return_to,
             },
             surface: Rc::new(|_| rune::col()),
-            render: None,
-            placement,
+            item: ItemRenderer::FilledWithFocusColorWhileActive,
+            root_placement,
             transition: None,
         }
     }
 
-    /// Pushes the open menu into `layer`, in the order Rune needs:
-    ///
-    /// ```text
-    /// the root level, a modal
-    /// then, inside its trap: each open submenu ─ the pointer observer ─ the timer's answer
-    /// ```
-    ///
     /// A submenu is positioned only after the row it is anchored to, and it takes presses,
     /// hover and focus only as a member of the modal's trap, so each level mounts after the
-    /// one above it. A key heard in a submenu doesn't reach the root's handler, so every
-    /// level's surface has its own, which names its [`Level`]. The observer comes after the
-    /// last level and covers the window. It sees the pointer in the gaps between levels and
-    /// over the page, where a crossing to a submenu is judged, and takes no press or hover.
+    /// one above it.
     pub(crate) fn push(
         &self,
         s: &S,
         cx: &Cx<S>,
         popup: &Popup,
         within: Within,
-        host: Host<'_>,
+        opened_from: OpenedFrom<'_>,
         layer: &mut Layer<S>,
     ) {
         let wiring = &self.wiring;
         let keys = wiring.keys;
         let (rows, menu) = (wiring.lens.read)(s);
         let levels = menu.levels(rows, popup);
-        let mut row_of = HashMap::new();
+        let mut row_key_by_element = HashMap::new();
         for (level, i) in levels
             .iter()
             .flat_map(|level| (0..level.rows.len()).map(move |i| (level, i)))
         {
             let (key, row) = (level.rows.key(i), keys.row(&level.rows.key(i)));
-            if row_of.insert(row.clone(), key).is_some() {
+            if row_key_by_element.insert(row.clone(), key).is_some() {
                 layer.fail(LayerError::DuplicateMenuRow {
                     menu: keys.owner(),
                     row,
                 });
             }
         }
-        let build = Build {
+        let open = OpenMenu {
             s,
-            host,
+            opened_from,
             menu,
-            row_of: Rc::new(row_of),
+            row_key_by_element: Rc::new(row_key_by_element),
             within,
             dir: layer.direction(),
-            render: match &self.render {
-                Some(render) => render.clone(),
-                None => default_render(cx.focus_color()),
+            render: match &self.item {
+                ItemRenderer::Kit(render) => render.clone(),
+                ItemRenderer::FilledWithFocusColorWhileActive => filled_with(cx.focus_color()),
             },
-            submenu_height: cx
-                .layout_size(layer::ROOT)
+            submenu_max_height: cx
+                .layout_size(layer::WINDOW_FILLING_ROOT)
                 .map(|[_, height]| height - 2.0 * WINDOW_MARGIN),
         };
-        let mut surfaces = levels.iter().map(|level| self.level(&build, level));
+        let mut surfaces = levels.iter().map(|level| self.level(&open, level));
         let Some(root) = surfaces.next() else {
             return;
         };
@@ -347,7 +329,7 @@ where
         for submenu in surfaces {
             inside.overlay(submenu);
         }
-        inside.overlay(self.observer(host, within));
+        inside.overlay(self.observer(opened_from, within));
         let answer = wiring.clone();
         let ticker = layer::ticker(wiring.window, s, keys, move |s: &mut S, tx: &mut Tx| {
             answer.tick(s, tx, within)
@@ -366,14 +348,10 @@ where
         layer.push_modal(modal, inside);
     }
 
-    /// One level's surface with its items. The root is anchored and named as its host says,
-    /// and a submenu is anchored to the row that opens it and named by that row. Its
-    /// `on_key` hears the keys of that level, and its layout goes to the menu as the target
-    /// of a pointer crossing to it.
-    fn level(&self, build: &Build<'_, S, C>, open: &OpenLevel<'_, C>) -> El {
+    fn level(&self, menu: &OpenMenu<'_, S, C>, open: &OpenLevel<'_, C>) -> El {
         let wiring = &self.wiring;
         let keys = wiring.keys;
-        let (within, dir) = (build.within, build.dir);
+        let (within, dir) = (menu.within, menu.dir);
         let (rows, len) = (open.rows, open.rows.len());
         let items = (0..len).map(|i| {
             let key = rows.key(i);
@@ -383,31 +361,31 @@ where
                 index: i,
                 key: &key,
                 label: rows.label(i),
-                checked: build.menu.checked(rows, i),
+                checked: menu.menu.checked(rows, i),
                 active,
                 expanded: (kind == ItemKind::Submenu).then_some(active && open.expanded),
                 kind,
                 disabled: rows.disabled(i),
             };
-            item((build.render)(build.s, &view), &view, len, wiring, within)
+            item((menu.render)(menu.s, &view), &view, len, wiring, within)
         });
-        let surface = (self.surface)(build.s);
-        let (own, anchor, placement, surface) = match (&open.level, build.host) {
-            (Level::Root, Host::Trigger) => (
+        let surface = (self.surface)(menu.s);
+        let (own, anchor, placement, surface) = match (&open.level, menu.opened_from) {
+            (Level::Root, OpenedFrom::Trigger) => (
                 keys.popup(),
                 keys.owner().to_owned(),
-                self.placement,
+                self.root_placement,
                 surface.labelled_by(keys.owner()),
             ),
-            (Level::Root, Host::Area { name, .. }) => (
+            (Level::Root, OpenedFrom::Area { name, .. }) => (
                 keys.popup(),
-                keys.point(),
-                self.placement,
+                keys.point_anchor(),
+                self.root_placement,
                 surface.label(name),
             ),
             (Level::Sub(trigger), _) => {
                 let surface = surface.labelled_by(keys.row(trigger));
-                let surface = match build.submenu_height {
+                let surface = match menu.submenu_max_height {
                     Some(height) => surface.max_h(height),
                     None => surface,
                 };
@@ -429,7 +407,7 @@ where
         );
         let (on_key, on_layout) = (wiring.clone(), wiring.clone());
         let (heard_in, laid_out) = (open.level.clone(), open.level.clone());
-        let row_of = build.row_of.clone();
+        let row_key_by_element = menu.row_key_by_element.clone();
         surface
             .children(items)
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
@@ -441,15 +419,16 @@ where
                     Some(None)
                 } else {
                     focused
-                        .and_then(|element| row_of.get(element))
+                        .and_then(|element| row_key_by_element.get(element))
                         .map(|row| Some(row.clone()))
                 };
-                on_key.run(s, tx, within, |rows, menu, popup| {
+                let told = on_key.run(s, tx, within, |rows, menu, popup| {
                     if let Some(row) = &observed {
                         menu.observe_focus(rows, popup, &heard_in, row.as_ref());
                     }
                     menu.on_popup_key(rows, popup, &heard_in, &press, PAGE, dir)
-                })
+                });
+                told.consume
             })
             .on_layout_tx(move |s: &mut S, rect: [f32; 4], tx: &mut Tx| {
                 let input = Input::LaidOut {
@@ -461,14 +440,10 @@ where
             })
     }
 
-    /// The full-window observer mounted after the last level. For a context menu it also
-    /// hears every right-click, which reaches nothing else while the modal is open. It has
-    /// no press or hover handler: with one it would take every press, and none would count
-    /// as outside the menu.
-    fn observer(&self, host: Host<'_>, within: Within) -> El {
+    fn observer(&self, opened_from: OpenedFrom<'_>, within: Within) -> El {
         let (on_move, on_secondary) = (self.wiring.clone(), self.wiring.clone());
         let observer = el()
-            .key(self.wiring.keys.pointer())
+            .key(self.wiring.keys.pointer_observer())
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .a11y_hidden()
             .transition(Transition::none())
@@ -479,11 +454,10 @@ where
                 };
                 on_move.pointer(s, tx, within, PointerInput::Moved(at));
             });
-        let Host::Area { area, .. } = host else {
+        let OpenedFrom::Area { area, .. } = opened_from else {
             return observer;
         };
         observer.on_secondary_press(move |s: &mut S, press, tx: &mut Tx| {
-            // A menu that opens afresh at the new point would glide there from the old one.
             tx.instant();
             let at = Point {
                 x: press.x,
@@ -501,7 +475,7 @@ where
     }
 }
 
-fn default_render<S, K, G>(highlight: Color) -> Render<S, K, G> {
+fn filled_with<S, K, G>(highlight: Color) -> Render<S, K, G> {
     Rc::new(move |_, item: &MenuItemView<'_, K, G>| {
         let label = el().child(text(item.label.to_string()));
         match item.active {
@@ -511,13 +485,6 @@ fn default_render<S, K, G>(highlight: Color) -> Render<S, K, G> {
     })
 }
 
-/// One row of any level of any menu. Each pointer move over it and each leave go to the menu,
-/// which decides the highlight and moves focus itself, with no ring. A press activates it,
-/// and for a submenu row that opens the submenu.
-///
-/// The row reports moves itself because Rune reports a move to every handler under the
-/// pointer before it reports any hover change that move caused. The observer alone would
-/// have to decide with the row the pointer was over before the move.
 ///
 /// The order is load-bearing: `El::disabled(true)` also clears focusability, and only a
 /// `focusable(true)` after it restores it, so a disabled item still takes focus and reads as
@@ -577,6 +544,11 @@ where
     })
 }
 
+struct Told {
+    consume: bool,
+    changed: bool,
+}
+
 pub(crate) struct Wiring<S, C: MenuCollection + ?Sized> {
     pub(crate) keys: Keys,
     pub(crate) window: Window<S>,
@@ -608,27 +580,22 @@ where
         });
     }
 
-    /// A pointer input. Most change nothing the view shows (a move on over the highlighted
-    /// row or off the menu, a leave, a move over a row while a crossing holds), and for those
-    /// the view doesn't run again.
     fn pointer(&self, s: &mut S, tx: &mut Tx, within: Within, input: PointerInput<C::Key>) {
         let now = tx.clock();
-        let changed = self.run(s, tx, within, |rows, menu, popup| {
+        let told = self.run(s, tx, within, |rows, menu, popup| {
             menu.pointer(rows, popup, input, now)
         });
-        if !changed {
+        if !told.changed {
             tx.live_only();
         }
     }
 
-    /// The menu's timer rang. Rune reports the answering element's layout again when it
-    /// moves, and a tick with nothing due changes nothing.
     fn tick(&self, s: &mut S, tx: &mut Tx, within: Within) {
         let now = tx.clock();
-        let changed = self.run(s, tx, within, |rows, menu, popup| {
+        let told = self.run(s, tx, within, |rows, menu, popup| {
             menu.tick(rows, popup, now)
         });
-        if !changed {
+        if !told.changed {
             tx.live_only();
         }
     }
@@ -642,9 +609,7 @@ where
         }
     }
 
-    /// Drives the menu and its popup, then states the menu's next timer to the window, whose
-    /// `poll` rings it ([`behaviors::Overlays::tick_at`]).
-    fn run<F>(&self, s: &mut S, tx: &mut Tx, within: Within, drive: F) -> bool
+    fn run<F>(&self, s: &mut S, tx: &mut Tx, within: Within, drive: F) -> Told
     where
         F: FnOnce(&C, &mut State<C::Key, C::Group>, &mut Popup) -> Outcome<C::Key, C::Group>,
     {
@@ -661,7 +626,7 @@ where
         self.deliver(s, tx, out)
     }
 
-    fn deliver(&self, s: &mut S, tx: &mut Tx, out: Outcome<C::Key, C::Group>) -> bool {
+    fn deliver(&self, s: &mut S, tx: &mut Tx, out: Outcome<C::Key, C::Group>) -> Told {
         let element = |target: &Target<C::Key>| match target {
             Target::Surface => self.keys.popup(),
             Target::Submenu(trigger) => self.keys.submenu(trigger),
@@ -670,8 +635,6 @@ where
         for effect in out.effects {
             match effect {
                 Effect::Focus { target, visible } => tx.focus(element(&target), visible),
-                // A row's key is unique in the window, and the nearest viewport around a row
-                // is its own level's surface.
                 Effect::Reveal { target } => tx.scroll_into_view(element(&target)),
                 _ => {}
             }
@@ -685,6 +648,9 @@ where
         if let (Some(invocation), Some(invoke)) = (out.invocation, &self.invoke) {
             invoke(s, invocation, tx);
         }
-        out.handled
+        Told {
+            consume: out.consume,
+            changed: out.changed,
+        }
     }
 }

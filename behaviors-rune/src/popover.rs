@@ -247,7 +247,7 @@ impl<S: 'static> Wiring<S> {
                 self.enter_through_start_edge(tx, visible)
             }
             change => {
-                let to = ReturnTo::Key(self.keys.owner());
+                let to = ReturnTo::Trigger(self.keys.owner());
                 popup::carry_return(tx, to, self.spot.policy, change)
             }
         }

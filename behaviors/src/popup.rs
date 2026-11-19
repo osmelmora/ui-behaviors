@@ -229,8 +229,7 @@ pub struct Session {
 }
 
 impl Session {
-    /// This session, as popup `id`'s.
-    pub(crate) fn of(self, id: PopupId) -> Self {
+    pub(crate) fn for_popup(self, id: PopupId) -> Self {
         Session {
             popup: Some(id),
             ..self

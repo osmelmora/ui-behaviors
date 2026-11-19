@@ -260,10 +260,6 @@ struct Open {
     tick: Tick,
 }
 
-/// A timer the popup's widget keeps in its own state (a menu's hover delay), which `poll`
-/// wakes for and counts. The widget's view reads the count and answers each new ring by
-/// running its own timers. So a timer whose state `poll` can't reach still runs from the
-/// window's one `poll`, and it dies with the open.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Tick {
     due: Option<f64>,
@@ -359,7 +355,7 @@ impl Overlays {
             Some(open) => open.popup(),
             None => {
                 let session = self.sessions.get(&id).copied().unwrap_or_default();
-                Popup::closed_in(policy, session.of(id))
+                Popup::closed_in(policy, session.for_popup(id))
             }
         }
     }
@@ -443,7 +439,7 @@ impl Overlays {
     /// focus when several levels close in one commit.
     pub fn commit(&mut self, id: PopupId, within: Within, popup: Popup, now: f64) -> Vec<Cascaded> {
         self.health.input(now);
-        let session = popup.session().of(id);
+        let session = popup.session().for_popup(id);
         self.sessions.insert(id, session);
         let mut closed = Vec::new();
         match (self.open.get_mut(id), popup.phase()) {

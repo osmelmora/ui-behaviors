@@ -2,6 +2,9 @@ use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::Value;
 
 pub const FRAME: f64 = 1.0 / 60.0;
+/// Rune's floor between two timer polls (`window::TIMER_FRAME`), which also paces the
+/// sub-steps a long headless frame takes for its wakes.
+pub const TIMER_FRAME: f64 = 0.016_667;
 
 pub const SHIFT: Mods = Mods {
     shift: true,

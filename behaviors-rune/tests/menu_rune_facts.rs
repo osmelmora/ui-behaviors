@@ -1,13 +1,10 @@
-//! The Rune facts submenus and context menus lean on, on raw Rune with no library code.
+mod common;
 
+use common::drive::{FRAME, TIMER_FRAME};
 use rune::{
     Align, Cx, Direction, El, Env, Key, KeyEvent, Mods, Runtime, Side, Transition, Tx, col, el,
 };
 
-const FRAME: f64 = 1.0 / 60.0;
-/// Rune's floor between two timer polls (`window::TIMER_FRAME`), which also paces the
-/// sub-steps a long headless frame takes for its wakes.
-const TIMER_FRAME: f64 = 0.016_667;
 const WINDOW: (f32, f32) = (400.0, 300.0);
 
 fn focused<S: 'static>(rt: &Runtime<S>) -> String {
@@ -77,8 +74,6 @@ fn ax_states<S: 'static>(rt: &Runtime<S>, key: &str) -> String {
         .to_string()
 }
 
-/// A modal menu with a submenu mounted after it, as the menu tree mounts them: plain rows
-/// that take focus from their own hover report, and an optional pointer observer on top.
 #[derive(Default)]
 struct Menus {
     gap: f32,
@@ -427,8 +422,6 @@ fn a_right_to_left_root_or_submenu_mirrors_the_submenus_side_and_keys_stay_physi
     assert_eq!(sub[0] + sub[2], more[0], "the overlay's own flow decides");
 }
 
-/// An area that opens a modal menu at the point Rune hands its secondary press, anchored to
-/// a zero-size physical point mounted before the modal.
 #[derive(Default)]
 struct Context {
     menu: Option<(f32, f32)>,
@@ -770,8 +763,6 @@ fn an_observer_with_a_press_handler_swallows_the_outside_press() {
     assert!(rt.state.menu.is_some(), "nothing dismissed the menu");
 }
 
-/// A timer the window's `poll` rings by counting, answered by a zero-size element inside the
-/// modal that is keyed by the count, so each ring mounts one whose layout report runs once.
 #[derive(Default)]
 struct Ticks {
     due: Option<f64>,
