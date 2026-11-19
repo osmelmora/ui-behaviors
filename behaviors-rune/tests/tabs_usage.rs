@@ -147,7 +147,9 @@ fn settings_view(s: &Settings, cx: &mut Cx<Settings>) -> El {
                     .size(120.0, 24.0)
                     .focusable(true)
                     .checked(s.notify)
-                    .on_press(|s: &mut Settings| s.notify = !s.notify),
+                    .on_press(|s: &mut Settings| s.notify = !s.notify)
+                    // Keeps it a Tab stop with Full Keyboard Access off.
+                    .on_key(|_: &mut Settings, _: &KeyEvent, _: &mut Tx| false),
             ),
             Section::Privacy | Section::Advanced => Panel::Static(text("Nothing to set yet")),
             Section::About => Panel::Static(text("Version 1.0")),
@@ -160,7 +162,7 @@ fn settings_view(s: &Settings, cx: &mut Cx<Settings>) -> El {
         .child(stop::<Settings>("after"))
 }
 
-fn settings() -> Runtime<Settings> {
+fn settings_state() -> Settings {
     let pages = [
         (Section::General, "General", false),
         (Section::Privacy, "Privacy", false),
@@ -169,15 +171,68 @@ fn settings() -> Runtime<Settings> {
     ]
     .map(|(id, title, locked)| Page { id, title, locked })
     .into();
-    let app = Settings {
+    Settings {
         pages,
         tabs: behaviors::Tabs::new(None),
         notify: false,
         changes: Vec::new(),
-    };
-    let mut rt = Runtime::new(app, settings_view, (420.0, 200.0), Env::default());
+    }
+}
+
+fn settings() -> Runtime<Settings> {
+    let mut rt = Runtime::new(
+        settings_state(),
+        settings_view,
+        (420.0, 200.0),
+        Env::default(),
+    );
     rt.frame(0.0);
     rt
+}
+
+#[test]
+fn the_quickstart_checkbox_is_a_tab_stop_with_full_keyboard_access_on_or_off() {
+    for full_keyboard_access in [true, false] {
+        let mut rt = settings();
+        rt.set_full_keyboard_access(full_keyboard_access);
+        rt.frame(FRAME);
+        focus(&mut rt, "before");
+        assert_eq!(
+            walk(&mut rt, false, 3),
+            ["settings/tab/General(ring)", "notify(ring)", "after(ring)"],
+            "Full Keyboard Access {full_keyboard_access}"
+        );
+    }
+}
+
+#[test]
+fn without_full_keyboard_access_tab_skips_a_panel_control_with_no_key_handler() {
+    fn view(s: &Settings, cx: &mut Cx<Settings>) -> El {
+        let checkbox = el()
+            .key("notify")
+            .role("checkbox")
+            .label("Notifications")
+            .size(120.0, 24.0)
+            .focusable(true);
+        let parts = settings_tabs().view(s, cx, "Settings", LayoutDirection::LeftToRight, |_| {
+            Panel::Interactive(checkbox)
+        });
+        col()
+            .child(stop::<Settings>("before"))
+            .child(parts.list)
+            .children(parts.panel)
+            .child(stop::<Settings>("after"))
+    }
+    let mut rt = Runtime::new(settings_state(), view, (420.0, 200.0), Env::default());
+    rt.frame(0.0);
+    rt.set_full_keyboard_access(false);
+    rt.frame(FRAME);
+    focus(&mut rt, "before");
+    assert_eq!(
+        walk(&mut rt, false, 2),
+        ["settings/tab/General(ring)", "after(ring)"],
+        "Rune keeps only inputs and controls with a key handler in the Tab order"
+    );
 }
 
 #[test]

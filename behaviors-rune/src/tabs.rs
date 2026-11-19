@@ -30,7 +30,9 @@ pub enum Panel {
     /// keyboard user reaches the content, with or without Full Keyboard Access.
     Static(El),
     /// Something inside takes focus: Tab goes from the tabs straight to the first such
-    /// control, and the panel is no stop of its own.
+    /// control, and the panel is no stop of its own. Tab reaches that control only if Rune
+    /// keeps it in the Tab order under the user's keyboard-access setting. With Full Keyboard
+    /// Access off, that means inputs and controls with a key handler.
     Interactive(El),
 }
 
