@@ -20,6 +20,16 @@ enum Scroll {
     None,
     Strip,
     Nested,
+    PageOnly,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum KeyReveal {
+    #[default]
+    InStrip,
+    Unscoped,
+    InStripThenTheStrip,
+    Nothing,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -48,7 +58,8 @@ struct Strip {
     rtl: bool,
     scroll: Scroll,
     own_keys: bool,
-    focus_only: bool,
+    key_reveal: KeyReveal,
+    page_filler_above: f32,
     default_button: bool,
     panel: PanelKind,
     presses: Vec<String>,
@@ -111,8 +122,14 @@ fn own_key(s: &mut Strip, i: usize, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if let Some(to) = to {
         let key = tab_key(&s.names[to]);
         tx.focus(key.clone(), true);
-        if !s.focus_only {
-            tx.scroll_into_view_in(LIST, key);
+        match s.key_reveal {
+            KeyReveal::InStrip => tx.scroll_into_view_in(LIST, key),
+            KeyReveal::Unscoped => tx.scroll_into_view(key),
+            KeyReveal::InStripThenTheStrip => {
+                tx.scroll_into_view_in(LIST, key);
+                tx.scroll_into_view(LIST);
+            }
+            KeyReveal::Nothing => {}
         }
         return true;
     }
@@ -175,7 +192,7 @@ fn list(s: &Strip) -> El {
         list = list.dir(Direction::Rtl);
     }
     match (s.scroll, s.vertical) {
-        (Scroll::None, _) => list,
+        (Scroll::None | Scroll::PageOnly, _) => list,
         (_, false) => list.w(200.0).h(24.0).scroll_x(),
         (_, true) => list.w(60.0).h(96.0).scroll(ScrollSpec {
             stick_bottom: false,
@@ -226,15 +243,16 @@ fn view(s: &Strip, _: &mut Cx<Strip>) -> El {
             false
         });
     match s.scroll {
-        Scroll::Nested => col()
+        Scroll::Nested | Scroll::PageOnly => col()
             .key("page")
             .w(400.0)
             .h(300.0)
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
+            .child(el().size(10.0, s.page_filler_above))
             .child(page.child(el().size(10.0, 900.0))),
-        _ => page,
+        Scroll::None | Scroll::Strip => page,
     }
 }
 
@@ -729,7 +747,7 @@ fn a_strip_inside_a_scrolling_page_reveals_its_tab_and_leaves_the_page_still() {
 #[test]
 fn tx_focus_alone_leaves_a_strip_where_it_was() {
     let mut rt = runtime(Strip {
-        focus_only: true,
+        key_reveal: KeyReveal::Nothing,
         ..many(12)
     });
     tab_from_before(&mut rt);
@@ -740,4 +758,140 @@ fn tx_focus_alone_leaves_a_strip_where_it_was() {
         !inside(rect(&rt, LIST), rect(&rt, "t-tab11")),
         "a focus move from on_key doesn't reveal, so the adapter reveals every move itself"
     );
+}
+
+fn strip_across_the_fold(key_reveal: KeyReveal) -> Strip {
+    Strip {
+        vertical: true,
+        scroll: Scroll::Nested,
+        page_filler_above: 220.0,
+        key_reveal,
+        ..many(12)
+    }
+}
+
+#[test]
+fn a_tab_reveal_scrolls_only_the_nearest_vertical_viewport_scoped_or_not() {
+    for key_reveal in [KeyReveal::InStrip, KeyReveal::Unscoped] {
+        let mut rt = runtime(strip_across_the_fold(key_reveal));
+        let page = rect(&rt, "page");
+        tab_from_before(&mut rt);
+        for _ in 0..3 {
+            plain(&mut rt, Key::Down);
+        }
+        scroll_settles(&mut rt);
+        assert_eq!(focused(&rt), "t-tab03(ring)");
+        assert!(inside(rect(&rt, LIST), rect(&rt, "t-tab03")));
+        assert!(
+            !inside(page, rect(&rt, "t-tab03")),
+            "the strip is the tab's nearest vertical viewport, so the page around it stays put"
+        );
+    }
+}
+
+#[test]
+fn revealing_the_strip_after_its_tab_shows_the_tab_in_the_page_around_it() {
+    let mut rt = runtime(strip_across_the_fold(KeyReveal::InStripThenTheStrip));
+    let page = rect(&rt, "page");
+    tab_from_before(&mut rt);
+    for _ in 0..3 {
+        plain(&mut rt, Key::Down);
+    }
+    scroll_settles(&mut rt);
+    assert_eq!(focused(&rt), "t-tab03(ring)");
+    assert!(inside(rect(&rt, LIST), rect(&rt, "t-tab03")));
+    assert!(inside(page, rect(&rt, "t-tab03")));
+}
+
+#[test]
+fn revealing_a_strip_taller_than_its_page_moves_the_page_off_a_tab_it_showed() {
+    let tall = |key_reveal| Strip {
+        vertical: true,
+        scroll: Scroll::PageOnly,
+        page_filler_above: 100.0,
+        key_reveal,
+        ..many(30)
+    };
+    let mut rt = runtime(tall(KeyReveal::InStrip));
+    let (page, strip) = (rect(&rt, "page"), rect(&rt, LIST));
+    tab_from_before(&mut rt);
+    plain(&mut rt, Key::Down);
+    scroll_settles(&mut rt);
+    assert_eq!(focused(&rt), "t-tab01(ring)");
+    assert_eq!(
+        rect(&rt, LIST),
+        strip,
+        "the tab showed, so the page stays put"
+    );
+    assert!(inside(page, rect(&rt, "t-tab01")));
+
+    let mut rt = runtime(tall(KeyReveal::InStripThenTheStrip));
+    tab_from_before(&mut rt);
+    plain(&mut rt, Key::Down);
+    scroll_settles(&mut rt);
+    assert_eq!(focused(&rt), "t-tab01(ring)");
+    assert_ne!(rect(&rt, LIST), strip);
+    assert!(
+        !inside(page, rect(&rt, "t-tab01")),
+        "a strip taller than the page scrolls to its far end, past the focused tab"
+    );
+}
+
+mod view_layout_reads {
+    use std::cell::Cell;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Reads {
+        scroll: bool,
+        span_and_strip: Cell<Option<(f32, f32)>>,
+    }
+
+    fn view(s: &Reads, cx: &mut Cx<Reads>) -> El {
+        let (first, last, strip) = (cx.layout("a0"), cx.layout("a9"), cx.layout("strip"));
+        if let (Some(first), Some(last), Some(strip)) = (first, last, strip) {
+            s.span_and_strip
+                .set(Some((last[1] + last[3] - first[1], strip[3])));
+        }
+        let tabs = (0..10).map(|i| el().key(format!("a{i}")).focusable(true).size(60.0, 24.0));
+        let strip = col().key("strip").children(tabs);
+        let strip = match s.scroll {
+            true => strip.h(96.0).scroll(ScrollSpec {
+                stick_bottom: false,
+            }),
+            false => strip,
+        };
+        col().child(el().size(10.0, 50.0)).child(strip)
+    }
+
+    fn read(rt: &mut Runtime<Reads>) -> Option<(f32, f32)> {
+        rt.invalidate();
+        rt.frame(FRAME);
+        rt.state.span_and_strip.get()
+    }
+
+    #[test]
+    fn a_view_reads_a_strip_shorter_than_its_tabs_only_while_it_scrolls_them() {
+        let reads = |scroll| Reads {
+            scroll,
+            ..Reads::default()
+        };
+        let mut rt = Runtime::new(reads(true), view, (400.0, 300.0), Env::default());
+        rt.frame(0.0);
+        assert_eq!(read(&mut rt), Some((240.0, 96.0)));
+        rt.update(|_, tx: &mut Tx| tx.scroll_into_view("a9"));
+        for _ in 0..30 {
+            rt.frame(FRAME);
+        }
+        assert_eq!(
+            read(&mut rt),
+            Some((240.0, 96.0)),
+            "a view reads the strip's tabs unscrolled"
+        );
+
+        let mut rt = Runtime::new(reads(false), view, (400.0, 300.0), Env::default());
+        rt.frame(0.0);
+        assert_eq!(read(&mut rt), Some((240.0, 240.0)));
+    }
 }

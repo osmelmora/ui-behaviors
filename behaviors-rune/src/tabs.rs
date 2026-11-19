@@ -56,7 +56,9 @@ type OnChange<S, K> = Rc<dyn Fn(&mut S, K, &mut Tx)>;
 /// selects a tab.
 ///
 /// Every tab is mounted and takes real focus; the selected one is the strip's one Tab stop.
-/// A key with a modifier, Shift+letter included, reaches the app untouched.
+/// A key with a modifier, Shift+letter included, reaches the app untouched. A key move reveals
+/// the tab it lands on within a scrolling strip, and the strip within a scrolling page around
+/// it.
 ///
 /// A pointer press on a disabled tab leaves focus where it was and selects nothing; the arrows
 /// still focus it.
@@ -123,11 +125,12 @@ where
     /// the view's locals (a [`Layer`](crate::Layer) for a select inside the panel). `dir` is
     /// the window's layout direction, [`Layer::direction`](crate::Layer::direction) where
     /// there is a layer: the list is laid out in it and its arrows read by it, so the two
-    /// can't disagree. `cx` pins `S` to the view's root state.
+    /// can't disagree. `cx` pins `S` to the view's root state, and tells whether the strip
+    /// scrolled its tabs when last laid out.
     pub fn view(
         &self,
         s: &S,
-        _cx: &Cx<S>,
+        cx: &Cx<S>,
         name: &str,
         dir: LayoutDirection,
         panel: impl FnOnce(&C::Key) -> Panel,
@@ -138,7 +141,11 @@ where
             Orientation::Horizontal => row(),
             Orientation::Vertical => col(),
         };
-        let tabs = (0..rows.len()).map(|i| self.tab_element(s, rows, i, selected, dir));
+        let laid = Laid {
+            dir,
+            clips_its_tabs: clips_its_tabs(cx, self.wiring.keys, rows, state.orientation()),
+        };
+        let tabs = (0..rows.len()).map(|i| self.tab_element(s, rows, i, selected, laid));
         let list = axis()
             .key(self.wiring.keys.owner())
             .role("tablist")
@@ -154,13 +161,13 @@ where
     }
 
     /// The app selects the tab holding `key`: a shortcut, a link, a restored session. Call it
-    /// from a handler. A scrolling strip scrolls the tab into view; focus doesn't move, and
-    /// [`Tabs::on_change`] isn't called. Returns whether the selection changed. A disabled or
-    /// absent tab is refused.
+    /// from a handler. A scrolling strip scrolls the tab into view and a page around it stays
+    /// put; focus doesn't move, and [`Tabs::on_change`] isn't called. Returns whether the
+    /// selection changed. A disabled or absent tab is refused.
     pub fn select(&self, s: &mut S, key: C::Key, tx: &mut Tx) -> bool {
         let (rows, state) = (self.wiring.lens.split)(s);
         let out = state.select(rows, &key);
-        carry(tx, self.wiring.keys, out.effects);
+        carry(tx, self.wiring.keys, out.effects, false);
         out.changed.is_some()
     }
 
@@ -174,7 +181,7 @@ where
         rows: &C,
         index: usize,
         selected: Option<usize>,
-        dir: LayoutDirection,
+        laid: Laid,
     ) -> El {
         let key = rows.key(index);
         let view = TabView {
@@ -196,7 +203,7 @@ where
         let on = key.clone();
         let wiring = self.wiring.clone();
         let tab = tab
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| wiring.key(s, &on, ev, tx, dir));
+            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| wiring.key(s, &on, ev, tx, laid));
         if disabled {
             return tab.keeps_text_selection();
         }
@@ -210,30 +217,29 @@ where
     C: Collection + ?Sized + 'static,
     C::Key: Display + 'static,
 {
-    fn key(
-        &self,
-        s: &mut S,
-        on: &C::Key,
-        ev: &KeyEvent,
-        tx: &mut Tx,
-        dir: LayoutDirection,
-    ) -> bool {
+    fn key(&self, s: &mut S, on: &C::Key, ev: &KeyEvent, tx: &mut Tx, laid: Laid) -> bool {
         let Some(press) = keys::press(ev, tx) else {
             return false;
         };
         let (rows, state) = (self.lens.split)(s);
-        let out = state.on_key(rows, on, &press, dir);
-        self.carry_out_call_back_handled(s, tx, out)
+        let out = state.on_key(rows, on, &press, laid.dir);
+        self.carry_out_call_back_handled(s, tx, out, laid.clips_its_tabs)
     }
 
     fn press(&self, s: &mut S, on: &C::Key, tx: &mut Tx) {
         let (rows, state) = (self.lens.split)(s);
         let out = state.select(rows, on);
-        self.carry_out_call_back_handled(s, tx, out);
+        self.carry_out_call_back_handled(s, tx, out, false);
     }
 
-    fn carry_out_call_back_handled(&self, s: &mut S, tx: &mut Tx, out: Outcome<C::Key>) -> bool {
-        carry(tx, self.keys, out.effects);
+    fn carry_out_call_back_handled(
+        &self,
+        s: &mut S,
+        tx: &mut Tx,
+        out: Outcome<C::Key>,
+        clips_its_tabs: bool,
+    ) -> bool {
+        carry(tx, self.keys, out.effects, clips_its_tabs);
         if let (Some(change), Some(key)) = (&self.change, out.changed) {
             change(s, key, tx);
         }
@@ -241,11 +247,54 @@ where
     }
 }
 
-fn carry<K: Display>(tx: &mut Tx, keys: Keys, effects: Vec<Effect<K>>) {
+/// How the view laid the strip out, for its tabs' key handlers.
+#[derive(Clone, Copy)]
+struct Laid {
+    dir: LayoutDirection,
+    clips_its_tabs: bool,
+}
+
+/// Whether the list, as last laid out, is shorter along `orientation` than its tabs' span, so
+/// it scrolls them. A view reads the tabs unscrolled.
+fn clips_its_tabs<S, C>(cx: &Cx<S>, keys: Keys, rows: &C, orientation: Orientation) -> bool
+where
+    C: Collection + ?Sized,
+    C::Key: Display,
+{
+    let Some(last) = rows.len().checked_sub(1) else {
+        return false;
+    };
+    let (start, size) = match orientation {
+        Orientation::Horizontal => (0, 2),
+        Orientation::Vertical => (1, 3),
+    };
+    let first = cx.layout(&keys.tab(&rows.key(0)));
+    let last = cx.layout(&keys.tab(&rows.key(last)));
+    let (Some(list), Some(first), Some(last)) = (cx.layout(keys.owner()), first, last) else {
+        return false;
+    };
+    let span =
+        (first[start] + first[size]).max(last[start] + last[size]) - first[start].min(last[start]);
+    span > list[size] + 0.5
+}
+
+fn carry<K: Display>(tx: &mut Tx, keys: Keys, effects: Vec<Effect<K>>, clips_its_tabs: bool) {
+    let focus_moves = effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Focus { .. }));
     for effect in effects {
         match effect {
             Effect::Focus { target, visible } => tx.focus(keys.tab(&target), visible),
-            Effect::Reveal { target } => tx.scroll_into_view_in(keys.owner(), keys.tab(&target)),
+            Effect::Reveal { target } => {
+                tx.scroll_into_view_in(keys.owner(), keys.tab(&target));
+                // Rune scrolls only the nearest viewport around what it reveals. A strip that
+                // clips its tabs is the tab's, so a focus move also reveals the strip in the
+                // page around it. Revealing a strip that doesn't clip could scroll a page shorter
+                // than the strip off the tab.
+                if focus_moves && clips_its_tabs {
+                    tx.scroll_into_view(keys.owner());
+                }
+            }
             _ => {}
         }
     }

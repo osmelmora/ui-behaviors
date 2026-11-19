@@ -389,6 +389,7 @@ enum Scroll {
     None,
     Strip,
     Nested,
+    PageOnly,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -398,6 +399,7 @@ struct Config {
     rtl: bool,
     clamp: bool,
     scroll: Scroll,
+    page_filler_above: f32,
     default_button: bool,
 }
 
@@ -427,7 +429,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     });
     let vertical = s.config.orientation == Orientation::Vertical;
     let list = match (s.config.scroll, vertical) {
-        (Scroll::None, _) => parts.list,
+        (Scroll::None | Scroll::PageOnly, _) => parts.list,
         (_, false) => parts.list.w(200.0).h(24.0).scroll_x(),
         (_, true) => parts.list.w(60.0).h(96.0).scroll(ScrollSpec {
             stick_bottom: false,
@@ -459,15 +461,16 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             false
         });
     match s.config.scroll {
-        Scroll::Nested => col()
+        Scroll::Nested | Scroll::PageOnly => col()
             .key("page")
             .w(400.0)
             .h(300.0)
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
+            .child(el().size(10.0, s.config.page_filler_above))
             .child(page.child(el().size(10.0, 900.0))),
-        _ => page,
+        Scroll::None | Scroll::Strip => page,
     }
 }
 
@@ -506,14 +509,17 @@ fn four(config: Config) -> Runtime<App> {
     app(four_tabs_beta_disabled(), None, config)
 }
 
-fn twelve(config: Config) -> Runtime<App> {
-    let tabs = (0..12)
+fn numbered(n: usize) -> Vec<Tab> {
+    (0..n)
         .map(|i| Tab {
             name: format!("Tab{i:02}"),
             enabled: true,
         })
-        .collect();
-    app(tabs, None, config)
+        .collect()
+}
+
+fn twelve(config: Config) -> Runtime<App> {
+    app(numbered(12), None, config)
 }
 
 fn tab_from_before(rt: &mut Runtime<App>) {
@@ -800,7 +806,16 @@ fn without_full_keyboard_access_the_tabs_and_a_static_panel_stay_reachable() {
     );
 }
 
-fn scrolling() -> [(&'static str, Config); 3] {
+fn across_the_page_fold() -> Config {
+    Config {
+        orientation: Orientation::Vertical,
+        scroll: Scroll::Nested,
+        page_filler_above: 220.0,
+        ..Config::default()
+    }
+}
+
+fn scrolling() -> [(&'static str, Config); 4] {
     let strip = Config {
         scroll: Scroll::Strip,
         ..Config::default()
@@ -821,6 +836,7 @@ fn scrolling() -> [(&'static str, Config); 3] {
                 ..Config::default()
             },
         ),
+        ("vertical, across the page fold", across_the_page_fold()),
     ]
 }
 
@@ -845,6 +861,50 @@ fn an_app_selection_reveals_its_tab_in_the_strip_and_moves_no_focus() {
         assert_eq!(focused(&rt), "before(ring)", "{case}");
         assert!(rt.state.changes.is_empty(), "{case}");
     }
+}
+
+#[test]
+fn a_keyboard_move_in_a_strip_across_the_page_fold_reveals_the_tab_in_the_page() {
+    let mut rt = twelve(across_the_page_fold());
+    let page = rect(&rt, "page");
+    tab_from_before(&mut rt);
+    settle(&mut rt);
+    for _ in 0..3 {
+        plain(&mut rt, Key::Down);
+        settle(&mut rt);
+    }
+    assert_eq!(focused(&rt), "tabs/tab/Tab03(ring)");
+    assert!(
+        inside(page, rect(&rt, "tabs/tab/Tab03")),
+        "the focused tab shows in the page, not only in the strip"
+    );
+}
+
+#[test]
+fn a_keyboard_move_in_a_tall_strip_that_does_not_scroll_moves_the_page_only_to_reveal_the_tab() {
+    let config = Config {
+        orientation: Orientation::Vertical,
+        scroll: Scroll::PageOnly,
+        page_filler_above: 100.0,
+        ..Config::default()
+    };
+    let mut rt = app(numbered(30), None, config);
+    let (page, strip) = (rect(&rt, "page"), rect(&rt, "tabs"));
+    tab_from_before(&mut rt);
+    plain(&mut rt, Key::Down);
+    settle(&mut rt);
+    assert_eq!(focused(&rt), "tabs/tab/Tab01(ring)");
+    assert_eq!(
+        rect(&rt, "tabs"),
+        strip,
+        "the tab showed, so the page stays put"
+    );
+    for _ in 0..8 {
+        plain(&mut rt, Key::Down);
+    }
+    settle(&mut rt);
+    assert_eq!(focused(&rt), "tabs/tab/Tab09(ring)");
+    assert!(inside(page, rect(&rt, "tabs/tab/Tab09")));
 }
 
 #[test]
