@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 pub mod drive;
+pub mod menus;
 
 use behaviors::menu::{CloseOnSelect, Input, Invocation, ItemKind};
 use behaviors::{Item, Menu, MenuItem, Overlays, Select};

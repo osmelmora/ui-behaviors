@@ -115,6 +115,22 @@ impl Keys {
     pub(crate) fn pinned_option(self, id: &impl Display) -> String {
         format!("{}/active/{id}", self.scope)
     }
+
+    /// The surface of the submenu that the row keyed `trigger` opens. It is under the scope,
+    /// so focus on it is inside the menu's popup.
+    pub(crate) fn submenu(self, trigger: &impl Display) -> String {
+        format!("{}/sub/{trigger}", self.scope)
+    }
+
+    /// An open menu's full-window pointer observer.
+    pub(crate) fn pointer(self) -> String {
+        self.part("pointer")
+    }
+
+    /// The element that answers the `n`th ring of the popup's own timer.
+    pub(crate) fn tick(self, n: u64) -> String {
+        format!("{}/tick/{n}", self.scope)
+    }
 }
 
 /// Rune names an unkeyed element `#n`, its index among its siblings, so two of them under

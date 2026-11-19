@@ -5,7 +5,8 @@
 //!   multi-selection.
 //!
 //! - [`Select`] and [`MenuButton`]: a trigger and, while open, a modal popup mounted through a
-//!   [`Layer`]. `behaviors` owns every key, on the trigger and in the popup.
+//!   [`Layer`]. `behaviors` owns every key, on the trigger and in the popup. A menu's submenus
+//!   open inside its modal, to any depth.
 //! - [`Dialog`] (and its alert form) and [`Popover`]: popups that build their content with
 //!   their own [`Layer`] level. Popups built in that content nest in it, mount in the order
 //!   Rune needs, and close before it does.

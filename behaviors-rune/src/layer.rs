@@ -2,8 +2,9 @@ use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
+use behaviors::LayoutDirection;
 use behaviors::overlay::{Escaped, Overlays, PopupId, Site, Within};
-use rune::{El, Key, KeyEvent, Transition, Tx, el};
+use rune::{Direction, El, Key, KeyEvent, Transition, Tx, el};
 
 use crate::keys::{self, Keys};
 use crate::popup;
@@ -152,6 +153,31 @@ fn sites_report<S: 'static>(window: Window<S>, mut sites: Vec<(&'static str, Sit
         })
 }
 
+/// Answers the rings of open popup `keys`' own timer ([`Overlays::tick_at`]). It is an empty
+/// element keyed by how many times the timer has rung, so each ring mounts a new one, whose
+/// layout report runs `answer` with the frame's clock. `None` before the first ring.
+///
+/// Rune reports an element's layout again when it moves, so `answer` runs more than once for
+/// some rings and has to be repeatable.
+pub(crate) fn ticker<S: 'static>(
+    window: Window<S>,
+    s: &S,
+    keys: Keys,
+    answer: impl Fn(&mut S, &mut Tx) + 'static,
+) -> Option<El> {
+    let rung = (window.read)(s).ticks(keys.id());
+    (rung > 0).then(|| {
+        el().key(keys.tick(rung))
+            .size(0.0, 0.0)
+            .a11y_hidden()
+            .transition(Transition::none())
+            .on_layout_tx(move |s: &mut S, _, tx: &mut Tx| answer(s, tx))
+    })
+}
+
+/// The key of the element [`Layer::mount`] returns, which fills the window.
+pub(crate) const ROOT: &str = "behaviors/root";
+
 type OnWindowFocus<S> = Rc<dyn Fn(&mut S, bool, &mut Tx)>;
 pub(crate) type OnKey<S> = Rc<dyn Fn(&mut S, &KeyEvent, &mut Tx) -> bool>;
 
@@ -201,6 +227,7 @@ pub struct Layer<S> {
     errors: Vec<LayerError>,
     window_focus: Option<OnWindowFocus<S>>,
     on_key: Option<OnKey<S>>,
+    dir: LayoutDirection,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -222,6 +249,9 @@ pub enum LayerError {
     },
     /// A part of a popup's content was declared at the page level.
     OutsidePopup { part: &'static str },
+    /// Two rows of one menu's open levels have the same key, shown here as its element's.
+    /// A menu names its rows by key across the whole tree, submenus included.
+    DuplicateMenuRow { menu: &'static str, row: String },
 }
 
 impl fmt::Display for LayerError {
@@ -249,6 +279,11 @@ impl fmt::Display for LayerError {
             LayerError::OutsidePopup { part } => {
                 write!(f, "Layer::{part} names a part of a popup's content")
             }
+            LayerError::DuplicateMenuRow { menu, row } => write!(
+                f,
+                "menu {menu:?} has two rows keyed {row:?}: keys are unique across a menu and \
+                 its submenus"
+            ),
         }
     }
 }
@@ -261,7 +296,8 @@ impl LayerError {
             LayerError::PollMissing
             | LayerError::Untitled { .. }
             | LayerError::CancelPart { .. }
-            | LayerError::OutsidePopup { .. } => true,
+            | LayerError::OutsidePopup { .. }
+            | LayerError::DuplicateMenuRow { .. } => true,
             LayerError::TwoModals { .. } => false,
         }
     }
@@ -278,6 +314,23 @@ impl<S: 'static> Layer<S> {
             layer.errors.push(LayerError::PollMissing);
         }
         layer
+    }
+
+    /// Lays the window out right to left. The root takes `El::dir(Rtl)`, so the page and every
+    /// popup mirror and a submenu opens to its row's left, and menus swap the arrows that open
+    /// and close a submenu. Rune reports no direction to a view or a handler, so this flag is
+    /// where the library learns it. Set it on the page level; the levels inside inherit it.
+    pub fn rtl(mut self, rtl: bool) -> Self {
+        self.dir = match rtl {
+            true => LayoutDirection::RightToLeft,
+            false => LayoutDirection::LeftToRight,
+        };
+        self
+    }
+
+    /// The window's layout direction ([`Layer::rtl`]).
+    pub fn direction(&self) -> LayoutDirection {
+        self.dir
     }
 
     /// This level, for a programmatic open from a handler the content builds.
@@ -376,8 +429,12 @@ impl<S: 'static> Layer<S> {
         }
         let window = self.window;
         let (app_focus, app_key) = (self.window_focus, self.on_key);
-        Ok(el()
-            .key("behaviors/root")
+        let root = match self.dir {
+            LayoutDirection::LeftToRight => el(),
+            LayoutDirection::RightToLeft => el().dir(Direction::Rtl),
+        };
+        Ok(root
+            .key(ROOT)
             .w_full()
             .h_full()
             .child(page.w_full().h_full())
@@ -408,7 +465,10 @@ impl<S: 'static> Layer<S> {
     }
 
     pub(crate) fn nest(&self, id: PopupId, field_key: OnKey<S>) -> Layer<S> {
-        Layer::at(self.window, Within::popup(id), field_key)
+        Layer {
+            dir: self.dir,
+            ..Layer::at(self.window, Within::popup(id), field_key)
+        }
     }
 
     pub(crate) fn parts(&self) -> &Parts {
@@ -473,6 +533,7 @@ impl<S: 'static> Layer<S> {
             errors: Vec::new(),
             window_focus: None,
             on_key: None,
+            dir: LayoutDirection::LeftToRight,
         }
     }
 

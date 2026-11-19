@@ -76,33 +76,62 @@ impl<S> Chrome<S> {
         role: &'static str,
         view: &TriggerView<'_>,
     ) -> El {
-        (self.trigger)(s, view)
-            .key(keys.owner())
-            .role(role)
-            .label(view.name)
-            .expanded(view.open)
-            .focusable(true)
-            // After `focusable`: `El::disabled` also takes the trigger out of the Tab order.
-            .disabled(view.disabled)
+        trigger(&self.trigger, s, keys, role, view)
     }
 
     pub(crate) fn surface(&self, s: &S, keys: Keys, role: &'static str) -> El {
-        let Placement { side, align, gap } = self.placement;
-        let surface = (self.surface)(s)
-            .key(keys.popup())
-            .role(role)
-            .labelled_by(keys.owner())
-            .focus_group()
-            .focusable(true)
-            .tab_index(-1)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .anchored_fit(keys.owner(), side, align, gap);
-        match self.transition {
-            Some(transition) => surface.transition(transition),
-            None => surface,
-        }
+        list_surface(
+            (self.surface)(s).labelled_by(keys.owner()),
+            keys.popup(),
+            role,
+            keys.owner(),
+            self.placement,
+            self.transition,
+        )
+    }
+}
+
+pub(crate) fn trigger<S>(
+    render: &RenderTrigger<S>,
+    s: &S,
+    keys: Keys,
+    role: &'static str,
+    view: &TriggerView<'_>,
+) -> El {
+    render(s, view)
+        .key(keys.owner())
+        .role(role)
+        .label(view.name)
+        .expanded(view.open)
+        .focusable(true)
+        // After `focusable`: `El::disabled` also takes the trigger out of the Tab order.
+        .disabled(view.disabled)
+}
+
+/// A popup list's box: keyed, a focus group that takes focus itself only when asked, a
+/// scroller, and anchored to `anchor`, where Rune flips it, shifts it and keeps it in the
+/// window.
+pub(crate) fn list_surface(
+    el: El,
+    key: String,
+    role: &'static str,
+    anchor: &str,
+    Placement { side, align, gap }: Placement,
+    transition: Option<Transition>,
+) -> El {
+    let surface = el
+        .key(key)
+        .role(role)
+        .focus_group()
+        .focusable(true)
+        .tab_index(-1)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .anchored_fit(anchor, side, align, gap);
+    match transition {
+        Some(transition) => surface.transition(transition),
+        None => surface,
     }
 }
 
