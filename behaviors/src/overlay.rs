@@ -510,6 +510,9 @@ impl Overlays {
     ///
     /// - A trigger the view no longer builds, or builds without its tooltip, loses its site,
     ///   and a tooltip showing for it hides.
+    /// - An open popup whose trigger was in the last table and isn't in this one closes
+    ///   (`TriggerGone`), its open descendants first (`ParentClose`). No focus moves: the view
+    ///   builds the popup only where it builds the trigger, so the popup left the view too.
     /// - An open popup whose trigger moved to another level moves under that level's popup, so
     ///   that popup's close takes it along. A popup opened with no trigger in the view keeps
     ///   the level it was committed with.
@@ -522,7 +525,18 @@ impl Overlays {
         now: f64,
     ) -> (Option<Shown>, bool) {
         self.health.input(now);
-        self.sites = sites.into_iter().collect();
+        let sites: HashMap<_, _> = sites.into_iter().collect();
+        let gone: Vec<PopupId> = self
+            .open
+            .parents_first()
+            .map(|open| open.id)
+            .filter(|id| self.sites.contains_key(id.0) && !sites.contains_key(id.0))
+            .collect();
+        self.sites = sites;
+        let mut closed = Vec::new();
+        for id in gone {
+            self.close_subtree(id, CloseReason::TriggerGone, now, &mut closed);
+        }
         let moved = self.follow_triggers();
         let mut tips = Vec::new();
         let sites = &self.sites;
@@ -539,7 +553,10 @@ impl Overlays {
         {
             self.tooltips.focus(trigger, within, now, &mut tips);
         }
-        (shown(&tips), moved || !tips.is_empty())
+        (
+            shown(&tips),
+            !closed.is_empty() || moved || !tips.is_empty(),
+        )
     }
 
     /// A flow popup's trigger sent Tab into it: the next end-edge landing means it has no

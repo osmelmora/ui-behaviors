@@ -339,6 +339,32 @@ fn a_shortcut_selects_a_tab_and_leaves_focus_on_itself() {
     assert_eq!(focused(&rt), "show-style(ring)");
 }
 
+#[test]
+fn an_open_select_closes_when_its_panel_unmounts_and_stays_closed_when_it_returns() {
+    let mut rt = inspector();
+    ax_click(&mut rt, "show-style");
+    focus(&mut rt, "font");
+    plain(&mut rt, Key::Enter);
+    assert!(mounted(&rt, "font-popup"), "Enter opened the select");
+    rt.update(|s: &mut Inspector, tx: &mut Tx| {
+        panes().select(s, Pane::Layout, tx);
+    });
+    settle(&mut rt);
+    assert!(!mounted(&rt, "font-popup"));
+    focus(&mut rt, "show-style");
+    ax_click(&mut rt, "show-style");
+    settle(&mut rt);
+    assert!(
+        !mounted(&rt, "font-popup"),
+        "the select closed when its trigger left the view, so its return opens nothing"
+    );
+    assert_eq!(focused(&rt), "show-style(ring)", "and takes no focus");
+    assert_eq!(selected(&rt, "inspector"), ["Style"]);
+    focus(&mut rt, "font");
+    plain(&mut rt, Key::Enter);
+    assert!(mounted(&rt, "font-popup"), "Enter opens it again");
+}
+
 struct Tab {
     name: String,
     enabled: bool,

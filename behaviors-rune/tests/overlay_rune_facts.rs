@@ -2644,3 +2644,71 @@ mod dialog_semantics {
         assert_eq!(ax_text(&r, "t", "description"), None);
     }
 }
+
+mod unbuilt_virtual_rows {
+    use std::cell::RefCell;
+
+    use rune::{GrowthSpec, ScrollSpec};
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Rows {
+        built: RefCell<Vec<usize>>,
+    }
+
+    fn view(_: &Rows, _: &mut Cx<Rows>) -> El {
+        let rows = col()
+            .key("rows")
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                200,
+                20.0,
+                |_: &Rows, i| format!("r{i}").into(),
+                |s: &Rows, i| {
+                    s.built.borrow_mut().push(i);
+                    button("row")
+                },
+            );
+        col()
+            .key("viewport")
+            .size(200.0, 100.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(rows)
+    }
+
+    fn scrolled_to_the_end(focus_first: bool) -> (Vec<usize>, String) {
+        let mut rt = Runtime::new(Rows::default(), view, (400.0, 300.0), Env::default());
+        frame(&mut rt);
+        if focus_first {
+            rt.update(|_, tx: &mut Tx| tx.focus("r0", true));
+            frame(&mut rt);
+            assert_eq!(focused(&rt), "r0(ring)");
+        }
+        rt.update(|_, tx: &mut Tx| tx.scroll_into_view("r199"));
+        for _ in 0..30 {
+            frame(&mut rt);
+        }
+        rt.state.built.borrow_mut().clear();
+        rt.invalidate();
+        frame(&mut rt);
+        (rt.state.built.take(), focused(&rt))
+    }
+
+    #[test]
+    fn the_view_code_in_a_row_scrolled_far_out_does_not_run() {
+        let (built, _) = scrolled_to_the_end(false);
+        assert!(built.contains(&199), "{built:?}");
+        assert!(!built.contains(&0), "{built:?}");
+    }
+
+    #[test]
+    fn a_focused_button_scrolled_far_out_loses_focus_and_is_not_built() {
+        let (built, focused) = scrolled_to_the_end(true);
+        assert!(built.contains(&199), "{built:?}");
+        assert!(!built.contains(&0), "{built:?}");
+        assert_eq!(focused, "");
+    }
+}

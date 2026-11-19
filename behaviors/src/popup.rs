@@ -181,6 +181,9 @@ pub enum CloseReason {
     Takeover,
     /// Its parent popup closed; children close first, so their focus returns inside the parent.
     ParentClose,
+    /// The view stopped building its trigger, and with it the popup: it closes and no focus
+    /// moves.
+    TriggerGone,
     Programmatic,
     Disabled,
 }
@@ -473,6 +476,7 @@ impl PopupPolicy {
                 | CloseReason::HoverLeave
                 | CloseReason::Takeover
                 | CloseReason::ParentClose
+                | CloseReason::TriggerGone
                 | CloseReason::Disabled,
                 FocusReturn::ByReason,
             ) => ReturnTarget::None,
@@ -515,6 +519,7 @@ impl PopupPolicy {
             | CloseReason::TriggerPress
             | CloseReason::Takeover
             | CloseReason::ParentClose
+            | CloseReason::TriggerGone
             | CloseReason::Programmatic
             | CloseReason::Disabled => true,
         }

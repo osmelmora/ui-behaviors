@@ -216,7 +216,8 @@ pub(crate) struct Parts {
 ///
 /// Each library trigger is noted in the level it is built in, every frame. The window takes
 /// that table whole, so a popup follows a trigger that moves to another level, and a trigger
-/// the view stops building, or builds without its tooltip, is forgotten.
+/// the view stops building, or builds without its tooltip, is forgotten. A popup whose trigger
+/// the view stops building closes, as it leaves the view with its trigger.
 pub struct Layer<S> {
     window: Window<S>,
     within: Within,

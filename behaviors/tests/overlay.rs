@@ -883,6 +883,44 @@ fn an_open_popup_follows_its_trigger_to_another_level() {
 }
 
 #[test]
+fn a_popup_whose_trigger_leaves_the_site_table_closes_with_its_children_once() {
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "filters", PAGE, popover(), Opener::Press);
+    open(
+        &mut overlays,
+        "ripe",
+        within("filters"),
+        popover(),
+        Opener::Press,
+    );
+    open(&mut overlays, "settings", PAGE, dialog(), ENTER);
+    let both = [
+        ("filters", built_in(PAGE)),
+        ("ripe", built_in(within("filters"))),
+    ];
+    assert_eq!(overlays.set_sites(both, 0.0), (None, false));
+
+    assert_eq!(overlays.set_sites([], 0.0), (None, true));
+    assert_eq!(
+        tree(&overlays),
+        [("settings", None)],
+        "the popover and the one open inside it closed, and a dialog never sited stays"
+    );
+    assert_eq!(
+        overlays.set_sites([], 0.0),
+        (None, false),
+        "a repeat closes nothing"
+    );
+
+    open(&mut overlays, "filters", PAGE, popover(), Opener::Press);
+    assert_eq!(overlays.set_sites([], 0.0), (None, false));
+    assert!(
+        overlays.is_open(PopupId("filters")),
+        "a popup opened while its trigger is out of the view keeps its level and stays"
+    );
+}
+
+#[test]
 fn a_site_table_replaces_the_last_one_and_the_same_table_changes_nothing() {
     let mut overlays = Overlays::new();
     open(&mut overlays, "settings", PAGE, dialog(), ENTER);
