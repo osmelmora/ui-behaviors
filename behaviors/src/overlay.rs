@@ -165,6 +165,9 @@ pub struct Polled {
     /// A popup's own timer rang ([`Overlays::tick_at`]), which its widget's view answers. A
     /// host whose views run only when woken wakes for that answer.
     pub ticked: bool,
+    /// A widget's own poll just went missing ([`Overlays::widget_poll_missing`]): the view
+    /// has to run to report it.
+    pub poll_went_missing: bool,
     /// State the view reads changed.
     pub changed: bool,
 }
@@ -187,13 +190,22 @@ pub enum Escaped {
 /// The window's open popups. See the module docs.
 #[derive(Clone, Debug, Default)]
 pub struct Overlays {
+    window_blurred: bool,
     open: OpenTree,
     sessions: HashMap<PopupId, Session>,
     sites: HashMap<&'static str, Site>,
     tooltips: TooltipGroup,
     at_last_poll: FocusAtLastPoll,
     health: Health,
+    owed_polls: HashMap<PopupId, Owed>,
     reported_unkeyed_focus: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Owed {
+    NoWindowPollYet,
+    ThroughOneWindowPoll,
+    PollMissing,
 }
 
 /// The open popups in open order: a popup joins after its parent.
@@ -258,6 +270,7 @@ struct Open {
     session: Session,
     watch: Watch,
     tick: Tick,
+    settled_by_poll: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -467,6 +480,7 @@ impl Overlays {
                         ..Watch::default()
                     },
                     tick: Tick::default(),
+                    settled_by_poll: false,
                 });
             }
             (Some(open), Phase::Open { by }) => {
@@ -477,7 +491,7 @@ impl Overlays {
             (Some(_), Phase::Closed) => {
                 self.note_input(Within::popup(id));
                 self.close_descendants(id, now, &mut closed);
-                self.open.leave(id);
+                self.leave(id);
             }
             (None, Phase::Closed) => {}
         }
@@ -627,9 +641,56 @@ impl Overlays {
         }
     }
 
+    /// The window gained focus, or lost it ([`Overlays::window_blur`]).
+    pub fn window_focus(&mut self, focused: bool, now: f64) -> Vec<Closed> {
+        if !focused {
+            return self.window_blur(now);
+        }
+        self.health.input(now);
+        self.window_blurred = false;
+        Vec::new()
+    }
+
+    /// Whether the window has focus, as last reported.
+    pub fn window_focused(&self) -> bool {
+        !self.window_blurred
+    }
+
+    /// Open popup `id`'s widget settles each close from a poll of its own, which the app runs
+    /// right after the window's. From now on a close of `id`, whoever makes it, owes that
+    /// poll ([`Overlays::owes_poll`]). Ignored while `id` is closed.
+    pub fn settled_by_poll(&mut self, id: PopupId) {
+        if let Some(open) = self.open.get_mut(id) {
+            open.settled_by_poll = true;
+        }
+    }
+
+    /// Popup `id`'s widget has work that only its own poll finishes: a close to settle, a
+    /// typed edit to act on. [`Overlays::polled`] pays it.
+    pub fn owes_poll(&mut self, id: PopupId, now: f64) {
+        self.health.input(now);
+        self.owed_polls.entry(id).or_insert(Owed::NoWindowPollYet);
+    }
+
+    /// Popup `id`'s widget ran its own poll.
+    pub fn polled(&mut self, id: PopupId) {
+        self.owed_polls.remove(&id);
+    }
+
+    /// A widget whose own poll was owed through two window polls and never ran: the app's
+    /// `poll` doesn't run it. The first by name when there are several.
+    pub fn widget_poll_missing(&self) -> Option<PopupId> {
+        let overdue = self
+            .owed_polls
+            .iter()
+            .filter(|(_, owed)| **owed == Owed::PollMissing);
+        overdue.map(|(id, _)| *id).min_by_key(|id| id.0)
+    }
+
     /// The window lost focus: every open popup whose policy says so closes, children first,
     /// and the tooltip hides. No focus moves.
     pub fn window_blur(&mut self, now: f64) -> Vec<Closed> {
+        self.window_blurred = true;
         self.health.input(now);
         let mut closed = Vec::new();
         let blurred: Vec<PopupId> = self
@@ -683,6 +744,12 @@ impl Overlays {
     pub fn poll(&mut self, now: f64, at: FocusAt<'_>, ring: bool) -> Polled {
         self.health.poll(now);
         let mut out = Polled::default();
+        for owed in self.owed_polls.values_mut() {
+            if *owed == Owed::ThroughOneWindowPoll {
+                *owed = Owed::PollMissing;
+                out.poll_went_missing = true;
+            }
+        }
         let moved = at.key() != self.at_last_poll.key.as_deref();
 
         for open in self.open.parents_first_mut() {
@@ -729,8 +796,14 @@ impl Overlays {
             key: at.key().map(str::to_owned),
             ring: ring_this_poll_leaves,
         };
+        for owed in self.owed_polls.values_mut() {
+            if *owed == Owed::NoWindowPollYet {
+                *owed = Owed::ThroughOneWindowPoll;
+            }
+        }
         out.wake = self.next_wake();
-        out.changed = !out.closed.is_empty() || out.shown.is_some() || out.ticked;
+        out.changed =
+            !out.closed.is_empty() || out.shown.is_some() || out.ticked || out.poll_went_missing;
         out
     }
 
@@ -882,13 +955,20 @@ impl Overlays {
         };
         self.close_descendants(id, now, out);
         self.sessions.insert(id, popup.session());
-        self.open.leave(id);
+        self.leave(id);
         out.push(Closed {
             overlay: Overlay::Popup(id),
             opened_by,
             reason,
             plan: NO_MOVE,
         });
+    }
+
+    fn leave(&mut self, id: PopupId) {
+        if self.open.get(id).is_some_and(|open| open.settled_by_poll) {
+            self.owed_polls.entry(id).or_insert(Owed::NoWindowPollYet);
+        }
+        self.open.leave(id);
     }
 
     fn close_descendants(&mut self, id: PopupId, now: f64, out: &mut Vec<Closed>) {

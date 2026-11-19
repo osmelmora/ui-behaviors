@@ -236,6 +236,10 @@ pub enum LayerError {
     /// A popup or tooltip input arrived in a frame whose [`Window::poll`] never ran: the app's
     /// `poll` doesn't call it, so popovers never close on focus-out and tooltips never open.
     PollMissing,
+    /// A combobox closed, or its text was edited, and its own poll never ran: the app's `poll`
+    /// doesn't run [`Combobox::poll`](crate::Combobox::poll) for it, so its typed text never
+    /// opens its list and a close never puts its text back.
+    ComboboxPollMissing { combobox: &'static str },
     /// Two modals were opened from one level in one view. The window's `Overlays` never keeps
     /// both open, so a view that builds both read state from somewhere else.
     TwoModals { level: Option<&'static str> },
@@ -259,6 +263,11 @@ impl fmt::Display for LayerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             LayerError::PollMissing => write!(f, "the app's poll doesn't call Window::poll"),
+            LayerError::ComboboxPollMissing { combobox } => write!(
+                f,
+                "the app's poll doesn't run Combobox::poll for combobox {combobox:?}: pass it \
+                 to Window::poll_with"
+            ),
             LayerError::TwoModals { level } => {
                 write!(f, "two modals opened from {}", level.unwrap_or("the page"))
             }
@@ -295,6 +304,7 @@ impl LayerError {
     fn is_miswiring(&self) -> bool {
         match self {
             LayerError::PollMissing
+            | LayerError::ComboboxPollMissing { .. }
             | LayerError::Untitled { .. }
             | LayerError::CancelPart { .. }
             | LayerError::OutsidePopup { .. }
@@ -313,6 +323,11 @@ impl<S: 'static> Layer<S> {
         let mut layer = Layer::at(window, Within::PAGE, page_key);
         if (window.read)(s).poll_missing() {
             layer.errors.push(LayerError::PollMissing);
+        }
+        if let Some(PopupId(combobox)) = (window.read)(s).widget_poll_missing() {
+            layer
+                .errors
+                .push(LayerError::ComboboxPollMissing { combobox });
         }
         layer
     }
@@ -393,6 +408,10 @@ impl<S: 'static> Layer<S> {
         }
     }
 
+    pub(crate) fn field_handler(&self) -> OnKey<S> {
+        self.field_key.clone()
+    }
+
     /// A text field in this level's content. A focused field runs no `on_key`, so without
     /// this its keys go past the popup's own handling. Its Escape then reaches Rune's
     /// dismissal of the modal it is in, which clears focus first: the topmost popup above
@@ -419,9 +438,9 @@ impl<S: 'static> Layer<S> {
     }
 
     /// The window's root, to return from the view: `page` filling the window, then every
-    /// level's popups in the order above. The root closes the popups whose policy says so when
-    /// the window loses focus, and takes Escape for page-level popups while focus is elsewhere
-    /// on the page. It also watches the pointer move and the keys that reach it, to check that
+    /// level's popups in the order above. The root tells the window when it gains and loses
+    /// focus, which closes the popups whose policy says so, and takes Escape for page-level
+    /// popups while focus is elsewhere on the page. It also watches the pointer move and the keys that reach it, to check that
     /// the frame they arrive in ran [`Window::poll`].
     pub fn mount(self, page: El) -> Result<El, LayerError> {
         if let Some(error) = self.errors.into_iter().next() {
@@ -443,10 +462,8 @@ impl<S: 'static> Layer<S> {
             .children(self.nonmodal)
             .children(self.modal.map(|chain| chain.0).unwrap_or_default())
             .on_window_focus(move |s: &mut S, focused: bool, tx: &mut Tx| {
-                if !focused {
-                    let closed = (window.write)(s).window_blur(tx.clock());
-                    popup::carry_closed(tx, &closed);
-                }
+                let closed = (window.write)(s).window_focus(focused, tx.clock());
+                popup::carry_closed(tx, &closed);
                 if let Some(f) = &app_focus {
                     f(s, focused, tx);
                 }

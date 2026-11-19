@@ -418,6 +418,7 @@ struct OneOpen<K> {
     listed_at_last_read: Option<usize>,
     count_announced: Option<usize>,
     last_revealed: Option<(K, usize)>,
+    may_lack_focus_for_one_poll: bool,
 }
 
 impl<K: Clone + Eq + Hash + Debug> OneOpen<K> {
@@ -428,6 +429,7 @@ impl<K: Clone + Eq + Hash + Debug> OneOpen<K> {
             listed_at_last_read: None,
             count_announced: None,
             last_revealed: None,
+            may_lack_focus_for_one_poll: false,
         }
     }
 
@@ -772,7 +774,11 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         if self.ended(popup) {
             return self.finish(ClosedBy::AnythingElse);
         }
-        let live = field.active && !self.disabled;
+        let grace = self
+            .one_open
+            .as_mut()
+            .is_some_and(|open| std::mem::take(&mut open.may_lack_focus_for_one_poll));
+        let live = (field.active || grace) && !self.disabled;
         match (popup.is_open(), pending) {
             (true, _) if !live => {
                 let reason = match self.disabled {
@@ -1034,6 +1040,9 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
 
     fn open_and_focus(&mut self, popup: &mut Popup, by: Opener) -> Outcome<K> {
         let mut out = self.open(popup, by).consumed();
+        if let Some(open) = &mut self.one_open {
+            open.may_lack_focus_for_one_poll = true;
+        }
         out.effects.push(Effect::Focus {
             target: ListTarget::Owner,
             visible: false,

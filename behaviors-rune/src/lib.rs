@@ -12,6 +12,9 @@
 //! - [`Dialog`] (and its alert form) and [`Popover`]: popups that build their content with
 //!   their own [`Layer`] level. Popups built in that content nest in it, mount in the order
 //!   Rune needs, and close before it does.
+//! - [`Combobox`]: a text field and, while open, a non-modal list beside it. Focus stays in the
+//!   field, typing filters the list, and `behaviors` owns every key but the editor's own. The
+//!   app also runs [`Combobox::poll`] from its `poll`.
 //! - [`Tooltip`]: a hint beside a trigger, on hover and keyboard focus. It goes on any
 //!   element, and on a library widget's trigger through the widget's `.tooltip(..)`.
 //!
@@ -29,6 +32,7 @@
 //! in the accessibility tree, so a popup's trigger and its `expanded` state read only while it
 //! is closed.
 
+mod combobox;
 mod context_menu;
 mod dialog;
 mod keys;
@@ -44,6 +48,7 @@ pub mod testing;
 mod tooltip;
 mod r#virtual;
 
+pub use combobox::{Combobox, ComboboxParts, ComboboxState};
 pub use context_menu::ContextMenu;
 pub use dialog::Dialog;
 pub use layer::{Layer, LayerError, PartKey, Poll, Window};

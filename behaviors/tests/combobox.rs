@@ -1258,6 +1258,29 @@ fn an_open_list_closes_once_its_field_is_no_longer_active() {
 }
 
 #[test]
+fn an_open_that_asks_for_focus_gives_the_host_one_poll_to_move_it() {
+    for action in [Action::Open, Action::Toggle] {
+        let mut bench = Bench::new(STRICT, FRUIT, Value::Empty);
+        bench.all(&[Act(action.clone()), PollWith(AWAY)]);
+        assert!(bench.open(), "{action:?}: focus lands after the first poll");
+        bench.all(&[PollWith(AWAY)]);
+        assert!(!bench.open(), "{action:?}: focus that never came closes it");
+
+        let mut bench = Bench::new(STRICT, FRUIT, Value::Empty);
+        bench.all(&[Act(action.clone()), Poll, PollWith(AWAY)]);
+        assert!(
+            !bench.open(),
+            "{action:?}: focus that came and left closes it at once"
+        );
+    }
+    let bench = Bench::after(STRICT, Value::Empty, &[DOWN, PollWith(AWAY)]);
+    assert!(
+        !bench.open(),
+        "a key's open asked for no focus and waits for none"
+    );
+}
+
+#[test]
 fn a_commit_is_never_undone_by_the_settling_that_follows_its_close() {
     let mut bench = Bench::after(CUSTOM, Value::Empty, &[TypedTo("b"), DOWN, ENTER]);
     assert_eq!(bench.value(), Value::Option("Banana"));

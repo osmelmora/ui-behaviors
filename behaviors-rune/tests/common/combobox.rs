@@ -1,0 +1,327 @@
+use behaviors::Overlays;
+use behaviors::combobox::{Combobox as Machine, Config, Value};
+use behaviors::popup::{CloseReason, Input};
+use behaviors_rune::{Combobox, ComboboxState, Dialog, Layer, Tooltip, Window, lens, window};
+use rune::{Cx, El, Env, Runtime, Transition, Tx, col, el, row, text};
+use serde_json::Value as Json;
+
+use super::drive::{button, find, node, rect, states};
+use super::{FRUIT, Fruit};
+
+pub const WINDOW: Window<App> = window!(App => overlays);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Page,
+    Dialog,
+}
+
+pub struct App {
+    pub overlays: Overlays,
+    pub fruits: Vec<Fruit>,
+    pub fruit: ComboboxState<&'static str>,
+    pub cities: Vec<Fruit>,
+    pub city: ComboboxState<&'static str>,
+    pub place: Place,
+    pub log: Vec<String>,
+    pub queries: Vec<String>,
+    pub app_filters_by_prefix: bool,
+    pub submits: usize,
+    pub dialog_refuses_to_close: bool,
+    pub outside: usize,
+    pub kept_focus: usize,
+}
+
+pub fn fruits() -> Vec<Fruit> {
+    FRUIT.map(|(name, enabled)| Fruit { name, enabled }).into()
+}
+
+fn said(value: &Value<&'static str>) -> String {
+    match value {
+        Value::Empty => "empty".to_owned(),
+        Value::Option(key) => format!("option:{key}"),
+        Value::Custom(text) => format!("custom:{text}"),
+    }
+}
+
+pub fn fruit() -> Combobox<App, Vec<Fruit>> {
+    Combobox::new("fruit", WINDOW, lens!(App => fruits, fruit))
+        .field(|_, field| {
+            field
+                .size(160.0, 24.0)
+                .on_submit(|s: &mut App, _| s.submits += 1)
+        })
+        .surface(|_| col().w(200.0))
+        .row(|_, option| text(option.label.to_string()).h(24.0))
+        .trigger_button(|_, open| text(if open { "▴" } else { "▾" }).size(20.0, 24.0))
+        .clear_button("Clear", |_| text("×").size(20.0, 24.0))
+        .transition(Transition::none())
+        .on_change(|s: &mut App, value, _| s.log.push(said(&value)))
+        .on_query_change(|s: &mut App, query, _| {
+            s.queries.push(query.to_owned());
+            if s.app_filters_by_prefix {
+                let query = query.to_lowercase();
+                s.fruits = fruits();
+                s.fruits
+                    .retain(|fruit| fruit.name.to_lowercase().starts_with(&query));
+            }
+        })
+}
+
+pub fn city() -> Combobox<App, Vec<Fruit>> {
+    Combobox::new("city", WINDOW, lens!(App => cities, city))
+        .field(|_, field| field.size(160.0, 24.0))
+        .surface(|_| col().w(200.0))
+        .row(|_, option| text(option.label.to_string()).h(24.0))
+        .transition(Transition::none())
+        .on_change(|s: &mut App, value, _| s.log.push(format!("city {}", said(&value))))
+}
+
+fn settings() -> Dialog<App> {
+    Dialog::new("settings", WINDOW)
+        .transition(Transition::none())
+        .surface(|_| col().size(300.0, 300.0))
+        .dismissible(|s: &App| !s.dialog_refuses_to_close)
+        .on_dismiss_refused(|s: &mut App, reason, _| s.log.push(format!("refused {reason:?}")))
+}
+
+fn fruit_control(s: &App, cx: &mut Cx<App>, layer: &mut Layer<App>) -> El {
+    fruit().view(s, cx, text("Fruit"), layer, |parts| {
+        row()
+            .padding(6.0)
+            .child(parts.label)
+            .child(parts.field)
+            .child(parts.trigger)
+            .child(parts.clear)
+    })
+}
+
+fn view(s: &App, cx: &mut Cx<App>) -> El {
+    let mut layer = Layer::new(WINDOW, s);
+    let outside = el()
+        .key("outside")
+        .role("button")
+        .label(s.outside.to_string())
+        .size(120.0, 24.0)
+        .on_press(|s: &mut App| s.outside += 1);
+    let keeps_focus = el()
+        .key("keeps-focus")
+        .role("button")
+        .label(s.kept_focus.to_string())
+        .size(120.0, 24.0)
+        .preserve_focus_on_press(true)
+        .on_press(|s: &mut App| s.kept_focus += 1);
+    let hint = Tooltip::new(WINDOW)
+        .content(|_| text("A hint"))
+        .transition(Transition::none())
+        .view_without_press(s, &mut layer, "hint", button("hint"));
+    let control = match s.place {
+        Place::Page => fruit_control(s, cx, &mut layer),
+        Place::Dialog => settings().view(s, cx, "Settings", &mut layer, |s, cx, inner| {
+            let done = button(&inner.key("done")).on_press_tx(|s: &mut App, tx: &mut Tx| {
+                settings().dispatch(s, Input::Close(CloseReason::Programmatic), tx)
+            });
+            col()
+                .child(inner.title(text("Settings")))
+                .child(done)
+                .child(fruit_control(s, cx, inner))
+        }),
+    };
+    let city = city().view(s, cx, text("City"), &mut layer, |parts| {
+        row().child(parts.label).child(parts.field)
+    });
+    let log = el()
+        .key("log")
+        .role("status")
+        .label(s.log.join("\n"))
+        .size(300.0, 24.0);
+    let page = col()
+        .child(outside)
+        .child(button("before"))
+        .child(control)
+        .child(button("after"))
+        .child(city)
+        .child(hint)
+        .child(keeps_focus)
+        .child(log);
+    layer
+        .mount(page)
+        .unwrap_or_else(|error| text(error.to_string()).key("mount-error"))
+}
+
+pub fn app(config: Config, value: Value<&'static str>) -> App {
+    let fruits = fruits();
+    let fruit = Machine::new(&fruits, value, config).expect("a value the rows hold");
+    let cities: Vec<Fruit> = ["Lisbon", "London", "Lyon"]
+        .map(|name| Fruit {
+            name,
+            enabled: true,
+        })
+        .into();
+    let city = Machine::new(&cities, Value::Empty, Config::default()).expect("no value");
+    App {
+        overlays: Overlays::new(),
+        fruit: ComboboxState::new(fruit),
+        fruits,
+        city: ComboboxState::new(city),
+        cities,
+        place: Place::Page,
+        log: Vec::new(),
+        queries: Vec::new(),
+        app_filters_by_prefix: false,
+        submits: 0,
+        dialog_refuses_to_close: false,
+        outside: 0,
+        kept_focus: 0,
+    }
+}
+
+fn mounted(app: App) -> Runtime<App> {
+    let mut rt = Runtime::new(app, view, (420.0, 460.0), Env::default());
+    rt.set_full_keyboard_access(true);
+    rt.frame(0.0);
+    rt
+}
+
+pub fn runtime(app: App) -> Runtime<App> {
+    let mut rt = mounted(app);
+    rt.poll = Some(|s: &mut App, now, tx| {
+        WINDOW.poll_with(
+            s,
+            now,
+            tx,
+            &[&|s, now, tx| fruit().poll(s, now, tx), &|s, now, tx| {
+                city().poll(s, now, tx)
+            }],
+        )
+    });
+    rt
+}
+
+pub fn runtime_whose_poll_forgets_the_fruit_combobox(app: App) -> Runtime<App> {
+    let mut rt = mounted(app);
+    rt.poll = Some(|s: &mut App, now, tx| {
+        WINDOW.poll_with(s, now, tx, &[&|s, now, tx| city().poll(s, now, tx)])
+    });
+    rt
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub typed: String,
+    pub selected: String,
+}
+
+impl PartialEq<&str> for Shown {
+    fn eq(&self, typed: &&str) -> bool {
+        *self == (*typed, "")
+    }
+}
+
+impl PartialEq<(&str, &str)> for Shown {
+    fn eq(&self, (typed, selected): &(&str, &str)) -> bool {
+        self.typed == *typed && self.selected == *selected
+    }
+}
+
+pub fn shown<S: 'static>(rt: &Runtime<S>, field: &str) -> Shown {
+    let element = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(field) && !e.exiting)
+        .unwrap_or_else(|| panic!("no field keyed {field}"));
+    let text = element.text.unwrap_or_default();
+    let (from, to) = match element.edit_range {
+        Some([from, to]) if from != to => (from, to),
+        _ => (text.len(), text.len()),
+    };
+    Shown {
+        typed: text[..from].to_owned(),
+        selected: text[from..to].to_owned(),
+    }
+}
+
+pub fn caret_at_end<S: 'static>(rt: &Runtime<S>, field: &str) -> bool {
+    let element = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(field) && !e.exiting)
+        .unwrap_or_else(|| panic!("no field keyed {field}"));
+    let end = element.text.unwrap_or_default().len();
+    element.edit_range == Some([end, end])
+}
+
+fn collect<'a>(v: &'a Json, role: &str, out: &mut Vec<&'a Json>) {
+    if v["role"] == role {
+        out.push(v);
+    }
+    for child in v["children"].as_array().into_iter().flatten() {
+        collect(child, role, out);
+    }
+}
+
+pub fn options<S: 'static>(rt: &Runtime<S>, scope: &str) -> Vec<String> {
+    let tree = rt.accessibility_json();
+    let Some(list) = find(&tree, &format!("{scope}-popup")) else {
+        return Vec::new();
+    };
+    let mut options = Vec::new();
+    collect(list, "list-box-option", &mut options);
+    options
+        .into_iter()
+        .map(|option| option["name"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+pub fn is_open<S: 'static>(rt: &Runtime<S>, scope: &str) -> bool {
+    find(&rt.accessibility_json(), &format!("{scope}-popup")).is_some()
+}
+
+pub fn highlighted<S: 'static>(rt: &Runtime<S>, scope: &str) -> Option<String> {
+    let key = node(rt, scope)["activeDescendant"].as_str()?.to_owned();
+    let option = node(rt, &key);
+    assert_eq!(option["role"], "list-box-option", "{key}");
+    Some(option["name"].as_str().unwrap_or_default().to_owned())
+}
+
+pub fn selected<S: 'static>(rt: &Runtime<S>, scope: &str) -> Vec<String> {
+    let tree = rt.accessibility_json();
+    let Some(list) = find(&tree, &format!("{scope}-popup")) else {
+        return Vec::new();
+    };
+    let mut options = Vec::new();
+    collect(list, "list-box-option", &mut options);
+    options
+        .into_iter()
+        .filter(|option| states(option).contains(&"selected"))
+        .map(|option| option["name"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// What the window's announcer says now: its status node's name, minus the zero-width space
+/// Rune ends every other announcement with.
+pub fn announced<S: 'static>(rt: &Runtime<S>) -> String {
+    let tree = rt.accessibility_json();
+    let mut status = Vec::new();
+    collect(&tree, "status", &mut status);
+    let announcer = status
+        .into_iter()
+        .find(|node| node.get("key").is_none())
+        .expect("the window's announcer");
+    without_repeat_marker(announcer["name"].as_str().unwrap_or_default()).to_owned()
+}
+
+pub fn without_repeat_marker(announcement: &str) -> &str {
+    announcement.trim_end_matches('\u{200B}')
+}
+
+pub fn press_at<S: 'static>(rt: &mut Runtime<S>, key: &str, dx: f32, dy: f32) {
+    let r = rect(rt, key);
+    let (x, y) = (r[0] + dx, r[1] + dy);
+    rt.pointer_move(x, y);
+    rt.frame(super::drive::FRAME);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(super::drive::FRAME);
+    rt.frame(super::drive::FRAME);
+}

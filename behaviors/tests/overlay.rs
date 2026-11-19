@@ -1173,3 +1173,144 @@ fn the_next_wake_is_the_earliest_of_the_tooltips_timers_and_every_popups_own() {
     assert_eq!(overlays.ticks(PopupId("more")), 1);
     assert_eq!(overlays.ticks(EDIT), 0, "each popup rings its own");
 }
+
+#[test]
+fn the_window_reads_as_focused_until_it_blurs_and_again_once_focus_is_back() {
+    let combobox = PopupPolicy::preset(PopupKind::Combobox);
+    let mut overlays = Overlays::new();
+    assert!(overlays.window_focused());
+    open(&mut overlays, "city", PAGE, combobox, Opener::Input);
+    assert_eq!(
+        overlays.window_focus(false, 0.0),
+        [gone("city", Opener::Input, CloseReason::WindowBlur)],
+        "losing focus is the window's blur"
+    );
+    assert!(!overlays.window_focused());
+    assert_eq!(overlays.window_focus(true, 0.0), []);
+    assert!(overlays.window_focused());
+    assert_eq!(tree(&overlays), [], "focus coming back reopens nothing");
+    let _ = overlays.window_blur(0.0);
+    assert!(
+        !overlays.window_focused(),
+        "a blur reported on its own counts too"
+    );
+}
+
+#[test]
+fn a_widget_poll_that_never_runs_is_missed_at_the_second_window_poll() {
+    const CITY: PopupId = PopupId("city");
+    let combobox = PopupPolicy::preset(PopupKind::Combobox);
+    let window_poll = |overlays: &mut Overlays, at| {
+        let _ = overlays.poll(0.0, at, true);
+    };
+    type Closer = fn(&mut Overlays);
+    let in_a_handler: [(&str, Closer); 3] = [
+        ("its widget", |o| {
+            close(
+                o,
+                "city",
+                PopupPolicy::preset(PopupKind::Combobox),
+                CloseReason::Escape,
+            );
+        }),
+        ("window blur", |o| {
+            let _ = o.window_blur(0.0);
+        }),
+        ("an edit while closed", |o| {
+            close(
+                o,
+                "city",
+                PopupPolicy::preset(PopupKind::Combobox),
+                CloseReason::Escape,
+            );
+            o.polled(CITY);
+            o.owes_poll(CITY, 0.0);
+        }),
+    ];
+    for (name, closer) in in_a_handler {
+        for registered in [true, false] {
+            let mut overlays = Overlays::new();
+            open(&mut overlays, "city", PAGE, combobox, Opener::Input);
+            overlays.settled_by_poll(CITY);
+            window_poll(&mut overlays, el("city"));
+            closer(&mut overlays);
+            assert_eq!(overlays.widget_poll_missing(), None, "{name}");
+            window_poll(&mut overlays, el("city"));
+            assert_eq!(
+                overlays.widget_poll_missing(),
+                None,
+                "{name}: its poll runs after this window poll"
+            );
+            if registered {
+                overlays.polled(CITY);
+            }
+            window_poll(&mut overlays, el("city"));
+            let missing = (!registered).then_some(CITY);
+            assert_eq!(overlays.widget_poll_missing(), missing, "{name}");
+            overlays.polled(CITY);
+            assert_eq!(overlays.widget_poll_missing(), None, "{name}: paid late");
+        }
+    }
+
+    for registered in [true, false] {
+        let mut overlays = Overlays::new();
+        open(&mut overlays, "city", PAGE, combobox, Opener::Input);
+        overlays.settled_by_poll(CITY);
+        window_poll(&mut overlays, el("city"));
+        window_poll(&mut overlays, el("elsewhere"));
+        assert_eq!(
+            tree(&overlays),
+            [],
+            "the window poll closed it on focus out"
+        );
+        if registered {
+            overlays.polled(CITY);
+        }
+        window_poll(&mut overlays, el("elsewhere"));
+        assert_eq!(
+            overlays.widget_poll_missing(),
+            (!registered).then_some(CITY),
+            "a close the window poll made is owed to the poll right after it"
+        );
+    }
+}
+
+#[test]
+fn only_a_popup_settled_by_its_own_poll_owes_one_and_a_repeated_edit_does_not_restart_the_wait() {
+    const CITY: PopupId = PopupId("city");
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "filters", PAGE, popover(), Opener::Press);
+    close(&mut overlays, "filters", popover(), CloseReason::Escape);
+    for _ in 0..3 {
+        let _ = overlays.poll(0.0, FocusAt::Nothing, false);
+    }
+    assert_eq!(overlays.widget_poll_missing(), None);
+
+    overlays.settled_by_poll(CITY);
+    for _ in 0..3 {
+        let _ = overlays.poll(0.0, FocusAt::Nothing, false);
+    }
+    assert_eq!(
+        overlays.widget_poll_missing(),
+        None,
+        "a closed popup is marked for nothing"
+    );
+
+    for _ in 0..2 {
+        overlays.owes_poll(CITY, 0.0);
+        let _ = overlays.poll(0.0, FocusAt::Nothing, false);
+    }
+    assert_eq!(
+        overlays.widget_poll_missing(),
+        Some(CITY),
+        "an edit every frame is still one debt"
+    );
+    overlays.owes_poll(PopupId("airport"), 0.0);
+    let _ = overlays.poll(0.0, FocusAt::Nothing, false);
+    let _ = overlays.poll(0.0, FocusAt::Nothing, false);
+    assert_eq!(
+        overlays.widget_poll_missing(),
+        Some(PopupId("airport")),
+        "the first by name of several"
+    );
+}

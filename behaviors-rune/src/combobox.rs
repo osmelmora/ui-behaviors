@@ -1,0 +1,629 @@
+use std::fmt::{Debug, Display};
+use std::hash::Hash;
+use std::num::NonZeroUsize;
+use std::rc::Rc;
+
+use behaviors::combobox::{
+    Action, EditKind, EditorWrite, Field, Input, InvalidValue, ObservedEdit, Outcome, Presentation,
+    Value, ValueChange, ValueRef,
+};
+use behaviors::overlay::Within;
+use behaviors::popup::Session;
+use behaviors::{Announcement, Collection, Combobox as Machine, Effect, ListTarget};
+use rune::{
+    Cx, El, Key, KeyEvent, LiveRegion, ScrollSpec, TextEdit, TextStyle, Transition, Tx, text,
+    text_input,
+};
+
+use crate::keys::{self, Keys};
+use crate::layer::{Layer, OnKey, Window};
+use crate::lens::Lens;
+use crate::popup::{self, Placement, Spot};
+use crate::row::{self, Render, RowView};
+
+const PAGE: NonZeroUsize = NonZeroUsize::new(10).unwrap();
+
+type OnChange<S, K> = Rc<dyn Fn(&mut S, Value<K>, &mut Tx)>;
+type OnQueryChange<S> = Rc<dyn Fn(&mut S, &str, &mut Tx)>;
+type Decorate<S> = Rc<dyn Fn(&S, El) -> El>;
+type RenderTrigger<S> = Rc<dyn Fn(&S, bool) -> El>;
+type RenderPart<S> = Rc<dyn Fn(&S) -> El>;
+
+/// What the app stores for one combobox: the pure [`behaviors::Combobox`] and the field's
+/// editor.
+#[derive(Clone, Debug)]
+pub struct ComboboxState<K> {
+    machine: Machine<K>,
+    editor: TextEdit,
+    unseen_edit: Option<UnseenEdit>,
+    before_next_change: FieldBefore,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct UnseenEdit {
+    session: Session,
+    kind: EditKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FieldBefore {
+    text: String,
+    selected: (usize, usize),
+}
+
+impl<K: Clone + Eq + Hash + Debug> ComboboxState<K> {
+    /// The field starts with the value's text.
+    pub fn new(machine: Machine<K>) -> Self {
+        let editor = TextEdit::new(machine.query());
+        let before_next_change = FieldBefore {
+            text: editor.text.clone(),
+            selected: editor.range(),
+        };
+        ComboboxState {
+            machine,
+            editor,
+            unseen_edit: None,
+            before_next_change,
+        }
+    }
+
+    pub fn value(&self) -> ValueRef<'_, K> {
+        self.machine.value()
+    }
+
+    /// The text that filters the list: what was typed since the list last closed, a choice,
+    /// a clear or a value the app set, else empty. An app that filters its own rows
+    /// ([`Filter::Off`](behaviors::combobox::Filter::Off)) filters by this.
+    pub fn filter_query(&self) -> &str {
+        self.machine.filter_query()
+    }
+
+    pub fn disabled(&self) -> bool {
+        self.machine.disabled()
+    }
+
+    fn snapshot_field_before_next_change(&mut self) {
+        let selected = self.editor.range();
+        let before = &self.before_next_change;
+        if before.selected != selected || before.text != self.editor.text {
+            self.before_next_change = FieldBefore {
+                text: self.editor.text.clone(),
+                selected,
+            };
+        }
+    }
+
+    fn write(&mut self, write: EditorWrite) {
+        match write {
+            EditorWrite::Committed(text) => self.editor.replace_text(text),
+            EditorWrite::Draft { typed, suffix } => {
+                let end_of_typed = typed.len();
+                self.editor.replace_text(typed + &suffix);
+                self.editor
+                    .set_selection(end_of_typed, end_of_typed + suffix.len());
+                self.editor.mark_edited();
+            }
+        }
+    }
+}
+
+/// The combobox's parts, each already wired, for the kit to lay out. A part the kit leaves
+/// out is not mounted: a combobox needs no trigger and no clear button.
+pub struct ComboboxParts {
+    /// The visible label. The combobox, its field and its list are named by it, so it has to
+    /// be placed.
+    pub label: El,
+    pub field: El,
+    /// Opens and closes the list. Hidden from assistive technology, which expands the
+    /// combobox itself.
+    pub trigger: El,
+    /// Empties the text and the value.
+    pub clear: El,
+}
+
+/// An editable combobox over the rows `C` in the app's root state `S`, its state a
+/// [`ComboboxState`] the app stores. A cheap descriptor: build it where needed, in `view`
+/// and in the app's `poll`.
+///
+/// The view is a `combobox` element around a text field. While open, a non-modal `listbox`
+/// anchored to it goes into the [`Layer`]. Focus never leaves the field: the highlighted
+/// option is its `active_descendant`, options take no focus, and a press on one keeps the
+/// field focused. Typing filters and opens the list. Down and Up open it on the first and
+/// last option, Alt+Down on none. While it is open the arrows wrap, PageUp and PageDown stop
+/// at the ends, Enter commits, Escape and Alt+Up close, and Tab closes and moves on. Home,
+/// End and Space stay the field's. While it is closed Enter is the field's and Escape goes
+/// to the field's level, as [`Layer::field`] sends it, so it closes a dialog the combobox
+/// sits in. Do not pass the field through [`Layer::field`] yourself.
+///
+/// Every close that is no commit puts the text back to the value's, or, with
+/// `allow_custom_value`, makes the text the value. Closes this widget never sees (focus
+/// leaving, window blur, a dialog around it closing) are settled by [`Combobox::poll`],
+/// which also opens the list for typed text. The app runs it from its one `poll`, every
+/// frame, whether or not the combobox is in the view:
+/// `WINDOW.poll_with(s, now, tx, &[&|s, now, tx| fruit().poll(s, now, tx)])`. An app that
+/// forgets is told by [`Layer::mount`] ([`LayerError::ComboboxPollMissing`]).
+///
+/// A press on the field's text can't open the list: Rune hands it to the editor and runs no
+/// handler. The trigger opens it, and so do a press on the combobox element's own padding
+/// and an assistive technology's expand.
+///
+/// [`LayerError::ComboboxPollMissing`]: crate::LayerError::ComboboxPollMissing
+pub struct Combobox<S, C: Collection + ?Sized> {
+    wiring: Wiring<S, C>,
+    style: TextStyle,
+    field: Decorate<S>,
+    surface: RenderPart<S>,
+    render: Render<S, C::Key>,
+    trigger: RenderTrigger<S>,
+    clear: (String, RenderPart<S>),
+    placement: Placement,
+    transition: Option<Transition>,
+}
+
+struct Wiring<S, C: Collection + ?Sized> {
+    keys: Keys,
+    window: Window<S>,
+    lens: Lens<S, C, ComboboxState<C::Key>>,
+    change: Option<OnChange<S, C::Key>>,
+    query_change: Option<OnQueryChange<S>>,
+}
+
+impl<S, C: Collection + ?Sized> Clone for Wiring<S, C> {
+    fn clone(&self) -> Self {
+        Wiring {
+            keys: self.keys,
+            window: self.window,
+            lens: self.lens,
+            change: self.change.clone(),
+            query_change: self.query_change.clone(),
+        }
+    }
+}
+
+struct Told {
+    handled: bool,
+    changed: bool,
+}
+
+impl<S: 'static, C> Combobox<S, C>
+where
+    C: Collection + ?Sized + 'static,
+    C::Key: Display + 'static,
+{
+    /// `scope` keys the field and prefixes every other part's key, and names the combobox in
+    /// `window`'s overlays; unique in the window.
+    pub fn new(
+        scope: &'static str,
+        window: Window<S>,
+        lens: Lens<S, C, ComboboxState<C::Key>>,
+    ) -> Self {
+        Combobox {
+            wiring: Wiring {
+                keys: Keys::new(scope),
+                window,
+                lens,
+                change: None,
+                query_change: None,
+            },
+            style: TextStyle::new(14.0, 400.0),
+            field: Rc::new(|_, field| field),
+            surface: Rc::new(|_| rune::col()),
+            render: row::label_only(),
+            trigger: Rc::new(|_, open| text(if open { "▴" } else { "▾" })),
+            clear: ("Clear".to_owned(), Rc::new(|_| text("×"))),
+            placement: Placement::default(),
+            transition: None,
+        }
+    }
+
+    /// The kit's field: it sizes and paints the text input it is handed. The adapter builds
+    /// that input and adds its key, name, states and handlers afterwards, so the kit sets
+    /// none of those.
+    pub fn field(mut self, decorate: impl Fn(&S, El) -> El + 'static) -> Self {
+        self.field = Rc::new(decorate);
+        self
+    }
+
+    /// The field's text style. Default: 14 points, regular.
+    pub fn text_style(mut self, style: TextStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// The kit's list box (fill, shadow, padding, width, maximum height); the options go
+    /// inside it and it scrolls. Default: a plain column.
+    pub fn surface(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
+        self.surface = Rc::new(render);
+        self
+    }
+
+    /// The kit's visuals for one option. `RowView::active` is the highlight, which the kit
+    /// paints; `RowView::selected` is the value's option. Default: the label as text.
+    pub fn row(mut self, render: impl Fn(&S, &RowView<'_, C::Key>) -> El + 'static) -> Self {
+        self.render = Rc::new(render);
+        self
+    }
+
+    /// The kit's visuals for [`ComboboxParts::trigger`], given whether the list is open.
+    pub fn trigger_button(mut self, render: impl Fn(&S, bool) -> El + 'static) -> Self {
+        self.trigger = Rc::new(render);
+        self
+    }
+
+    /// The kit's visuals for [`ComboboxParts::clear`], and the name assistive technology
+    /// reads for it. Default: "Clear".
+    pub fn clear_button(mut self, name: &str, render: impl Fn(&S) -> El + 'static) -> Self {
+        self.clear = (name.to_owned(), Rc::new(render));
+        self
+    }
+
+    pub fn placement(mut self, placement: Placement) -> Self {
+        self.placement = placement;
+        self
+    }
+
+    /// The list's motion.
+    pub fn transition(mut self, transition: Transition) -> Self {
+        self.transition = Some(transition);
+        self
+    }
+
+    /// Called with the new value after the user changes it: a choice, a clear, emptied text,
+    /// or typed text kept as the value. Not called for [`Combobox::set_value`].
+    pub fn on_change(mut self, change: impl Fn(&mut S, Value<C::Key>, &mut Tx) + 'static) -> Self {
+        self.wiring.change = Some(Rc::new(change));
+        self
+    }
+
+    /// Called with [`ComboboxState::filter_query`] whenever it changes, before the rows are
+    /// read again: an app that filters its own rows
+    /// ([`Filter::Off`](behaviors::combobox::Filter::Off)) refilters here, and the list, the
+    /// highlight and the announced count follow the rows it leaves. Empty text asks for every
+    /// row.
+    pub fn on_query_change(mut self, change: impl Fn(&mut S, &str, &mut Tx) + 'static) -> Self {
+        self.wiring.query_change = Some(Rc::new(change));
+        self
+    }
+
+    /// The combobox element, to place in the page or in a popup's content: what `layout`
+    /// makes of the parts, with the combobox's role, name and state. `label` is the app's
+    /// visible label. While open, the list goes into `layer`.
+    pub fn view(
+        &self,
+        s: &S,
+        cx: &Cx<S>,
+        label: El,
+        layer: &mut Layer<S>,
+        layout: impl FnOnce(ComboboxParts) -> El,
+    ) -> El {
+        let _ = cx;
+        let wiring = &self.wiring;
+        let keys = wiring.keys;
+        let within = layer.within();
+        let level_key = layer.field_handler();
+        let popup = layer
+            .overlays(s)
+            .popup(keys.id(), Machine::<C::Key>::policy());
+        let (rows, state) = (wiring.lens.read)(s);
+        let view = state.machine.presentation(rows, &popup);
+        let (open, disabled) = (view.is_open(), state.machine.disabled());
+        let named_by = keys.part("label");
+        layer.site(keys.owner(), false);
+
+        let lens = wiring.lens;
+        let (on_change, on_key) = (wiring.clone(), wiring.clone());
+        let field = (self.field)(s, text_input(&state.editor, self.style).single_line())
+            .key(keys.owner())
+            .labelled_by(named_by.clone())
+            .expanded(open)
+            .disabled(disabled)
+            .on_edit(move |s: &mut S| &mut (lens.split)(s).1.editor)
+            .on_input_change(move |s: &mut S, tx: &mut Tx| on_change.record_unseen_edit(s, tx))
+            .on_input_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                let handled = on_key.field_key(s, ev, tx, within, &level_key);
+                (lens.split)(s).1.snapshot_field_before_next_change();
+                handled
+            });
+        let field = match view.highlighted() {
+            Some(index) => field.active_descendant(keys.row(view.key(index))),
+            None => field,
+        };
+        let pressed = |part: El, action: fn() -> Action<C::Key>| {
+            let part = part.preserve_focus_on_press(true);
+            if disabled {
+                return part;
+            }
+            let wiring = wiring.clone();
+            part.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                wiring.run(s, tx, within, Input::Action(action()));
+            })
+        };
+        let trigger = (self.trigger)(s, open)
+            .key(keys.part("trigger"))
+            .a11y_hidden();
+        let clear = (self.clear.1)(s)
+            .key(keys.part("clear"))
+            .role("button")
+            .label(self.clear.0.clone());
+        if open {
+            layer.overlay(self.list(s, &view, &named_by, within));
+        }
+        let parts = ComboboxParts {
+            label: label.key(named_by.clone()),
+            field,
+            trigger: pressed(trigger, || Action::Toggle),
+            clear: pressed(clear, || Action::Clear),
+        };
+        let frame = layout(parts)
+            .key(keys.part("box"))
+            .role("combobox")
+            .labelled_by(named_by)
+            .expanded(open);
+        pressed(frame, || Action::Toggle)
+    }
+
+    /// Call from the app's one `poll` (Rune allows one), every frame, through
+    /// [`Window::poll_with`] so it runs right after the window's. It acts on text typed since
+    /// the last frame, which opens and filters the list, and settles a close this widget
+    /// never saw. It runs whether or not the combobox is in the view: a dialog that closed
+    /// around it still has its text to put back. Returns whether state changed.
+    pub fn poll(&self, s: &mut S, _now: f64, tx: &mut Tx) -> bool {
+        let wiring = &self.wiring;
+        let within = wiring.level_the_field_was_last_laid_out_in(s);
+        (wiring.window.write)(s).polled(wiring.keys.id());
+        let changed = wiring.act_on_unseen_edit(s, tx, within) || {
+            let field = wiring.field_now(s, tx);
+            let told = wiring.apply(s, tx, within, Input::Synchronize(field));
+            told.changed
+        };
+        (wiring.lens.split)(s).1.snapshot_field_before_next_change();
+        changed
+    }
+
+    /// For a Rune handler of the app's: open, close, choose, clear, disable. An open nests
+    /// under the level the field was last laid out in.
+    pub fn dispatch(&self, s: &mut S, action: Action<C::Key>, tx: &mut Tx) {
+        let within = self.wiring.level_the_field_was_last_laid_out_in(s);
+        self.wiring.run(s, tx, within, Input::Action(action));
+    }
+
+    /// Sets the value from the app and writes the field. `on_change` is not called. A key no
+    /// row holds, and text when the combobox takes its value from the list only, are refused
+    /// and nothing changes. What the user was typing is dropped.
+    pub fn set_value(
+        &self,
+        s: &mut S,
+        value: Value<C::Key>,
+        tx: &mut Tx,
+    ) -> Result<(), InvalidValue<C::Key>> {
+        let wiring = &self.wiring;
+        let query_before = wiring.query_before(s);
+        let popup = (wiring.window.read)(s).popup(wiring.keys.id(), Machine::<C::Key>::policy());
+        let (rows, state) = (wiring.lens.split)(s);
+        let out = state.machine.set_value(rows, &popup, value)?;
+        state.unseen_edit = None;
+        wiring.deliver(s, tx, out, query_before);
+        Ok(())
+    }
+
+    /// Its `focus_group` exists only so Rune reports unselected options as unselected:
+    /// nothing in it takes focus, so core's group navigation never runs.
+    fn list(&self, s: &S, view: &Presentation<C::Key>, named_by: &str, within: Within) -> El {
+        let wiring = &self.wiring;
+        let keys = wiring.keys;
+        let (rows, _) = (wiring.lens.read)(s);
+        let len = view.len();
+        let options = (0..len).map(|index| {
+            let key = view.key(index);
+            let row = RowView {
+                index,
+                key,
+                label: rows.label(view.source_index(index)),
+                selected: view.selected() == Some(index),
+                active: view.highlighted() == Some(index),
+                disabled: view.disabled(index),
+            };
+            let option = row::option((self.render)(s, &row), keys, &row, len).focusable(false);
+            if row.disabled {
+                return option;
+            }
+            let (on_move, on_press) = (wiring.clone(), wiring.clone());
+            let (moved_over, pressed) = (key.clone(), key.clone());
+            option
+                .on_pointer_move_local(move |s: &mut S, _, tx: &mut Tx| {
+                    let told = on_move.apply(s, tx, within, Input::Hover(moved_over.clone()));
+                    if !told.changed {
+                        tx.live_only();
+                    }
+                })
+                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    let choose = Action::Choose(pressed.clone());
+                    on_press.run(s, tx, within, Input::Action(choose));
+                })
+        });
+        let Placement { side, align, gap } = self.placement;
+        let surface = (self.surface)(s)
+            .key(keys.popup())
+            .role("listbox")
+            .labelled_by(named_by.to_owned())
+            .focus_group()
+            .preserve_focus_on_press(true)
+            // A press no option takes (a disabled one, the padding) stops here: with no
+            // handler it would reach the page under the list.
+            .on_press(|_: &mut S| {})
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .anchored_fit(keys.part("box"), side, align, gap)
+            .children(options);
+        match self.transition {
+            Some(transition) => surface.transition(transition),
+            None => surface,
+        }
+    }
+}
+
+impl<S: 'static, C> Wiring<S, C>
+where
+    C: Collection + ?Sized,
+    C::Key: Display,
+{
+    fn spot(&self, within: Within) -> Spot<S> {
+        Spot {
+            window: self.window,
+            id: self.keys.id(),
+            policy: Machine::<C::Key>::policy(),
+            within,
+        }
+    }
+
+    fn level_the_field_was_last_laid_out_in(&self, s: &S) -> Within {
+        (self.window.read)(s)
+            .site(self.keys.owner())
+            .map_or(Within::PAGE, |site| site.within)
+    }
+
+    fn field_now(&self, s: &S, tx: &Tx) -> Field {
+        let editor = &(self.lens.read)(s).1.editor;
+        let end = editor.text.len();
+        Field {
+            active: tx.focused() == Some(self.keys.owner())
+                && (self.window.read)(s).window_focused(),
+            caret_at_end: editor.range() == (end, end),
+            composing: editor.is_composing(),
+        }
+    }
+
+    fn record_unseen_edit(&self, s: &mut S, tx: &mut Tx) {
+        let id = self.keys.id();
+        let now = (self.window.read)(s)
+            .popup(id, Machine::<C::Key>::policy())
+            .session();
+        let (_, state) = (self.lens.split)(s);
+        let before = &state.before_next_change;
+        let (from, to) = before.selected;
+        let kind = EditKind::classify(&before.text, from..to, &state.editor.text);
+        let session = state.unseen_edit.map_or(now, |unseen| unseen.session);
+        state.unseen_edit = Some(UnseenEdit { session, kind });
+        (self.window.write)(s).owes_poll(id, tx.clock());
+        tx.wake_at(tx.clock());
+    }
+
+    fn field_key(
+        &self,
+        s: &mut S,
+        ev: &KeyEvent,
+        tx: &mut Tx,
+        within: Within,
+        level_key: &OnKey<S>,
+    ) -> bool {
+        let composing = (self.lens.read)(s).1.editor.is_composing();
+        if ev.key == Key::Escape && !composing {
+            let overlays = (self.window.read)(s);
+            let tooltip = overlays
+                .tooltip()
+                .and_then(|trigger| overlays.site(trigger));
+            let tooltip_at_this_level = tooltip.is_some_and(|site| site.within == within);
+            if !overlays.is_open(self.keys.id()) || tooltip_at_this_level {
+                return level_key(s, ev, tx);
+            }
+        }
+        let Some(press) = keys::press(ev, tx) else {
+            return false;
+        };
+        let input = Input::Key {
+            press,
+            composing,
+            page: PAGE,
+        };
+        self.run(s, tx, within, input)
+    }
+
+    fn run(&self, s: &mut S, tx: &mut Tx, within: Within, input: Input<'_, C::Key>) -> bool {
+        self.act_on_unseen_edit(s, tx, within);
+        self.apply(s, tx, within, input).handled
+    }
+
+    fn act_on_unseen_edit(&self, s: &mut S, tx: &mut Tx, within: Within) -> bool {
+        let state = (self.lens.split)(s).1;
+        let Some(UnseenEdit { session, kind }) = state.unseen_edit.take() else {
+            return false;
+        };
+        let text = state.editor.text.clone();
+        let edit = ObservedEdit {
+            session,
+            text,
+            kind,
+        };
+        self.apply(s, tx, within, Input::Edited(edit));
+        let field = self.field_now(s, tx);
+        self.apply(s, tx, within, Input::Synchronize(field));
+        true
+    }
+
+    fn query_before(&self, s: &S) -> Option<String> {
+        let query = (self.lens.read)(s).1.machine.filter_query();
+        self.query_change.as_ref().map(|_| query.to_owned())
+    }
+
+    fn apply(&self, s: &mut S, tx: &mut Tx, within: Within, input: Input<'_, C::Key>) -> Told {
+        let query_before = self.query_before(s);
+        let out = popup::transact(s, tx.clock(), self.spot(within), |s, popup| {
+            let (rows, state) = (self.lens.split)(s);
+            state.machine.apply(rows, popup, input)
+        });
+        (self.window.write)(s).settled_by_poll(self.keys.id());
+        self.deliver(s, tx, out, query_before)
+    }
+
+    fn deliver(
+        &self,
+        s: &mut S,
+        tx: &mut Tx,
+        out: Outcome<C::Key>,
+        query_before: Option<String>,
+    ) -> Told {
+        let keys = self.keys;
+        if let Some(write) = out.editor {
+            (self.lens.split)(s).1.write(write);
+        }
+        for effect in out.effects {
+            match effect {
+                Effect::Focus { visible, .. } if tx.focused() != Some(keys.owner()) => {
+                    tx.focus(keys.owner(), visible)
+                }
+                Effect::Reveal {
+                    target: ListTarget::Item(key),
+                } => tx.scroll_into_view_in(keys.popup(), keys.row(&key)),
+                Effect::Announce(Announcement::ResultCount(count)) => {
+                    let words = match count.get() {
+                        1 => "1 result".to_owned(),
+                        count => format!("{count} results"),
+                    };
+                    tx.announce(words, LiveRegion::Polite)
+                }
+                Effect::Announce(Announcement::NoResults) => {
+                    tx.announce("No results", LiveRegion::Polite)
+                }
+                _ => {}
+            }
+        }
+        if let (Some(before), Some(query_change)) = (query_before, &self.query_change) {
+            let query = (self.lens.read)(s).1.machine.filter_query();
+            if query != before {
+                let query = query.to_owned();
+                query_change(s, &query, tx);
+            }
+        }
+        if out.value == ValueChange::User
+            && let Some(change) = &self.change
+        {
+            let value = (self.lens.read)(s).1.machine.value().to_owned();
+            change(s, value, tx);
+        }
+        Told {
+            handled: out.handled,
+            changed: out.changed,
+        }
+    }
+}
