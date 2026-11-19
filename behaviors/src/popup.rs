@@ -83,6 +83,9 @@ pub enum OpeningKey {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Opener {
+    /// The user changed a combobox's text: typing, a paste, an input method's commit, an
+    /// assistive technology's set value.
+    Input,
     Keyboard(OpeningKey),
     Press,
     /// The pointer rested on the trigger (a tooltip's open delay ran out, or the group was warm).

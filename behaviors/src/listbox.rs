@@ -321,11 +321,11 @@ fn nearest_enabled<C: Collection + ?Sized>(rows: &C, index: usize) -> Option<usi
         .or_else(|| (0..i).rev().find(|&j| !rows.disabled(j)))
 }
 
-fn resolve_move<C: Collection + ?Sized>(
+pub(crate) fn resolve_move<C: Collection + ?Sized>(
     rows: &C,
     from: Option<usize>,
     to: &Navigation<C::Key>,
-    edge: Edge,
+    next_and_previous_at_an_end: Edge,
 ) -> Option<usize> {
     let n = rows.len();
     let enabled = |i: &usize| !rows.disabled(*i);
@@ -341,14 +341,23 @@ fn resolve_move<C: Collection + ?Sized>(
     match to {
         Navigation::First => first(),
         Navigation::Last => last(),
-        Navigation::Next => (i + 1..n).find(enabled).or_else(|| match edge {
-            Edge::Wrap => first(),
-            Edge::Clamp => Some(i),
-        }),
-        Navigation::Previous => (0..i).rev().find(enabled).or_else(|| match edge {
-            Edge::Wrap => last(),
-            Edge::Clamp => Some(i),
-        }),
+        Navigation::Next => {
+            (i + 1..n)
+                .find(enabled)
+                .or_else(|| match next_and_previous_at_an_end {
+                    Edge::Wrap => first(),
+                    Edge::Clamp => Some(i),
+                })
+        }
+        Navigation::Previous => {
+            (0..i)
+                .rev()
+                .find(enabled)
+                .or_else(|| match next_and_previous_at_an_end {
+                    Edge::Wrap => last(),
+                    Edge::Clamp => Some(i),
+                })
+        }
         Navigation::Page {
             direction: Direction::Forward,
             stride,

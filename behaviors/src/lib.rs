@@ -1,8 +1,10 @@
 //! The app owns its rows ([`Collection`]); a widget stores only keys and re-reads the rows on
-//! every call, so data can change between calls with no notification. Time comes in with each
-//! input as seconds on the renderer's clock.
+//! every call, so data can change between calls with no notification. The one label a widget
+//! keeps is a combobox's chosen option's. Time comes in with each input as seconds on the
+//! renderer's clock.
 
 mod collection;
+pub mod combobox;
 mod effects;
 mod input;
 mod listbox;
@@ -17,6 +19,7 @@ pub mod tooltip;
 mod typeahead;
 
 pub use collection::{Collection, CollectionError, Item, audit};
+pub use combobox::Combobox;
 pub use effects::{Announcement, Effect, ListTarget};
 pub use input::{Direction, KeyName, KeyPress, LayoutDirection, Mods, Navigation};
 pub use listbox::{Changes, Edge, Input, Listbox, Outcome};

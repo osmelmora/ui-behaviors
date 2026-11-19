@@ -24,4 +24,8 @@ pub enum ListTarget<K> {
 pub enum Announcement {
     /// The number of selected rows changed to this.
     SelectedCount(usize),
+    /// A combobox's filter now lists this many options.
+    ResultCount(std::num::NonZeroUsize),
+    /// A combobox's filter now lists nothing.
+    NoResults,
 }

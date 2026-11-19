@@ -1,0 +1,2004 @@
+mod common;
+
+use behaviors::combobox::{
+    Action, Combobox, Config, EditKind, EditorWrite, Field, Filter, Input, InvalidValue,
+    ObservedEdit, Outcome, Value, ValueChange,
+};
+use behaviors::popup::{self, Change, CloseReason, Opener, OpeningKey, Popup};
+use behaviors::{Announcement, Effect, KeyName, ListTarget, Mods};
+use common::{FRUIT, PAGE, PLAIN, Row, SHIFT, press, rows};
+
+type Key = &'static str;
+
+const ALT: Mods = Mods { alt: true, ..PLAIN };
+
+const STRICT: Config = Config {
+    allow_custom_value: false,
+    inline: false,
+    auto_highlight: false,
+    filter: Filter::Contains,
+};
+const CUSTOM: Config = Config {
+    allow_custom_value: true,
+    ..STRICT
+};
+const AUTO: Config = Config {
+    auto_highlight: true,
+    ..STRICT
+};
+const INLINE: Config = Config {
+    inline: true,
+    ..STRICT
+};
+const INLINE_CUSTOM: Config = Config {
+    inline: true,
+    ..CUSTOM
+};
+
+const AT_END: Field = Field {
+    active: true,
+    caret_at_end: true,
+    composing: false,
+};
+const AWAY: Field = Field {
+    active: false,
+    ..AT_END
+};
+
+#[derive(Clone, Debug, PartialEq)]
+enum Step {
+    TypedTo(&'static str),
+    DeletedTo(&'static str),
+    Edit(&'static str, EditKind, Field),
+    Key(KeyName<'static>, Mods),
+    Repeat(KeyName<'static>),
+    Composing(KeyName<'static>),
+    Act(Action<Key>),
+    Hover(Key),
+    Poll,
+    PollWith(Field),
+    ClosedBy(CloseReason),
+    Rows(&'static str),
+    Set(Value<Key>),
+}
+
+use Step::{
+    Act, ClosedBy, Composing, DeletedTo, Edit, Hover, Poll, PollWith, Repeat, Rows, Set, TypedTo,
+};
+
+const DOWN: Step = Step::Key(KeyName::Down, PLAIN);
+const UP: Step = Step::Key(KeyName::Up, PLAIN);
+const ENTER: Step = Step::Key(KeyName::Enter, PLAIN);
+const ESCAPE: Step = Step::Key(KeyName::Escape, PLAIN);
+const TAB: Step = Step::Key(KeyName::Tab, PLAIN);
+const ALT_DOWN: Step = Step::Key(KeyName::Down, ALT);
+const ALT_UP: Step = Step::Key(KeyName::Up, ALT);
+const PAGE_DOWN: Step = Step::Key(KeyName::PageDown, PLAIN);
+const PAGE_UP: Step = Step::Key(KeyName::PageUp, PLAIN);
+const RIGHT: Step = Step::Key(KeyName::Right, PLAIN);
+const END: Step = Step::Key(KeyName::End, PLAIN);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Shown {
+    typed: String,
+    completion: String,
+}
+
+impl Shown {
+    fn text(typed: &str) -> Self {
+        Shown {
+            typed: typed.to_owned(),
+            completion: String::new(),
+        }
+    }
+}
+
+impl PartialEq<&str> for Shown {
+    fn eq(&self, typed: &&str) -> bool {
+        *self == Shown::text(typed)
+    }
+}
+
+impl PartialEq<(&str, &str)> for Shown {
+    fn eq(&self, (typed, completion): &(&str, &str)) -> bool {
+        self.typed == *typed && self.completion == *completion
+    }
+}
+
+struct Bench {
+    rows: Vec<Row>,
+    combobox: Combobox<Key>,
+    popup: Popup,
+    field: Shown,
+    user_changes: usize,
+    said: Vec<Announcement>,
+    revealed: Vec<Key>,
+    focus_asked: usize,
+}
+
+impl Bench {
+    fn new(config: Config, spec: &'static str, value: Value<Key>) -> Self {
+        let rows = rows(spec);
+        let combobox = Combobox::new(&rows, value, config).expect("a value the rows hold");
+        Bench {
+            field: Shown::text(combobox.query()),
+            rows,
+            combobox,
+            popup: Popup::new(Combobox::<Key>::policy()),
+            user_changes: 0,
+            said: Vec::new(),
+            revealed: Vec::new(),
+            focus_asked: 0,
+        }
+    }
+
+    fn after(config: Config, value: Value<Key>, steps: &[Step]) -> Self {
+        let mut bench = Bench::new(config, FRUIT, value);
+        bench.all(steps);
+        bench
+    }
+
+    fn all(&mut self, steps: &[Step]) {
+        for step in steps {
+            let _ = self.run(step.clone());
+        }
+    }
+
+    fn apply(&mut self, input: Input<'_, Key>) -> Outcome<Key> {
+        let out = self.combobox.apply(&self.rows, &mut self.popup, input);
+        self.observe(&out);
+        out
+    }
+
+    fn observe(&mut self, out: &Outcome<Key>) {
+        match &out.editor {
+            Some(EditorWrite::Committed(text)) => self.field = Shown::text(text),
+            Some(EditorWrite::Draft { typed, suffix }) => {
+                self.field = Shown {
+                    typed: typed.clone(),
+                    completion: suffix.clone(),
+                }
+            }
+            None => {}
+        }
+        if out.value == ValueChange::User {
+            self.user_changes += 1;
+        }
+        for effect in &out.effects {
+            match effect {
+                Effect::Announce(words) => self.said.push(*words),
+                Effect::Reveal {
+                    target: ListTarget::Item(key),
+                } => self.revealed.push(key),
+                Effect::Focus { .. } => self.focus_asked += 1,
+                other => panic!("an effect the combobox never asks for: {other:?}"),
+            }
+        }
+    }
+
+    fn edit(&mut self, text: &'static str, kind: EditKind, field: Field) -> Outcome<Key> {
+        self.field = Shown::text(text);
+        let session = self.popup.session();
+        let _ = self.apply(Input::Edited(ObservedEdit {
+            session,
+            text: text.to_owned(),
+            kind,
+        }));
+        self.apply(Input::Synchronize(field))
+    }
+
+    fn run(&mut self, step: Step) -> Outcome<Key> {
+        match step {
+            TypedTo(text) => self.edit(text, EditKind::Insertion, AT_END),
+            DeletedTo(text) => self.edit(text, EditKind::Deletion, AT_END),
+            Edit(text, kind, field) => self.edit(text, kind, field),
+            Step::Key(name, mods) => self.apply(Input::Key {
+                press: press(name, mods, 0.0),
+                composing: false,
+                page: PAGE,
+            }),
+            Repeat(name) => {
+                let mut press = press(name, PLAIN, 0.0);
+                press.repeat = true;
+                self.apply(Input::Key {
+                    press,
+                    composing: false,
+                    page: PAGE,
+                })
+            }
+            Composing(name) => self.apply(Input::Key {
+                press: press(name, PLAIN, 0.0),
+                composing: true,
+                page: PAGE,
+            }),
+            Act(action) => self.apply(Input::Action(action)),
+            Hover(key) => self.apply(Input::Hover(key)),
+            Poll => self.apply(Input::Synchronize(AT_END)),
+            PollWith(field) => self.apply(Input::Synchronize(field)),
+            ClosedBy(reason) => {
+                let closed = self.popup.apply(popup::Input::Close(reason));
+                assert!(closed.is_some(), "the policy lets {reason:?} close it");
+                self.apply(Input::Synchronize(AWAY))
+            }
+            Rows(spec) => {
+                self.rows = rows(spec);
+                self.apply(Input::Synchronize(AT_END))
+            }
+            Set(value) => {
+                let out = self
+                    .combobox
+                    .set_value(&self.rows, &self.popup, value)
+                    .expect("a value the rows hold");
+                self.observe(&out);
+                out
+            }
+        }
+    }
+
+    fn listed(&self) -> Vec<Key> {
+        let view = self.combobox.presentation(&self.rows, &self.popup);
+        (0..view.len())
+            .map(|i| self.rows[view.source_index(i)].label)
+            .collect()
+    }
+
+    fn highlighted(&self) -> Option<Key> {
+        let view = self.combobox.presentation(&self.rows, &self.popup);
+        view.highlighted().map(|i| *view.key(i))
+    }
+
+    fn selected(&self) -> Option<Key> {
+        let view = self.combobox.presentation(&self.rows, &self.popup);
+        view.selected().map(|i| *view.key(i))
+    }
+
+    fn value(&self) -> Value<Key> {
+        self.combobox.value().to_owned()
+    }
+
+    fn open(&self) -> bool {
+        self.popup.is_open()
+    }
+}
+
+fn custom(text: &str) -> Value<Key> {
+    Value::Custom(text.to_owned())
+}
+
+#[test]
+fn a_value_is_checked_where_the_app_hands_it_over() {
+    struct Case {
+        name: &'static str,
+        config: Config,
+        value: Value<Key>,
+        held: Result<(Value<Key>, &'static str), InvalidValue<Key>>,
+    }
+    let cases = [
+        Case {
+            name: "no value",
+            config: STRICT,
+            value: Value::Empty,
+            held: Ok((Value::Empty, "")),
+        },
+        Case {
+            name: "an option",
+            config: STRICT,
+            value: Value::Option("Banana"),
+            held: Ok((Value::Option("Banana"), "Banana")),
+        },
+        Case {
+            name: "a disabled option is a valid value",
+            config: STRICT,
+            value: Value::Option("Apricot"),
+            held: Ok((Value::Option("Apricot"), "Apricot")),
+        },
+        Case {
+            name: "a key no row holds",
+            config: STRICT,
+            value: Value::Option("Durian"),
+            held: Err(InvalidValue::MissingOption("Durian")),
+        },
+        Case {
+            name: "text where only the list gives values",
+            config: STRICT,
+            value: custom("Durian"),
+            held: Err(InvalidValue::CustomNotAllowed),
+        },
+        Case {
+            name: "text where text is allowed",
+            config: CUSTOM,
+            value: custom("Durian"),
+            held: Ok((custom("Durian"), "Durian")),
+        },
+        Case {
+            name: "empty text is no value",
+            config: CUSTOM,
+            value: custom(""),
+            held: Ok((Value::Empty, "")),
+        },
+        Case {
+            name: "empty text is no value where only the list gives values either",
+            config: STRICT,
+            value: custom(""),
+            held: Ok((Value::Empty, "")),
+        },
+    ];
+    for case in cases {
+        let rows = rows(FRUIT);
+        let made = Combobox::new(&rows, case.value.clone(), case.config)
+            .map(|combobox| (combobox.value().to_owned(), combobox.query().to_owned()));
+        let held = case
+            .held
+            .clone()
+            .map(|(value, text)| (value, text.to_owned()));
+        assert_eq!(made, held, "new: {}", case.name);
+
+        let mut bench = Bench::new(case.config, FRUIT, Value::Option("Cherry"));
+        bench.all(&[TypedTo("b")]);
+        let set = bench
+            .combobox
+            .set_value(&bench.rows, &bench.popup, case.value);
+        match (set, case.held) {
+            (Ok(out), Ok((value, text))) => {
+                assert_eq!(bench.value(), value, "set: {}", case.name);
+                assert_eq!(out.value, ValueChange::Programmatic, "{}", case.name);
+                assert_eq!(out.editor, Some(EditorWrite::Committed(text.to_owned())));
+                assert_eq!(bench.combobox.filter_query(), "", "the draft is dropped");
+            }
+            (Err(error), Err(expected)) => {
+                assert_eq!(error, expected, "set: {}", case.name);
+                assert_eq!(bench.value(), Value::Option("Cherry"), "nothing changed");
+                assert_eq!(bench.combobox.query(), "b", "the draft stays");
+            }
+            (set, held) => panic!("{}: set {set:?}, expected {held:?}", case.name),
+        }
+    }
+}
+
+#[test]
+fn setting_the_value_never_counts_as_the_users_change() {
+    let mut bench = Bench::after(CUSTOM, Value::Empty, &[TypedTo("ban")]);
+    let out = bench.run(Set(Value::Option("Cherry")));
+    assert_eq!(out.value, ValueChange::Programmatic);
+    assert_eq!(bench.field, "Cherry");
+    assert!(bench.open(), "an open list stays open");
+    assert_eq!(bench.listed().len(), 5, "and lists every option again");
+    bench.all(&[Poll, ESCAPE, Poll]);
+    assert_eq!(
+        bench.value(),
+        Value::Option("Cherry"),
+        "the dropped draft never commits"
+    );
+    assert_eq!(bench.user_changes, 0);
+    let out = bench.run(Set(Value::Option("Cherry")));
+    assert_eq!(out.value, ValueChange::None, "the same value is no change");
+}
+
+#[test]
+fn the_typed_text_filters_the_list() {
+    fn starts_with_folding_accents(label: &str, query: &str) -> bool {
+        let plain = |text: &str| text.to_lowercase().replace('é', "e");
+        !query.is_empty() && plain(label).starts_with(&plain(query))
+    }
+    const PASTRY: &str = "Éclair, Eccles cake, Crème brûlée, !Macaron";
+    struct Case {
+        name: &'static str,
+        filter: Filter,
+        typed: &'static str,
+        listed: &'static [Key],
+    }
+    let cases = [
+        Case {
+            name: "contains, ignoring case",
+            filter: Filter::Contains,
+            typed: "CA",
+            listed: &["Eccles cake", "Macaron"],
+        },
+        Case {
+            name: "a lowercase accent matches its capital",
+            filter: Filter::Contains,
+            typed: "éc",
+            listed: &["Éclair"],
+        },
+        Case {
+            name: "accents are not folded",
+            filter: Filter::Contains,
+            typed: "ec",
+            listed: &["Eccles cake"],
+        },
+        Case {
+            name: "the text is trimmed",
+            filter: Filter::Contains,
+            typed: " cake ",
+            listed: &["Eccles cake"],
+        },
+        Case {
+            name: "spaces inside the text count",
+            filter: Filter::Contains,
+            typed: "s c",
+            listed: &["Eccles cake"],
+        },
+        Case {
+            name: "nothing matches",
+            filter: Filter::Contains,
+            typed: "zz",
+            listed: &[],
+        },
+        Case {
+            name: "the app's matcher",
+            filter: Filter::Custom(starts_with_folding_accents),
+            typed: "ec",
+            listed: &["Éclair", "Eccles cake"],
+        },
+        Case {
+            name: "no filter: the app's rows as they are",
+            filter: Filter::Off,
+            typed: "zz",
+            listed: &["Éclair", "Eccles cake", "Crème brûlée", "Macaron"],
+        },
+    ];
+    for case in cases {
+        let config = Config {
+            filter: case.filter,
+            ..STRICT
+        };
+        let mut bench = Bench::new(config, PASTRY, Value::Empty);
+        bench.all(&[TypedTo(case.typed)]);
+        assert_eq!(bench.listed(), case.listed, "{}", case.name);
+        assert_eq!(bench.combobox.filter_query(), case.typed, "{}", case.name);
+        bench.all(&[DeletedTo("")]);
+        assert_eq!(
+            bench.listed().len(),
+            4,
+            "{}: emptied text lists all",
+            case.name
+        );
+    }
+}
+
+#[test]
+fn a_list_reopened_after_a_choice_shows_every_option() {
+    let mut bench = Bench::after(STRICT, Value::Empty, &[TypedTo("ban"), DOWN, ENTER]);
+    assert_eq!(bench.value(), Value::Option("Banana"));
+    assert_eq!(bench.field, "Banana");
+    bench.all(&[ALT_DOWN]);
+    assert_eq!(
+        bench.combobox.filter_query(),
+        "",
+        "the label shown is not typed text"
+    );
+    assert_eq!(bench.listed().len(), 5);
+    assert_eq!(bench.selected(), Some("Banana"));
+    bench.all(&[TypedTo("Bananab")]);
+    assert_eq!(bench.listed(), [] as [Key; 0], "typing filters again");
+}
+
+#[test]
+fn what_opens_the_list() {
+    struct Case {
+        name: &'static str,
+        steps: &'static [Step],
+        opened: Option<Opener>,
+        highlighted: Option<Key>,
+    }
+    const DISABLE: Step = Act(Action::SetDisabled(true));
+    let cases = [
+        Case {
+            name: "typing",
+            steps: &[TypedTo("b")],
+            opened: Some(Opener::Input),
+            highlighted: None,
+        },
+        Case {
+            name: "Down, on the first enabled option",
+            steps: &[DOWN],
+            opened: Some(Opener::Keyboard(OpeningKey::Down)),
+            highlighted: Some("Apple"),
+        },
+        Case {
+            name: "Up, on the last",
+            steps: &[UP],
+            opened: Some(Opener::Keyboard(OpeningKey::Up)),
+            highlighted: Some("Cherry"),
+        },
+        Case {
+            name: "Alt+Down, on nothing",
+            steps: &[ALT_DOWN],
+            opened: Some(Opener::Keyboard(OpeningKey::AltDown)),
+            highlighted: None,
+        },
+        Case {
+            name: "a trigger button",
+            steps: &[Act(Action::Toggle)],
+            opened: Some(Opener::Press),
+            highlighted: None,
+        },
+        Case {
+            name: "the app",
+            steps: &[Act(Action::Open)],
+            opened: Some(Opener::Programmatic),
+            highlighted: None,
+        },
+        Case {
+            name: "focus alone opens nothing",
+            steps: &[Poll, Poll],
+            opened: None,
+            highlighted: None,
+        },
+        Case {
+            name: "text that changed in a field without focus",
+            steps: &[Edit("b", EditKind::Insertion, AWAY)],
+            opened: None,
+            highlighted: None,
+        },
+        Case {
+            name: "a page key on a closed list",
+            steps: &[PAGE_DOWN, PAGE_UP],
+            opened: None,
+            highlighted: None,
+        },
+        Case {
+            name: "Alt+Up on a closed list",
+            steps: &[ALT_UP],
+            opened: None,
+            highlighted: None,
+        },
+        Case {
+            name: "Enter on a closed list",
+            steps: &[ENTER],
+            opened: None,
+            highlighted: None,
+        },
+        Case {
+            name: "an arrow while composing",
+            steps: &[Composing(KeyName::Down)],
+            opened: None,
+            highlighted: None,
+        },
+        Case {
+            name: "a disabled combobox's arrow",
+            steps: &[DISABLE, DOWN],
+            opened: None,
+            highlighted: None,
+        },
+        Case {
+            name: "a disabled combobox's trigger",
+            steps: &[DISABLE, Act(Action::Toggle)],
+            opened: None,
+            highlighted: None,
+        },
+        Case {
+            name: "a disabled combobox's text",
+            steps: &[DISABLE, TypedTo("b")],
+            opened: None,
+            highlighted: None,
+        },
+    ];
+    for case in cases {
+        let mut bench = Bench::new(STRICT, FRUIT, Value::Empty);
+        let mut last = None;
+        for step in case.steps {
+            last = Some(bench.run(step.clone()));
+        }
+        let last = last.expect("a step");
+        let by = match bench.popup.phase() {
+            popup::Phase::Open { by } => Some(by),
+            popup::Phase::Closed => None,
+        };
+        assert_eq!(by, case.opened, "{}", case.name);
+        assert_eq!(bench.highlighted(), case.highlighted, "{}", case.name);
+        if case.opened.is_none() && !matches!(case.steps[0], Act(Action::SetDisabled(_))) {
+            assert!(!last.handled, "{}: the key is the field's", case.name);
+        }
+    }
+}
+
+#[test]
+fn a_trigger_and_the_app_ask_for_focus_in_the_field_as_they_open() {
+    for action in [Action::Toggle, Action::Open] {
+        let mut bench = Bench::new(STRICT, FRUIT, Value::Empty);
+        let out = bench.run(Act(action));
+        assert!(matches!(out.popup, Some(Change::Opened { .. })));
+        assert_eq!(bench.focus_asked, 1);
+    }
+    let mut bench = Bench::after(STRICT, Value::Empty, &[Act(Action::Toggle)]);
+    let out = bench.run(Act(Action::Toggle));
+    assert!(matches!(
+        out.popup,
+        Some(Change::Closed {
+            reason: CloseReason::TriggerPress,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn the_highlight_is_none_until_the_user_or_auto_highlight_places_it() {
+    struct Case {
+        name: &'static str,
+        config: Config,
+        steps: &'static [Step],
+        highlighted: Option<Key>,
+    }
+    let cases = [
+        Case {
+            name: "typing highlights nothing",
+            config: STRICT,
+            steps: &[TypedTo("b")],
+            highlighted: None,
+        },
+        Case {
+            name: "auto: the first enabled match",
+            config: AUTO,
+            steps: &[TypedTo("ap")],
+            highlighted: Some("Apple"),
+        },
+        Case {
+            name: "auto: it follows the list as the text changes",
+            config: AUTO,
+            steps: &[TypedTo("b"), TypedTo("bl")],
+            highlighted: Some("Blueberry"),
+        },
+        Case {
+            name: "auto: nothing when no enabled option matches",
+            config: AUTO,
+            steps: &[TypedTo("apr")],
+            highlighted: None,
+        },
+        Case {
+            name: "auto: nothing without text",
+            config: AUTO,
+            steps: &[TypedTo("b"), DeletedTo("")],
+            highlighted: None,
+        },
+        Case {
+            name: "auto: nothing on an open that typed nothing",
+            config: AUTO,
+            steps: &[ALT_DOWN],
+            highlighted: None,
+        },
+        Case {
+            name: "a highlight the user moved stays while its option is listed",
+            config: STRICT,
+            steps: &[TypedTo("b"), DOWN, DOWN, TypedTo("bl")],
+            highlighted: Some("Blueberry"),
+        },
+        Case {
+            name: "it stays over auto-highlight too",
+            config: AUTO,
+            steps: &[TypedTo("b"), DOWN, TypedTo("bl")],
+            highlighted: Some("Blueberry"),
+        },
+        Case {
+            name: "it drops to none once its option is filtered out",
+            config: STRICT,
+            steps: &[TypedTo("b"), DOWN, TypedTo("bl")],
+            highlighted: None,
+        },
+        Case {
+            name: "with auto, the first match takes over from a lost one",
+            config: AUTO,
+            steps: &[TypedTo("b"), UP, TypedTo("ba")],
+            highlighted: Some("Banana"),
+        },
+        Case {
+            name: "it drops when the app disables its option",
+            config: STRICT,
+            steps: &[DOWN, Rows("!Apple, Banana")],
+            highlighted: None,
+        },
+        Case {
+            name: "it drops when the app removes its option",
+            config: STRICT,
+            steps: &[DOWN, Rows("Banana, Cherry")],
+            highlighted: None,
+        },
+        Case {
+            name: "an option that comes back does not bring an old highlight with it",
+            config: STRICT,
+            steps: &[DOWN, Rows("Banana, Cherry"), Rows("Apple, Banana, Cherry")],
+            highlighted: None,
+        },
+        Case {
+            name: "the pointer over an option highlights it",
+            config: STRICT,
+            steps: &[TypedTo("b"), Hover("Blueberry")],
+            highlighted: Some("Blueberry"),
+        },
+        Case {
+            name: "and that highlight is the user's: it survives the next character",
+            config: AUTO,
+            steps: &[TypedTo("b"), Hover("Blueberry"), TypedTo("bl")],
+            highlighted: Some("Blueberry"),
+        },
+        Case {
+            name: "the pointer over a disabled option highlights nothing",
+            config: STRICT,
+            steps: &[TypedTo("ap"), Hover("Apricot")],
+            highlighted: None,
+        },
+        Case {
+            name: "Down wraps from the last option to the first",
+            config: STRICT,
+            steps: &[UP, DOWN],
+            highlighted: Some("Apple"),
+        },
+        Case {
+            name: "Up wraps from the first to the last",
+            config: STRICT,
+            steps: &[DOWN, UP],
+            highlighted: Some("Cherry"),
+        },
+        Case {
+            name: "arrows skip a disabled option",
+            config: STRICT,
+            steps: &[DOWN, DOWN],
+            highlighted: Some("Banana"),
+        },
+        Case {
+            name: "Down from nothing lands on the first",
+            config: STRICT,
+            steps: &[TypedTo("b"), DOWN],
+            highlighted: Some("Banana"),
+        },
+        Case {
+            name: "Up from nothing lands on the last",
+            config: STRICT,
+            steps: &[TypedTo("b"), UP],
+            highlighted: Some("Blueberry"),
+        },
+        Case {
+            name: "PageDown moves a page",
+            config: STRICT,
+            steps: &[DOWN, PAGE_DOWN],
+            highlighted: Some("Banana"),
+        },
+        Case {
+            name: "PageDown stops at the last option",
+            config: STRICT,
+            steps: &[DOWN, PAGE_DOWN, PAGE_DOWN, PAGE_DOWN, PAGE_DOWN],
+            highlighted: Some("Cherry"),
+        },
+        Case {
+            name: "PageUp stops at the first",
+            config: STRICT,
+            steps: &[UP, PAGE_UP, PAGE_UP, PAGE_UP, PAGE_UP],
+            highlighted: Some("Apple"),
+        },
+        Case {
+            name: "PageUp from nothing lands on the last",
+            config: STRICT,
+            steps: &[ALT_DOWN, PAGE_UP],
+            highlighted: Some("Cherry"),
+        },
+        Case {
+            name: "arrows while composing move nothing",
+            config: STRICT,
+            steps: &[DOWN, Composing(KeyName::Down), Composing(KeyName::Up)],
+            highlighted: Some("Apple"),
+        },
+    ];
+    for case in cases {
+        let bench = Bench::after(case.config, Value::Empty, case.steps);
+        assert_eq!(bench.highlighted(), case.highlighted, "{}", case.name);
+        assert_eq!(
+            bench.selected(),
+            None,
+            "{}: a highlight selects nothing",
+            case.name
+        );
+    }
+}
+
+#[test]
+fn caret_and_text_keys_stay_the_fields() {
+    let caret_keys = [
+        Step::Key(KeyName::Home, PLAIN),
+        Step::Key(KeyName::End, PLAIN),
+        Step::Key(KeyName::Left, PLAIN),
+        Step::Key(KeyName::Right, PLAIN),
+        Step::Key(KeyName::Space, PLAIN),
+        Step::Key(KeyName::Text("b"), PLAIN),
+        Step::Key(KeyName::Down, SHIFT),
+        Step::Key(KeyName::Up, SHIFT),
+        Step::Key(KeyName::End, SHIFT),
+    ];
+    for step in caret_keys {
+        let mut bench = Bench::after(STRICT, Value::Empty, &[TypedTo("b"), DOWN]);
+        let out = bench.run(step.clone());
+        assert!(!out.handled, "{step:?}");
+        assert_eq!(bench.highlighted(), Some("Banana"), "{step:?}");
+        assert!(bench.open(), "{step:?}");
+    }
+}
+
+#[test]
+fn every_move_reveals_and_a_poll_that_changes_nothing_does_not() {
+    struct Case {
+        name: &'static str,
+        config: Config,
+        steps: &'static [Step],
+        revealed: &'static [Key],
+    }
+    let cases = [
+        Case {
+            name: "each arrow",
+            config: STRICT,
+            steps: &[DOWN, DOWN, UP],
+            revealed: &["Apple", "Banana", "Apple"],
+        },
+        Case {
+            name: "a page key that can go no further still reveals",
+            config: STRICT,
+            steps: &[UP, PAGE_DOWN, PAGE_DOWN],
+            revealed: &["Cherry", "Cherry", "Cherry"],
+        },
+        Case {
+            name: "a filter that moves the automatic highlight reveals once",
+            config: AUTO,
+            steps: &[TypedTo("b"), Poll, Poll, TypedTo("bl"), Poll],
+            revealed: &["Banana", "Blueberry"],
+        },
+        Case {
+            name: "a filter that moves the highlighted option's place reveals once",
+            config: STRICT,
+            steps: &[TypedTo("b"), UP, TypedTo("bl"), Poll],
+            revealed: &["Blueberry", "Blueberry"],
+        },
+        Case {
+            name: "polls after a move reveal nothing more",
+            config: STRICT,
+            steps: &[DOWN, Poll, Poll, Poll],
+            revealed: &["Apple"],
+        },
+        Case {
+            name: "the pointer is already on the option it highlights",
+            config: STRICT,
+            steps: &[ALT_DOWN, Hover("Cherry"), Poll],
+            revealed: &[],
+        },
+    ];
+    for case in cases {
+        let bench = Bench::after(case.config, Value::Empty, case.steps);
+        assert_eq!(bench.revealed, case.revealed, "{}", case.name);
+    }
+}
+
+#[test]
+fn enter_commits_the_highlight_then_an_exact_label_then_custom_text() {
+    struct Case {
+        name: &'static str,
+        config: Config,
+        steps: &'static [Step],
+        value: Value<Key>,
+        field: &'static str,
+        open: bool,
+        user_changes: usize,
+    }
+    let cases = [
+        Case {
+            name: "the highlighted option",
+            config: STRICT,
+            steps: &[TypedTo("b"), DOWN, DOWN, ENTER],
+            value: Value::Option("Blueberry"),
+            field: "Blueberry",
+            open: false,
+            user_changes: 1,
+        },
+        Case {
+            name: "an exact label, trimmed and ignoring case",
+            config: STRICT,
+            steps: &[TypedTo(" cherry "), ENTER],
+            value: Value::Option("Cherry"),
+            field: "Cherry",
+            open: false,
+            user_changes: 1,
+        },
+        Case {
+            name: "an exact label wins over custom text",
+            config: CUSTOM,
+            steps: &[TypedTo("cherry"), ENTER],
+            value: Value::Option("Cherry"),
+            field: "Cherry",
+            open: false,
+            user_changes: 1,
+        },
+        Case {
+            name: "a disabled option's exact label commits nothing",
+            config: STRICT,
+            steps: &[TypedTo("apricot"), ENTER],
+            value: Value::Empty,
+            field: "apricot",
+            open: true,
+            user_changes: 0,
+        },
+        Case {
+            name: "custom text, trimmed",
+            config: CUSTOM,
+            steps: &[TypedTo(" Durian "), ENTER],
+            value: Value::Custom("Durian".to_owned()),
+            field: "Durian",
+            open: false,
+            user_changes: 1,
+        },
+        Case {
+            name: "a disabled option's label is custom text like any other",
+            config: CUSTOM,
+            steps: &[TypedTo("apricot"), ENTER],
+            value: Value::Custom("apricot".to_owned()),
+            field: "apricot",
+            open: false,
+            user_changes: 1,
+        },
+        Case {
+            name: "nothing to commit: the list stays",
+            config: STRICT,
+            steps: &[TypedTo("zz"), ENTER],
+            value: Value::Empty,
+            field: "zz",
+            open: true,
+            user_changes: 0,
+        },
+        Case {
+            name: "no text is no custom value",
+            config: CUSTOM,
+            steps: &[ALT_DOWN, ENTER],
+            value: Value::Empty,
+            field: "",
+            open: true,
+            user_changes: 0,
+        },
+        Case {
+            name: "the committed option again is no change",
+            config: STRICT,
+            steps: &[DOWN, ENTER, DOWN, ENTER],
+            value: Value::Option("Apple"),
+            field: "Apple",
+            open: false,
+            user_changes: 1,
+        },
+        Case {
+            name: "a held Enter commits once",
+            config: STRICT,
+            steps: &[DOWN, ENTER, Repeat(KeyName::Enter)],
+            value: Value::Option("Apple"),
+            field: "Apple",
+            open: false,
+            user_changes: 1,
+        },
+        Case {
+            name: "Enter while composing is the input method's",
+            config: CUSTOM,
+            steps: &[TypedTo("b"), DOWN, Composing(KeyName::Enter)],
+            value: Value::Empty,
+            field: "b",
+            open: true,
+            user_changes: 0,
+        },
+        Case {
+            name: "a press on an option",
+            config: STRICT,
+            steps: &[TypedTo("b"), Act(Action::Choose("Blueberry"))],
+            value: Value::Option("Blueberry"),
+            field: "Blueberry",
+            open: false,
+            user_changes: 1,
+        },
+        Case {
+            name: "a press on a disabled option",
+            config: STRICT,
+            steps: &[TypedTo("ap"), Act(Action::Choose("Apricot"))],
+            value: Value::Empty,
+            field: "ap",
+            open: true,
+            user_changes: 0,
+        },
+        Case {
+            name: "a press on an option the filter no longer lists",
+            config: STRICT,
+            steps: &[TypedTo("b"), TypedTo("bl"), Act(Action::Choose("Banana"))],
+            value: Value::Empty,
+            field: "bl",
+            open: true,
+            user_changes: 0,
+        },
+    ];
+    for case in cases {
+        let mut bench = Bench::new(case.config, FRUIT, Value::Empty);
+        let mut last = None;
+        for step in case.steps {
+            last = Some(bench.run(step.clone()));
+        }
+        assert_eq!(bench.value(), case.value, "{}", case.name);
+        assert_eq!(bench.field, case.field, "{}", case.name);
+        assert_eq!(bench.open(), case.open, "{}", case.name);
+        assert_eq!(bench.user_changes, case.user_changes, "{}", case.name);
+        if matches!(case.steps.last(), Some(Step::Key(KeyName::Enter, _))) {
+            assert!(last.expect("a step").handled, "{}: consumed", case.name);
+        }
+    }
+}
+
+#[test]
+fn enter_takes_the_highlight_over_an_option_the_text_names() {
+    let mut bench = Bench::new(CUSTOM, "Pear, Pearl", Value::Empty);
+    bench.all(&[TypedTo("pear"), DOWN, DOWN]);
+    assert_eq!(bench.listed(), ["Pear", "Pearl"]);
+    assert_eq!(bench.highlighted(), Some("Pearl"));
+    bench.all(&[ENTER]);
+    assert_eq!(bench.value(), Value::Option("Pearl"));
+    assert_eq!(bench.field, "Pearl");
+}
+
+#[test]
+fn every_close_that_is_no_commit_puts_the_text_back_or_keeps_it_as_the_value() {
+    const WAYS_OUT: [(&str, Step); 9] = [
+        ("Escape", ESCAPE),
+        ("Alt+Up", ALT_UP),
+        ("Tab", TAB),
+        ("the trigger", Act(Action::Toggle)),
+        ("focus leaving", ClosedBy(CloseReason::FocusOut)),
+        ("window blur", ClosedBy(CloseReason::WindowBlur)),
+        ("Escape heard by the page", ClosedBy(CloseReason::Escape)),
+        ("its parent closing", ClosedBy(CloseReason::ParentClose)),
+        ("a modal taking over", ClosedBy(CloseReason::Takeover)),
+    ];
+    struct Case {
+        name: &'static str,
+        config: Config,
+        typed: &'static str,
+        value: Value<Key>,
+        field: &'static str,
+        user_changes: usize,
+    }
+    let cases = [
+        Case {
+            name: "listed only: the label comes back",
+            config: STRICT,
+            typed: "Bananax",
+            value: Value::Option("Banana"),
+            field: "Banana",
+            user_changes: 0,
+        },
+        Case {
+            name: "custom allowed: the text is the value",
+            config: CUSTOM,
+            typed: " Durian ",
+            value: Value::Custom("Durian".to_owned()),
+            field: "Durian",
+            user_changes: 1,
+        },
+        Case {
+            name: "custom allowed: the label typed back is no change",
+            config: CUSTOM,
+            typed: "Banana",
+            value: Value::Option("Banana"),
+            field: "Banana",
+            user_changes: 0,
+        },
+        Case {
+            name: "custom allowed: spaces alone are no value",
+            config: CUSTOM,
+            typed: "  ",
+            value: Value::Option("Banana"),
+            field: "Banana",
+            user_changes: 0,
+        },
+    ];
+    for case in cases {
+        for (way, step) in WAYS_OUT {
+            let name = format!("{}, closed by {way}", case.name);
+            let mut bench = Bench::new(case.config, FRUIT, Value::Option("Banana"));
+            bench.all(&[TypedTo(case.typed)]);
+            assert!(bench.open(), "{name}");
+            let out = bench.run(step.clone());
+            assert!(!bench.open(), "{name}");
+            assert_eq!(bench.value(), case.value, "{name}");
+            assert_eq!(bench.field, case.field, "{name}");
+            assert_eq!(bench.user_changes, case.user_changes, "{name}");
+            assert_eq!(
+                bench.combobox.filter_query(),
+                "",
+                "{name}: the draft is spent"
+            );
+            if matches!(step, TAB) {
+                assert!(!out.handled, "{name}: Tab goes on to move focus");
+            }
+
+            let settled = bench.field.clone();
+            bench.field = Shown::text("left alone");
+            bench.all(&[Poll, PollWith(AWAY), Poll]);
+            assert_eq!(
+                bench.field, "left alone",
+                "{name}: settling again writes nothing"
+            );
+            assert_eq!(
+                bench.user_changes, case.user_changes,
+                "{name}: and tells no one"
+            );
+            assert!(!bench.open(), "{name}: and opens nothing");
+            assert_eq!(bench.value(), case.value, "{name}");
+            let _ = settled;
+        }
+    }
+}
+
+#[test]
+fn emptied_text_clears_the_value_on_every_close_but_escape() {
+    struct Case {
+        name: &'static str,
+        close: Step,
+        value: Value<Key>,
+        field: &'static str,
+        user_changes: usize,
+    }
+    let cleared = |name, close| Case {
+        name,
+        close,
+        value: Value::Empty,
+        field: "",
+        user_changes: 1,
+    };
+    let kept = |name, close| Case {
+        name,
+        close,
+        value: Value::Option("Banana"),
+        field: "Banana",
+        user_changes: 0,
+    };
+    let cases = [
+        cleared("Tab", TAB),
+        cleared("the trigger", Act(Action::Toggle)),
+        cleared("focus leaving", ClosedBy(CloseReason::FocusOut)),
+        cleared("window blur", ClosedBy(CloseReason::WindowBlur)),
+        cleared("its parent closing", ClosedBy(CloseReason::ParentClose)),
+        kept("Escape", ESCAPE),
+        kept("Alt+Up", ALT_UP),
+    ];
+    for config in [STRICT, CUSTOM] {
+        for case in &cases {
+            let mut bench = Bench::new(config, FRUIT, Value::Option("Banana"));
+            bench.all(&[DeletedTo(""), case.close.clone()]);
+            assert_eq!(bench.value(), case.value, "{}", case.name);
+            assert_eq!(bench.field, case.field, "{}", case.name);
+            assert_eq!(bench.user_changes, case.user_changes, "{}", case.name);
+            assert!(!bench.open(), "{}", case.name);
+        }
+    }
+}
+
+#[test]
+fn an_edit_belongs_to_the_session_it_was_made_in() {
+    let field_gone = |bench: &mut Bench, text: &'static str, session| {
+        bench.field = Shown::text(text);
+        let _ = bench.apply(Input::Edited(ObservedEdit {
+            session,
+            text: text.to_owned(),
+            kind: EditKind::Insertion,
+        }));
+        bench.apply(Input::Synchronize(AWAY))
+    };
+
+    let mut bench = Bench::after(CUSTOM, Value::Empty, &[TypedTo("Dur")]);
+    let open = bench.popup.session();
+    let _ = bench
+        .popup
+        .apply(popup::Input::Close(CloseReason::FocusOut));
+    let _ = field_gone(&mut bench, "Durian", open);
+    assert_eq!(
+        bench.value(),
+        custom("Durian"),
+        "text an input method committed as focus left is part of what settles"
+    );
+    assert_eq!(bench.user_changes, 1);
+    assert!(!bench.open());
+
+    let mut bench = Bench::after(STRICT, Value::Option("Apple"), &[TypedTo("Applex")]);
+    let open = bench.popup.session();
+    let _ = bench
+        .popup
+        .apply(popup::Input::Close(CloseReason::FocusOut));
+    let _ = field_gone(&mut bench, "Applexy", open);
+    assert_eq!(
+        bench.field, "Apple",
+        "listed only: it is put back with the rest"
+    );
+    assert_eq!(bench.user_changes, 0);
+
+    let mut bench = Bench::new(STRICT, FRUIT, Value::Option("Apple"));
+    let stale = bench.popup.session();
+    bench.all(&[ALT_DOWN, ESCAPE]);
+    bench.field = Shown::text("Applex");
+    let _ = bench.apply(Input::Edited(ObservedEdit {
+        session: stale,
+        text: "Applex".to_owned(),
+        kind: EditKind::Insertion,
+    }));
+    let _ = bench.apply(Input::Synchronize(AT_END));
+    assert!(
+        !bench.open(),
+        "an edit from a session that ended opens nothing"
+    );
+    assert_eq!(bench.field, "Apple", "and is put back");
+
+    let mut bench = Bench::new(CUSTOM, FRUIT, Value::Empty);
+    let closed = bench.popup.session();
+    let out = field_gone(&mut bench, "Durian", closed);
+    assert!(
+        !bench.open(),
+        "text that changed in a field without focus opens nothing"
+    );
+    assert_eq!(out.popup, None, "not even for a moment");
+    assert_eq!(
+        bench.value(),
+        custom("Durian"),
+        "it settles as a close would"
+    );
+    assert!(bench.said.is_empty(), "and nothing is announced");
+}
+
+#[test]
+fn an_open_list_closes_once_its_field_is_no_longer_active() {
+    for (config, value, field) in [
+        (STRICT, Value::Option("Apple"), "Apple"),
+        (CUSTOM, custom("Applex"), "Applex"),
+    ] {
+        let mut bench = Bench::after(config, Value::Option("Apple"), &[TypedTo("Applex")]);
+        let out = bench.run(PollWith(AWAY));
+        assert!(matches!(
+            out.popup,
+            Some(Change::Closed {
+                reason: CloseReason::FocusOut,
+                ..
+            })
+        ));
+        assert_eq!(bench.value(), value);
+        assert_eq!(bench.field, field);
+    }
+}
+
+#[test]
+fn a_commit_is_never_undone_by_the_settling_that_follows_its_close() {
+    let mut bench = Bench::after(CUSTOM, Value::Empty, &[TypedTo("b"), DOWN, ENTER]);
+    assert_eq!(bench.value(), Value::Option("Banana"));
+    bench.field = Shown::text("left alone");
+    bench.all(&[Poll, PollWith(AWAY), ESCAPE, Poll]);
+    assert_eq!(bench.value(), Value::Option("Banana"));
+    assert_eq!(bench.field, "left alone");
+    assert_eq!(bench.user_changes, 1);
+}
+
+#[test]
+fn a_change_is_an_insertion_or_a_deletion_by_the_field_as_it_was_before_it() {
+    struct Case {
+        name: &'static str,
+        before: &'static str,
+        selected: std::ops::Range<usize>,
+        after: &'static str,
+        kind: EditKind,
+    }
+    use EditKind::{Deletion, Insertion};
+    let cases = [
+        Case {
+            name: "a character typed at the end",
+            before: "a",
+            selected: 1..1,
+            after: "ap",
+            kind: Insertion,
+        },
+        Case {
+            name: "a character deleted at the end",
+            before: "ap",
+            selected: 2..2,
+            after: "a",
+            kind: Deletion,
+        },
+        Case {
+            name: "select-all, then a character: shorter, and still an insertion",
+            before: "Apple",
+            selected: 0..5,
+            after: "b",
+            kind: Insertion,
+        },
+        Case {
+            name: "a character typed over a selected completion",
+            before: "apple",
+            selected: 2..5,
+            after: "app",
+            kind: Insertion,
+        },
+        Case {
+            name: "Backspace over a selected completion",
+            before: "apple",
+            selected: 2..5,
+            after: "ap",
+            kind: Deletion,
+        },
+        Case {
+            name: "Backspace at the end after the completion lost its selection",
+            before: "apple",
+            selected: 5..5,
+            after: "appl",
+            kind: Deletion,
+        },
+        Case {
+            name: "a cut of everything",
+            before: "apple",
+            selected: 0..5,
+            after: "",
+            kind: Deletion,
+        },
+        Case {
+            name: "a cut from the middle",
+            before: "apple",
+            selected: 1..3,
+            after: "ale",
+            kind: Deletion,
+        },
+        Case {
+            name: "an undo that takes typed text away",
+            before: "apple",
+            selected: 5..5,
+            after: "app",
+            kind: Deletion,
+        },
+        Case {
+            name: "an undo that brings text back",
+            before: "app",
+            selected: 3..3,
+            after: "apple",
+            kind: Insertion,
+        },
+        Case {
+            name: "an assistive technology sets a shorter value",
+            before: "Apple",
+            selected: 5..5,
+            after: "App",
+            kind: Deletion,
+        },
+        Case {
+            name: "an assistive technology sets another value",
+            before: "Apple",
+            selected: 5..5,
+            after: "Cherry",
+            kind: Insertion,
+        },
+        Case {
+            name: "a paste in the middle",
+            before: "ae",
+            selected: 1..1,
+            after: "apple",
+            kind: Insertion,
+        },
+        Case {
+            name: "a multibyte character typed",
+            before: "é",
+            selected: 2..2,
+            after: "éc",
+            kind: Insertion,
+        },
+        Case {
+            name: "a multibyte character deleted",
+            before: "éé",
+            selected: 4..4,
+            after: "é",
+            kind: Deletion,
+        },
+        Case {
+            name: "a selection that is no part of the change",
+            before: "apple",
+            selected: 2..5,
+            after: "a",
+            kind: Deletion,
+        },
+        Case {
+            name: "a selection that splits a character is ignored",
+            before: "éa",
+            selected: 1..2,
+            after: "éab",
+            kind: Insertion,
+        },
+    ];
+    for case in cases {
+        let kind = EditKind::classify(case.before, case.selected, case.after);
+        assert_eq!(kind, case.kind, "{}", case.name);
+    }
+}
+
+#[test]
+fn an_insertion_at_the_end_completes_the_first_option_that_starts_with_it() {
+    const ROWS: &str = "!Apricot, Apple, Banana, İzmir, Ünye, Straße, a";
+    const MIDDLE: Field = Field {
+        caret_at_end: false,
+        ..AT_END
+    };
+    const COMPOSING: Field = Field {
+        composing: true,
+        ..AT_END
+    };
+    struct Case {
+        name: &'static str,
+        config: Config,
+        edit: (&'static str, EditKind, Field),
+        field: (&'static str, &'static str),
+    }
+    use EditKind::{Deletion, Insertion};
+    let cases = [
+        Case {
+            name: "the first enabled option, in the case the user typed",
+            config: INLINE,
+            edit: ("ap", Insertion, AT_END),
+            field: ("ap", "ple"),
+        },
+        Case {
+            name: "capitals stay as typed too",
+            config: INLINE,
+            edit: ("BAN", Insertion, AT_END),
+            field: ("BAN", "ana"),
+        },
+        Case {
+            name: "a match in the middle of a label is nothing to append",
+            config: INLINE,
+            edit: ("an", Insertion, AT_END),
+            field: ("an", ""),
+        },
+        Case {
+            name: "a deletion completes nothing",
+            config: INLINE,
+            edit: ("ap", Deletion, AT_END),
+            field: ("ap", ""),
+        },
+        Case {
+            name: "an insertion away from the end completes nothing",
+            config: INLINE,
+            edit: ("ap", Insertion, MIDDLE),
+            field: ("ap", ""),
+        },
+        Case {
+            name: "nor one made while composing",
+            config: INLINE,
+            edit: ("ap", Insertion, COMPOSING),
+            field: ("ap", ""),
+        },
+        Case {
+            name: "nor one without the option",
+            config: STRICT,
+            edit: ("ap", Insertion, AT_END),
+            field: ("ap", ""),
+        },
+        Case {
+            name: "a whole label has nothing left to add",
+            config: INLINE,
+            edit: ("banana", Insertion, AT_END),
+            field: ("banana", ""),
+        },
+        Case {
+            name: "a multibyte prefix is cut at the label's own characters",
+            config: INLINE,
+            edit: ("ü", Insertion, AT_END),
+            field: ("ü", "nye"),
+        },
+        Case {
+            name: "a capital whose lowercase is two characters matches whole",
+            config: INLINE,
+            edit: ("İ", Insertion, AT_END),
+            field: ("İ", "zmir"),
+        },
+        Case {
+            name: "and never by half: a plain i is no prefix of it",
+            config: INLINE,
+            edit: ("i", Insertion, AT_END),
+            field: ("i", ""),
+        },
+        Case {
+            name: "a prefix ending past a multibyte character",
+            config: INLINE,
+            edit: ("straß", Insertion, AT_END),
+            field: ("straß", "e"),
+        },
+        Case {
+            name: "no text is no prefix",
+            config: INLINE,
+            edit: ("", Insertion, AT_END),
+            field: ("", ""),
+        },
+        Case {
+            name: "leading space typed is no prefix",
+            config: INLINE,
+            edit: (" ap", Insertion, AT_END),
+            field: (" ap", ""),
+        },
+    ];
+    for case in cases {
+        let mut bench = Bench::new(case.config, ROWS, Value::Empty);
+        let (text, kind, field) = case.edit;
+        let _ = bench.run(Edit(text, kind, field));
+        assert_eq!(bench.field, case.field, "{}", case.name);
+        assert_eq!(
+            bench.combobox.query(),
+            text,
+            "{}: the typed text",
+            case.name
+        );
+        assert_eq!(
+            bench.highlighted(),
+            None,
+            "{}: completing highlights nothing",
+            case.name
+        );
+    }
+}
+
+#[test]
+fn only_the_last_of_several_changes_decides_whether_the_text_is_completed() {
+    struct Case {
+        name: &'static str,
+        last: EditKind,
+        field: (&'static str, &'static str),
+    }
+    let cases = [
+        Case {
+            name: "type, type",
+            last: EditKind::Insertion,
+            field: ("ap", "ple"),
+        },
+        Case {
+            name: "type, delete",
+            last: EditKind::Deletion,
+            field: ("ap", ""),
+        },
+    ];
+    for case in cases {
+        let mut bench = Bench::new(INLINE, FRUIT, Value::Empty);
+        let session = bench.popup.session();
+        for (text, kind) in [("apx", EditKind::Insertion), ("ap", case.last)] {
+            bench.field = Shown::text(text);
+            let _ = bench.apply(Input::Edited(ObservedEdit {
+                session,
+                text: text.to_owned(),
+                kind,
+            }));
+        }
+        let _ = bench.apply(Input::Synchronize(AT_END));
+        assert_eq!(bench.field, case.field, "{}", case.name);
+        assert!(bench.open(), "{}", case.name);
+        assert_eq!(bench.said.len(), 1, "{}: one announcement", case.name);
+    }
+}
+
+#[test]
+fn a_completion_is_typed_text_only_once_it_is_accepted() {
+    struct Case {
+        name: &'static str,
+        config: Config,
+        steps: &'static [Step],
+        field: (&'static str, &'static str),
+        query: &'static str,
+        value: Value<Key>,
+        open: bool,
+    }
+    let cases = [
+        Case {
+            name: "it is not typed text, and does not filter",
+            config: INLINE,
+            steps: &[TypedTo("b")],
+            field: ("b", "anana"),
+            query: "b",
+            value: Value::Empty,
+            open: true,
+        },
+        Case {
+            name: "deleting it completes nothing again",
+            config: INLINE,
+            steps: &[TypedTo("b"), DeletedTo("b")],
+            field: ("b", ""),
+            query: "b",
+            value: Value::Empty,
+            open: true,
+        },
+        Case {
+            name: "typing over it completes again",
+            config: INLINE,
+            steps: &[TypedTo("b"), TypedTo("bl")],
+            field: ("bl", "ueberry"),
+            query: "bl",
+            value: Value::Empty,
+            open: true,
+        },
+        Case {
+            name: "Right accepts it",
+            config: INLINE,
+            steps: &[TypedTo("b"), RIGHT],
+            field: ("banana", ""),
+            query: "banana",
+            value: Value::Empty,
+            open: true,
+        },
+        Case {
+            name: "End accepts it",
+            config: INLINE,
+            steps: &[TypedTo("b"), END],
+            field: ("banana", ""),
+            query: "banana",
+            value: Value::Empty,
+            open: true,
+        },
+        Case {
+            name: "Escape drops it and closes in one press",
+            config: INLINE,
+            steps: &[TypedTo("b"), ESCAPE],
+            field: ("", ""),
+            query: "",
+            value: Value::Empty,
+            open: false,
+        },
+        Case {
+            name: "with custom text allowed, Escape keeps only what was typed",
+            config: INLINE_CUSTOM,
+            steps: &[TypedTo("b"), ESCAPE],
+            field: ("b", ""),
+            query: "b",
+            value: Value::Custom("b".to_owned()),
+            open: false,
+        },
+        Case {
+            name: "a close elsewhere keeps only what was typed too",
+            config: INLINE_CUSTOM,
+            steps: &[TypedTo("b"), ClosedBy(CloseReason::FocusOut)],
+            field: ("b", ""),
+            query: "b",
+            value: Value::Custom("b".to_owned()),
+            open: false,
+        },
+        Case {
+            name: "an accepted completion is typed text when the list closes",
+            config: INLINE_CUSTOM,
+            steps: &[TypedTo("b"), END, ESCAPE],
+            field: ("banana", ""),
+            query: "banana",
+            value: Value::Custom("banana".to_owned()),
+            open: false,
+        },
+        Case {
+            name: "Enter commits what was typed, by label",
+            config: INLINE,
+            steps: &[TypedTo("b"), END, ENTER],
+            field: ("Banana", ""),
+            query: "Banana",
+            value: Value::Option("Banana"),
+            open: false,
+        },
+        Case {
+            name: "Clear drops it",
+            config: INLINE,
+            steps: &[TypedTo("b"), Act(Action::Clear)],
+            field: ("", ""),
+            query: "",
+            value: Value::Empty,
+            open: true,
+        },
+    ];
+    for case in cases {
+        let mut bench = Bench::after(case.config, Value::Empty, case.steps);
+        assert_eq!(bench.field, case.field, "{}", case.name);
+        assert_eq!(bench.combobox.query(), case.query, "{}", case.name);
+        assert_eq!(bench.value(), case.value, "{}", case.name);
+        assert_eq!(bench.open(), case.open, "{}", case.name);
+        let out = bench.run(RIGHT);
+        let completion_shown = !case.field.1.is_empty();
+        assert_eq!(
+            out.handled, completion_shown,
+            "{}: Right with no completion",
+            case.name
+        );
+    }
+}
+
+#[test]
+fn right_with_no_completion_and_shift_end_are_the_carets() {
+    let mut bench = Bench::after(INLINE, Value::Empty, &[TypedTo("zz")]);
+    assert!(!bench.run(RIGHT).handled);
+    assert!(!bench.run(END).handled);
+    let mut bench = Bench::after(INLINE, Value::Empty, &[TypedTo("b")]);
+    assert!(!bench.run(Step::Key(KeyName::End, SHIFT)).handled);
+    assert_eq!(
+        bench.combobox.query(),
+        "b",
+        "extending the selection accepts nothing"
+    );
+}
+
+#[test]
+fn a_clear_empties_text_and_value_without_opening_or_closing() {
+    let mut bench = Bench::new(STRICT, FRUIT, Value::Option("Banana"));
+    let out = bench.run(Act(Action::Clear));
+    assert_eq!(out.value, ValueChange::User);
+    assert_eq!(out.popup, None);
+    assert_eq!(bench.value(), Value::Empty);
+    assert_eq!(bench.field, "");
+    assert!(!bench.open());
+    let out = bench.run(Act(Action::Clear));
+    assert_eq!(
+        out.value,
+        ValueChange::None,
+        "clearing nothing tells no one"
+    );
+
+    let mut bench = Bench::after(STRICT, Value::Option("Banana"), &[TypedTo("Bananab"), DOWN]);
+    let out = bench.run(Act(Action::Clear));
+    assert_eq!(out.popup, None);
+    assert!(bench.open(), "an open list stays open");
+    assert_eq!(bench.listed().len(), 5, "and lists every option");
+    assert_eq!(bench.value(), Value::Empty);
+    assert_eq!(bench.field, "");
+    bench.all(&[ESCAPE, Poll]);
+    assert_eq!(
+        bench.value(),
+        Value::Empty,
+        "the cleared text never comes back"
+    );
+    assert_eq!(bench.user_changes, 1);
+}
+
+#[test]
+fn a_count_is_announced_when_it_changes_and_never_otherwise() {
+    use Announcement::NoResults;
+    fn results(count: usize) -> Announcement {
+        Announcement::ResultCount(std::num::NonZeroUsize::new(count).unwrap())
+    }
+    struct Case {
+        name: &'static str,
+        config: Config,
+        steps: &'static [Step],
+        said: Vec<Announcement>,
+    }
+    const UNFILTERED: Config = Config {
+        filter: Filter::Off,
+        ..STRICT
+    };
+    let cases = [
+        Case {
+            name: "the first filter change says its count",
+            config: STRICT,
+            steps: &[TypedTo("b")],
+            said: vec![results(2)],
+        },
+        Case {
+            name: "the same count again is silent",
+            config: STRICT,
+            steps: &[
+                TypedTo("b"),
+                TypedTo("bl"),
+                DeletedTo("b"),
+                TypedTo("bl"),
+                TypedTo("blu"),
+            ],
+            said: vec![results(2), results(1), results(2), results(1)],
+        },
+        Case {
+            name: "an unchanged count across different text is silent",
+            config: STRICT,
+            steps: &[TypedTo("ban"), TypedTo("bana"), TypedTo("banan")],
+            said: vec![results(1)],
+        },
+        Case {
+            name: "nothing listed has words of its own",
+            config: STRICT,
+            steps: &[TypedTo("b"), TypedTo("bz"), TypedTo("bzz")],
+            said: vec![results(2), NoResults],
+        },
+        Case {
+            name: "polls say nothing",
+            config: STRICT,
+            steps: &[TypedTo("b"), Poll, Poll, Poll],
+            said: vec![results(2)],
+        },
+        Case {
+            name: "an open that typed nothing says nothing",
+            config: STRICT,
+            steps: &[DOWN, DOWN, Poll, ALT_UP, ALT_DOWN, Poll],
+            said: vec![],
+        },
+        Case {
+            name: "a move says nothing",
+            config: STRICT,
+            steps: &[TypedTo("b"), DOWN, Hover("Blueberry"), Poll],
+            said: vec![results(2)],
+        },
+        Case {
+            name: "text that changed without opening the list says nothing",
+            config: STRICT,
+            steps: &[Edit("b", EditKind::Insertion, AWAY), Poll],
+            said: vec![],
+        },
+        Case {
+            name: "each open starts over: the same count is said again",
+            config: STRICT,
+            steps: &[TypedTo("b"), ESCAPE, TypedTo("b")],
+            said: vec![results(2), results(2)],
+        },
+        Case {
+            name: "the app's rows changing count is said without a keystroke",
+            config: UNFILTERED,
+            steps: &[
+                TypedTo("b"),
+                Rows("Banana, Blueberry"),
+                Poll,
+                Rows("Banana"),
+                Poll,
+            ],
+            said: vec![results(5), results(2), results(1)],
+        },
+        Case {
+            name: "the app's rows changing to the same count is silent",
+            config: UNFILTERED,
+            steps: &[TypedTo("b"), Rows("Kiwi, Lime, Mango, Nectarine, Orange")],
+            said: vec![results(5)],
+        },
+        Case {
+            name: "rows that arrive before anything was typed are said",
+            config: UNFILTERED,
+            steps: &[ALT_DOWN, Rows("Banana")],
+            said: vec![results(1)],
+        },
+        Case {
+            name: "a clear that changes what is listed is said",
+            config: STRICT,
+            steps: &[TypedTo("b"), Act(Action::Clear)],
+            said: vec![results(2), results(5)],
+        },
+    ];
+    for case in cases {
+        let bench = Bench::after(case.config, Value::Empty, case.steps);
+        assert_eq!(bench.said, case.said, "{}", case.name);
+    }
+}
+
+#[test]
+fn an_app_that_filters_its_own_rows_is_heard_after_it_has() {
+    const UNFILTERED: Config = Config {
+        filter: Filter::Off,
+        ..STRICT
+    };
+    let mut bench = Bench::new(UNFILTERED, FRUIT, Value::Empty);
+    let typed = |bench: &mut Bench, text: &'static str, filtered: &'static str| {
+        let session = bench.popup.session();
+        let out = bench.apply(Input::Edited(ObservedEdit {
+            session,
+            text: text.to_owned(),
+            kind: EditKind::Insertion,
+        }));
+        assert!(out.effects.is_empty(), "recording the text reads no rows");
+        assert_eq!(bench.combobox.filter_query(), text);
+        bench.rows = rows(filtered);
+        bench.apply(Input::Synchronize(AT_END))
+    };
+    let _ = typed(&mut bench, "b", "Banana, Blueberry");
+    let _ = typed(&mut bench, "bl", "Blueberry");
+    let _ = typed(&mut bench, "blx", "Blueberry");
+    let two = Announcement::ResultCount(std::num::NonZeroUsize::new(2).unwrap());
+    let one = Announcement::ResultCount(std::num::NonZeroUsize::MIN);
+    assert_eq!(
+        bench.said,
+        [two, one],
+        "the counts are the app's, each said once"
+    );
+    assert_eq!(bench.listed(), ["Blueberry"]);
+}
+
+#[test]
+fn the_listed_options_follow_the_apps_rows_as_they_are_now() {
+    let mut bench = Bench::after(STRICT, Value::Option("Apricot"), &[ALT_DOWN]);
+    assert_eq!(
+        bench.selected(),
+        Some("Apricot"),
+        "a disabled option still reads selected"
+    );
+    assert_eq!(bench.highlighted(), None, "selecting is not highlighting");
+
+    bench.all(&[Rows("Cherry, Banana, Apricot, Avocado")]);
+    let view = bench.combobox.presentation(&bench.rows, &bench.popup);
+    let keys: Vec<Key> = (0..view.len()).map(|i| *view.key(i)).collect();
+    assert_eq!(keys, ["Cherry", "Banana", "Apricot", "Avocado"]);
+    for (index, key) in keys.iter().enumerate() {
+        assert_eq!(view.index_of(key), Some(index));
+        assert_eq!(view.source_index(index), index);
+    }
+    assert_eq!(view.index_of(&"Apple"), None);
+    assert_eq!(view.selected(), Some(2));
+
+    bench.all(&[TypedTo("a")]);
+    let view = bench.combobox.presentation(&bench.rows, &bench.popup);
+    let sources: Vec<usize> = (0..view.len()).map(|i| view.source_index(i)).collect();
+    assert_eq!(sources, [1, 2, 3], "filtered places name the app's rows");
+    assert_eq!(view.selected(), Some(1));
+
+    bench.all(&[Rows("Cherry, Banana"), ESCAPE]);
+    assert_eq!(
+        bench.field, "Apricot",
+        "a chosen option's label outlives its row"
+    );
+    assert_eq!(bench.value(), Value::Option("Apricot"));
+
+    let closed = bench.combobox.presentation(&bench.rows, &bench.popup);
+    assert!(!closed.is_open());
+    assert!(closed.is_empty(), "a closed list lists nothing");
+}
+
+#[test]
+fn nothing_enabled_is_never_highlighted_or_chosen() {
+    for spec in ["", "!Apple, !Banana"] {
+        let mut bench = Bench::new(CUSTOM, spec, Value::Empty);
+        bench.all(&[DOWN, DOWN, UP, PAGE_DOWN, PAGE_UP]);
+        assert!(bench.open(), "{spec:?}");
+        assert_eq!(bench.highlighted(), None, "{spec:?}");
+        assert!(bench.revealed.is_empty(), "{spec:?}");
+        let out = bench.run(ENTER);
+        assert!(out.handled, "{spec:?}");
+        assert_eq!(bench.value(), Value::Empty, "{spec:?}");
+        bench.all(&[TypedTo("Apple"), ENTER]);
+        assert_eq!(
+            bench.value(),
+            custom("Apple"),
+            "{spec:?}: text, never the disabled option"
+        );
+    }
+}
+
+#[test]
+fn disabling_closes_the_list_and_takes_every_input_away() {
+    let mut bench = Bench::after(CUSTOM, Value::Option("Apple"), &[TypedTo("Applex")]);
+    let out = bench.run(Act(Action::SetDisabled(true)));
+    assert!(matches!(
+        out.popup,
+        Some(Change::Closed {
+            reason: CloseReason::Disabled,
+            ..
+        })
+    ));
+    assert!(bench.combobox.disabled());
+    assert_eq!(
+        bench.value(),
+        custom("Applex"),
+        "what was typed settles as on any close"
+    );
+    for step in [
+        DOWN,
+        UP,
+        ALT_DOWN,
+        ENTER,
+        ESCAPE,
+        Act(Action::Clear),
+        Act(Action::Open),
+    ] {
+        let out = bench.run(step.clone());
+        assert!(!out.handled, "{step:?}");
+        assert!(!bench.open(), "{step:?}");
+    }
+    assert_eq!(bench.value(), custom("Applex"));
+    bench.all(&[Act(Action::SetDisabled(false)), DOWN]);
+    assert!(bench.open());
+}
+
+#[test]
+fn escape_and_tab_on_a_closed_list_are_not_the_comboboxes() {
+    let mut bench = Bench::new(STRICT, FRUIT, Value::Option("Apple"));
+    for step in [ESCAPE, TAB, ENTER] {
+        let out = bench.run(step.clone());
+        assert!(!out.handled, "{step:?}");
+        assert_eq!(out.editor, None, "{step:?}");
+    }
+    let mut bench = Bench::after(STRICT, Value::Empty, &[TypedTo("b")]);
+    for step in [ESCAPE, TypedTo("b"), ALT_UP, TypedTo("b")] {
+        let out = bench.run(step.clone());
+        if matches!(step, Step::Key(..)) {
+            assert!(out.handled, "{step:?} on an open list is consumed");
+        }
+    }
+    let out = bench.run(ALT_DOWN);
+    assert!(
+        out.handled,
+        "Alt+Down on an open list is consumed and does nothing"
+    );
+    assert!(bench.open());
+}

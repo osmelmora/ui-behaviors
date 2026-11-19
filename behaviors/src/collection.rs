@@ -5,9 +5,9 @@ use std::hash::Hash;
 
 /// App-owned rows in display order, read by index on every call.
 ///
-/// Behaviors never store rows, labels or an index of them. They store [`Collection::Key`]s and
+/// Behaviors never store rows or an index of them. They store [`Collection::Key`]s and
 /// resolve them against the collection as it is now, so inserting, removing, filtering or
-/// sorting rows needs no notification.
+/// sorting rows needs no notification. A combobox also keeps its chosen option's label.
 ///
 /// Laws, checked by [`audit`]: keys are unique, and `index_of(&key(i)) == Some(i)` for every
 /// `i < len()`. Callers in this crate only pass `index < len()`.
