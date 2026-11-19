@@ -667,12 +667,19 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
         self.run.open_menus(&step, &tree, &[self.root()])?;
         self.run.expect_focus_on(&step, &tree, name, false)?;
 
-        let step = format!("just short of the open delay on {name}");
+        let step = format!("the pointer keeps moving over {name}");
+        for nudge in [1.0, 2.0, 3.0] {
+            self.run.rt.frame(self.p.open_delay * 0.6);
+            let tree = self.run.move_to((at.0 + nudge, at.1));
+            self.run.open_menus(&step, &tree, &[self.root()])?;
+        }
+
+        let step = format!("just short of the open delay after the pointer came to rest on {name}");
         self.run.rt.frame(self.p.open_delay - SHORT_OF);
         let tree = self.run.tree();
         self.run.open_menus(&step, &tree, &[self.root()])?;
 
-        let step = format!("two frames past the open delay on {name}");
+        let step = format!("two frames past the open delay at rest on {name}");
         self.run.rt.frame(PAST);
         let tree = self.run.frames(2);
         self.run.open_menus(&step, &tree, &[self.root(), name])?;

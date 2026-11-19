@@ -66,12 +66,16 @@ pub(crate) type OnInvoke<S, K, G> = Rc<dyn Fn(&mut S, Invocation<K, G>, &mut Tx)
 /// **Submenus.** An [`ItemKind::Submenu`] row opens a nested `menu`, named by the row and
 /// placed beside it (to its left under [`Layer::rtl`]), to any depth. Right (Left right to
 /// left), Enter and Space open it on its first enabled item. A press opens it, and so does
-/// resting the pointer on the row, both with focus staying on the row. Left (Right) and Escape
-/// close one level. A pointer that leaves the row for its open submenu and crosses other rows
-/// on the way changes nothing while it heads there, and resting gives the crossing up.
-/// Activating an action at any level closes the whole menu and focus returns to the trigger.
-/// Tab at any level closes it and moves on. Row keys are unique across the menu and its
-/// submenus.
+/// the pointer once it has come to rest on the row, both with focus staying on the row. A
+/// pointer still moving over the row opens nothing. Left (Right) and Escape close one level.
+/// A pointer that leaves the row for its open submenu and crosses other rows on the way
+/// changes nothing while it heads there, even if it slips off the menus for a moment, and
+/// resting gives the crossing up. Activating an action at any level closes the whole menu and
+/// focus returns to the trigger. Tab at any level closes it and moves on. Row keys are unique
+/// across the menu and its submenus.
+///
+/// A menu or submenu taller than the window scrolls, under the wheel and as the keyboard
+/// moves through it.
 ///
 /// At most one menu is open in a window. Menus are modal, and a modal that opens beside
 /// another closes it first.

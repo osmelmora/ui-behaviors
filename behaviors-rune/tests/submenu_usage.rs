@@ -279,6 +279,28 @@ fn resting_the_pointer_on_a_submenu_item_opens_it_after_100_ms_with_focus_on_the
 }
 
 #[test]
+fn a_submenu_opens_100_ms_after_the_pointer_comes_to_rest_not_after_its_first_move() {
+    let mut rt = opened_by_press(App::default());
+    let [x, y, _, h] = rect(&rt, "edit/row/Share");
+    for step in 0..8 {
+        rt.pointer_move(x + 10.0 + 2.0 * step as f32, y + h / 2.0);
+        rt.frame(0.03);
+        assert!(
+            !mounted(&rt, "edit/sub/Share"),
+            "the pointer has been moving over Share for {} ms",
+            30 * (step + 1)
+        );
+    }
+
+    rt.frame(0.0995);
+    assert!(!mounted(&rt, "edit/sub/Share"), "at rest for 99.5 ms");
+    rt.frame(0.001);
+    rt.frame(FRAME);
+    assert!(mounted(&rt, "edit/sub/Share"));
+    assert_eq!(focused(&rt), "edit/row/Share");
+}
+
+#[test]
 fn one_long_frame_past_the_delay_opens_the_submenu_within_that_frame() {
     let mut rt = opened_by_press(App::default());
     hover(&mut rt, "edit/row/Share");

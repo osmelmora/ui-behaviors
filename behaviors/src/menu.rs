@@ -8,9 +8,10 @@
 //! they close with the root however it closes, and at most one path of submenus is open.
 //!
 //! The menu owns hover intent too. A hover highlights a row at once and opens a submenu row
-//! after [`MenuTiming::open_delay`], and the safe area ([`crate::safe_area`]) keeps a pointer
-//! that crosses sibling rows on its way to an open submenu from switching it. Those timers
-//! are the menu's: the host asks [`Menu::next_wake`] after each input and calls
+//! once the pointer has rested on it for [`MenuTiming::open_delay`], and the safe area
+//! ([`crate::safe_area`]) keeps a pointer that crosses sibling rows on its way to an open
+//! submenu from switching it. Only a move over a sibling row judges such a crossing. Those
+//! timers are the menu's: the host asks [`Menu::next_wake`] after each input and calls
 //! [`Menu::tick`] when that time comes.
 
 use std::borrow::Cow;
@@ -135,7 +136,8 @@ pub enum Level<K> {
 /// The menu's hover timings, in seconds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MenuTiming {
-    /// The pointer rests this long on a submenu row before its submenu opens.
+    /// The pointer rests this long on a submenu row before its submenu opens. Every move over
+    /// the row starts the wait again.
     pub open_delay: f64,
     /// A pointer crossing to an open submenu that rests this long gives the crossing up: the
     /// row under it takes over.
@@ -686,9 +688,10 @@ where
     ///
     /// - **Move over a row.** The row takes its level's highlight. Real focus follows, with
     ///   no ring, when the pointer came onto the row with this move or the row wasn't the
-    ///   highlight. A submenu open from another row of the level closes, and a submenu row
-    ///   starts its open delay, counted from the first move over it. Moving over the row of
-    ///   the open submenu keeps that submenu.
+    ///   highlight. A submenu open from another row of the level closes. A submenu row
+    ///   starts its open delay, and each further move over it starts the delay again, so
+    ///   the submenu opens once the pointer has rested on the row that long. Moving over
+    ///   the row of the open submenu keeps that submenu.
     /// - **Leave a row.** Its pending open is dropped. Leaving the row of an open submenu
     ///   starts a crossing at the last point reported, unless the pointer is already in the
     ///   submenu. So does moving from that row straight onto a sibling. A crossing needs the
@@ -1151,7 +1154,7 @@ fn hover_row<C: MenuCollection + ?Sized>(
         last_index: i,
     });
     if opens_submenu(rows, i) {
-        level.open_at_unless_pending(opens_at);
+        level.restart_open_delay(opens_at);
     }
     (arrived || !highlighted).then_some(Effect::Focus {
         target: Target::Item(key),

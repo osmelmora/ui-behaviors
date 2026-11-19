@@ -163,7 +163,7 @@ fn a_submenu_behavior_failure_comes_before_the_missing_semantics() {
     let mut rt = runtime(app());
     assert_eq!(
         failed_at(check_pattern(&mut rt, Pattern::Submenu(slow))),
-        "just short of the open delay on Share: the open menus, by name",
+        "the pointer keeps moving over Share: the open menus, by name",
         "the menu opens its submenu sooner than the pattern says"
     );
 

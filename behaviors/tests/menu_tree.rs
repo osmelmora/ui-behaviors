@@ -616,17 +616,46 @@ fn a_submenu_row_opens_after_the_pointer_rested_on_it_for_the_open_delay() {
     assert_eq!(menu.shape(), "root:Share> | Share:-");
 }
 
+fn wakes_at(menu: &Fixture, due: f64) -> bool {
+    menu.wake().is_some_and(|wake| (wake - due).abs() < 1e-9)
+}
+
 #[test]
-fn the_open_delay_counts_from_the_first_move_over_the_row() {
+fn each_move_over_the_row_restarts_its_open_delay_and_the_same_point_again_does_not() {
     let mut menu = Fixture::open_by_keyboard(LTR);
-    let _ = menu.hover("Share", 1.0);
-    let _ = menu.hover("Share", 1.08);
-    assert_eq!(
-        menu.wake(),
-        Some(1.1),
-        "moving on over it pushes nothing later"
+    let _ = menu.over("Share", 60.0, 30.0, 1.0);
+    assert!(wakes_at(&menu, 1.1));
+    let _ = menu.over("Share", 62.0, 30.0, 1.08);
+    assert!(
+        wakes_at(&menu, 1.18),
+        "100 ms after the last move: {:?}",
+        menu.wake()
     );
 
+    let still_moving = menu.tick(1.1);
+    assert!(!still_moving.changed);
+    assert_eq!(
+        menu.shape(),
+        "root:Share",
+        "closed 100 ms after the first move"
+    );
+
+    let _ = menu.over("Share", 62.0, 30.0, 1.15);
+    assert!(
+        wakes_at(&menu, 1.18),
+        "the same point again is no move: {:?}",
+        menu.wake()
+    );
+
+    let short_of_the_rest = menu.tick(1.179);
+    assert!(!short_of_the_rest.changed);
+    let rested = menu.tick(1.181);
+    assert!(rested.changed);
+    assert_eq!(menu.shape(), "root:Share> | Share:-");
+}
+
+#[test]
+fn the_keyboard_starts_no_open_delay_and_the_pointer_arriving_does() {
     let mut menu = Fixture::open_by_keyboard(LTR);
     let _ = menu.key(&ROOT, KeyName::Down);
     assert_eq!(menu.wake(), None, "the keyboard starts no delay");

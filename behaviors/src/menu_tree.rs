@@ -157,9 +157,9 @@ impl<K: Clone + Eq> LevelState<K> {
         }
     }
 
-    pub(crate) fn open_at_unless_pending(&mut self, due: f64) {
+    pub(crate) fn restart_open_delay(&mut self, due: f64) {
         if let Highlight::Row(row) = &mut self.highlight {
-            row.opens_at.get_or_insert(due);
+            row.opens_at = Some(due);
         }
     }
 
