@@ -1018,6 +1018,52 @@ mod wrapper {
     }
 
     #[test]
+    fn an_assistive_collapse_is_the_same_press_a_pointer_makes_and_runs_only_while_expanded() {
+        let mut rt = runtime(S {
+            pressable: true,
+            ..S::default()
+        });
+        assert!(
+            !rt.accessibility_action("frame", Ak::Collapse, None),
+            "a collapsed wrapper takes no collapse"
+        );
+        rt.update(|s, _| s.open = true);
+        rt.frame(FRAME);
+        assert!(actions(&node(&rt, "frame")).contains(&"collapse"));
+        assert!(
+            !rt.accessibility_action("frame", Ak::Expand, None),
+            "an expanded wrapper takes no expand"
+        );
+        assert!(rt.accessibility_action("frame", Ak::Collapse, None));
+        rt.frame(FRAME);
+        assert_eq!(rt.state.presses, ["frame"]);
+
+        let at = press_down(&mut rt, "frame");
+        press_up(&mut rt, at);
+        assert_eq!(
+            rt.state.presses,
+            ["frame", "frame"],
+            "a press on the padding runs the one handler the collapse ran"
+        );
+    }
+
+    #[test]
+    fn an_assistive_expand_on_a_field_with_a_press_handler_runs_it() {
+        let mut rt = runtime(S {
+            field_named: true,
+            ..S::default()
+        });
+        assert!(actions(&node(&rt, "cb")).contains(&"expand"));
+        assert!(rt.accessibility_action("cb", Ak::Expand, None));
+        rt.frame(FRAME);
+        assert_eq!(
+            rt.state.presses,
+            ["field"],
+            "the handler no pointer press on the text reaches"
+        );
+    }
+
+    #[test]
     fn a_press_on_the_fields_text_reaches_no_press_handler_and_moves_the_caret() {
         let mut rt = runtime(S {
             pressable: true,

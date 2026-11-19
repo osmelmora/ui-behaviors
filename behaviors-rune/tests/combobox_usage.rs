@@ -523,6 +523,24 @@ fn the_trigger_the_padding_and_an_assistive_expand_toggle_the_list() {
 }
 
 #[test]
+fn a_press_on_the_label_opens_the_list_and_leaves_an_open_one_alone() {
+    let mut rt = focused_in(STRICT, Value::Option("Apple"));
+    click(&mut rt, "fruit/label");
+    settle(&mut rt);
+    assert!(is_open(&rt, "fruit"), "a closed list opens");
+    assert_eq!(focused(&rt), "fruit");
+
+    type_text(&mut rt, "x");
+    assert_eq!(shown(&rt, "fruit"), "Applex");
+    click(&mut rt, "fruit/label");
+    settle(&mut rt);
+    assert!(is_open(&rt, "fruit"), "an open list stays open");
+    assert_eq!(shown(&rt, "fruit"), "Applex", "and keeps what was typed");
+    assert_eq!(focused(&rt), "fruit");
+    assert!(rt.state.log.is_empty());
+}
+
+#[test]
 fn a_press_on_the_fields_text_opens_nothing() {
     let mut rt = focused_in(STRICT, Value::Option("Apple"));
     press_at(&mut rt, "fruit", 4.0, 8.0);

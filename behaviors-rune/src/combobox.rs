@@ -121,7 +121,7 @@ impl<K: Clone + Eq + Hash + Debug> ComboboxState<K> {
 /// out is not mounted: a combobox needs no trigger and no clear button.
 pub struct ComboboxParts {
     /// The visible label. The combobox, its field and its list are named by it, so it has to
-    /// be placed.
+    /// be placed. A press on it opens the list.
     pub label: El,
     pub field: El,
     /// Opens and closes the list. Hidden from assistive technology, which expands the
@@ -156,8 +156,9 @@ pub struct ComboboxParts {
 /// forgets is told by [`Layer::mount`] ([`LayerError::ComboboxPollMissing`]).
 ///
 /// A press on the field's text can't open the list: Rune hands it to the editor and runs no
-/// handler. The trigger opens it, and so do a press on the combobox element's own padding
-/// and an assistive technology's expand.
+/// handler. A press on the label opens it and leaves an open list alone. The trigger
+/// toggles it. So does a press on the combobox element's own padding, because Rune runs an
+/// assistive technology's expand and collapse as that same press.
 ///
 /// [`LayerError::ComboboxPollMissing`]: crate::LayerError::ComboboxPollMissing
 pub struct Combobox<S, C: Collection + ?Sized> {
@@ -375,15 +376,16 @@ where
         // `preserve_focus_on_press` is not enough for these. A dialog's surface is focusable
         // and has a key handler, so Rune would focus it on a press on them, and the list
         // would close before the press was released.
-        let pressed = |part: El, action: fn() -> Action<C::Key>| {
+        let pressed = |part: El, press: fn(&Wiring<S, C>, &mut S, &mut Tx, Within)| {
             let part = part.keeps_text_selection();
             if disabled {
                 return part;
             }
             let wiring = wiring.clone();
-            part.on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                wiring.run(s, tx, within, Input::Action(action()));
-            })
+            part.on_press_tx(move |s: &mut S, tx: &mut Tx| press(&wiring, s, tx, within))
+        };
+        let toggle: fn(&Wiring<S, C>, &mut S, &mut Tx, Within) = |wiring, s, tx, within| {
+            wiring.run(s, tx, within, Input::Action(Action::Toggle));
         };
         let trigger = (self.trigger)(s, open)
             .key(keys.part("trigger"))
@@ -396,17 +398,19 @@ where
             layer.overlay(self.list(s, &view, &named_by, within));
         }
         let parts = ComboboxParts {
-            label: label.key(named_by.clone()),
+            label: pressed(label.key(named_by.clone()), Wiring::press_that_only_opens),
             field,
-            trigger: pressed(trigger, || Action::Toggle),
-            clear: pressed(clear, || Action::Clear),
+            trigger: pressed(trigger, toggle),
+            clear: pressed(clear, |wiring, s, tx, within| {
+                wiring.run(s, tx, within, Input::Action(Action::Clear));
+            }),
         };
         let frame = layout(parts)
             .key(keys.part("box"))
             .role("combobox")
             .labelled_by(named_by)
             .expanded(open);
-        pressed(frame, || Action::Toggle)
+        pressed(frame, toggle)
     }
 
     /// Call from the app's one `poll` (Rune allows one), every frame, through
@@ -653,6 +657,13 @@ where
             page,
         };
         self.hand_to_machine(s, tx, within, &seen, input).handled
+    }
+
+    fn press_that_only_opens(&self, s: &mut S, tx: &mut Tx, within: Within) {
+        let seen = self.act_on_unseen_edit(s, tx, within);
+        if !(self.window.read)(s).is_open(self.keys.id()) {
+            self.hand_to_machine(s, tx, within, &seen, Input::Action(Action::Toggle));
+        }
     }
 
     fn run(&self, s: &mut S, tx: &mut Tx, within: Within, input: Input<'_, C::Key>) -> Told {
