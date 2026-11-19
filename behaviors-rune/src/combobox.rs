@@ -194,6 +194,12 @@ struct Told {
     changed: bool,
 }
 
+/// Proof that the machine has acted on every edit the field made so far. An input handed
+/// over without it would be decided against a list the edit had yet to open or filter.
+struct EditsSeen {
+    acted_on_one: bool,
+}
+
 impl<S: 'static, C> Combobox<S, C>
 where
     C: Collection + ?Sized + 'static,
@@ -404,9 +410,10 @@ where
         let wiring = &self.wiring;
         let within = wiring.level_the_field_was_last_laid_out_in(s);
         (wiring.window.write)(s).polled(wiring.keys.id());
-        let changed = wiring.act_on_unseen_edit(s, tx, within) || {
+        let seen = wiring.act_on_unseen_edit(s, tx, within);
+        let changed = seen.acted_on_one || {
             let field = wiring.field_now(s, tx);
-            let told = wiring.apply(s, tx, within, Input::Synchronize(field));
+            let told = wiring.hand_to_machine(s, tx, within, &seen, Input::Synchronize(field));
             told.changed
         };
         (wiring.lens.split)(s).1.snapshot_field_before_next_change();
@@ -551,7 +558,7 @@ where
         let (moved_over, pressed) = (key.clone(), key.clone());
         option
             .on_pointer_move_local(move |s: &mut S, _, tx: &mut Tx| {
-                let told = on_move.apply(s, tx, within, Input::Hover(moved_over.clone()));
+                let told = on_move.run(s, tx, within, Input::Hover(moved_over.clone()));
                 if !told.changed {
                     tx.live_only();
                 }
@@ -618,6 +625,7 @@ where
         page: NonZeroUsize,
         level_key: &OnKey<S>,
     ) -> bool {
+        let seen = self.act_on_unseen_edit(s, tx, within);
         let composing = (self.lens.read)(s).1.editor.is_composing();
         if ev.key == Key::Escape && !composing {
             let overlays = (self.window.read)(s);
@@ -637,18 +645,20 @@ where
             composing,
             page,
         };
-        self.run(s, tx, within, input)
+        self.hand_to_machine(s, tx, within, &seen, input).handled
     }
 
-    fn run(&self, s: &mut S, tx: &mut Tx, within: Within, input: Input<'_, C::Key>) -> bool {
-        self.act_on_unseen_edit(s, tx, within);
-        self.apply(s, tx, within, input).handled
+    fn run(&self, s: &mut S, tx: &mut Tx, within: Within, input: Input<'_, C::Key>) -> Told {
+        let seen = self.act_on_unseen_edit(s, tx, within);
+        self.hand_to_machine(s, tx, within, &seen, input)
     }
 
-    fn act_on_unseen_edit(&self, s: &mut S, tx: &mut Tx, within: Within) -> bool {
+    fn act_on_unseen_edit(&self, s: &mut S, tx: &mut Tx, within: Within) -> EditsSeen {
         let state = (self.lens.split)(s).1;
         let Some(UnseenEdit { session, kind }) = state.unseen_edit.take() else {
-            return false;
+            return EditsSeen {
+                acted_on_one: false,
+            };
         };
         let text = state.editor.text.clone();
         let edit = ObservedEdit {
@@ -656,10 +666,21 @@ where
             text,
             kind,
         };
-        self.apply(s, tx, within, Input::Edited(edit));
+        self.transact(s, tx, within, Input::Edited(edit));
         let field = self.field_now(s, tx);
-        self.apply(s, tx, within, Input::Synchronize(field));
-        true
+        self.transact(s, tx, within, Input::Synchronize(field));
+        EditsSeen { acted_on_one: true }
+    }
+
+    fn hand_to_machine(
+        &self,
+        s: &mut S,
+        tx: &mut Tx,
+        within: Within,
+        _: &EditsSeen,
+        input: Input<'_, C::Key>,
+    ) -> Told {
+        self.transact(s, tx, within, input)
     }
 
     fn query_before(&self, s: &S) -> Option<String> {
@@ -667,7 +688,7 @@ where
         self.query_change.as_ref().map(|_| query.to_owned())
     }
 
-    fn apply(&self, s: &mut S, tx: &mut Tx, within: Within, input: Input<'_, C::Key>) -> Told {
+    fn transact(&self, s: &mut S, tx: &mut Tx, within: Within, input: Input<'_, C::Key>) -> Told {
         let query_before = self.query_before(s);
         let out = popup::transact(s, tx.clock(), self.spot(within), |s, popup| {
             let (rows, state) = (self.lens.split)(s);

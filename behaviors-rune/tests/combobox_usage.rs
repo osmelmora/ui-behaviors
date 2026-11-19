@@ -145,6 +145,59 @@ fn a_key_or_a_press_that_follows_typing_acts_on_the_text_already_typed() {
     assert_eq!(shown(&rt, "fruit"), "");
 }
 
+fn a_keystroke_and_an_escape_in_one_frame(place: Place) -> Runtime<App> {
+    let mut app = app(STRICT, Value::Option("Apple"));
+    app.place = place;
+    let mut rt = runtime(app);
+    match place {
+        Place::Page => focus(&mut rt, "fruit"),
+        Place::Dialog => open_dialog(&mut rt),
+    }
+    queue_text(&mut rt, "x");
+    queue(&mut rt, Key::Escape);
+    rt.frame(FRAME);
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn an_escape_in_the_frame_of_a_keystroke_closes_the_list_and_the_page_field_keeps_focus() {
+    let rt = a_keystroke_and_an_escape_in_one_frame(Place::Page);
+    assert!(!is_open(&rt, "fruit"));
+    assert_eq!(shown(&rt, "fruit"), "Apple", "the text is put back");
+    assert_eq!(focused(&rt), "fruit(ring)", "the Escape was the list's");
+    assert!(rt.state.log.is_empty());
+}
+
+#[test]
+fn an_escape_in_the_frame_of_a_keystroke_closes_the_list_and_not_the_dialog_around_it() {
+    let rt = a_keystroke_and_an_escape_in_one_frame(Place::Dialog);
+    assert!(has(&rt, "settings-popup"), "the Escape was the list's");
+    assert!(!is_open(&rt, "fruit"));
+    assert_eq!(shown(&rt, "fruit"), "Apple", "the text is put back");
+    assert_eq!(focused(&rt), "fruit(ring)");
+    assert!(rt.state.log.is_empty());
+}
+
+#[test]
+fn a_trigger_press_in_the_frame_of_a_keystroke_acts_on_the_list_that_keystroke_opened() {
+    let mut rt = focused_in(STRICT, Value::Option("Apple"));
+    let (x, y) = center(&rt, "fruit/trigger");
+    rt.pointer_move(x, y);
+    rt.frame(FRAME);
+    queue_text(&mut rt, "x");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(FRAME);
+    settle(&mut rt);
+    assert!(
+        !is_open(&rt, "fruit"),
+        "the press closed the list the character opened"
+    );
+    assert_eq!(shown(&rt, "fruit"), "Apple", "and the text is put back");
+    assert_eq!(focused(&rt), "fruit");
+}
+
 #[test]
 fn the_arrows_open_the_list_and_focus_alone_never_does() {
     let mut rt = focused_in(STRICT, Value::Empty);
@@ -826,13 +879,13 @@ fn only_a_final_insertion_at_the_end_of_the_text_is_completed() {
             ("bl", "ueberry"),
         ),
         (
-            "type, delete",
+            "type, delete: Backspace takes the completion, as it does a frame later",
             "",
             |rt| {
                 queue_text(rt, "bl");
                 queue(rt, Key::Backspace);
             },
-            ("b", ""),
+            ("bl", ""),
         ),
         (
             "delete, type",
