@@ -358,8 +358,11 @@ where
             Some(key) => field.active_descendant(key),
             None => field,
         };
+        // `preserve_focus_on_press` is not enough for these. A dialog's surface is focusable
+        // and has a key handler, so Rune would focus it on a press on them, and the list
+        // would close before the press was released.
         let pressed = |part: El, action: fn() -> Action<C::Key>| {
-            let part = part.preserve_focus_on_press(true);
+            let part = part.keeps_text_selection();
             if disabled {
                 return part;
             }
@@ -454,6 +457,7 @@ where
             .labelled_by(named_by.to_owned())
             .focus_group()
             .preserve_focus_on_press(true)
+            .instant_changes()
             // A press no option takes (a disabled one, the padding) stops here: with no
             // handler it would reach the page under the list.
             .on_press(|_: &mut S| {})
@@ -514,7 +518,6 @@ where
         );
     col()
         .w_full()
-        .instant_changes()
         .child(blank_where_highlighted)
         .children(pinned_copy)
 }

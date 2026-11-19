@@ -911,6 +911,54 @@ mod wrapper {
     }
 
     #[test]
+    fn a_press_under_a_focusable_ancestor_with_a_key_handler_keeps_focus_only_by_keeping_the_selection()
+     {
+        struct InADialog {
+            q: TextEdit,
+            keeps_selection: bool,
+            presses: usize,
+        }
+        fn view(s: &InADialog, _: &mut Cx<InADialog>) -> El {
+            let field = text_input(&s.q, TextStyle::new(14.0, 400.0))
+                .single_line()
+                .key("cb")
+                .label("Fruit")
+                .size(200.0, 24.0)
+                .on_edit(|s: &mut InADialog| &mut s.q);
+            let clear = el()
+                .key("clear")
+                .size(20.0, 24.0)
+                .on_press(|s: &mut InADialog| s.presses += 1);
+            let clear = match s.keeps_selection {
+                true => clear.keeps_text_selection(),
+                false => clear.preserve_focus_on_press(true),
+            };
+            col()
+                .key("surface")
+                .focusable(true)
+                .tab_index(-1)
+                .on_key(|_: &mut InADialog, _: &KeyEvent, _| false)
+                .size(300.0, 200.0)
+                .child(row().child(field).child(clear))
+        }
+        for (keeps_selection, during) in [(false, "surface"), (true, "cb")] {
+            let app = InADialog {
+                q: TextEdit::default(),
+                keeps_selection,
+                presses: 0,
+            };
+            let mut rt = Runtime::new(app, view, (400.0, 300.0), Env::default());
+            rt.frame(0.0);
+            focus(&mut rt, "cb");
+            let at = press_down(&mut rt, "clear");
+            assert_eq!(focused(&rt), during, "keeps_selection={keeps_selection}");
+            press_up(&mut rt, at);
+            assert_eq!(rt.state.presses, 1);
+            assert_eq!(focused(&rt), during);
+        }
+    }
+
+    #[test]
     fn an_assistive_set_value_goes_through_the_editor_and_fires_change() {
         let mut rt = runtime(S::default());
         focus(&mut rt, "cb");

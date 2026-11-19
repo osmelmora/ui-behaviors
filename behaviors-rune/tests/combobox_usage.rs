@@ -624,6 +624,46 @@ fn in_a_dialog_escape_closes_the_list_first_and_then_the_dialog() {
 }
 
 #[test]
+fn in_a_dialog_the_comboboxes_own_parts_take_presses_without_taking_focus() {
+    let mut app = app(STRICT, Value::Option("Apple"));
+    app.place = Place::Dialog;
+    let mut rt = runtime(app);
+    open_dialog(&mut rt);
+    let slow_press = |rt: &mut Runtime<App>, key: &str, dx: f32, dy: f32| {
+        let r = rect(rt, key);
+        let (x, y) = (r[0] + dx, r[1] + dy);
+        rt.pointer_move(x, y);
+        rt.frame(FRAME);
+        rt.pointer_down(x, y);
+        frames(rt, 3);
+        assert_eq!(focused(rt), "fruit", "{key}: focus stays through the press");
+        rt.pointer_up(x, y);
+        frames(rt, 3);
+    };
+    slow_press(&mut rt, "fruit/trigger", 4.0, 4.0);
+    assert!(is_open(&rt, "fruit"));
+    slow_press(&mut rt, "fruit/trigger", 4.0, 4.0);
+    assert!(!is_open(&rt, "fruit"), "the trigger closes what it opened");
+    slow_press(&mut rt, "fruit/box", 2.0, 2.0);
+    assert!(is_open(&rt, "fruit"), "the padding opens");
+    slow_press(&mut rt, "fruit/box", 2.0, 2.0);
+    assert!(!is_open(&rt, "fruit"), "and closes");
+    type_text(&mut rt, "x");
+    slow_press(&mut rt, "fruit/clear", 4.0, 4.0);
+    assert!(is_open(&rt, "fruit"), "a clear closes nothing");
+    assert_eq!(shown(&rt, "fruit"), "");
+    assert_eq!(rt.state.log, ["empty"]);
+    assert_eq!(focused(&rt), "fruit");
+    press_at(&mut rt, "settings/before", 4.0, 4.0);
+    press_at(&mut rt, "fruit", 4.0, 8.0);
+    assert_eq!(
+        focused(&rt),
+        "fruit",
+        "a press on the field still focuses it"
+    );
+}
+
+#[test]
 fn a_closed_fields_escape_can_be_refused_by_its_dialog_without_moving_focus() {
     let mut app = app(STRICT, Value::Option("Apple"));
     app.place = Place::Dialog;

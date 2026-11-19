@@ -63,6 +63,7 @@ pub struct App {
     pub city: ComboboxState<&'static str>,
     pub place: Place,
     pub log: Vec<String>,
+    pub town_log: Vec<String>,
     pub queries: Vec<String>,
     pub app_filters_by_prefix: bool,
     pub submits: usize,
@@ -122,7 +123,12 @@ pub fn town() -> Combobox<App, Vec<Town>> {
         .surface(|_| col().w(200.0).max_h(TOWN_ROW * TOWNS_IN_VIEW as f32))
         .row(|_, option| text(option.label.to_string()).h(TOWN_ROW))
         .transition(Transition::none())
-        .on_change(|s: &mut App, value, _| s.log.push(format!("town {}", said(&value))))
+        .on_change(|s: &mut App, value, _| {
+            s.town_log.push(match value {
+                Value::Option(id) => format!("option:{}", town_name(id)),
+                other => said(&other),
+            })
+        })
 }
 
 fn settings() -> Dialog<App> {
@@ -152,13 +158,20 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .label(s.outside.to_string())
         .size(120.0, 24.0)
         .on_press(|s: &mut App| s.outside += 1);
-    let keeps_focus = el()
-        .key("keeps-focus")
-        .role("button")
-        .label(s.kept_focus.to_string())
-        .size(120.0, 24.0)
-        .preserve_focus_on_press(true)
-        .on_press(|s: &mut App| s.kept_focus += 1);
+    let keeps_focus = |key: String| {
+        el().key(key)
+            .role("button")
+            .label(s.kept_focus.to_string())
+            .size(120.0, 24.0)
+            .keeps_text_selection()
+            .on_press(|s: &mut App| s.kept_focus += 1)
+    };
+    let log = |key: String, lines: &[String]| {
+        el().key(key)
+            .role("status")
+            .label(lines.join("\n"))
+            .size(300.0, 24.0)
+    };
     let hint = Tooltip::new(WINDOW)
         .content(|_| text("A hint"))
         .transition(Transition::none())
@@ -169,10 +182,18 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             let done = button(&inner.key("done")).on_press_tx(|s: &mut App, tx: &mut Tx| {
                 settings().dispatch(s, Input::Close(CloseReason::Programmatic), tx)
             });
+            let outside = button(&inner.key("outside"))
+                .label(s.outside.to_string())
+                .on_press(|s: &mut App| s.outside += 1);
             col()
                 .child(inner.title(text("Settings")))
                 .child(done)
+                .child(outside)
+                .child(keeps_focus(inner.key("keeps-focus")))
+                .child(button(&inner.key("before")))
                 .child(fruit_control(s, cx, inner))
+                .child(button(&inner.key("after")))
+                .child(log(inner.key("log"), &s.log))
         }),
     };
     let city = city().view(s, cx, text("City"), &mut layer, |parts| {
@@ -185,21 +206,17 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let town = town.view(s, cx, text("Town"), &mut layer, |parts| {
         row().child(parts.label).child(parts.field)
     });
-    let log = el()
-        .key("log")
-        .role("status")
-        .label(s.log.join("\n"))
-        .size(300.0, 24.0);
     let page = col()
         .child(outside)
+        .child(keeps_focus("keeps-focus".to_owned()))
         .child(button("before"))
         .child(control)
         .child(button("after"))
         .child(city)
         .child(town)
         .child(hint)
-        .child(keeps_focus)
-        .child(log);
+        .child(log("log".to_owned(), &s.log))
+        .child(log("town-log".to_owned(), &s.town_log));
     layer
         .mount(page)
         .unwrap_or_else(|error| text(error.to_string()).key("mount-error"))
@@ -233,6 +250,7 @@ pub fn app(config: Config, value: Value<&'static str>) -> App {
         cities,
         place: Place::Page,
         log: Vec::new(),
+        town_log: Vec::new(),
         queries: Vec::new(),
         app_filters_by_prefix: false,
         submits: 0,

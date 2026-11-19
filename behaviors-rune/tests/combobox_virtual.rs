@@ -276,8 +276,8 @@ fn the_pointer_highlights_and_commits_in_a_virtual_list() {
     rt.frame(FRAME);
     rt.frame(FRAME);
     assert_eq!(
-        rt.state.log,
-        ["town option:4"],
+        rt.state.town_log,
+        ["option:Town 004"],
         "a press on the pinned copy commits"
     );
     assert_eq!(shown(&rt, "town"), "Town 004");
@@ -286,7 +286,7 @@ fn the_pointer_highlights_and_commits_in_a_virtual_list() {
 
     key(&mut rt, Key::Down, ALT);
     click(&mut rt, "town/row/1");
-    assert_eq!(rt.state.log, ["town option:4", "town option:1"]);
+    assert_eq!(rt.state.town_log, ["option:Town 004", "option:Town 001"]);
     key(&mut rt, Key::Down, ALT);
     assert_eq!(
         selected(&rt, "town"),
@@ -319,7 +319,7 @@ fn an_eager_and_a_virtual_list_behave_alike() {
                 is_open(&rt, "town"),
                 highlighted(&rt, "town"),
                 announced(&rt),
-                rt.state.log.clone(),
+                rt.state.town_log.clone(),
             ));
         }
         seen
@@ -335,7 +335,7 @@ fn an_eager_and_a_virtual_list_behave_alike() {
         Some("Town 592"),
         "Up wrapped to the last match"
     );
-    assert_eq!(eager[5].4, ["town option:592"]);
+    assert_eq!(eager[5].4, ["option:Town 592"]);
     assert_eq!(eager[7].2.as_deref(), Some("Town 599"));
     assert_eq!(eager[8].0, "Town 592", "Escape leaves the value's text");
 }
@@ -347,7 +347,7 @@ fn the_values_option_reads_selected_once_its_row_is_built() {
         plain(&mut rt, Key::Up);
         plain(&mut rt, Key::Up);
         plain(&mut rt, Key::Enter);
-        assert_eq!(rt.state.log, ["town option:598"], "{rows:?}");
+        assert_eq!(rt.state.town_log, ["option:Town 598"], "{rows:?}");
         key(&mut rt, Key::Down, ALT);
         plain(&mut rt, Key::Up);
         assert_eq!(

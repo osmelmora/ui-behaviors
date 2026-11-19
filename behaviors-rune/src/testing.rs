@@ -8,10 +8,12 @@
 //! report: how many assertions passed, and each missing property. A caller pins that list, so
 //! a Rune that gains one shows up as a test diff.
 
+mod combobox;
 mod menus;
 mod overlay;
 mod popup;
 
+pub use combobox::{ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase};
 pub use menus::{ContextMenuPattern, SubmenuPattern};
 pub use overlay::{
     DialogPattern, OverlayFixture, PopoverPattern, SelectInDialogPattern, TooltipPattern,
@@ -111,6 +113,12 @@ pub enum Pattern {
     /// focus back, and a right-click moves or closes it. It ends in `UnsupportedSemantics`
     /// listing `ContextMenuSwitch`.
     ContextMenu(ContextMenuPattern),
+    /// An editable combobox: what opens it, filtering and its announcements, the highlight,
+    /// commits by Enter, by a press and by label, every close settling the text, composition,
+    /// and, where the fixture has them, inline completion, a virtual list and a dialog around
+    /// it. It ends in `UnsupportedSemantics` listing `UnseenOutsidePress`, `PressToOpen`,
+    /// `AutoComplete`, `Controls`, `HasPopup` and `FieldComboboxRole`.
+    Combobox(Box<ComboboxPattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -137,6 +145,14 @@ pub enum MissingSemantics {
     /// context menu's area while one is open should open that area's menu. A modal's page is
     /// inert, so nothing tells which area the pointer is over, and the open menu only closes.
     ContextMenuSwitch,
+    /// `aria-autocomplete` on a combobox's field: `list`, or `both` with inline completion.
+    AutoComplete,
+    /// The `combobox` role on the field itself: Rune keeps a text field's own role, so the
+    /// role sits on the element around it.
+    FieldComboboxRole,
+    /// Not a property but a behavior Rune gives no way to build: a press on a combobox's
+    /// text should open its list. Rune hands that press to the editor and runs no handler.
+    PressToOpen,
 }
 
 /// One property a pattern requires and the tree doesn't have.
@@ -206,6 +222,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::SelectInDialog(p) => overlay::check_select_in_dialog(rt, &p),
         Pattern::Submenu(p) => menus::check_submenu(rt, &p),
         Pattern::ContextMenu(p) => menus::check_context_menu(rt, &p),
+        Pattern::Combobox(p) => combobox::check(rt, &p),
         Pattern::SingleListbox(p) => {
             let mut checker = Checker {
                 rt,
