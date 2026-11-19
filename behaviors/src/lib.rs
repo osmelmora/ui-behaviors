@@ -12,9 +12,11 @@ pub mod menu;
 mod menu_tree;
 pub mod overlay;
 pub mod popup;
+mod roving;
 pub mod safe_area;
 pub mod select;
 mod selection;
+pub mod tabs;
 pub mod tooltip;
 mod typeahead;
 
@@ -25,6 +27,8 @@ pub use input::{Direction, KeyName, KeyPress, LayoutDirection, Mods, Navigation}
 pub use listbox::{Changes, Edge, Input, Listbox, Outcome};
 pub use menu::{Menu, MenuCollection, MenuItem};
 pub use overlay::{Overlays, PopupId, Within};
+pub use roving::{Orientation, Step};
 pub use select::Select;
 pub use selection::{ActivationSelection, NavigationSelection, RangeMode};
+pub use tabs::Tabs;
 pub use typeahead::{TypeaheadPolicy, search};
