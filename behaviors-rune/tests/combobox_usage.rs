@@ -492,7 +492,7 @@ fn the_clear_button_empties_text_and_value_and_keeps_focus_without_opening() {
 }
 
 #[test]
-fn the_trigger_the_padding_and_an_assistive_expand_toggle_the_list() {
+fn the_trigger_and_assistive_technology_toggle_the_list_and_the_padding_opens_it() {
     let mut rt = runtime(app(STRICT, Value::Empty));
     focus(&mut rt, "before");
     click(&mut rt, "fruit/trigger");
@@ -512,14 +512,39 @@ fn the_trigger_the_padding_and_an_assistive_expand_toggle_the_list() {
     );
     assert_eq!(focused(&rt), "fruit");
     press_at(&mut rt, "fruit/box", 2.0, 2.0);
-    assert!(!is_open(&rt, "fruit"));
+    assert!(is_open(&rt, "fruit"), "a second press leaves it open");
 
+    assert!(rt.accessibility_action("fruit/box", Ak::Collapse, None));
+    settle(&mut rt);
+    assert!(!is_open(&rt, "fruit"), "an assistive technology's collapse");
     assert!(rt.accessibility_action("fruit/box", Ak::Expand, None));
     settle(&mut rt);
     assert!(is_open(&rt, "fruit"), "an assistive technology's expand");
     assert!(rt.accessibility_action("fruit/box", Ak::Collapse, None));
     settle(&mut rt);
     assert!(!is_open(&rt, "fruit"));
+}
+
+#[test]
+fn a_press_on_the_padding_leaves_an_open_list_and_what_was_typed_alone() {
+    let mut rt = focused_in(STRICT, Value::Option("Apple"));
+    type_text(&mut rt, "x");
+    assert!(is_open(&rt, "fruit"));
+    assert_eq!(shown(&rt, "fruit"), "Applex");
+    press_at(&mut rt, "fruit/box", 2.0, 2.0);
+    settle(&mut rt);
+    assert!(is_open(&rt, "fruit"), "an open list stays open");
+    assert_eq!(shown(&rt, "fruit"), "Applex", "and keeps what was typed");
+    assert_eq!(focused(&rt), "fruit");
+    assert!(rt.state.log.is_empty());
+
+    assert!(rt.accessibility_action("fruit/box", Ak::Collapse, None));
+    settle(&mut rt);
+    assert!(
+        !is_open(&rt, "fruit"),
+        "an assistive collapse under the resting pointer still closes it"
+    );
+    assert_eq!(shown(&rt, "fruit"), "Apple");
 }
 
 #[test]
@@ -718,7 +743,7 @@ fn in_a_dialog_the_comboboxes_own_parts_take_presses_without_taking_focus() {
     slow_press(&mut rt, "fruit/box", 2.0, 2.0);
     assert!(is_open(&rt, "fruit"), "the padding opens");
     slow_press(&mut rt, "fruit/box", 2.0, 2.0);
-    assert!(!is_open(&rt, "fruit"), "and closes");
+    assert!(is_open(&rt, "fruit"), "and leaves an open list alone");
     type_text(&mut rt, "x");
     slow_press(&mut rt, "fruit/clear", 4.0, 4.0);
     assert!(is_open(&rt, "fruit"), "a clear closes nothing");

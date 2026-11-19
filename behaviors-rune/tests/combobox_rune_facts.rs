@@ -1156,6 +1156,137 @@ mod wrapper {
     }
 }
 
+/// What tells a pointer's press on the wrapper from an assistive expand or collapse, which
+/// Rune runs as the same press (`wrapper`).
+mod press_origin {
+    use super::*;
+    use rune::{Cx, El, Env, TextEdit, TextStyle, TouchPhase, Tx, col, row, text_input};
+
+    #[derive(Default)]
+    struct S {
+        q: TextEdit,
+        open: bool,
+        heard: Vec<(&'static str, f64)>,
+    }
+
+    fn view(s: &S, _: &mut Cx<S>) -> El {
+        let field = text_input(&s.q, TextStyle::new(14.0, 400.0))
+            .single_line()
+            .key("cb")
+            .label("Fruit")
+            .size(200.0, 24.0)
+            .on_edit(|s: &mut S| &mut s.q);
+        let frame = row()
+            .key("frame")
+            .role("combobox")
+            .label("Fruit")
+            .expanded(s.open)
+            .padding(6.0)
+            .child(field)
+            .on_pointer_move_local(|s: &mut S, _, tx: &mut Tx| {
+                s.heard.push(("move", tx.clock()));
+                tx.live_only();
+            })
+            .on_press_tx(|s: &mut S, tx: &mut Tx| {
+                s.heard.push(("press", tx.clock()));
+                s.open = !s.open;
+            });
+        col().w_full().h_full().child(frame)
+    }
+
+    fn runtime() -> Runtime<S> {
+        let mut rt = Runtime::new(S::default(), view, (400.0, 300.0), Env::default());
+        rt.frame(0.0);
+        rt
+    }
+
+    fn padding(rt: &Runtime<S>) -> (f32, f32) {
+        let r = rect(rt, "frame");
+        (r[0] + 2.0, r[1] + 2.0)
+    }
+
+    fn heard_since(rt: &mut Runtime<S>) -> Vec<(&'static str, f64)> {
+        std::mem::take(&mut rt.state.heard)
+    }
+
+    #[test]
+    fn a_pointer_press_on_the_padding_runs_the_wrappers_pointer_move_first_in_its_frame() {
+        let mut rt = runtime();
+        let (x, y) = padding(&rt);
+        rt.pointer_move(x, y);
+        rt.frame(FRAME);
+        heard_since(&mut rt);
+
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(FRAME);
+        let heard = heard_since(&mut rt);
+        assert_eq!(heard.len(), 2, "{heard:?}");
+        assert_eq!(heard[0], ("move", heard[1].1), "{heard:?}");
+        assert_eq!(heard[1].0, "press");
+
+        rt.pointer_down(x, y);
+        rt.frame(FRAME);
+        assert!(heard_since(&mut rt).is_empty(), "the press goes down");
+        rt.pointer_up(x, y);
+        rt.frame(FRAME);
+        let heard = heard_since(&mut rt);
+        assert_eq!(
+            heard,
+            [("move", heard[1].1), ("press", heard[1].1)],
+            "a release in a later frame than its press"
+        );
+    }
+
+    #[test]
+    fn a_tap_on_the_padding_runs_the_wrappers_pointer_move_first_in_its_frame() {
+        let mut rt = runtime();
+        let (x, y) = padding(&rt);
+        rt.touch(1, TouchPhase::Started, x, y, 0.0);
+        rt.frame(FRAME);
+        heard_since(&mut rt);
+        rt.touch(1, TouchPhase::Ended, x, y, 0.05);
+        rt.frame(FRAME);
+        let heard = heard_since(&mut rt);
+        assert_eq!(heard, [("move", heard[1].1), ("press", heard[1].1)]);
+    }
+
+    #[test]
+    fn an_assistive_expand_or_collapse_runs_the_press_with_no_pointer_move_in_its_frame() {
+        for resting_over_the_wrapper in [false, true] {
+            let mut rt = runtime();
+            let mut rested_at = None;
+            if resting_over_the_wrapper {
+                let (x, y) = padding(&rt);
+                rt.pointer_move(x, y);
+                rt.frame(FRAME);
+                let heard = heard_since(&mut rt);
+                assert_eq!(heard.len(), 1, "the pointer came to rest: {heard:?}");
+                rested_at = Some(heard[0].1);
+            }
+            for (action, opens) in [(Ak::Expand, true), (Ak::Collapse, false)] {
+                assert!(rt.accessibility_action("frame", action, None));
+                rt.frame(FRAME);
+                let heard = heard_since(&mut rt);
+                assert_eq!(
+                    heard.iter().map(|&(what, _)| what).collect::<Vec<_>>(),
+                    ["press"],
+                    "{action:?}, resting={resting_over_the_wrapper}"
+                );
+                assert_ne!(Some(heard[0].1), rested_at, "a later frame, a later clock");
+                assert_eq!(rt.state.open, opens);
+                for _ in 0..3 {
+                    rt.frame(FRAME);
+                }
+                assert!(
+                    heard_since(&mut rt).is_empty(),
+                    "the list opening or closing under a still pointer moves nothing"
+                );
+            }
+        }
+    }
+}
+
 mod ime {
     use super::*;
     use rune::{Cx, El, Env, Ime, TextEdit, TextStyle, col, el, text_input};

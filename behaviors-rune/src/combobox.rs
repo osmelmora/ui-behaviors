@@ -39,6 +39,8 @@ pub struct ComboboxState<K> {
     editor: TextEdit,
     unseen_edit: Option<UnseenEdit>,
     before_next_change: FieldBefore,
+    /// The clock of the last pointer move over the combobox element.
+    pointer_over_box_at: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -66,6 +68,7 @@ impl<K: Clone + Eq + Hash + Debug> ComboboxState<K> {
             editor,
             unseen_edit: None,
             before_next_change,
+            pointer_over_box_at: None,
         }
     }
 
@@ -160,9 +163,9 @@ pub struct ComboboxParts {
 /// its count without saying it.
 ///
 /// A press on the field's text can't open the list: Rune hands it to the editor and runs no
-/// handler. A press on the label opens it and leaves an open list alone. The trigger
-/// toggles it. So does a press on the combobox element's own padding, because Rune runs an
-/// assistive technology's expand and collapse as that same press.
+/// handler. A press on the label or on the combobox element's own padding opens it and
+/// leaves an open list alone. The trigger toggles it, and assistive technology expands and
+/// collapses the combobox element.
 ///
 /// [`LayerError::ComboboxPollMissing`]: crate::LayerError::ComboboxPollMissing
 pub struct Combobox<S, C: Collection + ?Sized> {
@@ -413,8 +416,12 @@ where
             .key(keys.part("box"))
             .role("combobox")
             .labelled_by(named_by)
-            .expanded(open);
-        pressed(frame, toggle)
+            .expanded(open)
+            .on_pointer_move_local(move |s: &mut S, _, tx: &mut Tx| {
+                (lens.split)(s).1.pointer_over_box_at = Some(tx.clock());
+                tx.live_only();
+            });
+        pressed(frame, Wiring::press_on_the_box)
     }
 
     /// Call from the app's one `poll` (Rune allows one), every frame, through
@@ -667,6 +674,16 @@ where
         let seen = self.act_on_unseen_edit(s, tx, within);
         if !(self.window.read)(s).is_open(self.keys.id()) {
             self.hand_to_machine(s, tx, within, &seen, Input::Action(Action::Toggle));
+        }
+    }
+
+    /// Rune runs an assistive expand or collapse as this same press. Only a pointer's press
+    /// comes in the frame of a pointer move over the element: its release moves it there first.
+    fn press_on_the_box(&self, s: &mut S, tx: &mut Tx, within: Within) {
+        if (self.lens.read)(s).1.pointer_over_box_at == Some(tx.clock()) {
+            self.press_that_only_opens(s, tx, within);
+        } else {
+            self.run(s, tx, within, Input::Action(Action::Toggle));
         }
     }
 
