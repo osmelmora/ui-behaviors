@@ -9,6 +9,7 @@ mod listbox;
 pub mod menu;
 pub mod overlay;
 pub mod popup;
+pub mod safe_area;
 pub mod select;
 mod selection;
 pub mod tooltip;
