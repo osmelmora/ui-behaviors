@@ -71,7 +71,8 @@ pub struct SelectPattern {
     pub open_typeahead: Vec<TypeaheadStep>,
 }
 
-/// A menu button with at least two items, the first and last enabled.
+/// A menu button with at least two items, the first and last enabled, and no submenu items:
+/// a menu with those is a [`SubmenuPattern`](super::SubmenuPattern).
 #[derive(Clone, Debug)]
 pub struct MenuButtonPattern {
     pub fixture: PopupFixture,
@@ -82,7 +83,7 @@ pub struct MenuButtonPattern {
 }
 
 /// One item as the user should meet it. Names must be unique in a fixture.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExpectedMenuItem {
     pub name: String,
     /// A disabled item still takes focus, and does nothing.
@@ -104,6 +105,9 @@ pub enum ExpectedMenuKind {
         group: String,
         checked: bool,
     },
+    /// Opens a submenu of these items. Activating it invokes nothing and keeps the menu open,
+    /// so its `closes` is false. [`Pattern::Submenu`](super::Pattern::Submenu) checks it.
+    Submenu(Vec<ExpectedMenuItem>),
 }
 
 pub(super) fn check_select<S: 'static>(
@@ -133,11 +137,22 @@ pub(super) fn check_menu<S: 'static>(
         p.items
             .iter()
             .map(|item| match item.kind {
-                ExpectedMenuKind::Action => None,
+                ExpectedMenuKind::Action | ExpectedMenuKind::Submenu(_) => None,
                 ExpectedMenuKind::Checkbox { checked }
                 | ExpectedMenuKind::Radio { checked, .. } => Some(checked),
             })
             .collect();
+    if let Some(submenu) = p
+        .items
+        .iter()
+        .find(|item| matches!(item.kind, ExpectedMenuKind::Submenu(_)))
+    {
+        return Err(PatternError::Assertion {
+            step: "fixture: the menu button pattern covers no submenu item".into(),
+            expected: "a menu with submenus checked as Pattern::Submenu".into(),
+            observed: format!("the submenu item {}", submenu.name),
+        });
+    }
     let mut check = MenuCheck {
         d: Driver::new(rt, &p.fixture, BUTTON, MENU),
         p,
@@ -895,7 +910,7 @@ impl<'a, S: 'static> MenuCheck<'a, S> {
             let name = self.name(i);
             let states = states(item);
             let role = match self.p.items[i].kind {
-                ExpectedMenuKind::Action => MENU_ITEM,
+                ExpectedMenuKind::Action | ExpectedMenuKind::Submenu(_) => MENU_ITEM,
                 ExpectedMenuKind::Checkbox { .. } => MENU_CHECKBOX,
                 ExpectedMenuKind::Radio { .. } => MENU_RADIO,
             };
@@ -1013,7 +1028,7 @@ impl<'a, S: 'static> MenuCheck<'a, S> {
     fn expect_activation(&mut self, at: usize) {
         self.d.log.push(self.name(at).to_owned());
         match &self.p.items[at].kind {
-            ExpectedMenuKind::Action => {}
+            ExpectedMenuKind::Action | ExpectedMenuKind::Submenu(_) => {}
             ExpectedMenuKind::Checkbox { .. } => {
                 self.checked[at] = self.checked[at].map(|checked| !checked)
             }

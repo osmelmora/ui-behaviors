@@ -8,9 +8,11 @@
 //! report: how many assertions passed, and each missing property. A caller pins that list, so
 //! a Rune that gains one shows up as a test diff.
 
+mod menus;
 mod overlay;
 mod popup;
 
+pub use menus::{ContextMenuPattern, SubmenuPattern};
 pub use overlay::{
     DialogPattern, OverlayFixture, PopoverPattern, SelectInDialogPattern, TooltipPattern,
 };
@@ -99,6 +101,16 @@ pub enum Pattern {
     /// `ParentModalHidden` and the select's own `HasPopup`, `Controls` and
     /// `ExpandedWhileOpen`.
     SelectInDialog(SelectInDialogPattern),
+    /// A menu button whose menu has submenus: the keys of each level, hover with its delay,
+    /// a pointer crossing a sibling on its way to the open submenu, the sibling switch, and
+    /// every way the whole menu closes. Left to right or right to left. It ends in
+    /// `UnsupportedSemantics` listing the trigger's `HasPopup` and `ExpandedWhileOpen`, the
+    /// submenu item's `HasPopup` and the submenu's `Owns`.
+    Submenu(SubmenuPattern),
+    /// A context menu over an area: a right-click and the keyboard open it, Escape gives
+    /// focus back, and a right-click moves or closes it. It ends in `UnsupportedSemantics`
+    /// listing `ContextMenuSwitch`.
+    ContextMenu(ContextMenuPattern),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -121,6 +133,10 @@ pub enum MissingSemantics {
     /// Unverified, not known to be missing: whether a screen reader reads a tooltip's words
     /// once. The tooltip is in the tree as an element and again as its trigger's description.
     TooltipReadOnce,
+    /// Not a property but a behavior Rune gives no way to build: a right-click on another
+    /// context menu's area while one is open should open that area's menu. A modal's page is
+    /// inert, so nothing tells which area the pointer is over, and the open menu only closes.
+    ContextMenuSwitch,
 }
 
 /// One property a pattern requires and the tree doesn't have.
@@ -188,6 +204,8 @@ pub fn check_pattern<S: 'static>(
         Pattern::AlertDialog(p) => overlay::check_dialog(rt, &p, true),
         Pattern::Tooltip(p) => overlay::check_tooltip(rt, &p),
         Pattern::SelectInDialog(p) => overlay::check_select_in_dialog(rt, &p),
+        Pattern::Submenu(p) => menus::check_submenu(rt, &p),
+        Pattern::ContextMenu(p) => menus::check_context_menu(rt, &p),
         Pattern::SingleListbox(p) => {
             let mut checker = Checker {
                 rt,

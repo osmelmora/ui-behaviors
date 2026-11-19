@@ -217,7 +217,14 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     } else {
         edit(s).view(s, cx, "Edit", &mut layer)
     };
-    let outside = button("outside").on_press(|s: &mut App| s.outside += 1);
+    let outside = button("outside")
+        .label(s.outside.to_string())
+        .on_press(|s: &mut App| s.outside += 1);
+    let log = el()
+        .key("log")
+        .role("status")
+        .label(s.log.join("\n"))
+        .size(300.0, 24.0);
     let page = col()
         .child(button("before"))
         .child(row().child(el().size(s.indent, 24.0)).child(menu))
@@ -245,7 +252,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         ),
     };
     layer
-        .mount(page)
+        .mount(page.child(log))
         .unwrap_or_else(|error| text(error.to_string()).key("mount-error"))
 }
 

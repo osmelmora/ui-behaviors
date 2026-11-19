@@ -11,14 +11,14 @@ const DIALOG: &str = "dialog";
 const ALERT_DIALOG: &str = "alert-dialog";
 const TOOLTIP: &str = "tooltip";
 
-const PLAIN: Mods = Mods {
+pub(super) const PLAIN: Mods = Mods {
     shift: false,
     ctrl: false,
     alt: false,
     cmd: false,
     logo: false,
 };
-const SHIFT: Mods = Mods {
+pub(super) const SHIFT: Mods = Mods {
     shift: true,
     ..PLAIN
 };
@@ -105,13 +105,14 @@ pub struct SelectInDialogPattern {
     pub close_dialog_mods: Mods,
 }
 
-struct Run<'a, S: 'static> {
-    rt: &'a mut Runtime<S>,
-    report: PatternReport,
+/// One pattern check under way: the app it drives and what it has counted so far.
+pub(super) struct Run<'a, S: 'static> {
+    pub(super) rt: &'a mut Runtime<S>,
+    pub(super) report: PatternReport,
 }
 
 impl<'a, S: 'static> Run<'a, S> {
-    fn new(rt: &'a mut Runtime<S>) -> Self {
+    pub(super) fn new(rt: &'a mut Runtime<S>) -> Self {
         Run {
             rt,
             report: PatternReport {
@@ -121,7 +122,7 @@ impl<'a, S: 'static> Run<'a, S> {
         }
     }
 
-    fn check<T: PartialEq + std::fmt::Debug>(
+    pub(super) fn check<T: PartialEq + std::fmt::Debug>(
         &mut self,
         step: &str,
         expected: T,
@@ -138,7 +139,7 @@ impl<'a, S: 'static> Run<'a, S> {
         })
     }
 
-    fn missing(&mut self, node_key: &str, semantics: MissingSemantics, expected: &str) {
+    pub(super) fn missing(&mut self, node_key: &str, semantics: MissingSemantics, expected: &str) {
         self.report.unsupported.push(UnsupportedProperty {
             node_key: Some(node_key.to_owned()),
             semantics,
@@ -146,7 +147,7 @@ impl<'a, S: 'static> Run<'a, S> {
         });
     }
 
-    fn settle(&mut self, step: &str) -> Result<Value, PatternError> {
+    pub(super) fn settle(&mut self, step: &str) -> Result<Value, PatternError> {
         let mut tree = self.rt.accessibility_json();
         for _ in 0..SETTLE_FRAMES {
             self.rt.frame(FRAME);
@@ -161,24 +162,24 @@ impl<'a, S: 'static> Run<'a, S> {
         })
     }
 
-    fn key(&mut self, step: &str, key: Key, mods: Mods) -> Result<Value, PatternError> {
+    pub(super) fn key(&mut self, step: &str, key: Key, mods: Mods) -> Result<Value, PatternError> {
         self.rt.key(KeyEvent { key, mods });
         self.rt.frame(FRAME);
         self.settle(step)
     }
 
-    fn space(&mut self, step: &str) -> Result<Value, PatternError> {
+    pub(super) fn space(&mut self, step: &str) -> Result<Value, PatternError> {
         self.key(step, Key::Text(" ".into()), PLAIN)
     }
 
-    fn focus(&mut self, step: &str, key: &str) -> Result<Value, PatternError> {
+    pub(super) fn focus(&mut self, step: &str, key: &str) -> Result<Value, PatternError> {
         let key = key.to_owned();
         self.rt.update(move |_, tx| tx.focus(key, true));
         self.rt.frame(FRAME);
         self.settle(step)
     }
 
-    fn point(&mut self, step: &str, key: &str) -> Result<(f32, f32), PatternError> {
+    pub(super) fn point(&mut self, step: &str, key: &str) -> Result<(f32, f32), PatternError> {
         let rects: Vec<[f32; 4]> = self
             .rt
             .elements()
@@ -191,18 +192,18 @@ impl<'a, S: 'static> Run<'a, S> {
         Ok((r[0] + r[2] / 2.0, r[1] + r[3] / 2.0))
     }
 
-    fn hover_at(&mut self, (x, y): (f32, f32)) {
+    pub(super) fn hover_at(&mut self, (x, y): (f32, f32)) {
         self.rt.pointer_move(x, y);
         self.rt.frame(FRAME);
     }
 
-    fn hover(&mut self, step: &str, key: &str) -> Result<(), PatternError> {
+    pub(super) fn hover(&mut self, step: &str, key: &str) -> Result<(), PatternError> {
         let point = self.point(step, key)?;
         self.hover_at(point);
         Ok(())
     }
 
-    fn click(&mut self, step: &str, key: &str) -> Result<Value, PatternError> {
+    pub(super) fn click(&mut self, step: &str, key: &str) -> Result<Value, PatternError> {
         let (x, y) = self.point(step, key)?;
         self.hover_at((x, y));
         self.rt.pointer_down(x, y);
@@ -211,12 +212,12 @@ impl<'a, S: 'static> Run<'a, S> {
         self.settle(step)
     }
 
-    fn wait(&mut self, step: &str, seconds: f64) -> Result<Value, PatternError> {
+    pub(super) fn wait(&mut self, step: &str, seconds: f64) -> Result<Value, PatternError> {
         self.rt.frame(seconds);
         self.settle(step)
     }
 
-    fn blur_window(&mut self, step: &str) -> Result<Value, PatternError> {
+    pub(super) fn blur_window(&mut self, step: &str) -> Result<Value, PatternError> {
         self.rt.window_focus(true);
         self.rt.frame(FRAME);
         self.rt.window_focus(false);
@@ -224,7 +225,7 @@ impl<'a, S: 'static> Run<'a, S> {
         self.settle(step)
     }
 
-    fn keyed<'t>(
+    pub(super) fn keyed<'t>(
         &mut self,
         step: &str,
         tree: &'t Value,
@@ -235,7 +236,12 @@ impl<'a, S: 'static> Run<'a, S> {
         Ok(found[0])
     }
 
-    fn focused(&mut self, step: &str, key: &str, ring: bool) -> Result<(), PatternError> {
+    pub(super) fn focused(
+        &mut self,
+        step: &str,
+        key: &str,
+        ring: bool,
+    ) -> Result<(), PatternError> {
         let focused: Vec<(Option<String>, bool)> = self
             .rt
             .elements()
@@ -250,7 +256,12 @@ impl<'a, S: 'static> Run<'a, S> {
         )
     }
 
-    fn presses(&mut self, step: &str, tree: &Value, key: &str) -> Result<u64, PatternError> {
+    pub(super) fn presses(
+        &mut self,
+        step: &str,
+        tree: &Value,
+        key: &str,
+    ) -> Result<u64, PatternError> {
         let node = self.keyed(step, tree, key)?;
         let count = node["name"].as_str().and_then(|name| name.parse().ok());
         self.check(
@@ -261,7 +272,7 @@ impl<'a, S: 'static> Run<'a, S> {
         Ok(count.unwrap_or_default())
     }
 
-    fn trigger(
+    pub(super) fn trigger(
         &mut self,
         step: &str,
         tree: &Value,
@@ -286,7 +297,7 @@ impl<'a, S: 'static> Run<'a, S> {
         )
     }
 
-    fn one_tab_stop(&mut self, f: &OverlayFixture) -> Result<(), PatternError> {
+    pub(super) fn one_tab_stop(&mut self, f: &OverlayFixture) -> Result<(), PatternError> {
         self.focus("focus the sentinel before", &f.before_key)?;
         self.key("Tab onto the trigger", Key::Tab, PLAIN)?;
         self.focused("Tab onto the trigger", &f.trigger_key, true)?;
@@ -294,7 +305,7 @@ impl<'a, S: 'static> Run<'a, S> {
         self.focused("Tab past the closed trigger", &f.after_key, true)
     }
 
-    fn count(
+    pub(super) fn count(
         &mut self,
         step: &str,
         tree: &Value,
@@ -727,7 +738,7 @@ impl<S: 'static> TooltipCheck<'_, S> {
     }
 }
 
-fn center(node: &Value) -> (f32, f32) {
+pub(super) fn center(node: &Value) -> (f32, f32) {
     let b: Vec<f32> = node["bounds"]
         .as_array()
         .into_iter()
