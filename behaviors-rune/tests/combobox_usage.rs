@@ -952,18 +952,51 @@ fn only_a_final_insertion_at_the_end_of_the_text_is_completed() {
         ),
     ];
     for (name, before, edit, after) in cases {
-        let mut app = app(INLINE_CUSTOM, Value::Empty);
-        app.fruit = behaviors_rune::ComboboxState::new(
-            behaviors::Combobox::new(&app.fruits, Value::Custom(before.to_owned()), INLINE_CUSTOM)
-                .unwrap(),
-        );
-        let mut rt = runtime(app);
-        focus(&mut rt, "fruit");
-        plain(&mut rt, Key::End);
+        let mut rt = inline_custom_holding(before);
         edit(&mut rt);
         frames(&mut rt, 3);
         assert_eq!(shown(&rt, "fruit"), after, "{name}");
     }
+}
+
+fn inline_custom_holding(text: &str) -> Runtime<App> {
+    let mut app = app(INLINE_CUSTOM, Value::Empty);
+    app.fruit = behaviors_rune::ComboboxState::new(
+        behaviors::Combobox::new(&app.fruits, Value::Custom(text.to_owned()), INLINE_CUSTOM)
+            .unwrap(),
+    );
+    let mut rt = runtime(app);
+    focus(&mut rt, "fruit");
+    plain(&mut rt, Key::End);
+    rt
+}
+
+#[test]
+fn the_last_of_two_values_set_between_polls_is_read_against_the_first() {
+    let mut rt = inline_custom_holding("");
+    for text in ["ba", "b"] {
+        let value = ActionData::Value(text.into());
+        assert!(rt.accessibility_action("fruit", Ak::SetValue, Some(value)));
+    }
+    frames(&mut rt, 3);
+    assert_eq!(
+        shown(&rt, "fruit"),
+        "b",
+        "the last change took a character away, so nothing is completed"
+    );
+}
+
+#[test]
+fn a_paste_over_a_selection_made_in_the_same_frame_is_an_insertion() {
+    let mut rt = inline_custom_holding("cherry");
+    queue(&mut rt, Key::Command('a'));
+    rt.paste("c");
+    frames(&mut rt, 3);
+    assert_eq!(
+        shown(&rt, "fruit"),
+        ("c", "herry"),
+        "the paste replaced everything, as a typed character would"
+    );
 }
 
 #[test]

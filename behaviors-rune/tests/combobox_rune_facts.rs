@@ -381,6 +381,145 @@ mod text {
     }
 }
 
+mod editor_access {
+    use super::*;
+    use rune::{Cx, El, Env, TextEdit, TextStyle, col, text_input};
+
+    #[derive(Debug, PartialEq)]
+    enum Seen {
+        Access(String, (usize, usize)),
+        Key,
+        Change(String),
+    }
+
+    #[derive(Default)]
+    struct S {
+        q: TextEdit,
+        seen: Vec<Seen>,
+    }
+
+    fn view(s: &S, _: &mut Cx<S>) -> El {
+        let field = text_input(&s.q, TextStyle::new(14.0, 400.0))
+            .single_line()
+            .key("cb")
+            .label("Fruit")
+            .size(200.0, 24.0)
+            .on_edit(|s: &mut S| {
+                s.seen.push(Seen::Access(s.q.text.clone(), s.q.range()));
+                &mut s.q
+            })
+            .on_input_key(|s: &mut S, _: &KeyEvent, _| {
+                s.seen.push(Seen::Key);
+                false
+            })
+            .on_input_change(|s: &mut S, _| s.seen.push(Seen::Change(s.q.text.clone())));
+        col().w_full().h_full().child(field)
+    }
+
+    fn holding(text: &str) -> Runtime<S> {
+        let mut rt = Runtime::new(S::default(), view, (400.0, 300.0), Env::default());
+        rt.frame(0.0);
+        focus(&mut rt, "cb");
+        typed(&mut rt, text);
+        rt.state.seen.clear();
+        rt
+    }
+
+    fn queue(rt: &mut Runtime<S>, key: Key) {
+        rt.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+    }
+
+    fn set_value(rt: &mut Runtime<S>, text: &str) {
+        let value = ActionData::Value(text.into());
+        assert!(rt.accessibility_action("cb", Ak::SetValue, Some(value)));
+    }
+
+    type Before = (String, (usize, usize));
+
+    fn field_before_each_change(seen: &[Seen]) -> Vec<(Before, String)> {
+        let mut out = Vec::new();
+        for (at, change) in seen.iter().enumerate() {
+            let Seen::Change(after) = change else {
+                continue;
+            };
+            let before = seen[..at].iter().rev().find_map(|seen| match seen {
+                Seen::Access(text, range) if text != after => Some((text.clone(), *range)),
+                _ => None,
+            });
+            out.push((before.expect("an access before the change"), after.clone()));
+        }
+        out
+    }
+
+    #[test]
+    fn a_paste_runs_no_key_handler_and_its_accessor_sees_the_selection_it_replaces() {
+        let mut rt = holding("cherry");
+        queue(&mut rt, Key::Command('a'));
+        rt.paste("c");
+        rt.frame(0.016);
+        let seen = &rt.state.seen;
+        let keys = seen.iter().filter(|seen| **seen == Seen::Key).count();
+        assert_eq!(
+            keys, 1,
+            "the select-all ran the key handler, the paste did not"
+        );
+        assert_eq!(
+            field_before_each_change(seen),
+            [(("cherry".to_owned(), (0, 6)), "c".to_owned())],
+            "the accessor ran after the select-all and before the paste changed the text"
+        );
+    }
+
+    #[test]
+    fn before_each_change_the_accessor_sees_the_field_as_that_change_finds_it() {
+        type Act = fn(&mut Runtime<S>);
+        type Change = (&'static str, (usize, usize), &'static str);
+        let cases: [(&str, &str, Act, &[Change]); 3] = [
+            (
+                "two values an assistive technology sets with no frame between",
+                "",
+                |rt| {
+                    set_value(rt, "ba");
+                    set_value(rt, "b");
+                },
+                &[("", (0, 0), "ba"), ("ba", (2, 2), "b")],
+            ),
+            (
+                "select-all, cut, undo",
+                "banx",
+                |rt| {
+                    queue(rt, Key::Command('a'));
+                    queue(rt, Key::Command('x'));
+                    queue(rt, Key::Command('z'));
+                },
+                &[("banx", (0, 4), ""), ("", (0, 0), "banx")],
+            ),
+            (
+                "a character, then Backspace",
+                "b",
+                |rt| {
+                    queue(rt, Key::Text("l".into()));
+                    queue(rt, Key::Backspace);
+                },
+                &[("b", (1, 1), "bl"), ("bl", (2, 2), "b")],
+            ),
+        ];
+        for (name, text, act, changes) in cases {
+            let mut rt = holding(text);
+            act(&mut rt);
+            rt.frame(0.016);
+            let expected: Vec<(Before, String)> = changes
+                .iter()
+                .map(|(before, range, after)| (((*before).to_owned(), *range), (*after).to_owned()))
+                .collect();
+            assert_eq!(field_before_each_change(&rt.state.seen), expected, "{name}");
+        }
+    }
+}
+
 mod virtual_rows {
     use super::*;
     use rune::{

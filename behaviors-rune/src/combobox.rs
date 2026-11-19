@@ -84,15 +84,22 @@ impl<K: Clone + Eq + Hash + Debug> ComboboxState<K> {
         self.machine.disabled()
     }
 
-    fn snapshot_field_before_next_change(&mut self) {
-        let selected = self.editor.range();
-        let before = &self.before_next_change;
-        if before.selected != selected || before.text != self.editor.text {
-            self.before_next_change = FieldBefore {
-                text: self.editor.text.clone(),
-                selected,
-            };
+    /// Rune reaches the editor only through here: before each edit, and once more after it
+    /// before that edit's change callback. So an access that finds the text unchanged
+    /// brings the selection the next change will find, and one that finds it changed is
+    /// left for the callback to read against.
+    fn editor_as_rune_reaches_it(&mut self) -> &mut TextEdit {
+        if self.editor.text == self.before_next_change.text {
+            self.before_next_change.selected = self.editor.range();
         }
+        &mut self.editor
+    }
+
+    fn field_is_now_before_the_next_change(&mut self) {
+        self.before_next_change = FieldBefore {
+            text: self.editor.text.clone(),
+            selected: self.editor.range(),
+        };
     }
 
     fn write(&mut self, write: EditorWrite) {
@@ -106,6 +113,7 @@ impl<K: Clone + Eq + Hash + Debug> ComboboxState<K> {
                 self.editor.mark_edited();
             }
         }
+        self.field_is_now_before_the_next_change();
     }
 }
 
@@ -349,12 +357,10 @@ where
             .labelled_by(named_by.clone())
             .expanded(open)
             .disabled(disabled)
-            .on_edit(move |s: &mut S| &mut (lens.split)(s).1.editor)
+            .on_edit(move |s: &mut S| (lens.split)(s).1.editor_as_rune_reaches_it())
             .on_input_change(move |s: &mut S, tx: &mut Tx| on_change.record_unseen_edit(s, tx))
             .on_input_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                let handled = on_key.field_key(s, ev, tx, within, page, &level_key);
-                (lens.split)(s).1.snapshot_field_before_next_change();
-                handled
+                on_key.field_key(s, ev, tx, within, page, &level_key)
             });
         let descendant = view.highlighted().map(|index| match self.rows {
             Mount::All => keys.row(view.key(index)),
@@ -411,13 +417,11 @@ where
         let within = wiring.level_the_field_was_last_laid_out_in(s);
         (wiring.window.write)(s).polled(wiring.keys.id());
         let seen = wiring.act_on_unseen_edit(s, tx, within);
-        let changed = seen.acted_on_one || {
+        seen.acted_on_one || {
             let field = wiring.field_now(s, tx);
             let told = wiring.hand_to_machine(s, tx, within, &seen, Input::Synchronize(field));
             told.changed
-        };
-        (wiring.lens.split)(s).1.snapshot_field_before_next_change();
-        changed
+        }
     }
 
     /// For a Rune handler of the app's: open, close, choose, clear, disable. An open nests
@@ -612,6 +616,7 @@ where
         let kind = EditKind::classify(&before.text, from..to, &state.editor.text);
         let session = state.unseen_edit.map_or(now, |unseen| unseen.session);
         state.unseen_edit = Some(UnseenEdit { session, kind });
+        state.field_is_now_before_the_next_change();
         (self.window.write)(s).owes_poll(id, tx.clock());
         tx.wake_at(tx.clock());
     }
