@@ -1,7 +1,7 @@
 use behaviors::Direction;
 use behaviors::overlay::{
-    Cascaded, Closed, Edge, Escaped, FocusAt, FocusMove, Overlay, Overlays, Part, PopupId, Site,
-    Within,
+    Cascaded, Closed, Edge, Escaped, FocusAt, FocusMove, Overlay, Overlays, Part, Polled, PopupId,
+    Site, Within,
 };
 use behaviors::popup::{
     CloseReason, Input, Opener, OpeningKey, PopupKind, PopupPolicy, ReturnPlan, ReturnTarget,
@@ -784,7 +784,7 @@ fn every_library_input_checks_for_the_poll() {
         within: PAGE,
         tooltip: true,
     };
-    let inputs: [(&str, InputAt); 8] = [
+    let inputs: [(&str, InputAt); 9] = [
         ("set sites", |o, now| {
             let _ = o.set_sites(
                 [(
@@ -820,6 +820,7 @@ fn every_library_input_checks_for_the_poll() {
         }),
         ("heard key", |o, now| o.heard_key(PopupId("pop"), now)),
         ("entering", |o, now| o.entering(PopupId("pop"), now)),
+        ("tick at", |o, now| o.tick_at(PopupId("pop"), None, now)),
     ];
     for (name, input) in inputs {
         let mut overlays = Overlays::new();
@@ -1051,4 +1052,124 @@ fn an_escape_that_cost_the_popup_its_focus_asks_for_focus_back_on_its_trigger() 
         Escaped::Closed(vec![gone("filters", ENTER, CloseReason::Escape)]),
         "heard by a key handler, focus stays where it is"
     );
+}
+
+const EDIT: PopupId = PopupId("edit");
+
+fn menu() -> PopupPolicy {
+    PopupPolicy::preset(PopupKind::Menu)
+}
+
+fn poll(overlays: &mut Overlays, now: f64) -> Polled {
+    overlays.poll(now, FocusAt::Nothing, false)
+}
+
+#[test]
+fn a_popups_own_timer_rings_once_in_the_first_poll_at_or_after_it_is_due() {
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "edit", PAGE, menu(), ENTER);
+    assert_eq!(overlays.ticks(EDIT), 0);
+    assert_eq!(overlays.next_wake(), None);
+
+    overlays.tick_at(EDIT, Some(1.1), 1.0);
+    assert_eq!(overlays.next_wake(), Some(1.1));
+
+    let early = poll(&mut overlays, 1.099);
+    assert!(!early.ticked && !early.changed, "not at 99 ms");
+    assert_eq!(early.wake, Some(1.1));
+    assert_eq!(overlays.ticks(EDIT), 0);
+
+    let due = poll(&mut overlays, 1.1);
+    assert!(due.ticked && due.changed, "at 100 ms");
+    assert_eq!(due.wake, None, "a rung timer is spent");
+    assert_eq!(overlays.ticks(EDIT), 1);
+
+    let after = poll(&mut overlays, 1.2);
+    assert!(!after.ticked && !after.changed);
+    assert_eq!(overlays.ticks(EDIT), 1);
+
+    overlays.tick_at(EDIT, Some(1.5), 1.2);
+    let late = poll(&mut overlays, 9.0);
+    assert!(late.ticked, "a poll that comes late still rings it");
+    assert_eq!(overlays.ticks(EDIT), 2);
+}
+
+#[test]
+fn the_last_timer_a_popup_states_wins_and_none_cancels_it() {
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "edit", PAGE, menu(), ENTER);
+
+    overlays.tick_at(EDIT, Some(1.1), 1.0);
+    overlays.tick_at(EDIT, Some(1.4), 1.05);
+    assert_eq!(overlays.next_wake(), Some(1.4));
+    assert!(!poll(&mut overlays, 1.1).ticked);
+
+    overlays.tick_at(EDIT, None, 1.2);
+    assert_eq!(overlays.next_wake(), None);
+    assert!(!poll(&mut overlays, 2.0).ticked);
+    assert_eq!(overlays.ticks(EDIT), 0);
+}
+
+#[test]
+fn a_popups_timer_and_its_count_die_with_the_open() {
+    for takeover in [false, true] {
+        let mut overlays = Overlays::new();
+        open(&mut overlays, "edit", PAGE, menu(), ENTER);
+        overlays.tick_at(EDIT, Some(1.1), 1.0);
+        let _ = poll(&mut overlays, 1.1);
+        overlays.tick_at(EDIT, Some(1.5), 1.1);
+        assert_eq!(overlays.ticks(EDIT), 1);
+
+        if takeover {
+            open(&mut overlays, "settings", PAGE, dialog(), ENTER);
+        } else {
+            close(&mut overlays, "edit", menu(), CloseReason::Escape);
+        }
+        assert_eq!(overlays.ticks(EDIT), 0, "takeover {takeover}");
+        assert_eq!(overlays.next_wake(), None);
+        assert!(!poll(&mut overlays, 2.0).ticked);
+
+        overlays.tick_at(EDIT, Some(2.5), 2.0);
+        assert_eq!(overlays.next_wake(), None, "a closed popup keeps no timer");
+
+        if takeover {
+            close(&mut overlays, "settings", dialog(), CloseReason::Escape);
+        }
+        open(&mut overlays, "edit", PAGE, menu(), ENTER);
+        assert_eq!(overlays.ticks(EDIT), 0, "the next open counts from nothing");
+        assert!(!poll(&mut overlays, 3.0).ticked);
+    }
+}
+
+#[test]
+fn the_next_wake_is_the_earliest_of_the_tooltips_timers_and_every_popups_own() {
+    let mut overlays = Overlays::new();
+    let site = Site {
+        within: PAGE,
+        tooltip: true,
+    };
+    let _ = overlays.set_sites([("save", site)], 0.0);
+    open(&mut overlays, "edit", PAGE, popover(), ENTER);
+    open(&mut overlays, "more", within("edit"), popover(), ENTER);
+
+    let _ = overlays.tooltip_hover(
+        "save",
+        PAGE,
+        behaviors::tooltip::TipPart::Trigger,
+        true,
+        1.0,
+    );
+    let tooltip = overlays.next_wake().expect("the tooltip's open delay");
+    assert!(tooltip > 1.0);
+
+    overlays.tick_at(EDIT, Some(tooltip + 1.0), 1.0);
+    assert_eq!(overlays.next_wake(), Some(tooltip));
+    overlays.tick_at(PopupId("more"), Some(1.05), 1.0);
+    assert_eq!(overlays.next_wake(), Some(1.05));
+
+    let polled = poll(&mut overlays, 1.05);
+    assert!(polled.ticked);
+    assert_eq!(polled.wake, Some(tooltip));
+    assert_eq!(overlays.ticks(PopupId("more")), 1);
+    assert_eq!(overlays.ticks(EDIT), 0, "each popup rings its own");
 }

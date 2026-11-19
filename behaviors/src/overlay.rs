@@ -162,6 +162,9 @@ pub struct Polled {
     /// input the popup saw, so the element is likely in its content. The popup closes all the
     /// same. Reported once per window, for the host to tell the developer to key the control.
     pub unkeyed_focus: Option<PopupId>,
+    /// A popup's own timer rang ([`Overlays::tick_at`]), which its widget's view answers. A
+    /// host whose views run only when woken wakes for that answer.
+    pub ticked: bool,
     /// State the view reads changed.
     pub changed: bool,
 }
@@ -254,6 +257,17 @@ struct Open {
     opened_by: Opener,
     session: Session,
     watch: Watch,
+    tick: Tick,
+}
+
+/// A timer the popup's widget keeps in its own state (a menu's hover delay), which `poll`
+/// wakes for and counts. The widget's view reads the count and answers each new ring by
+/// running its own timers. So a timer whose state `poll` can't reach still runs from the
+/// window's one `poll`, and it dies with the open.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Tick {
+    due: Option<f64>,
+    rung: u64,
 }
 
 impl Open {
@@ -372,9 +386,30 @@ impl Overlays {
         self.sites.get(key).copied()
     }
 
-    /// The earliest timer due, on the clock `poll` gets.
+    /// The earliest timer due, on the clock `poll` gets: the tooltips', and each open popup's
+    /// own ([`Overlays::tick_at`]).
     pub fn next_wake(&self) -> Option<f64> {
-        self.tooltips.next_wake()
+        let ticks = self.open.parents_first().filter_map(|open| open.tick.due);
+        ticks
+            .chain(self.tooltips.next_wake())
+            .min_by(f64::total_cmp)
+    }
+
+    /// Open popup `id`'s widget has a timer of its own due at `due`, or none. `poll` wakes
+    /// for it and, once it is due, rings it: [`Overlays::ticks`] goes up by one, `poll`
+    /// reports a change, and the widget's view answers. The last call wins, so a widget
+    /// states its next timer after every input it takes. Ignored while `id` is closed.
+    pub fn tick_at(&mut self, id: PopupId, due: Option<f64>, now: f64) {
+        self.health.input(now);
+        if let Some(open) = self.open.get_mut(id) {
+            open.tick.due = due;
+        }
+    }
+
+    /// How many times open popup `id`'s own timer has rung since it opened: 0 while closed.
+    /// A view that keys an element by it hears each ring once.
+    pub fn ticks(&self, id: PopupId) -> u64 {
+        self.open.get(id).map_or(0, |open| open.tick.rung)
     }
 
     /// An input reached the window in a frame whose `poll` never ran: the app's `poll` doesn't
@@ -435,6 +470,7 @@ impl Overlays {
                         flow,
                         ..Watch::default()
                     },
+                    tick: Tick::default(),
                 });
             }
             (Some(open), Phase::Open { by }) => {
@@ -644,7 +680,8 @@ impl Overlays {
     ///    tooltip hides when focus leaves its trigger, unless the pointer holds it. The ring
     ///    is judged as this poll leaves it: a ring that [`FocusMove::HideRing`] takes away
     ///    in the same poll is no ring.
-    /// 4. **Timers.** A tooltip's open delay and leave grace.
+    /// 4. **Timers.** A tooltip's open delay and leave grace, and each open popup's own timer
+    ///    ([`Overlays::tick_at`]), which rings once it is due.
     ///
     /// Outermost popups are judged first, so a parent's close takes its children with it.
     pub fn poll(&mut self, now: f64, at: FocusAt<'_>, ring: bool) -> Polled {
@@ -675,6 +712,16 @@ impl Overlays {
             }
         }
 
+        for open in self.open.parents_first_mut() {
+            if open.tick.due.is_some_and(|due| due <= now) {
+                open.tick = Tick {
+                    due: None,
+                    rung: open.tick.rung + 1,
+                };
+                out.ticked = true;
+            }
+        }
+
         let ring_this_poll_leaves = ring && !out.moves.contains(&FocusMove::HideRing);
         let mut tips = Vec::new();
         self.tooltip_focus(at, ring_this_poll_leaves, moved, now, &mut tips);
@@ -687,7 +734,7 @@ impl Overlays {
             ring: ring_this_poll_leaves,
         };
         out.wake = self.next_wake();
-        out.changed = !out.closed.is_empty() || out.shown.is_some();
+        out.changed = !out.closed.is_empty() || out.shown.is_some() || out.ticked;
         out
     }
 

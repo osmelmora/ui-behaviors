@@ -252,8 +252,17 @@ pub(crate) fn carry_polled(tx: &mut Tx, polled: Polled) -> bool {
     if let Some(due) = polled.wake {
         tx.wake_at(due);
     }
+    if polled.ticked {
+        tx.wake_at(tx.clock() + TICK_ANSWER);
+    }
     polled.changed
 }
+
+/// How soon after a popup's own timer rang Rune is woken again. The widget's view answers a
+/// ring with a freshly keyed element, whose layout report runs in the frame after the one
+/// that mounted it. Nothing else asks for that frame, so in a long idle stretch the answer
+/// would wait for the next input. Rune floors the wake to one timer frame after the poll.
+const TICK_ANSWER: f64 = 0.001;
 
 pub(crate) fn button_trigger<S>(
     render: &RenderTrigger<S>,
