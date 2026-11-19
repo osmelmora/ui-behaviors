@@ -11,7 +11,7 @@ use rune::{Color, Cx, El, KeyEvent, Transition, Tx};
 use crate::keys::{self, Keys};
 use crate::layer::{Layer, Window};
 use crate::lens::Lens;
-use crate::popup::{self, Chrome, Placement, Spot, TriggerView};
+use crate::popup::{self, Chrome, Placement, ReturnTo, Spot, TriggerView};
 use crate::row::{self, Render, RowView};
 use crate::tooltip::{self, Tooltip};
 
@@ -284,7 +284,8 @@ where
             ListTarget::Item(key) => Some(self.keys.row(key)),
             ListTarget::Owner => None,
         });
-        popup::carry_return(tx, self.keys, State::<C::Key>::policy(), out.popup);
+        let to = ReturnTo::Key(self.keys.owner());
+        popup::carry_return(tx, to, State::<C::Key>::policy(), out.popup);
         if out.value == ValueChange::User
             && let Some(change) = &self.change
             && let Some(value) = (self.lens.read)(s).1.value().cloned()

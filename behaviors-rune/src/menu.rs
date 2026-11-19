@@ -16,7 +16,7 @@ use rune::{Align, Color, Cx, El, KeyEvent, Side, Transition, Tx, el, text};
 use crate::keys::{self, Keys};
 use crate::layer::{self, Layer, LayerError, Window};
 use crate::lens::Lens;
-use crate::popup::{self, Placement, RenderTrigger, Spot, TriggerView};
+use crate::popup::{self, Placement, RenderTrigger, ReturnTo, Spot, TriggerView};
 use crate::tooltip::{self, Tooltip};
 
 const PAGE: NonZeroUsize = NonZeroUsize::new(10).unwrap();
@@ -50,8 +50,8 @@ pub struct MenuItemView<'a, K, G> {
     pub disabled: bool,
 }
 
-type Render<S, K, G> = Rc<dyn for<'a> Fn(&S, &MenuItemView<'a, K, G>) -> El>;
-type OnInvoke<S, K, G> = Rc<dyn Fn(&mut S, Invocation<K, G>, &mut Tx)>;
+pub(crate) type Render<S, K, G> = Rc<dyn for<'a> Fn(&S, &MenuItemView<'a, K, G>) -> El>;
+pub(crate) type OnInvoke<S, K, G> = Rc<dyn Fn(&mut S, Invocation<K, G>, &mut Tx)>;
 
 /// A menu button over the items `C` in the app's root state `S`, its state a
 /// [`behaviors::Menu`] the app stores. A cheap descriptor: build it where needed.
@@ -98,7 +98,13 @@ where
         lens: Lens<S, C, State<C::Key, C::Group>>,
     ) -> Self {
         MenuButton {
-            menu: MenuPopup::new(scope, window, lens),
+            menu: MenuPopup::new(
+                scope,
+                window,
+                lens,
+                Placement::default(),
+                ReturnTo::Key(scope),
+            ),
             trigger: Rc::new(|_, t| text(t.name.to_owned())),
             tooltip: None,
         }
@@ -176,7 +182,7 @@ where
         let trigger = popup::trigger(&self.trigger, s, keys, "button", &view);
         let trigger = tooltip::place_trigger(trigger, s, layer, keys, self.tooltip.as_ref());
         if view.open {
-            self.menu.push(s, cx, &popup, within, layer);
+            self.menu.push(s, cx, &popup, within, Host::Trigger, layer);
         }
         if view.disabled {
             return trigger;
@@ -207,6 +213,7 @@ where
 /// What every level of one open menu is built with.
 struct Build<'a, S, C: MenuCollection + ?Sized> {
     s: &'a S,
+    host: Host<'a>,
     menu: &'a State<C::Key, C::Group>,
     /// Each open row's key, by its element's key.
     row_of: Rc<HashMap<String, C::Key>>,
@@ -222,15 +229,29 @@ struct Build<'a, S, C: MenuCollection + ?Sized> {
 /// The margin Rune keeps between an anchored popup and the window's edge.
 const WINDOW_MARGIN: f32 = 8.0;
 
+/// What opens a menu. It decides what the root level is anchored to and named by, and what a
+/// right-click does while the menu is open.
+#[derive(Clone, Copy)]
+pub(crate) enum Host<'a> {
+    /// A menu button: the root is anchored to its trigger and named by it. A right-click
+    /// reaches nothing, since the page is inert under the modal.
+    Trigger,
+    /// A context menu: the root is anchored to its point and named `name`. A right-click
+    /// inside `area`, the area's rect when it is laid out, opens the menu afresh there, and
+    /// one anywhere else off the menu closes it.
+    Area { name: &'a str, area: Option<Rect> },
+}
+
 /// An open menu: every open level's surface and items, the pointer observer and the element
 /// that answers the menu's timers, all driven through one [`Wiring`].
-struct MenuPopup<S, C: MenuCollection + ?Sized> {
-    wiring: Wiring<S, C>,
-    surface: Rc<dyn Fn(&S) -> El>,
+pub(crate) struct MenuPopup<S, C: MenuCollection + ?Sized> {
+    pub(crate) wiring: Wiring<S, C>,
+    pub(crate) surface: Rc<dyn Fn(&S) -> El>,
     /// `None` is the default renderer, which needs the view's focus color.
-    render: Option<Render<S, C::Key, C::Group>>,
-    placement: Placement,
-    transition: Option<Transition>,
+    pub(crate) render: Option<Render<S, C::Key, C::Group>>,
+    /// Where the root level sits against what it is anchored to.
+    pub(crate) placement: Placement,
+    pub(crate) transition: Option<Transition>,
 }
 
 impl<S: 'static, C> MenuPopup<S, C>
@@ -239,10 +260,12 @@ where
     C::Key: Display + 'static,
     C::Group: 'static,
 {
-    fn new(
+    pub(crate) fn new(
         scope: &'static str,
         window: Window<S>,
         lens: Lens<S, C, State<C::Key, C::Group>>,
+        placement: Placement,
+        return_to: ReturnTo,
     ) -> Self {
         MenuPopup {
             wiring: Wiring {
@@ -250,10 +273,11 @@ where
                 window,
                 lens,
                 invoke: None,
+                return_to,
             },
             surface: Rc::new(|_| rune::col()),
             render: None,
-            placement: Placement::default(),
+            placement,
             transition: None,
         }
     }
@@ -269,10 +293,17 @@ where
     /// hover and focus only as a member of the modal's trap, so each level mounts after the
     /// one above it. A key heard in a submenu doesn't reach the root's handler, so every
     /// level's surface has its own, which names its [`Level`]. The observer comes after the
-    /// last level and covers the window. It hears pointer moves and nothing else, so it sees
-    /// the pointer in the gaps between levels and over the page, where a crossing to a
-    /// submenu is judged, and takes no press or hover.
-    fn push(&self, s: &S, cx: &Cx<S>, popup: &Popup, within: Within, layer: &mut Layer<S>) {
+    /// last level and covers the window. It sees the pointer in the gaps between levels and
+    /// over the page, where a crossing to a submenu is judged, and takes no press or hover.
+    pub(crate) fn push(
+        &self,
+        s: &S,
+        cx: &Cx<S>,
+        popup: &Popup,
+        within: Within,
+        host: Host<'_>,
+        layer: &mut Layer<S>,
+    ) {
         let wiring = &self.wiring;
         let keys = wiring.keys;
         let (rows, menu) = (wiring.lens.read)(s);
@@ -292,6 +323,7 @@ where
         }
         let build = Build {
             s,
+            host,
             menu,
             row_of: Rc::new(row_of),
             within,
@@ -315,7 +347,7 @@ where
         for submenu in surfaces {
             inside.overlay(submenu);
         }
-        inside.overlay(self.observer(within));
+        inside.overlay(self.observer(host, within));
         let answer = wiring.clone();
         let ticker = layer::ticker(wiring.window, s, keys, move |s: &mut S, tx: &mut Tx| {
             answer.tick(s, tx, within)
@@ -334,8 +366,8 @@ where
         layer.push_modal(modal, inside);
     }
 
-    /// One level's surface with its items. The root is anchored to the trigger and named by
-    /// it, and a submenu is anchored to the row that opens it and named by that row. Its
+    /// One level's surface with its items. The root is anchored and named as its host says,
+    /// and a submenu is anchored to the row that opens it and named by that row. Its
     /// `on_key` hears the keys of that level, and its layout goes to the menu as the target
     /// of a pointer crossing to it.
     fn level(&self, build: &Build<'_, S, C>, open: &OpenLevel<'_, C>) -> El {
@@ -359,19 +391,33 @@ where
             };
             item((build.render)(build.s, &view), &view, len, wiring, within)
         });
-        let (own, anchor, placement, height) = match &open.level {
-            Level::Root => (keys.popup(), keys.owner().to_owned(), self.placement, None),
-            Level::Sub(trigger) => (
-                keys.submenu(trigger),
-                keys.row(trigger),
-                BESIDE_ITS_ROW,
-                build.submenu_height,
+        let surface = (self.surface)(build.s);
+        let (own, anchor, placement, surface) = match (&open.level, build.host) {
+            (Level::Root, Host::Trigger) => (
+                keys.popup(),
+                keys.owner().to_owned(),
+                self.placement,
+                surface.labelled_by(keys.owner()),
             ),
-        };
-        let surface = (self.surface)(build.s).labelled_by(anchor.clone());
-        let surface = match height {
-            Some(height) => surface.max_h(height),
-            None => surface,
+            (Level::Root, Host::Area { name, .. }) => (
+                keys.popup(),
+                keys.point(),
+                self.placement,
+                surface.label(name),
+            ),
+            (Level::Sub(trigger), _) => {
+                let surface = surface.labelled_by(keys.row(trigger));
+                let surface = match build.submenu_height {
+                    Some(height) => surface.max_h(height),
+                    None => surface,
+                };
+                (
+                    keys.submenu(trigger),
+                    keys.row(trigger),
+                    BESIDE_ITS_ROW,
+                    surface,
+                )
+            }
         };
         let surface = popup::list_surface(
             surface,
@@ -415,9 +461,14 @@ where
             })
     }
 
-    fn observer(&self, within: Within) -> El {
-        let wiring = self.wiring.clone();
-        el().key(wiring.keys.pointer())
+    /// The full-window observer mounted after the last level. For a context menu it also
+    /// hears every right-click, which reaches nothing else while the modal is open. It has
+    /// no press or hover handler: with one it would take every press, and none would count
+    /// as outside the menu.
+    fn observer(&self, host: Host<'_>, within: Within) -> El {
+        let (on_move, on_secondary) = (self.wiring.clone(), self.wiring.clone());
+        let observer = el()
+            .key(self.wiring.keys.pointer())
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .a11y_hidden()
             .transition(Transition::none())
@@ -426,11 +477,23 @@ where
                     x: ev.window_x,
                     y: ev.window_y,
                 };
-                wiring.pointer(s, tx, within, PointerInput::Moved(at));
-            })
+                on_move.pointer(s, tx, within, PointerInput::Moved(at));
+            });
+        let Host::Area { area, .. } = host else {
+            return observer;
+        };
+        observer.on_secondary_press(move |s: &mut S, press, tx: &mut Tx| {
+            // A menu that opens afresh at the new point would glide there from the old one.
+            tx.instant();
+            let at = Point {
+                x: press.x,
+                y: press.y,
+            };
+            on_secondary.pointer(s, tx, within, PointerInput::Secondary { at, area });
+        })
     }
 
-    fn dispatch(&self, s: &mut S, input: Input<C::Key>, tx: &mut Tx) {
+    pub(crate) fn dispatch(&self, s: &mut S, input: Input<C::Key>, tx: &mut Tx) {
         let within = (self.wiring.window.read)(s)
             .site(self.wiring.keys.owner())
             .map_or(Within::PAGE, |site| site.within);
@@ -514,11 +577,12 @@ where
     })
 }
 
-struct Wiring<S, C: MenuCollection + ?Sized> {
-    keys: Keys,
-    window: Window<S>,
-    lens: Lens<S, C, State<C::Key, C::Group>>,
-    invoke: Option<OnInvoke<S, C::Key, C::Group>>,
+pub(crate) struct Wiring<S, C: MenuCollection + ?Sized> {
+    pub(crate) keys: Keys,
+    pub(crate) window: Window<S>,
+    pub(crate) lens: Lens<S, C, State<C::Key, C::Group>>,
+    pub(crate) invoke: Option<OnInvoke<S, C::Key, C::Group>>,
+    return_to: ReturnTo,
 }
 
 impl<S, C: MenuCollection + ?Sized> Clone for Wiring<S, C> {
@@ -528,6 +592,7 @@ impl<S, C: MenuCollection + ?Sized> Clone for Wiring<S, C> {
             window: self.window,
             lens: self.lens,
             invoke: self.invoke.clone(),
+            return_to: self.return_to,
         }
     }
 }
@@ -537,7 +602,7 @@ where
     C: MenuCollection + ?Sized,
     C::Key: Display,
 {
-    fn apply(&self, s: &mut S, within: Within, input: Input<C::Key>, tx: &mut Tx) {
+    pub(crate) fn apply(&self, s: &mut S, within: Within, input: Input<C::Key>, tx: &mut Tx) {
         self.run(s, tx, within, |rows, menu, popup| {
             menu.apply(rows, popup, input)
         });
@@ -613,7 +678,7 @@ where
         }
         popup::carry_return(
             tx,
-            self.keys,
+            self.return_to,
             State::<C::Key, C::Group>::policy(),
             out.popup,
         );

@@ -122,6 +122,11 @@ impl Keys {
         format!("{}/sub/{trigger}", self.scope)
     }
 
+    /// A context menu's zero-size anchor, at the point it opened at.
+    pub(crate) fn point(self) -> String {
+        self.part("at")
+    }
+
     /// An open menu's full-window pointer observer.
     pub(crate) fn pointer(self) -> String {
         self.part("pointer")

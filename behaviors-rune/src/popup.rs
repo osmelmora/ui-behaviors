@@ -178,26 +178,36 @@ pub(crate) fn carry_effects<T>(
     }
 }
 
-pub(crate) fn carry_return(tx: &mut Tx, keys: Keys, policy: PopupPolicy, change: Option<Change>) {
+/// Where a closing popup's focus goes back to. The pure plan says when focus returns and
+/// with what ring, and this says to what.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReturnTo {
+    /// The element with this key: the popup's trigger.
+    Key(&'static str),
+    /// Whatever held focus before the popup opened, which Rune's modal puts back as it
+    /// unmounts. A context menu has no trigger, and a right-click never focuses its area. A
+    /// Tab sent in the closing handler arrives after that restore and moves on from there.
+    Restored,
+}
+
+pub(crate) fn carry_return(tx: &mut Tx, to: ReturnTo, policy: PopupPolicy, change: Option<Change>) {
     let Some(Change::Closed { opened_by, reason }) = change else {
         return;
     };
-    carry_plan(
-        tx,
-        keys.owner(),
-        policy.return_plan(opened_by, reason, tx.by_keys()),
-    );
+    carry_plan(tx, to, policy.return_plan(opened_by, reason, tx.by_keys()));
 }
 
-fn carry_plan(tx: &mut Tx, trigger: &str, ReturnPlan { target, visible }: ReturnPlan) {
-    match target {
-        ReturnTarget::None => {}
-        ReturnTarget::Trigger => tx.focus(trigger, visible),
-        ReturnTarget::UnlessMoved => tx.return_focus(trigger, visible),
-        ReturnTarget::ContinueTab(direction) => {
+fn carry_plan(tx: &mut Tx, to: ReturnTo, ReturnPlan { target, visible }: ReturnPlan) {
+    match (target, to) {
+        (ReturnTarget::None, _)
+        | (ReturnTarget::Trigger | ReturnTarget::UnlessMoved, ReturnTo::Restored) => {}
+        (ReturnTarget::Trigger, ReturnTo::Key(trigger)) => tx.focus(trigger, visible),
+        (ReturnTarget::UnlessMoved, ReturnTo::Key(trigger)) => tx.return_focus(trigger, visible),
+        (ReturnTarget::ContinueTab(direction), ReturnTo::Key(trigger)) => {
             tx.return_focus(trigger, visible);
             send_tab(tx, direction);
         }
+        (ReturnTarget::ContinueTab(direction), ReturnTo::Restored) => send_tab(tx, direction),
     }
 }
 
@@ -241,7 +251,7 @@ pub(crate) fn transact<S, R>(
 pub(crate) fn carry_closed(tx: &mut Tx, closed: &[Closed]) {
     for closed in closed {
         if let Overlay::Popup(PopupId(trigger)) = closed.overlay {
-            carry_plan(tx, trigger, closed.plan);
+            carry_plan(tx, ReturnTo::Key(trigger), closed.plan);
         }
     }
 }

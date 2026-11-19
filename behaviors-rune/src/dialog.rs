@@ -6,7 +6,7 @@ use rune::{Cx, El, Key, KeyEvent, Transition, Tx};
 
 use crate::keys::Keys;
 use crate::layer::{self, EscapeAt, Layer, LayerError, OnKey, PartKey, Window};
-use crate::popup::{self, RenderTrigger, Spot, TriggerView};
+use crate::popup::{self, RenderTrigger, ReturnTo, Spot, TriggerView};
 use crate::tooltip::{self, Tooltip};
 
 type Dismissible<S> = Rc<dyn Fn(&S) -> bool>;
@@ -306,7 +306,10 @@ impl<S: 'static> Wiring<S> {
                     tx.focus_when_shown(self.keys.part(cancel), visible);
                 }
             }
-            change => popup::carry_return(tx, self.keys, self.spot.policy, change),
+            change => {
+                let to = ReturnTo::Key(self.keys.owner());
+                popup::carry_return(tx, to, self.spot.policy, change)
+            }
         }
     }
 

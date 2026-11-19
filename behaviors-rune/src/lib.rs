@@ -7,6 +7,8 @@
 //! - [`Select`] and [`MenuButton`]: a trigger and, while open, a modal popup mounted through a
 //!   [`Layer`]. `behaviors` owns every key, on the trigger and in the popup. A menu's submenus
 //!   open inside its modal, to any depth.
+//! - [`ContextMenu`]: the same menu, opened from an area of the app's by a right-click, the
+//!   Menu key or Shift+F10, at the pointer.
 //! - [`Dialog`] (and its alert form) and [`Popover`]: popups that build their content with
 //!   their own [`Layer`] level. Popups built in that content nest in it, mount in the order
 //!   Rune needs, and close before it does.
@@ -27,6 +29,7 @@
 //! in the accessibility tree, so a popup's trigger and its `expanded` state read only while it
 //! is closed.
 
+mod context_menu;
 mod dialog;
 mod keys;
 mod layer;
@@ -41,6 +44,7 @@ pub mod testing;
 mod tooltip;
 mod r#virtual;
 
+pub use context_menu::ContextMenu;
 pub use dialog::Dialog;
 pub use layer::{Layer, LayerError, PartKey, Poll, Window};
 pub use lens::Lens;

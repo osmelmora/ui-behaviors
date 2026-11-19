@@ -7,7 +7,7 @@ use rune::{Cx, El, Key, KeyEvent, Transition, Tx};
 
 use crate::keys::Keys;
 use crate::layer::{self, EscapeAt, Layer, OnKey, Window};
-use crate::popup::{self, Placement, RenderTrigger, Spot, TriggerView};
+use crate::popup::{self, Placement, RenderTrigger, ReturnTo, Spot, TriggerView};
 use crate::tooltip::{self, Tooltip};
 
 /// A popover: a trigger button and, while open, a `dialog` anchored to it. A cheap descriptor.
@@ -246,7 +246,10 @@ impl<S: 'static> Wiring<S> {
             Some(Change::Opened { visible, .. }) if !self.modal => {
                 self.enter_through_start_edge(tx, visible)
             }
-            change => popup::carry_return(tx, self.keys, self.spot.policy, change),
+            change => {
+                let to = ReturnTo::Key(self.keys.owner());
+                popup::carry_return(tx, to, self.spot.policy, change)
+            }
         }
     }
 
