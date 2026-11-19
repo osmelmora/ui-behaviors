@@ -112,6 +112,14 @@ impl Keys {
         format!("{}/row/{id}", self.scope)
     }
 
+    pub(crate) fn tab(self, id: &impl Display) -> String {
+        format!("{}/tab/{id}", self.scope)
+    }
+
+    pub(crate) fn panel(self, id: &impl Display) -> String {
+        format!("{}/panel/{id}", self.scope)
+    }
+
     pub(crate) fn pinned_option(self, id: &impl Display) -> String {
         format!("{}/active/{id}", self.scope)
     }

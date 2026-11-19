@@ -17,6 +17,9 @@
 //!   app also runs [`Combobox::poll`] from its `poll`.
 //! - [`Tooltip`]: a hint beside a trigger, on hover and keyboard focus. It goes on any
 //!   element, and on a library widget's trigger through the widget's `.tooltip(..)`.
+//! - [`Tabs`]: a strip of tabs and the selected tab's panel. Every tab is mounted and takes
+//!   real focus; `behaviors` owns every key, through a handler on each tab, in both activation
+//!   modes. A page-level widget: it needs no [`Layer`], only the window's layout direction.
 //!
 //! Every popup's open phase lives in the app's [`behaviors::Overlays`], one per window, reached
 //! through a [`Window`]. The app returns [`Layer::mount`] as its view root and calls
@@ -45,6 +48,7 @@ mod popover;
 mod popup;
 mod row;
 mod select;
+mod tabs;
 pub mod testing;
 mod tooltip;
 mod r#virtual;
@@ -60,5 +64,6 @@ pub use popover::Popover;
 pub use popup::{Placement, TriggerView};
 pub use row::RowView;
 pub use select::Select;
+pub use tabs::{Panel, TabView, Tabs, TabsParts};
 pub use tooltip::Tooltip;
 pub use r#virtual::{InvalidRowHeight, RowHeight, VirtualListbox, VirtualState};

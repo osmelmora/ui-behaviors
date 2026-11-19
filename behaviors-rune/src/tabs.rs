@@ -1,0 +1,275 @@
+use std::borrow::Cow;
+use std::fmt::Display;
+use std::rc::Rc;
+
+use behaviors::tabs::Outcome;
+use behaviors::{Collection, Effect, LayoutDirection, Orientation, Tabs as State};
+use rune::{Cx, Direction, El, KeyEvent, Tx, col, row, text};
+
+use crate::keys::{self, Keys};
+use crate::lens::Lens;
+
+/// One tab, for the kit's tab renderer. The kit returns the tab's `El` with its visuals; the
+/// adapter then adds key, role, label, selected and disabled state, position, focus and
+/// handlers to it, so the kit sets none of those. Rune paints the focus ring.
+pub struct TabView<'a, K> {
+    pub index: usize,
+    pub key: &'a K,
+    pub label: Cow<'a, str>,
+    /// This tab's panel is the one showing.
+    pub selected: bool,
+    /// It takes focus from the keyboard and is never selected.
+    pub disabled: bool,
+}
+
+/// The selected tab's panel content, as the app builds it. Rune can't tell the adapter what
+/// inside an element takes focus, so the app says, and that decides the Tab order after the
+/// tabs.
+pub enum Panel {
+    /// Nothing inside takes focus: the panel itself is the next Tab stop after the tabs, so a
+    /// keyboard user reaches the content, with or without Full Keyboard Access.
+    Static(El),
+    /// Something inside takes focus: Tab goes from the tabs straight to the first such
+    /// control, and the panel is no stop of its own.
+    Interactive(El),
+}
+
+/// The tabs' two parts, each already wired, for the kit to place and style. Place `panel`
+/// after `list` in the tree: Tab goes from the tabs to the panel in tree order. Size, scroll
+/// and paint either by chaining on it (`list.w(200.0).scroll_x()`); a scrolling strip must be
+/// `list` itself, the element selections scroll within. The tabs sit in a group of the
+/// adapter's inside `list`, so spacing between tabs belongs to the tab's own look (a margin),
+/// not to `list.gap(..)`. Don't re-key either part.
+pub struct TabsParts {
+    /// The `tablist`: a `row` (horizontal) or `col` (vertical) laid out in the `dir` the view
+    /// was given, around the tabs.
+    pub list: El,
+    /// The selected tab's `tabpanel`, named by its tab. `None` only while no tab is enabled.
+    pub panel: Option<El>,
+}
+
+type TabRender<S, K> = Rc<dyn for<'a> Fn(&S, &TabView<'a, K>) -> El>;
+type OnChange<S, K> = Rc<dyn Fn(&mut S, K, &mut Tx)>;
+
+/// Tabs over the rows `C` in the app's root state `S`, its state a [`behaviors::Tabs`] the
+/// app stores. A cheap descriptor: build it where needed, in `view` and in a handler that
+/// selects a tab.
+///
+/// Every tab is mounted and takes real focus; the selected one is the strip's one Tab stop.
+/// A key with a modifier, Shift+letter included, reaches the app untouched.
+///
+/// A pointer press on a disabled tab leaves focus where it was and selects nothing; the arrows
+/// still focus it.
+///
+/// Only the selected tab's panel is mounted, keyed per tab, and named by a copy of its tab's
+/// words.
+pub struct Tabs<S, C: Collection + ?Sized> {
+    wiring: Wiring<S, C>,
+    render: TabRender<S, C::Key>,
+}
+
+struct Wiring<S, C: Collection + ?Sized> {
+    keys: Keys,
+    lens: Lens<S, C, State<C::Key>>,
+    change: Option<OnChange<S, C::Key>>,
+}
+
+impl<S, C: Collection + ?Sized> Clone for Wiring<S, C> {
+    fn clone(&self) -> Self {
+        Wiring {
+            keys: self.keys,
+            lens: self.lens,
+            change: self.change.clone(),
+        }
+    }
+}
+
+impl<S: 'static, C> Tabs<S, C>
+where
+    C: Collection + ?Sized + 'static,
+    C::Key: Display + 'static,
+{
+    /// `scope` keys the tab list and prefixes its tabs' and panels' keys; unique in the
+    /// window.
+    pub fn new(scope: &'static str, lens: Lens<S, C, State<C::Key>>) -> Self {
+        Tabs {
+            wiring: Wiring {
+                keys: Keys::new(scope),
+                lens,
+                change: None,
+            },
+            render: Rc::new(|_, tab| text(tab.label.to_string())),
+        }
+    }
+
+    /// The kit's visuals for one tab. It paints [`TabView::selected`] and
+    /// [`TabView::disabled`]. Default: the label as text.
+    pub fn tab(mut self, render: impl Fn(&S, &TabView<'_, C::Key>) -> El + 'static) -> Self {
+        self.render = Rc::new(render);
+        self
+    }
+
+    /// Called with the newly selected tab when the user changes the selection: a key or a
+    /// press, after the state changed. Not called for [`Tabs::select`], so selecting from the
+    /// callback can't echo, nor when the app removes or disables the selected tab and the
+    /// selection falls back ([`behaviors::Tabs::selected`]).
+    pub fn on_change(mut self, change: impl Fn(&mut S, C::Key, &mut Tx) + 'static) -> Self {
+        self.wiring.change = Some(Rc::new(change));
+        self
+    }
+
+    /// The tab list named `name`, and the selected tab's panel holding what `panel` builds
+    /// for that tab's key. `panel` runs once, only when a tab is selected, so it may borrow
+    /// the view's locals (a [`Layer`](crate::Layer) for a select inside the panel). `dir` is
+    /// the window's layout direction, [`Layer::direction`](crate::Layer::direction) where
+    /// there is a layer: the list is laid out in it and its arrows read by it, so the two
+    /// can't disagree. `cx` pins `S` to the view's root state.
+    pub fn view(
+        &self,
+        s: &S,
+        _cx: &Cx<S>,
+        name: &str,
+        dir: LayoutDirection,
+        panel: impl FnOnce(&C::Key) -> Panel,
+    ) -> TabsParts {
+        let (rows, state) = (self.wiring.lens.read)(s);
+        let selected = state.selected(rows);
+        let axis = || match state.orientation() {
+            Orientation::Horizontal => row(),
+            Orientation::Vertical => col(),
+        };
+        let tabs = (0..rows.len()).map(|i| self.tab_element(s, rows, i, selected, dir));
+        let list = axis()
+            .key(self.wiring.keys.owner())
+            .role("tablist")
+            .label(name)
+            .dir(rune_dir(dir))
+            .child(axis().role("presentation").focus_group().children(tabs));
+        let panel = selected.map(|i| {
+            let key = rows.key(i);
+            let content = panel(&key);
+            panel_element::<S, _>(self.wiring.keys, &key, content)
+        });
+        TabsParts { list, panel }
+    }
+
+    /// The app selects the tab holding `key`: a shortcut, a link, a restored session. Call it
+    /// from a handler. A scrolling strip scrolls the tab into view; focus doesn't move, and
+    /// [`Tabs::on_change`] isn't called. Returns whether the selection changed. A disabled or
+    /// absent tab is refused.
+    pub fn select(&self, s: &mut S, key: C::Key, tx: &mut Tx) -> bool {
+        let (rows, state) = (self.wiring.lens.split)(s);
+        let out = state.select(rows, &key);
+        carry(tx, self.wiring.keys, out.effects);
+        out.changed.is_some()
+    }
+
+    /// One tab: the kit's look, then `disabled` before `focusable(true)`, in that order:
+    /// Rune's `disabled` clears focus and `focusable` sets it back, so a disabled tab is still
+    /// visited by the arrows. A disabled tab keeps focus where it was on a pointer press
+    /// instead.
+    fn tab_element(
+        &self,
+        s: &S,
+        rows: &C,
+        index: usize,
+        selected: Option<usize>,
+        dir: LayoutDirection,
+    ) -> El {
+        let key = rows.key(index);
+        let view = TabView {
+            index,
+            key: &key,
+            label: rows.label(index),
+            selected: selected == Some(index),
+            disabled: rows.disabled(index),
+        };
+        let tab = (self.render)(s, &view)
+            .key(self.wiring.keys.tab(&key))
+            .role("tab")
+            .label(view.label.to_string())
+            .disabled(view.disabled)
+            .focusable(true)
+            .focus_selected(view.selected)
+            .position_in_set(index + 1, rows.len());
+        let disabled = view.disabled;
+        let on = key.clone();
+        let wiring = self.wiring.clone();
+        let tab = tab
+            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| wiring.key(s, &on, ev, tx, dir));
+        if disabled {
+            return tab.keeps_text_selection();
+        }
+        let wiring = self.wiring.clone();
+        tab.on_press_tx(move |s: &mut S, tx: &mut Tx| wiring.press(s, &key, tx))
+    }
+}
+
+impl<S: 'static, C> Wiring<S, C>
+where
+    C: Collection + ?Sized + 'static,
+    C::Key: Display + 'static,
+{
+    fn key(
+        &self,
+        s: &mut S,
+        on: &C::Key,
+        ev: &KeyEvent,
+        tx: &mut Tx,
+        dir: LayoutDirection,
+    ) -> bool {
+        let Some(press) = keys::press(ev, tx) else {
+            return false;
+        };
+        let (rows, state) = (self.lens.split)(s);
+        let out = state.on_key(rows, on, &press, dir);
+        self.carry_out_call_back_handled(s, tx, out)
+    }
+
+    fn press(&self, s: &mut S, on: &C::Key, tx: &mut Tx) {
+        let (rows, state) = (self.lens.split)(s);
+        let out = state.select(rows, on);
+        self.carry_out_call_back_handled(s, tx, out);
+    }
+
+    fn carry_out_call_back_handled(&self, s: &mut S, tx: &mut Tx, out: Outcome<C::Key>) -> bool {
+        carry(tx, self.keys, out.effects);
+        if let (Some(change), Some(key)) = (&self.change, out.changed) {
+            change(s, key, tx);
+        }
+        out.handled
+    }
+}
+
+fn carry<K: Display>(tx: &mut Tx, keys: Keys, effects: Vec<Effect<K>>) {
+    for effect in effects {
+        match effect {
+            Effect::Focus { target, visible } => tx.focus(keys.tab(&target), visible),
+            Effect::Reveal { target } => tx.scroll_into_view_in(keys.owner(), keys.tab(&target)),
+            _ => {}
+        }
+    }
+}
+
+/// A static panel carries a key handler that takes no key, so it stays a Tab stop with Full
+/// Keyboard Access off.
+fn panel_element<S: 'static, K: Display>(keys: Keys, tab: &K, content: Panel) -> El {
+    let panel = col()
+        .key(keys.panel(tab))
+        .role("tabpanel")
+        .labelled_by(keys.tab(tab));
+    match content {
+        Panel::Static(content) => panel
+            .focusable(true)
+            .on_key(|_: &mut S, _: &KeyEvent, _: &mut Tx| false)
+            .child(content),
+        Panel::Interactive(content) => panel.child(content),
+    }
+}
+
+fn rune_dir(dir: LayoutDirection) -> Direction {
+    match dir {
+        LayoutDirection::LeftToRight => Direction::Ltr,
+        LayoutDirection::RightToLeft => Direction::Rtl,
+    }
+}
