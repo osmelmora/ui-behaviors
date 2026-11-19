@@ -1590,7 +1590,7 @@ fn only_the_last_of_several_changes_decides_whether_the_text_is_completed() {
 }
 
 #[test]
-fn a_completion_is_typed_text_only_once_it_is_accepted() {
+fn a_completion_never_filters_and_is_part_of_the_text_a_commit_reads() {
     struct Case {
         name: &'static str,
         config: Config,
@@ -1665,12 +1665,48 @@ fn a_completion_is_typed_text_only_once_it_is_accepted() {
             open: false,
         },
         Case {
-            name: "a close elsewhere keeps only what was typed too",
+            name: "a close elsewhere keeps the text as it was shown, completion included",
             config: INLINE_CUSTOM,
             steps: &[TypedTo("b"), ClosedBy(CloseReason::FocusOut)],
-            field: ("b", ""),
-            query: "b",
-            value: Value::Custom("b".to_owned()),
+            field: ("banana", ""),
+            query: "banana",
+            value: Value::Custom("banana".to_owned()),
+            open: false,
+        },
+        Case {
+            name: "Tab keeps it as shown too",
+            config: INLINE_CUSTOM,
+            steps: &[TypedTo("b"), TAB],
+            field: ("banana", ""),
+            query: "banana",
+            value: Value::Custom("banana".to_owned()),
+            open: false,
+        },
+        Case {
+            name: "listed only, a close elsewhere puts the text back",
+            config: INLINE,
+            steps: &[TypedTo("b"), ClosedBy(CloseReason::FocusOut)],
+            field: ("", ""),
+            query: "",
+            value: Value::Empty,
+            open: false,
+        },
+        Case {
+            name: "Enter commits the option the field spells",
+            config: INLINE,
+            steps: &[TypedTo("b"), ENTER],
+            field: ("Banana", ""),
+            query: "Banana",
+            value: Value::Option("Banana"),
+            open: false,
+        },
+        Case {
+            name: "Enter commits that option before any custom text",
+            config: INLINE_CUSTOM,
+            steps: &[TypedTo("b"), ENTER],
+            field: ("Banana", ""),
+            query: "Banana",
+            value: Value::Option("Banana"),
             open: false,
         },
         Case {
@@ -1714,6 +1750,24 @@ fn a_completion_is_typed_text_only_once_it_is_accepted() {
             "{}: Right with no completion",
             case.name
         );
+    }
+}
+
+#[test]
+fn enter_with_nothing_typed_and_nothing_highlighted_commits_nothing() {
+    let cases = [
+        ("an option", STRICT, Value::Option("Apple")),
+        ("a disabled option", CUSTOM, Value::Option("Apricot")),
+        ("custom text", CUSTOM, custom("Durian")),
+    ];
+    for (name, config, value) in cases {
+        let mut bench = Bench::after(config, value.clone(), &[ALT_DOWN]);
+        let out = bench.run(ENTER);
+        assert!(out.handled, "{name}: the Enter is the open list's");
+        assert_eq!(out.value, ValueChange::None, "{name}");
+        assert_eq!(bench.value(), value, "{name}: the value stays");
+        assert_eq!(bench.user_changes, 0, "{name}");
+        assert!(bench.open(), "{name}: the list stays as it is");
     }
 }
 

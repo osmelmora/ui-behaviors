@@ -87,10 +87,11 @@ pub enum Filter {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
-    /// Typed text that is no option's label becomes the value when the list closes.
+    /// Typed text that is no option's label becomes the value when the list closes. A
+    /// completion shown after it is part of that text, unless Escape closed the list.
     pub allow_custom_value: bool,
     /// Typing at the end of the text completes the first option that starts with it, the
-    /// added part selected.
+    /// added part selected. Enter then commits the option the field spells.
     pub inline: bool,
     /// Typing highlights the first listed option.
     pub auto_highlight: bool,
@@ -402,6 +403,17 @@ enum Draft {
         query: String,
         completion: Option<String>,
     },
+}
+
+impl Draft {
+    fn as_the_field_shows_it(&self) -> Option<String> {
+        match self {
+            Draft::Clean => None,
+            Draft::Typed { query, completion } => {
+                Some(query.clone() + completion.as_deref().unwrap_or_default())
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -954,16 +966,20 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         popup: &mut Popup,
     ) -> Outcome<K> {
         let view = self.presentation(rows, popup);
-        let typed = self.query().trim().to_owned();
-        let labelled = || {
-            (0..view.len()).find(|&index| {
-                !view.disabled(index) && same_label(&rows.label(view.source_index(index)), &typed)
-            })
-        };
-        if let Some(index) = view.highlighted().or_else(labelled) {
+        if let Some(index) = view.highlighted() {
             return self.choose(rows, popup, &view, index);
         }
-        let Some(text) = NonEmptyText::parse(&typed) else {
+        let Some(shown) = self.draft.as_the_field_shows_it() else {
+            return Outcome::new(true);
+        };
+        let shown = shown.trim();
+        let spelled = (0..view.len()).find(|&index| {
+            !view.disabled(index) && same_label(&rows.label(view.source_index(index)), shown)
+        });
+        if let Some(index) = spelled {
+            return self.choose(rows, popup, &view, index);
+        }
+        let Some(text) = NonEmptyText::parse(shown) else {
             return Outcome::new(true);
         };
         let before = self.value().to_owned();
@@ -1080,12 +1096,15 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
     fn finish(&mut self, closed_by: ClosedBy) -> Outcome<K> {
         self.one_open = None;
         self.pending = None;
-        let Draft::Typed { query, .. } = std::mem::replace(&mut self.draft, Draft::Clean) else {
-            return Outcome::new(false);
+        let draft = std::mem::replace(&mut self.draft, Draft::Clean);
+        let left_in_the_field = match (closed_by, draft) {
+            (_, Draft::Clean) => return Outcome::new(false),
+            (ClosedBy::Escape, Draft::Typed { query, .. }) => query,
+            (ClosedBy::AnythingElse, typed) => typed.as_the_field_shows_it().unwrap_or_default(),
         };
         let before = self.value().to_owned();
-        let kept = query.trim();
-        if query.is_empty() {
+        let kept = left_in_the_field.trim();
+        if left_in_the_field.is_empty() {
             if closed_by != ClosedBy::Escape {
                 self.committed.set_choice(None);
             }

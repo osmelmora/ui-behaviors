@@ -145,11 +145,13 @@ pub struct ComboboxParts {
 /// to the field's level, as [`Layer::field`] sends it, so it closes a dialog the combobox
 /// sits in. Do not pass the field through [`Layer::field`] yourself.
 ///
-/// Every close that is no commit puts the text back to the value's, or, with
-/// `allow_custom_value`, makes the text the value. Closes this widget never sees (focus
-/// leaving, window blur, a dialog around it closing) are settled by [`Combobox::poll`],
-/// which also opens the list for typed text. The app runs it from its one `poll`, every
-/// frame, whether or not the combobox is in the view:
+/// Enter with nothing highlighted commits the option the field's text spells, a shown
+/// completion included, and nothing when nothing was typed. Every close that is no commit
+/// puts the text back to the value's, or, with `allow_custom_value`, makes the text the
+/// value: the text as shown, except that Escape drops a completion. Closes this widget
+/// never sees (focus leaving, window blur, a dialog around it closing) are settled by
+/// [`Combobox::poll`], which also opens the list for typed text. The app runs it from its
+/// one `poll`, every frame, whether or not the combobox is in the view:
 /// `WINDOW.poll_with(s, now, tx, &[&|s, now, tx| fruit().poll(s, now, tx)])`. An app that
 /// forgets is told by [`Layer::mount`] ([`LayerError::ComboboxPollMissing`]).
 ///

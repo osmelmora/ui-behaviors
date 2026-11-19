@@ -868,6 +868,63 @@ fn right_and_end_accept_a_completion_and_escape_drops_it() {
     assert_eq!(shown(&rt, "fruit"), "", "listed only: nothing stays");
 }
 
+fn enter_on_a_shown_completion(config: Config) -> Runtime<App> {
+    let mut rt = focused_in(config, Value::Empty);
+    type_text(&mut rt, "b");
+    assert_eq!(shown(&rt, "fruit"), ("b", "anana"));
+    plain(&mut rt, Key::Enter);
+    rt
+}
+
+#[test]
+fn enter_on_a_shown_completion_commits_the_option_the_field_spells() {
+    let rt = enter_on_a_shown_completion(INLINE);
+    assert_eq!(rt.state.log, ["option:Banana"]);
+    assert_eq!(shown(&rt, "fruit"), "Banana");
+    assert!(!is_open(&rt, "fruit"));
+}
+
+#[test]
+fn enter_on_a_shown_completion_commits_that_option_before_any_custom_text() {
+    let rt = enter_on_a_shown_completion(INLINE_CUSTOM);
+    assert_eq!(rt.state.log, ["option:Banana"]);
+    assert_eq!(shown(&rt, "fruit"), "Banana");
+    assert!(!is_open(&rt, "fruit"));
+}
+
+#[test]
+fn tab_on_a_shown_completion_keeps_the_whole_text_as_the_custom_value() {
+    let mut rt = focused_in(INLINE_CUSTOM, Value::Empty);
+    type_text(&mut rt, "b");
+    assert_eq!(shown(&rt, "fruit"), ("b", "anana"));
+    plain(&mut rt, Key::Tab);
+    settle(&mut rt);
+    assert_eq!(
+        shown(&rt, "fruit"),
+        "banana",
+        "the text stays as it was shown"
+    );
+    assert_eq!(rt.state.log, ["custom:banana"]);
+    assert_eq!(focused(&rt), "after(ring)", "and Tab moved on");
+}
+
+#[test]
+fn enter_with_nothing_typed_and_nothing_highlighted_changes_nothing() {
+    let mut rt = focused_in(CUSTOM, Value::Option("Apricot"));
+    key(&mut rt, Key::Down, ALT);
+    assert_eq!(selected(&rt, "fruit"), ["Apricot"]);
+    plain(&mut rt, Key::Enter);
+    assert!(rt.state.log.is_empty(), "nothing was typed, so no change");
+    assert_eq!(rt.state.submits, 0, "the Enter was the open list's");
+    assert_eq!(shown(&rt, "fruit"), "Apricot");
+    key(&mut rt, Key::Down, ALT);
+    assert_eq!(
+        selected(&rt, "fruit"),
+        ["Apricot"],
+        "the disabled option is still the value"
+    );
+}
+
 #[test]
 fn only_a_final_insertion_at_the_end_of_the_text_is_completed() {
     type Edit = fn(&mut Runtime<App>);
