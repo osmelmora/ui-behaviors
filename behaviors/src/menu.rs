@@ -1,5 +1,17 @@
 //! A menu is not a listbox. A disabled item still takes the cursor and typeahead (it is
 //! announced, and does nothing), and checked state is a value of the item, not a selection.
+//!
+//! A menu is a tree. An [`ItemKind::Submenu`] row opens the rows its collection gives for it
+//! ([`MenuCollection::submenu`]) as a nested menu, to any depth. The whole tree is one popup
+//! of the window's [`Overlays`](crate::overlay::Overlays): the root's. Its submenus are levels
+//! of that popup's session ([`Level`]), each named by the key of the row that opens it. So
+//! they close with the root however it closes, and at most one path of submenus is open.
+//!
+//! The menu owns hover intent too. A hover highlights a row at once and opens a submenu row
+//! after [`MenuTiming::open_delay`], and the safe area ([`crate::safe_area`]) keeps a pointer
+//! that crosses sibling rows on its way to an open submenu from switching it. Those timers
+//! are the menu's: the host asks [`Menu::next_wake`] after each input and calls
+//! [`Menu::tick`] when that time comes.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -7,12 +19,14 @@ use std::fmt::Debug;
 use std::hash::Hash;
 use std::num::NonZeroUsize;
 
+use crate::menu_tree::{Branch, Cursor, Highlight, Opened, Tree};
 use crate::popup::{
-    self, Change, CloseReason, InitialFocus, Opener, OpeningKey, Popup, PopupKind, PopupPolicy,
-    Scoped,
+    self, Change, CloseReason, InitialFocus, Opener, OpeningKey, OutsideTarget, Popup, PopupKind,
+    PopupPolicy, Scoped,
 };
-use crate::typeahead::{Typeahead, search};
-use crate::{Collection, Direction, Effect, Item, KeyName, KeyPress, Mods};
+use crate::safe_area::{Point, Rect};
+use crate::typeahead::search;
+use crate::{Collection, Direction, Effect, Item, KeyName, KeyPress, LayoutDirection, Mods};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ItemKind<G> {
@@ -22,6 +36,8 @@ pub enum ItemKind<G> {
     Radio {
         group: G,
     },
+    /// Opens a nested menu of the rows [`MenuCollection::submenu`] gives for it.
+    Submenu,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,6 +52,9 @@ pub enum CloseOnSelect {
 /// Menu rows: a [`Collection`] whose rows also say what kind of item they are. The checked
 /// state is not here: the [`Menu`] holds it.
 ///
+/// Keys are unique across the whole tree, submenus included: the checked state and the open
+/// levels name rows by key alone.
+///
 /// For a `Vec<T>` or `[T]`, implement [`MenuItem`] on `T` instead.
 pub trait MenuCollection: Collection {
     type Group: Clone + Eq + Hash + Debug;
@@ -46,6 +65,13 @@ pub trait MenuCollection: Collection {
         let _ = index;
         CloseOnSelect::ByKind
     }
+
+    /// The rows of the submenu that row `index` opens. Read only for an
+    /// [`ItemKind::Submenu`] row, where `None` opens nothing.
+    fn submenu(&self, index: usize) -> Option<&Self> {
+        let _ = index;
+        None
+    }
 }
 
 pub trait MenuItem: Item {
@@ -55,6 +81,14 @@ pub trait MenuItem: Item {
 
     fn close_on_select(&self) -> CloseOnSelect {
         CloseOnSelect::ByKind
+    }
+
+    /// The rows of the submenu this item opens, for an [`ItemKind::Submenu`] item.
+    fn submenu(&self) -> Option<&Vec<Self>>
+    where
+        Self: Sized,
+    {
+        None
     }
 }
 
@@ -68,6 +102,10 @@ impl<T: MenuItem> MenuCollection for [T] {
     fn close_on_select(&self, index: usize) -> CloseOnSelect {
         self[index].close_on_select()
     }
+
+    fn submenu(&self, index: usize) -> Option<&Self> {
+        self[index].submenu().map(Vec::as_slice)
+    }
 }
 
 impl<T: MenuItem> MenuCollection for Vec<T> {
@@ -80,13 +118,47 @@ impl<T: MenuItem> MenuCollection for Vec<T> {
     fn close_on_select(&self, index: usize) -> CloseOnSelect {
         self[index].close_on_select()
     }
+
+    fn submenu(&self, index: usize) -> Option<&Self> {
+        self[index].submenu()
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A level of an open menu: the menu itself, or the submenu that the row keyed `K` opens.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Level<K> {
+    Root,
+    Sub(K),
+}
+
+/// The menu's hover timings, in seconds. The defaults are vercel's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MenuTiming {
+    /// The pointer rests this long on a submenu row before its submenu opens.
+    pub open_delay: f64,
+    /// A pointer crossing to an open submenu that rests this long gives the crossing up: the
+    /// row under it takes over.
+    pub rest: f64,
+}
+
+impl Default for MenuTiming {
+    fn default() -> Self {
+        MenuTiming {
+            open_delay: 0.1,
+            rest: 0.3,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Input<K> {
     Open(Opener),
+    /// Open at a point, in window points: a context menu. While open it opens there afresh,
+    /// so its submenus close and focus goes where the opener says.
+    OpenAt(Opener, Point),
     Close(CloseReason),
-    /// The user activated the item holding this key: a press on it.
+    /// The user pressed the item holding this key, at any open level. A submenu row opens its
+    /// submenu and keeps focus.
     Activate(K),
     /// The app sets a checkbox item's state. Invokes nothing.
     SetChecked {
@@ -98,6 +170,31 @@ pub enum Input<K> {
         key: K,
     },
     SetDisabled(bool),
+    /// The host laid `level`'s surface out at `rect`, in window points. Repeatable.
+    LaidOut {
+        level: Level<K>,
+        rect: Rect,
+    },
+}
+
+/// What the pointer did over an open menu, as the host reports it. Points are window points.
+///
+/// A host reports a move over a row twice, as [`PointerInput::Over`] from the row and as
+/// [`PointerInput::Moved`] from wherever it watches the whole window, in either order. It
+/// reports a row the pointer left after the move that took the pointer off it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PointerInput<K> {
+    /// The pointer moved to `at`, which is over the row keyed `row`, at any open level.
+    Over { row: K, at: Point },
+    /// The pointer left the row holding this key.
+    Left(K),
+    /// The pointer moved to this point, anywhere in the window: over a row, between two
+    /// levels, or off the menu.
+    Moved(Point),
+    /// A secondary press (a right-click) while the menu is open. Over the menu it does
+    /// nothing. Inside `area`, a context menu's, the menu opens afresh at `at`. Anywhere
+    /// else it closes the menu.
+    Secondary { at: Point, area: Option<Rect> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,13 +215,26 @@ pub enum Invocation<K, G> {
 pub enum Target<K> {
     /// The menu itself, with no item highlighted.
     Surface,
+    /// The submenu that the row keyed `K` opens, with no item highlighted.
+    Submenu(K),
     Item(K),
+}
+
+/// One open level, for the view: its rows and what shows on them.
+pub struct OpenLevel<'a, C: MenuCollection + ?Sized> {
+    pub level: Level<C::Key>,
+    pub rows: &'a C,
+    /// The highlighted row, which may be disabled.
+    pub active: Option<usize>,
+    /// The highlighted row's submenu is open: it is the next level.
+    pub expanded: bool,
 }
 
 #[must_use = "carry out the effects and the popup's return plan, and deliver the invocation"]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outcome<K, G> {
-    /// The input was the menu's: consume it.
+    /// The input was the menu's: consume it. For [`Menu::pointer`] and [`Menu::tick`], which
+    /// carry no event to consume, it says that what the view shows changed.
     pub handled: bool,
     pub checks_changed: bool,
     pub invocation: Option<Invocation<K, G>>,
@@ -146,36 +256,18 @@ impl<K, G> Outcome<K, G> {
     }
 }
 
-/// The menu's content. Its open phase is a [`Popup`] the caller passes in, which the window's
-/// [`Overlays`](crate::overlay::Overlays) stores. The cursor and the typeahead query belong to
-/// one session of that popup, so they start fresh however the last one ended.
+/// The menu's content and its open tree. Its open phase is a [`Popup`] the caller passes in,
+/// which the window's [`Overlays`](crate::overlay::Overlays) stores. Everything one open
+/// shows (highlights, typeahead, open submenus, hover intent, a context menu's point) belongs
+/// to one session of that popup, so it starts fresh however the last one ended. Two popups
+/// that share one `Menu` never read each other's, because a session names its popup.
 #[derive(Clone, Debug)]
 pub struct Menu<K, G> {
-    open: Scoped<Transient<K>>,
+    open: Scoped<Tree<K>>,
     checks: HashSet<K>,
     radios: HashMap<G, K>,
     disabled: bool,
-}
-
-#[derive(Clone, Debug)]
-struct Transient<K> {
-    cursor: Option<Cursor<K>>,
-    typeahead: Typeahead,
-}
-
-impl<K> Default for Transient<K> {
-    fn default() -> Self {
-        Transient {
-            cursor: None,
-            typeahead: Typeahead::default(),
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-struct Cursor<K> {
-    key: K,
-    at: usize,
+    timing: MenuTiming,
 }
 
 impl<K, G> Default for Menu<K, G>
@@ -188,21 +280,33 @@ where
     }
 }
 
+/// How the user activated an item.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Activated {
+    Key,
+    Press,
+}
+
 impl<K, G> Menu<K, G>
 where
     K: Clone + Eq + Hash + Debug,
     G: Clone + Eq + Hash + Debug,
 {
     pub fn new() -> Self {
+        Menu::with_timing(MenuTiming::default())
+    }
+
+    pub fn with_timing(timing: MenuTiming) -> Self {
         Menu {
             open: Scoped::default(),
             checks: HashSet::new(),
             radios: HashMap::new(),
             disabled: false,
+            timing,
         }
     }
 
-    /// The menu button preset: the policy its [`Popup`] opens under.
+    /// The menu preset: the policy a menu button's [`Popup`] and a context menu's open under.
     pub fn policy() -> PopupPolicy {
         PopupPolicy::preset(PopupKind::Menu)
     }
@@ -211,24 +315,67 @@ where
         self.disabled
     }
 
-    /// The highlighted item, which may be a disabled one. `None` while closed, and after a
-    /// press opened the menu until a key moves into it. An item that moved is followed; one
-    /// that is gone leaves the cursor on the row at its old place.
+    /// The root level's highlighted item, which may be a disabled one. `None` while closed,
+    /// and after a press opened the menu until a key or the pointer picks a row. An item that
+    /// moved is followed; one that is gone leaves the cursor on the row at its old place.
     pub fn active<C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &self,
         rows: &C,
         popup: &Popup,
     ) -> Option<usize> {
-        let cursor = self.open.get(popup.session())?.cursor.as_ref()?;
-        let last = rows.len().checked_sub(1)?;
-        if cursor.at <= last && rows.key(cursor.at) == cursor.key {
-            return Some(cursor.at);
-        }
-        Some(rows.index_of(&cursor.key).unwrap_or(cursor.at.min(last)))
+        self.levels(rows, popup).first()?.active
     }
 
-    /// Whether row `index` is checked: `None` for an action. It follows the row's kind and
-    /// group as they are now, so state stored for another kind or group doesn't show.
+    /// The open levels, the root first, each with its rows and its highlight. Empty while
+    /// closed. A level whose trigger row is gone, or no longer opens a submenu, ends the list.
+    pub fn levels<'a, C: MenuCollection<Key = K, Group = G> + ?Sized>(
+        &self,
+        rows: &'a C,
+        popup: &Popup,
+    ) -> Vec<OpenLevel<'a, C>> {
+        if !popup.is_open() {
+            return Vec::new();
+        }
+        let fresh = Tree::default();
+        let tree = self.open.get(popup.session()).unwrap_or(&fresh);
+        let mut levels = Vec::new();
+        let (mut level, mut level_rows, mut branch) = (Level::Root, rows, &tree.root);
+        loop {
+            let child = branch.opened().and_then(|opened| {
+                let child_rows = child_rows(level_rows, &opened.cursor.key)?;
+                Some((opened, child_rows))
+            });
+            levels.push(OpenLevel {
+                level,
+                rows: level_rows,
+                active: branch
+                    .cursor()
+                    .and_then(|cursor| resolve(level_rows, cursor)),
+                expanded: child.is_some(),
+            });
+            let Some((opened, child_rows)) = child else {
+                return levels;
+            };
+            level = Level::Sub(opened.cursor.key.clone());
+            level_rows = child_rows;
+            branch = &opened.child;
+        }
+    }
+
+    /// Where a context menu opened, in window points. `None` for a menu on its trigger.
+    pub fn point(&self, popup: &Popup) -> Option<Point> {
+        self.tree_of(popup)?.point
+    }
+
+    /// The tree's next timer, on the clock its inputs come on: a submenu row's open delay, or
+    /// a crossing's rest. The host wakes then and calls [`Menu::tick`].
+    pub fn next_wake(&self, popup: &Popup) -> Option<f64> {
+        self.tree_of(popup)?.next_wake()
+    }
+
+    /// Whether row `index` of `rows` is checked: `None` for an action or a submenu row. It
+    /// follows the row's kind and group as they are now, so state stored for another kind or
+    /// group doesn't show. `rows` is the level the row is in.
     pub fn checked<C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &self,
         rows: &C,
@@ -236,21 +383,22 @@ where
     ) -> Option<bool> {
         let key = rows.key(index);
         match rows.kind(index) {
-            ItemKind::Action => None,
+            ItemKind::Action | ItemKind::Submenu => None,
             ItemKind::Checkbox => Some(self.checks.contains(&key)),
             ItemKind::Radio { group } => Some(self.radios.get(&group) == Some(&key)),
         }
     }
 
-    /// The checked item of `group`, if a row still holds it as a radio item of that group.
+    /// The checked item of `group`, if a row anywhere in the tree still holds it as a radio
+    /// item of that group.
     pub fn radio<'a, C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &'a self,
         rows: &C,
         group: &G,
     ) -> Option<&'a K> {
         self.radios.get(group).filter(|key| {
-            rows.index_of(key).is_some_and(
-                |i| matches!(rows.kind(i), ItemKind::Radio { group: g } if g == *group),
+            find_row(rows, key).is_some_and(
+                |(rows, i)| matches!(rows.kind(i), ItemKind::Radio { group: g } if g == *group),
             )
         })
     }
@@ -262,14 +410,27 @@ where
         input: Input<K>,
     ) -> Outcome<K, G> {
         match input {
-            Input::Open(by) => self.open(rows, popup, by),
+            Input::Open(by) => self.open(rows, popup, by, None),
+            Input::OpenAt(by, at) => {
+                if self.disabled {
+                    return Outcome::new(false);
+                }
+                let _ = popup.apply(popup::Input::Close(CloseReason::Takeover));
+                self.open(rows, popup, by, Some(at))
+            }
             Input::Close(reason) => self.close(popup, reason),
-            Input::Activate(key) => self.activate(rows, popup, key),
+            Input::Activate(key) => {
+                let open = self.settle(rows, popup);
+                match find_open(&open, &key) {
+                    Some((depth, i)) => self.activate(&open, popup, depth, i, Activated::Press),
+                    None => Outcome::new(false),
+                }
+            }
             Input::SetChecked { key, checked } => Outcome {
                 checks_changed: self.set_checked(key, checked),
                 ..Outcome::new(true)
             },
-            Input::SetRadio { key } => match rows.index_of(&key).map(|i| rows.kind(i)) {
+            Input::SetRadio { key } => match find_row(rows, &key).map(|(rows, i)| rows.kind(i)) {
                 Some(ItemKind::Radio { group }) => Outcome {
                     checks_changed: self.set_radio(group, key),
                     ..Outcome::new(true)
@@ -287,6 +448,15 @@ where
                     handled: true,
                     ..closed
                 }
+            }
+            Input::LaidOut { level, rect } => {
+                let open = self.settle(rows, popup);
+                let depth = self
+                    .depth_of(popup, &level)
+                    .filter(|depth| *depth < open.len());
+                let level = depth.and_then(|depth| self.tree(popup).branch_mut(depth));
+                let laid_out = level.map(|level| level.rect = Some(rect));
+                Outcome::new(laid_out.is_some())
             }
         }
     }
@@ -312,35 +482,62 @@ where
         if press.repeat {
             return Outcome::new(true);
         }
-        self.open(rows, popup, Opener::Keyboard(key))
+        self.open(rows, popup, Opener::Keyboard(key), None)
     }
 
-    /// A key in the open menu. The arrows wrap over every item, disabled ones included; Home,
-    /// End and paging jump; typed text finds an item; Enter and Space activate the highlighted
-    /// one; Escape and Tab close. Left and Right pass through: there are no submenus. Typed
-    /// text is consumed even when it matches nothing, so no host typeahead sees it.
+    /// A key heard in the open menu's `level`. The arrows wrap over the level's items,
+    /// disabled ones included; Home, End and paging jump; typed text finds an item; Enter and
+    /// Space activate the highlighted one. Then, with `dir` the layout's direction:
+    ///
+    /// | Key | In the root | In a submenu |
+    /// |---|---|---|
+    /// | Right (Left in RTL), Enter or Space on a submenu row | opens it on its first enabled item, or on itself when it has none | same |
+    /// | Right (Left in RTL) on any other row | passes through | same |
+    /// | Left (Right in RTL) | passes through | closes this level, focus on its row |
+    /// | Escape | closes the whole menu | closes this level, focus on its row |
+    /// | Tab | closes the whole menu and moves on | same |
+    ///
+    /// A disabled submenu row takes those keys and opens nothing. Moving the highlight off a
+    /// row whose submenu is open closes that submenu. A key for a level that isn't open
+    /// passes through. Typed text is consumed even when it matches nothing, so no host
+    /// typeahead sees it.
     pub fn on_popup_key<C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &mut self,
         rows: &C,
         popup: &mut Popup,
+        level: &Level<K>,
         press: &KeyPress<'_>,
         page: NonZeroUsize,
+        dir: LayoutDirection,
     ) -> Outcome<K, G> {
-        if !popup.is_open() {
+        let open = self.settle(rows, popup);
+        let Some(depth) = self
+            .depth_of(popup, level)
+            .filter(|depth| *depth < open.len())
+        else {
             return Outcome::new(false);
-        }
+        };
+        let rows = open[depth];
         let Mods {
             shift,
             primary,
             alt,
         } = press.mods;
         let plain = !shift && !primary && !alt;
-        let at = self.active(rows, popup);
+        let Some(branch) = self.tree(popup).branch_mut(depth) else {
+            return Outcome::new(false);
+        };
+        let at = branch.cursor().and_then(|cursor| resolve(rows, cursor));
+        let (into, out_of) = match dir {
+            LayoutDirection::LeftToRight => (KeyName::Right, KeyName::Left),
+            LayoutDirection::RightToLeft => (KeyName::Left, KeyName::Right),
+        };
         match press.key {
-            KeyName::Escape if !primary && !alt => Outcome {
+            KeyName::Escape if !primary && !alt && depth == 0 => Outcome {
                 handled: true,
                 ..self.close(popup, CloseReason::Escape)
             },
+            KeyName::Escape if !primary && !alt => self.close_level(popup, depth),
             KeyName::Tab if !primary && !alt => self.close(
                 popup,
                 CloseReason::Tab(if shift {
@@ -350,27 +547,41 @@ where
                 }),
             ),
             KeyName::Enter | KeyName::Space if plain => match at {
-                Some(i) if !press.repeat => self.activate(rows, popup, rows.key(i)),
+                Some(i) if !press.repeat => self.activate(&open, popup, depth, i, Activated::Key),
                 _ => Outcome::new(true),
             },
+            key if plain && key == into => match at {
+                Some(i) if rows.kind(i) == ItemKind::Submenu && !press.repeat => {
+                    self.activate(&open, popup, depth, i, Activated::Key)
+                }
+                Some(i) if rows.kind(i) == ItemKind::Submenu => Outcome::new(true),
+                _ => Outcome::new(false),
+            },
+            key if plain && key == out_of && depth > 0 => self.close_level(popup, depth),
             KeyName::Text(_) => {
                 let Some(text) = press.typed() else {
                     return Outcome::new(false);
                 };
                 let to = search(
                     &EveryItemTakesCursor(rows),
-                    self.transient(popup).typeahead.push(text, press.now),
+                    branch.typeahead.push(text, press.now),
                     at,
                 );
                 Outcome {
-                    effects: self.move_to(rows, popup, to, true),
+                    effects: self.move_to(rows, popup, depth, to, true),
                     ..Outcome::new(true)
                 }
             }
             key if plain && is_navigation(key) => {
-                self.transient(popup).typeahead.clear();
+                branch.typeahead.clear();
                 Outcome {
-                    effects: self.move_to(rows, popup, step(key, at, rows.len(), page), true),
+                    effects: self.move_to(
+                        rows,
+                        popup,
+                        depth,
+                        step(key, at, rows.len(), page),
+                        true,
+                    ),
                     ..Outcome::new(true)
                 }
             }
@@ -378,28 +589,199 @@ where
         }
     }
 
-    /// Real focus is on the item holding `key`, or on the menu itself for `None`, however it
-    /// got there: the cursor follows. Call it before each key in the open menu. It keeps the
-    /// typeahead query, and ignores a key no row holds.
+    /// Real focus is on the item of `level` holding `key`, or on `level`'s own surface for
+    /// `None`, however it got there: the level's highlight follows. Call it before each key in
+    /// the open menu. It keeps the typeahead query and an open submenu's trigger, and ignores
+    /// a key no row of the level holds.
     pub fn observe_focus<C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &mut self,
         rows: &C,
         popup: &Popup,
+        level: &Level<K>,
         key: Option<&K>,
     ) {
-        if !popup.is_open() {
+        let open = self.settle(rows, popup);
+        let Some(depth) = self
+            .depth_of(popup, level)
+            .filter(|depth| *depth < open.len())
+        else {
             return;
-        }
+        };
+        let Some(branch) = self.tree(popup).branch_mut(depth) else {
+            return;
+        };
         match key {
-            None => self.transient(popup).cursor = None,
-            Some(key) => {
-                if let Some(at) = rows.index_of(key) {
-                    self.transient(popup).cursor = Some(Cursor {
-                        key: key.clone(),
-                        at,
-                    });
+            None => {
+                if let Highlight::Row(_) = branch.highlight {
+                    branch.highlight = Highlight::None;
                 }
             }
+            Some(key) => {
+                let highlighted = branch.cursor().is_some_and(|cursor| cursor.key == *key);
+                if let Some(at) = open[depth].index_of(key).filter(|_| !highlighted) {
+                    branch.highlight(
+                        Cursor {
+                            key: key.clone(),
+                            at,
+                        },
+                        None,
+                    );
+                }
+            }
+        }
+    }
+
+    /// What the pointer did over the open menu, at `now`. It follows vercel's menu and its
+    /// safe area ([`crate::safe_area`]).
+    ///
+    /// - **Move over a row.** The row takes its level's highlight. Real focus follows, with
+    ///   no ring, when the pointer came onto the row with this move or the row wasn't the
+    ///   highlight. A submenu open from another row of the level closes, and a submenu row
+    ///   starts its open delay, counted from the first move over it. Moving over the row of
+    ///   the open submenu keeps that submenu.
+    /// - **Leave a row.** Its pending open is dropped. Leaving the row of an open submenu
+    ///   starts a crossing at the last point reported, unless the pointer is already in the
+    ///   submenu. So does moving from that row straight onto a sibling. A crossing needs the
+    ///   submenu's layout ([`Input::LaidOut`]), and there is none before the host reported it.
+    /// - **While a crossing holds,** a move over a sibling of the open submenu's row changes
+    ///   nothing, and each move that holds re-arms the rest timer. A move into the submenu
+    ///   ends the crossing: it arrived. A move that leaves the triangle or backs off ends it
+    ///   too, and from then on a move over a sibling takes over as usual.
+    /// - **A row that reports the pointer where it reported it last** changes nothing: the
+    ///   pointer rests there, and takes nothing back from the keyboard.
+    /// - **Secondary press.** See [`PointerInput::Secondary`].
+    ///
+    /// Every change the view shows comes with a focus effect or a popup change, and
+    /// [`Outcome::handled`] says there was one.
+    pub fn pointer<C: MenuCollection<Key = K, Group = G> + ?Sized>(
+        &mut self,
+        rows: &C,
+        popup: &mut Popup,
+        input: PointerInput<K>,
+        now: f64,
+    ) -> Outcome<K, G> {
+        let open = self.settle(rows, popup);
+        if open.is_empty() {
+            return Outcome::new(false);
+        }
+        let timing = self.timing;
+        let tree = self.tree(popup);
+        let mut effects = Vec::new();
+        match input {
+            PointerInput::Secondary { at, area } => {
+                let over_menu =
+                    |level: &Branch<K>| level.rect.is_some_and(|rect| rect.contains(at));
+                return if tree.path().any(over_menu) {
+                    Outcome::new(true)
+                } else if area.is_some_and(|area| area.contains(at)) {
+                    self.apply(rows, popup, Input::OpenAt(Opener::Press, at))
+                } else {
+                    Outcome {
+                        handled: true,
+                        ..self.close(popup, CloseReason::OutsidePress(OutsideTarget::Blocked))
+                    }
+                };
+            }
+            PointerInput::Moved(at) => tree.moved(at, now, timing.rest),
+            PointerInput::Over { row, at } => {
+                tree.moved(at, now, timing.rest);
+                let came_from = tree.pointer.over.replace((row.clone(), at));
+                if came_from.as_ref() == Some(&(row.clone(), at)) {
+                    return Outcome::new(false);
+                }
+                let came_from = came_from.map(|(row, _)| row);
+                let Some((depth, i)) = find_open(&open, &row) else {
+                    return Outcome::new(false);
+                };
+                for above in 0..depth {
+                    if let Some(opened) = tree.branch_mut(above).and_then(Branch::opened_mut) {
+                        opened.safe = None;
+                    }
+                }
+                let Some(branch) = tree.branch_mut(depth) else {
+                    return Outcome::new(false);
+                };
+                if let Some(opened) = branch.opened_mut() {
+                    if opened.cursor.key == row {
+                        opened.safe = None;
+                    } else if came_from.as_ref() == Some(&opened.cursor.key) {
+                        opened.start_crossing(Some(at), now, timing.rest);
+                    }
+                }
+                let arrived = came_from.as_ref() != Some(&row);
+                claim(branch, open[depth], i, arrived, now, timing, &mut effects);
+            }
+            PointerInput::Left(row) => {
+                if tree
+                    .pointer
+                    .over
+                    .as_ref()
+                    .is_some_and(|(over, _)| *over == row)
+                {
+                    tree.pointer.over = None;
+                }
+                let at = tree.pointer.at;
+                let level = find_open(&open, &row).and_then(|(depth, _)| tree.branch_mut(depth));
+                match level.map(|level| &mut level.highlight) {
+                    Some(Highlight::Row(pending)) if pending.cursor.key == row => {
+                        pending.opens_at = None;
+                    }
+                    Some(Highlight::Open(opened)) if opened.cursor.key == row => {
+                        opened.start_crossing(at, now, timing.rest);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Outcome {
+            handled: !effects.is_empty(),
+            effects,
+            ..Outcome::new(false)
+        }
+    }
+
+    /// The menu's timers at `now`. A submenu row whose open delay ran out opens, with focus
+    /// staying where it is. A crossing that rested past its timer ends, and the row under the
+    /// pointer takes over. Repeatable: a second call at the same `now` changes nothing.
+    pub fn tick<C: MenuCollection<Key = K, Group = G> + ?Sized>(
+        &mut self,
+        rows: &C,
+        popup: &Popup,
+        now: f64,
+    ) -> Outcome<K, G> {
+        let open = self.settle(rows, popup);
+        let timing = self.timing;
+        let mut effects = Vec::new();
+        let mut opened_one = false;
+        for (depth, rows) in open.iter().enumerate() {
+            let tree = self.tree(popup);
+            let under_pointer = tree.pointer.over.as_ref();
+            let under_pointer = under_pointer.and_then(|(row, _)| rows.index_of(row));
+            let Some(branch) = tree.branch_mut(depth) else {
+                break;
+            };
+            match &mut branch.highlight {
+                Highlight::Open(opened) if opened.safe.is_some_and(|safe| safe.expired(now)) => {
+                    opened.safe = None;
+                    if let Some(i) = under_pointer {
+                        claim(branch, *rows, i, false, now, timing, &mut effects);
+                    }
+                }
+                Highlight::Row(pending) if pending.opens_at.is_some_and(|due| now >= due) => {
+                    pending.opens_at = None;
+                    let cursor = pending.cursor.clone();
+                    if rows.index_of(&cursor.key).is_some_and(|i| opens(*rows, i)) {
+                        branch.open_child(cursor);
+                        opened_one = true;
+                    }
+                }
+                Highlight::None | Highlight::Row(_) | Highlight::Open(_) => {}
+            }
+        }
+        Outcome {
+            handled: opened_one || !effects.is_empty(),
+            effects,
+            ..Outcome::new(false)
         }
     }
 
@@ -408,6 +790,7 @@ where
         rows: &C,
         popup: &mut Popup,
         by: Opener,
+        at: Option<Point>,
     ) -> Outcome<K, G> {
         if self.disabled {
             return Outcome::new(false);
@@ -417,6 +800,7 @@ where
         else {
             return Outcome::new(false);
         };
+        self.tree(popup).point = at;
         let last = rows.len().checked_sub(1);
         let to = match focus {
             InitialFocus::First => last.map(|_| 0),
@@ -424,7 +808,7 @@ where
             _ => None,
         };
         let effects = match to {
-            Some(_) => self.move_to(rows, popup, to, visible),
+            Some(_) => self.move_to(rows, popup, 0, to, visible),
             None => vec![Effect::Focus {
                 target: Target::Surface,
                 visible,
@@ -445,29 +829,76 @@ where
         }
     }
 
-    fn activate<C: MenuCollection<Key = K, Group = G> + ?Sized>(
-        &mut self,
-        rows: &C,
-        popup: &mut Popup,
-        key: K,
-    ) -> Outcome<K, G> {
-        if !popup.is_open() {
-            return Outcome::new(false);
-        }
-        let Some(i) = rows.index_of(&key) else {
+    /// Closes the level at `depth`, a submenu, and puts focus back on the row that opened it.
+    fn close_level(&mut self, popup: &Popup, depth: usize) -> Outcome<K, G> {
+        let parent = depth
+            .checked_sub(1)
+            .and_then(|above| self.tree(popup).branch_mut(above));
+        let Some((parent, trigger)) = parent.and_then(|parent| {
+            let trigger = parent.opened()?.cursor.key.clone();
+            Some((parent, trigger))
+        }) else {
             return Outcome::new(false);
         };
+        parent.close_child();
+        let target = Target::Item(trigger);
+        Outcome {
+            effects: vec![
+                Effect::Focus {
+                    target: target.clone(),
+                    visible: true,
+                },
+                Effect::Reveal { target },
+            ],
+            ..Outcome::new(true)
+        }
+    }
+
+    fn activate<C: MenuCollection<Key = K, Group = G> + ?Sized>(
+        &mut self,
+        open: &[&C],
+        popup: &mut Popup,
+        depth: usize,
+        i: usize,
+        how: Activated,
+    ) -> Outcome<K, G> {
+        let rows = open[depth];
         if rows.disabled(i) {
             return Outcome::new(true);
         }
+        let key = rows.key(i);
         let kind = rows.kind(i);
         let closes = match rows.close_on_select(i) {
             CloseOnSelect::ByKind => kind == ItemKind::Action,
             CloseOnSelect::Close => true,
             CloseOnSelect::KeepOpen => false,
         };
-        let moved = self.active(rows, popup) != Some(i);
+        let Some(branch) = self.tree(popup).branch_mut(depth) else {
+            return Outcome::new(false);
+        };
+        let moved = branch.cursor().and_then(|cursor| resolve(rows, cursor)) != Some(i);
         let (invocation, checks_changed) = match kind {
+            ItemKind::Submenu => {
+                let Some(child) = rows.submenu(i) else {
+                    return Outcome::new(true);
+                };
+                branch.open_child(Cursor {
+                    key: key.clone(),
+                    at: i,
+                });
+                let effects = match how {
+                    Activated::Key => self.enter(child, popup, depth + 1, key),
+                    Activated::Press if moved => vec![Effect::Focus {
+                        target: Target::Item(key),
+                        visible: false,
+                    }],
+                    Activated::Press => Vec::new(),
+                };
+                return Outcome {
+                    effects,
+                    ..Outcome::new(true)
+                };
+            }
             ItemKind::Action => (Invocation::Action(key), false),
             ItemKind::Checkbox => {
                 let checked = !self.checks.contains(&key);
@@ -487,9 +918,32 @@ where
         if closes {
             out.popup = self.close(popup, CloseReason::Selection).popup;
         } else if moved {
-            out.effects = self.move_to(rows, popup, Some(i), false);
+            out.effects = self.move_to(rows, popup, depth, Some(i), false);
         }
         out
+    }
+
+    /// Moves keyboard focus into the submenu at `depth`, whose rows are `rows` and whose
+    /// trigger row is keyed `trigger`: onto its first enabled row, or onto the submenu itself
+    /// when it has none.
+    fn enter<C: MenuCollection<Key = K, Group = G> + ?Sized>(
+        &mut self,
+        rows: &C,
+        popup: &Popup,
+        depth: usize,
+        trigger: K,
+    ) -> Vec<Effect<Target<K>>> {
+        let first = (0..rows.len()).find(|i| !rows.disabled(*i));
+        if first.is_some() {
+            return self.move_to(rows, popup, depth, first, true);
+        }
+        if let Some(branch) = self.tree(popup).branch_mut(depth) {
+            branch.highlight = Highlight::None;
+        }
+        vec![Effect::Focus {
+            target: Target::Submenu(trigger),
+            visible: true,
+        }]
     }
 
     fn set_checked(&mut self, key: K, checked: bool) -> bool {
@@ -504,26 +958,55 @@ where
         self.radios.insert(group, key.clone()) != Some(key)
     }
 
-    fn transient(&mut self, popup: &Popup) -> &mut Transient<K> {
-        self.open
-            .get_or_insert_with(popup.session(), Transient::default)
+    fn tree_of(&self, popup: &Popup) -> Option<&Tree<K>> {
+        self.open.get(popup.session()).filter(|_| popup.is_open())
+    }
+
+    fn tree(&mut self, popup: &Popup) -> &mut Tree<K> {
+        self.open.get_or_insert_with(popup.session(), Tree::default)
+    }
+
+    fn depth_of(&self, popup: &Popup, level: &Level<K>) -> Option<usize> {
+        match level {
+            Level::Root => Some(0),
+            Level::Sub(trigger) => self.tree_of(popup)?.depth_of(trigger),
+        }
+    }
+
+    /// The rows of each open level, the root's first: none while closed. A level whose
+    /// trigger row is gone, or no longer opens a submenu, closes here with everything under
+    /// it, so the tree and the list agree for whatever writes next.
+    fn settle<'a, C: MenuCollection<Key = K, Group = G> + ?Sized>(
+        &mut self,
+        rows: &'a C,
+        popup: &Popup,
+    ) -> Vec<&'a C> {
+        let mut open = Vec::new();
+        if popup.is_open() {
+            settle(&mut self.tree(popup).root, rows, &mut open);
+        }
+        open
     }
 
     fn move_to<C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &mut self,
         rows: &C,
         popup: &Popup,
+        depth: usize,
         to: Option<usize>,
         visible: bool,
     ) -> Vec<Effect<Target<K>>> {
-        let Some(at) = to else {
+        let Some((at, branch)) = to.zip(self.tree(popup).branch_mut(depth)) else {
             return Vec::new();
         };
         let key = rows.key(at);
-        self.transient(popup).cursor = Some(Cursor {
-            key: key.clone(),
-            at,
-        });
+        branch.highlight(
+            Cursor {
+                key: key.clone(),
+                at,
+            },
+            None,
+        );
         let target = Target::Item(key);
         vec![
             Effect::Focus {
@@ -533,6 +1016,98 @@ where
             Effect::Reveal { target },
         ]
     }
+}
+
+fn settle<'a, C: MenuCollection + ?Sized>(
+    branch: &mut Branch<C::Key>,
+    rows: &'a C,
+    open: &mut Vec<&'a C>,
+) {
+    open.push(rows);
+    let child = branch
+        .opened()
+        .map(|opened| child_rows(rows, &opened.cursor.key));
+    match (child, &mut branch.highlight) {
+        (Some(Some(child)), Highlight::Open(opened)) => settle(&mut opened.child, child, open),
+        (Some(None), _) => branch.close_child(),
+        _ => {}
+    }
+}
+
+/// The pointer is over row `i` of `rows`, the level `branch` is. The row takes the level's
+/// highlight, and a submenu row starts its open delay, unless a crossing to the level's open
+/// submenu guards its other rows. Focus follows when the pointer just `arrived` on the row or
+/// the row wasn't the highlight.
+fn claim<C: MenuCollection + ?Sized>(
+    branch: &mut Branch<C::Key>,
+    rows: &C,
+    i: usize,
+    arrived: bool,
+    now: f64,
+    timing: MenuTiming,
+    effects: &mut Vec<Effect<Target<C::Key>>>,
+) {
+    let key = rows.key(i);
+    let guarded = |opened: &Opened<C::Key>| opened.safe.is_some() && opened.cursor.key != key;
+    if branch.opened().is_some_and(guarded) {
+        return;
+    }
+    let highlighted = branch.cursor().and_then(|cursor| resolve(rows, cursor)) == Some(i);
+    branch.highlight(
+        Cursor {
+            key: key.clone(),
+            at: i,
+        },
+        opens(rows, i).then_some(now + timing.open_delay),
+    );
+    if arrived || !highlighted {
+        effects.push(Effect::Focus {
+            target: Target::Item(key),
+            visible: false,
+        });
+    }
+}
+
+/// Where `cursor`'s row is now: a row that moved is followed, and one that is gone leaves the
+/// row at its old place.
+fn resolve<C: Collection + ?Sized>(rows: &C, cursor: &Cursor<C::Key>) -> Option<usize> {
+    let last = rows.len().checked_sub(1)?;
+    if cursor.at <= last && rows.key(cursor.at) == cursor.key {
+        return Some(cursor.at);
+    }
+    Some(rows.index_of(&cursor.key).unwrap_or(cursor.at.min(last)))
+}
+
+/// Whether hovering or activating row `i` opens a submenu.
+fn opens<C: MenuCollection + ?Sized>(rows: &C, i: usize) -> bool {
+    !rows.disabled(i) && rows.kind(i) == ItemKind::Submenu && rows.submenu(i).is_some()
+}
+
+/// The rows of the submenu that the row keyed `trigger` opens, while it still is a submenu
+/// row of `rows`.
+fn child_rows<'a, C: MenuCollection + ?Sized>(rows: &'a C, trigger: &C::Key) -> Option<&'a C> {
+    let i = rows.index_of(trigger)?;
+    (rows.kind(i) == ItemKind::Submenu)
+        .then(|| rows.submenu(i))
+        .flatten()
+}
+
+/// The open level holding `key`, by depth, and the row's index in it.
+fn find_open<C: MenuCollection + ?Sized>(open: &[&C], key: &C::Key) -> Option<(usize, usize)> {
+    open.iter()
+        .enumerate()
+        .find_map(|(depth, rows)| Some((depth, rows.index_of(key)?)))
+}
+
+/// The level holding `key` anywhere in the tree, open or not, and the row's index in it.
+fn find_row<'a, C: MenuCollection + ?Sized>(rows: &'a C, key: &C::Key) -> Option<(&'a C, usize)> {
+    if let Some(i) = rows.index_of(key) {
+        return Some((rows, i));
+    }
+    (0..rows.len())
+        .filter(|i| rows.kind(*i) == ItemKind::Submenu)
+        .filter_map(|i| rows.submenu(i))
+        .find_map(|submenu| find_row(submenu, key))
 }
 
 fn is_navigation(key: KeyName<'_>) -> bool {

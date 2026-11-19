@@ -3,7 +3,7 @@ mod common;
 use behaviors::menu::{self, ItemKind};
 use behaviors::overlay::{Overlays, PopupId, Within};
 use behaviors::popup::{CloseReason, Input, Opener, OpeningKey, Popup, PopupKind, PopupPolicy};
-use behaviors::{Item, KeyName, Menu, MenuItem, Select, select};
+use behaviors::{Item, KeyName, LayoutDirection, Menu, MenuItem, Select, select};
 use common::*;
 
 const ENTER: Opener = Opener::Keyboard(OpeningKey::Enter);
@@ -157,7 +157,14 @@ fn a_menu_another_modal_took_over_opens_on_its_seed_again() {
 
     let active = drive(&mut overlays, &|menu, popup| {
         let _ = menu.apply(&rows[..], popup, menu::Input::Open(ENTER));
-        let _ = menu.on_popup_key(&rows[..], popup, &down, PAGE);
+        let _ = menu.on_popup_key(
+            &rows[..],
+            popup,
+            &menu::Level::Root,
+            &down,
+            PAGE,
+            LayoutDirection::LeftToRight,
+        );
     });
     assert_eq!(active, Some("Copy"));
 

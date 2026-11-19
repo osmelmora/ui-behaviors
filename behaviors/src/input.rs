@@ -55,6 +55,15 @@ pub struct Mods {
     pub alt: bool,
 }
 
+/// Which way the layout runs, as the host lays it out. The arrows that go into and out of a
+/// nested level follow it: Right opens a submenu left to right, Left right to left.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LayoutDirection {
+    #[default]
+    LeftToRight,
+    RightToLeft,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
     Backward,

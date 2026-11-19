@@ -3,10 +3,10 @@ use std::fmt::Display;
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 
-use behaviors::menu::{Input, Invocation, ItemKind, Outcome, Target};
+use behaviors::menu::{Input, Invocation, ItemKind, Level, Outcome, Target};
 use behaviors::overlay::Within;
 use behaviors::popup::{Opener, Popup};
-use behaviors::{Menu as State, MenuCollection};
+use behaviors::{LayoutDirection, Menu as State, MenuCollection};
 use rune::{Color, Cx, El, KeyEvent, Transition, Tx, text};
 
 use crate::keys::{self, Keys};
@@ -246,9 +246,16 @@ where
                 };
                 on_key.run(s, tx, within, |rows, menu, popup| {
                     if let Some(row) = &observed {
-                        menu.observe_focus(rows, popup, row.as_ref());
+                        menu.observe_focus(rows, popup, &Level::Root, row.as_ref());
                     }
-                    menu.on_popup_key(rows, popup, &press, PAGE)
+                    menu.on_popup_key(
+                        rows,
+                        popup,
+                        &Level::Root,
+                        &press,
+                        PAGE,
+                        LayoutDirection::LeftToRight,
+                    )
                 })
             },
         );
@@ -267,7 +274,7 @@ where
 /// disabled.
 fn item<K: Display, G>(el: El, keys: Keys, view: &MenuItemView<'_, K, G>, len: usize) -> El {
     let role = match view.kind {
-        ItemKind::Action => "menuitem",
+        ItemKind::Action | ItemKind::Submenu => "menuitem",
         ItemKind::Checkbox => "menuitemcheckbox",
         ItemKind::Radio { .. } => "menuitemradio",
     };
@@ -317,7 +324,7 @@ where
     fn deliver(&self, s: &mut S, tx: &mut Tx, out: Outcome<C::Key, C::Group>) -> bool {
         popup::carry_effects(tx, self.keys, out.effects, |target| match target {
             Target::Item(key) => Some(self.keys.row(key)),
-            Target::Surface => None,
+            Target::Surface | Target::Submenu(_) => None,
         });
         popup::carry_return(
             tx,

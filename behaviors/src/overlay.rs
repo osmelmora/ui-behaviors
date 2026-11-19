@@ -343,7 +343,10 @@ impl Overlays {
     pub fn popup(&self, id: PopupId, policy: PopupPolicy) -> Popup {
         match self.open.get(id) {
             Some(open) => open.popup(),
-            None => Popup::closed_in(policy, self.sessions.get(&id).copied().unwrap_or_default()),
+            None => {
+                let session = self.sessions.get(&id).copied().unwrap_or_default();
+                Popup::closed_in(policy, session.of(id))
+            }
         }
     }
 
@@ -405,7 +408,8 @@ impl Overlays {
     /// focus when several levels close in one commit.
     pub fn commit(&mut self, id: PopupId, within: Within, popup: Popup, now: f64) -> Vec<Cascaded> {
         self.health.input(now);
-        self.sessions.insert(id, popup.session());
+        let session = popup.session().of(id);
+        self.sessions.insert(id, session);
         let mut closed = Vec::new();
         match (self.open.get_mut(id), popup.phase()) {
             (None, Phase::Open { by }) => {
@@ -426,7 +430,7 @@ impl Overlays {
                     parent,
                     policy,
                     opened_by: by,
-                    session: popup.session(),
+                    session,
                     watch: Watch {
                         flow,
                         ..Watch::default()
@@ -436,7 +440,7 @@ impl Overlays {
             (Some(open), Phase::Open { by }) => {
                 open.policy = popup.policy();
                 open.opened_by = by;
-                open.session = popup.session();
+                open.session = session;
             }
             (Some(_), Phase::Closed) => {
                 self.note_input(Within::popup(id));

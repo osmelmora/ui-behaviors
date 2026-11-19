@@ -7,6 +7,7 @@ mod effects;
 mod input;
 mod listbox;
 pub mod menu;
+mod menu_tree;
 pub mod overlay;
 pub mod popup;
 pub mod safe_area;
@@ -17,7 +18,7 @@ mod typeahead;
 
 pub use collection::{Collection, CollectionError, Item, audit};
 pub use effects::{Announcement, Effect, ListTarget};
-pub use input::{Direction, KeyName, KeyPress, Mods, Navigation};
+pub use input::{Direction, KeyName, KeyPress, LayoutDirection, Mods, Navigation};
 pub use listbox::{Changes, Edge, Input, Listbox, Outcome};
 pub use menu::{Menu, MenuCollection, MenuItem};
 pub use overlay::{Overlays, PopupId, Within};

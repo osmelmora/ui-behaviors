@@ -1,8 +1,10 @@
 use std::num::NonZeroUsize;
 
-use behaviors::menu::{CloseOnSelect, Input, Invocation, ItemKind, Outcome, Target};
+use behaviors::menu::{CloseOnSelect, Input, Invocation, ItemKind, Level, Outcome, Target};
 use behaviors::popup::{Change, CloseReason, InitialFocus, Opener, OpeningKey, Popup};
-use behaviors::{Direction, Effect, Item, KeyName, KeyPress, Menu, MenuItem, Mods};
+use behaviors::{
+    Direction, Effect, Item, KeyName, KeyPress, LayoutDirection, Menu, MenuItem, Mods,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Group {
@@ -107,10 +109,18 @@ impl MenuWithPopup {
         press: &KeyPress<'_>,
         page: NonZeroUsize,
     ) -> Outcome<&'static str, Group> {
-        self.menu.on_popup_key(rows, &mut self.popup, press, page)
+        self.menu.on_popup_key(
+            rows,
+            &mut self.popup,
+            &Level::Root,
+            press,
+            page,
+            LayoutDirection::LeftToRight,
+        )
     }
     fn observe_focus(&mut self, rows: &[Entry], key: Option<&&'static str>) {
-        self.menu.observe_focus(rows, &self.popup, key)
+        self.menu
+            .observe_focus(rows, &self.popup, &Level::Root, key)
     }
 }
 type Out = Outcome<&'static str, Group>;

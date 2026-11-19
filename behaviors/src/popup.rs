@@ -7,6 +7,7 @@
 //! reopened, whoever closed it.
 
 use crate::Direction;
+use crate::overlay::PopupId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupKind {
@@ -76,6 +77,8 @@ pub enum OpeningKey {
     Home,
     End,
     AltDown,
+    /// The Menu key or Shift+F10 on a context menu's area.
+    ContextMenu,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,11 +214,29 @@ pub enum Phase {
     Open { by: Opener },
 }
 
-/// One stretch of a popup's life: one open, or the closed time between two opens. Every
-/// transition starts the next one, so two sessions are equal only when nothing opened or closed
-/// between them.
+/// One stretch of one popup's life: one open, or the closed time between two opens. Every
+/// transition starts the next one, so two sessions of a popup are equal only when nothing
+/// opened or closed between them.
+///
+/// A session the window's [`Overlays`](crate::overlay::Overlays) hands out also names its
+/// popup, so the sessions of two popups are never equal, however many times each has opened.
+/// Two widgets that share one state (two menus over one [`Menu`](crate::Menu)) therefore
+/// never read what the other left in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Session(u64);
+pub struct Session {
+    popup: Option<PopupId>,
+    turn: u64,
+}
+
+impl Session {
+    /// This session, as popup `id`'s.
+    pub(crate) fn of(self, id: PopupId) -> Self {
+        Session {
+            popup: Some(id),
+            ..self
+        }
+    }
+}
 
 /// State a widget keeps for one [`Session`] of its popup: a cursor, a typeahead query. It reads
 /// as absent in any other session. So a popup closed by something other than its widget (a
@@ -576,6 +597,6 @@ impl Popup {
 
     fn enter(&mut self, phase: Phase) {
         self.phase = phase;
-        self.session = Session(self.session.0 + 1);
+        self.session.turn += 1;
     }
 }
