@@ -358,6 +358,7 @@ struct Gesture {
     target: Target,
     restore_on_cancel: Box<[Tick]>,
     grab_offset: f64,
+    pressed_at: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -650,6 +651,7 @@ impl Slider {
             target,
             restore_on_cancel,
             grab_offset,
+            pressed_at: pointer.0,
         });
         BeganDrag {
             drag: Some(id),
@@ -663,12 +665,13 @@ impl Slider {
     }
 
     /// The pointer of gesture `drag` moved to `pointer`. The grabbed thumb follows, snapped
-    /// and kept between its neighbours. The first move off a stack picks its thumb and
-    /// focuses it.
+    /// and kept between its neighbours. On a stack, the first move away from the press point
+    /// picks and focuses a thumb: the lowest for travel toward `min`, the highest toward
+    /// `max`. A move to the press point itself picks nothing.
     pub fn drag_to(&mut self, drag: DragId, pointer: PointerPosition) -> Outcome {
-        let (target, grab_offset) = match &self.interaction {
+        let (target, grab_offset, pressed_at) = match &self.interaction {
             Interaction::Drag(gesture) if gesture.id == drag => {
-                (gesture.target, gesture.grab_offset)
+                (gesture.target, gesture.grab_offset, gesture.pressed_at)
             }
             _ => return Outcome::default(),
         };
@@ -677,10 +680,9 @@ impl Slider {
         let i = match target {
             Target::Thumb(i) => i,
             Target::Undecided { low, high } => {
-                let stacked = self.grid.fraction(self.ticks[low]);
-                let picked = if at < stacked {
+                let picked = if pointer.0 < pressed_at {
                     low
-                } else if at > stacked {
+                } else if pointer.0 > pressed_at {
                     high
                 } else {
                     return Outcome {

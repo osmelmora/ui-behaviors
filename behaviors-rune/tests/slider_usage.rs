@@ -847,3 +847,53 @@ fn a_thumb_press_cancels_a_drag_that_left_the_view_and_then_follows_the_pointer(
         "the press restores 35 under a pointer grabbed at 70, then the thumb keeps that offset"
     );
 }
+
+fn stacked_span(v: f64) -> Runtime<App> {
+    let mut s = app(Show::Span);
+    s.span = SliderState::new(Model::new(Grid::new(0.0, 100.0, 1.0).unwrap(), [v, v]).unwrap());
+    run(s)
+}
+
+#[test]
+fn a_drag_down_off_a_stack_moves_the_lower_thumb_after_a_move_to_the_press_point() {
+    let mut wrong = Vec::new();
+    for v in (1..=20).map(f64::from) {
+        for grab in 1..=7 {
+            let mut rt = stacked_span(v);
+            let (x, y) = center(&rt, "span/thumb/1");
+            let p = (x + grab as f32, y);
+            down(&mut rt, p);
+            move_to(&mut rt, p);
+            let left = at(&rt, "span", -0.5, 0.5);
+            move_to(&mut rt, left);
+            up(&mut rt, left);
+            let log = take(&mut rt);
+            if log.first() != Some(&format!("change 0 [0.0, {v:?}]")) {
+                wrong.push(format!("stack at {v}, grabbed {grab} pt right: {log:?}"));
+            }
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+#[test]
+fn a_move_to_the_press_point_on_a_stack_at_1_keeps_the_lower_thumb_focused_and_waiting() {
+    for zero_move in [false, true] {
+        let mut rt = stacked_span(1.0);
+        let (x, y) = center(&rt, "span/thumb/1");
+        let p = (x + 5.0, y);
+        down(&mut rt, p);
+        if zero_move {
+            move_to(&mut rt, p);
+        }
+        assert_eq!(focused(&rt), "span/thumb/0", "zero move {zero_move}");
+        let left = at(&rt, "span", -0.5, 0.5);
+        move_to(&mut rt, left);
+        up(&mut rt, left);
+        assert_eq!(
+            take(&mut rt),
+            ["change 0 [0.0, 1.0]", "commit 0 [0.0, 1.0]"],
+            "zero move {zero_move}"
+        );
+    }
+}

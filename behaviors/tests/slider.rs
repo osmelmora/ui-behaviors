@@ -482,6 +482,25 @@ fn the_first_move_off_a_stack_picks_its_lowest_or_highest_thumb_and_focuses_it()
 }
 
 #[test]
+fn a_first_move_back_to_the_press_point_on_a_stack_picks_nothing_wherever_it_was_grabbed() {
+    let mut wrong = Vec::new();
+    for v in (0..=20).chain(80..=100) {
+        for grab in 1..=7 {
+            let v = f64::from(v);
+            let mut s = slider(0.0, 100.0, 1.0, &[v, v]);
+            let pressed = at(v / 100.0 + f64::from(grab) / 200.0);
+            let drag = s.begin_drag(Press::Thumb(id(&s, 1)), pressed).drag.unwrap();
+            let still = s.drag_to(drag, pressed);
+            let down = s.drag_to(drag, at(pressed.get() - 0.5));
+            if still.focus.is_some() || still.changed.is_some() || down.focus != Some(id(&s, 0)) {
+                wrong.push((v, grab));
+            }
+        }
+    }
+    assert_eq!(wrong, [], "(stack, grab in half percents)");
+}
+
+#[test]
 fn a_thumb_press_keeps_its_offset_and_a_drag_clamps_off_the_track() {
     let mut s = slider(0.0, 100.0, 1.0, &[50.0]);
     let thumb = id(&s, 0);
