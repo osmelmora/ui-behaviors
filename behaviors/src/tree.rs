@@ -5,11 +5,24 @@
 //! only: the expanded branches, the selection, the active row and in-flight loads. Every call
 //! takes the outline as it is now and walks the visible rows once ([`Rows`], O(visible rows)),
 //! so the app can change its data between calls with no notification.
+//!
+//! The arrows, Home and End move over visible rows, disabled ones included, clamped at the
+//! ends. Right and Left (swapped right to left) open, enter, close and leave branches, with
+//! Alt deeply; `*` opens a row's sibling branches. Enter presses, Space toggles the
+//! selection, Ctrl or ⌘+A selects all or none, and printable text runs typeahead over visible
+//! rows. The Page keys and every other key pass through.
+//!
+//! Two choices differ from vercel. Shift+Home and Shift+End extend a multiple selection with
+//! or without Ctrl or ⌘ (vercel needs one): Shift means "extend" on every key, as in the
+//! listbox and in native outlines. And assistive technology's press on a branch only opens or
+//! closes it, since Rune runs Click, Expand and Collapse through one handler: a reader
+//! activates a branch with Enter on the focused tree.
 
 mod loads;
 mod outline;
 mod rows;
 
+pub use loads::{Accepted, LoadId, LoadRequest, Loaded};
 pub use outline::{Kind, Outline, OutlineError, audit};
 pub use rows::{Disclosure, Row, Rows};
 
@@ -17,21 +30,151 @@ use std::collections::HashSet;
 use std::fmt::Debug;
 use std::hash::Hash;
 
-use loads::Loads;
+use loads::{Landed, Loads, Open};
+use rows::{DisabledRowsMatch, Visible};
 
 use crate::selection::Selection;
+use crate::typeahead::{Typeahead, search};
+use crate::{
+    ActivationSelection, Edge, KeyName, KeyPress, LayoutDirection, Mods, NavigationSelection,
+    Orientation, RangeMode, Step, TypeaheadPolicy,
+};
+
+const CYCLE_STOP_DEPTH: usize = u16::MAX as usize;
+
+/// Who pressed a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PressedBy {
+    /// With the modifiers held. Multiple: Shift extends from the anchor, anything else
+    /// toggles. Otherwise the primary modifier toggles (single: deselects the selected row),
+    /// and a plain press selects.
+    Pointer(Mods),
+    /// Click, Expand or Collapse. On a branch it opens or closes it and nothing else; on a leaf
+    /// it selects it as a plain press would and runs the action.
+    Assistive,
+}
+
+/// An input that isn't a key: a press, or the app.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Input<K> {
+    /// A press on a row. A pointer press makes it active and focuses the tree, a disabled row
+    /// too, then selects an enabled one by its gesture, toggles a branch when expand-on-press is
+    /// on, and runs the action. See [`PressedBy::Assistive`] for the other kind.
+    Press { key: K, by: PressedBy },
+    /// A press on a row's disclosure indicator: the row becomes active and the tree focused; an
+    /// enabled branch toggles, deeply with `deep` (Alt). No selection, no action.
+    Disclose { key: K, deep: bool },
+    /// The app expands an enabled branch, hidden or not, loading it if it is unloaded.
+    Expand(K),
+    /// The app collapses an enabled branch, revoking its load.
+    Collapse(K),
+    /// The app reveals a row: expands its ancestors, makes it active, focuses the tree and
+    /// scrolls to it. Refused, with nothing changed, when a collapsed ancestor is disabled.
+    /// Running it twice converges.
+    Reveal(K),
+    /// A load [`Tree::accepts`] took ended, its children installed (or not).
+    Finish { load: Accepted<K>, result: Loaded },
+}
+
+/// Why [`Tree::accepts`] refused a finished load.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// Not a current load: a duplicate, or one an explicit collapse revoked. Nothing changed.
+    Stale,
+    /// Its branch is gone or disabled now. The load is revoked, so the row no longer reads busy
+    /// and the next expand of an enabled branch loads again.
+    Revoked,
+}
+
+/// Which parts of the tree an input changed. Read the new values from [`Tree::rows`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub active: bool,
+    pub selection: bool,
+    pub expanded: bool,
+    pub loading: bool,
+    pub typeahead: bool,
+}
+
+impl Changes {
+    pub fn any(self) -> bool {
+        self.active || self.selection || self.expanded || self.loading || self.typeahead
+    }
+}
+
+/// Words for assistive technology, as data: the host words them in the user's language.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Announce<K> {
+    /// Multiple mode: the selection now holds this many rows, hidden ones included.
+    SelectedCount(usize),
+    /// The active row opened or closed. A platform whose accessibility API carries no expanded
+    /// state (macOS, at this AccessKit) needs this said; elsewhere a host drops it.
+    Expanded(K),
+    Collapsed(K),
+    /// An expand started loading this branch: "Loading".
+    Loading(K),
+    /// This branch's load failed: "Couldn't load {label}".
+    LoadFailed(K),
+}
+
+/// What one input did. Carry out `focus`, `reveal` and `announce`, then hand `loads` to the
+/// loader and `action` to the app.
+#[must_use = "carry out the outcome and return `handled` to the renderer"]
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outcome<K> {
+    /// The input was the tree's: consume it. `false` lets the renderer pass a key on.
+    pub handled: bool,
+    pub changes: Changes,
+    /// Move real focus to the tree, without the ring: a pointer press or a reveal.
+    pub focus: bool,
+    /// Scroll this row into view: the active row moved, or the app revealed it.
+    pub reveal: Option<K>,
+    pub announce: Vec<Announce<K>>,
+    /// List each branch's children, then answer through [`Tree::accepts`] and
+    /// [`Input::Finish`].
+    pub loads: Vec<LoadRequest<K>>,
+    /// Enter or a press activated this enabled row: the app's action (open the file).
+    pub action: Option<K>,
+}
+
+impl<K> Outcome<K> {
+    fn unhandled() -> Self {
+        Outcome {
+            handled: false,
+            changes: Changes::default(),
+            focus: false,
+            reveal: None,
+            announce: Vec::new(),
+            loads: Vec::new(),
+            action: None,
+        }
+    }
+}
 
 /// A tree's behavior state. It stores keys, never rows or items: every method takes the
 /// outline as it is now.
+///
+/// Its one Tab stop enters on the first selected visible row, else the first row: the host
+/// calls [`Tree::focus_left`] whenever focus is elsewhere, which forgets the active row.
 #[derive(Clone, Debug)]
 pub struct Tree<K> {
+    active: Option<Active<K>>,
     selection: Selection<K>,
     expanded: HashSet<K>,
     loads: Loads<K>,
+    typeahead: Option<Typeahead>,
+    expand_on_press: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Active<K> {
+    key: K,
+    ancestors: Vec<K>,
 }
 
 impl<K: Clone + Eq + Hash + Debug> Default for Tree<K> {
-    /// Single selection, manual activation.
+    /// Single selection, manual activation, expand on press.
     fn default() -> Self {
         Tree::single(false)
     }
@@ -40,9 +183,12 @@ impl<K: Clone + Eq + Hash + Debug> Default for Tree<K> {
 impl<K: Clone + Eq + Hash + Debug> Tree<K> {
     fn new(selection: Selection<K>) -> Self {
         Tree {
+            active: None,
             selection,
             expanded: HashSet::new(),
             loads: Loads::default(),
+            typeahead: Typeahead::new(TypeaheadPolicy::default()),
+            expand_on_press: true,
         }
     }
 
@@ -61,7 +207,8 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         })
     }
 
-    /// Any number of selected rows. Never automatic.
+    /// Any number of selected rows: a plain press and Space toggle one, Shift extends from the
+    /// anchor keeping the rest, Ctrl or ⌘+A selects all visible rows or none. Never automatic.
     pub fn multiple() -> Self {
         Tree::new(Selection::Multi {
             selected: HashSet::new(),
@@ -71,10 +218,22 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         })
     }
 
+    /// Whether Enter and a press toggle a branch, after selecting it. Default on. The
+    /// disclosure indicator, Right and Left, and assistive technology toggle either way.
+    pub fn with_expand_on_press(mut self, on: bool) -> Self {
+        self.expand_on_press = on;
+        self
+    }
+
     /// The branches expanded at first. Keys the outline doesn't hold are kept and open their
     /// branch if the app adds it.
     pub fn with_expanded(mut self, keys: impl IntoIterator<Item = K>) -> Self {
         self.expanded.extend(keys);
+        self
+    }
+
+    pub fn with_typeahead(mut self, policy: TypeaheadPolicy) -> Self {
+        self.typeahead = Typeahead::new(policy);
         self
     }
 
@@ -96,7 +255,831 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
             |key| self.loads.state(key),
             |key| self.selection.contains(key),
         );
-        let active = rows.tab_entry();
+        let active = self.resolve(outline, &rows);
         rows.with_active(active)
+    }
+
+    /// Every selected row the outline holds and enables, hidden ones included, in outline
+    /// order. O(rows in the outline): for the app's reads, not for a view.
+    pub fn selected<O: Outline<Key = K> + ?Sized>(&self, outline: &O) -> Vec<K> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        let mut stack = vec![outline.children(None).iter()];
+        while let Some(level) = stack.last_mut() {
+            let Some(key) = level.next() else {
+                stack.pop();
+                continue;
+            };
+            if !seen.insert(key) {
+                continue;
+            }
+            if self.selection.contains(key) && !outline.disabled(key) {
+                out.push(key.clone());
+            }
+            stack.push(outline.children(Some(key)).iter());
+        }
+        out
+    }
+
+    /// Whether the tree holds `key` expanded. A view reads [`Row::disclosure`] instead, which
+    /// also knows loading and unloaded branches.
+    pub fn is_expanded(&self, key: &K) -> bool {
+        self.expanded.contains(key)
+    }
+
+    /// The live typeahead query at `now`, `""` when idle or expired.
+    pub fn query(&self, now: f64) -> &str {
+        self.typeahead.as_ref().map_or("", |t| t.query(now))
+    }
+
+    /// When the typeahead query expires; a host that shows it wakes then and calls
+    /// [`Tree::tick`].
+    pub fn next_wake(&self) -> Option<f64> {
+        self.typeahead.as_ref().and_then(Typeahead::expires)
+    }
+
+    /// One key press, on the tree's active row, in a window laid out in `dir`.
+    ///
+    /// | Key | Does |
+    /// |---|---|
+    /// | Up, Down, Home, End | Move over visible rows, disabled ones included, clamped. Single automatic: select the enabled row landed on. Multiple: Shift extends from the anchor, Home and End with or without the primary modifier. |
+    /// | Right (Left right to left) | Collapsed branch: expand, or load. Loading branch: step in when it lands. Expanded branch: first child. Leaf, or a disabled collapsed branch: passes. Alt: expand deeply, loading what needs it. |
+    /// | Left (Right right to left) | Expanded branch: collapse. Otherwise: the parent; at the top level, passes. Alt on a branch: collapse deeply. |
+    /// | `*`, with any modifiers | Expand every loaded, enabled sibling branch of the active row, itself included. Focus stays. Always consumed. |
+    /// | Enter | Press the active row: select it (multiple: toggle; Shift extends), toggle a branch when expand-on-press is on, run the action. |
+    /// | Space, Ctrl or ⌘+Space | Typeahead while a query is live; else toggle the active row's selection (single: deselects it when selected); Shift extends in multiple mode. Passes in none mode. |
+    /// | Ctrl or ⌘+A | Multiple: select every visible enabled row, or none when all are. |
+    /// | Printable text | Typeahead over visible rows' labels, disabled ones included, with the one-second pause. |
+    /// | Tab | Passes, and forgets the active row: focus is leaving. |
+    ///
+    /// Repeats of Enter, Space and Ctrl or ⌘+A are consumed and do nothing.
+    pub fn on_key<O: Outline<Key = K> + ?Sized>(
+        &mut self,
+        outline: &O,
+        press: &KeyPress<'_>,
+        dir: LayoutDirection,
+    ) -> Outcome<K> {
+        let live = !self.query(press.now).is_empty();
+        match keymap(press, self.is_multiple(), self.selects(), live, dir) {
+            Keyed::Pass => Outcome::unhandled(),
+            Keyed::Leave => {
+                let mut out = Outcome::unhandled();
+                out.changes.active = self.focus_left();
+                out
+            }
+            keyed => self.run(outline, true, |tree, view| {
+                tree.act_on_key(view, keyed, press.now)
+            }),
+        }
+    }
+
+    /// One input that isn't a key.
+    pub fn apply<O: Outline<Key = K> + ?Sized>(
+        &mut self,
+        outline: &O,
+        input: Input<K>,
+    ) -> Outcome<K> {
+        self.run(outline, false, |tree, view| tree.act_on_input(view, input))
+    }
+
+    /// Whether a finished load is still wanted: it is the branch's current load, and the
+    /// outline still holds the branch, enabled. Install its children only on `Ok`, then answer
+    /// with [`Input::Finish`]. A stale, duplicate or revoked load's result, and a removed or
+    /// disabled branch's, is refused and must change nothing in the app's data.
+    pub fn accepts<O: Outline<Key = K> + ?Sized>(
+        &mut self,
+        outline: &O,
+        id: LoadId,
+    ) -> Result<Accepted<K>, Refused> {
+        let key = self.loads.key_of(id).ok_or(Refused::Stale)?.clone();
+        if reachable_from_top(outline, &key) && !outline.disabled(&key) {
+            Ok(Accepted { id, key })
+        } else {
+            self.loads.revoke(&key);
+            Err(Refused::Revoked)
+        }
+    }
+
+    /// Focus is elsewhere: forget the active row and a pending step into a loading branch, so
+    /// the next entry lands on the first selected visible row, else the first row. O(1) and
+    /// idempotent: a host calls it every frame focus is outside the tree. Whether anything
+    /// changed.
+    pub fn focus_left(&mut self) -> bool {
+        let stepped = self.loads.forget_step_into();
+        self.active.take().is_some() || stepped
+    }
+
+    /// Stores the row the active row shows as now: when the app's data hid it (no input of the
+    /// tree's), its outermost collapsed ancestor, so a branch that shows it again doesn't pull
+    /// it back. O(depth): a host calls it every frame. Whether it moved.
+    pub fn settle<O: Outline<Key = K> + ?Sized>(&mut self, outline: &O) -> bool {
+        let Some(active) = &self.active else {
+            return false;
+        };
+        let shown = self.shown_as(outline, active);
+        if shown.key == active.key {
+            return false;
+        }
+        self.loads.forget_step_into();
+        self.active = Some(shown);
+        true
+    }
+
+    /// The clock reached `now`: clears an expired typeahead query. O(1), idempotent.
+    pub fn tick(&mut self, now: f64) -> bool {
+        self.typeahead.as_mut().is_some_and(|t| t.tick(now))
+    }
+
+    fn view<'o, O: Outline<Key = K> + ?Sized>(&self, outline: &'o O) -> Visible<'o, O> {
+        Visible {
+            outline,
+            rows: self.rows(outline),
+        }
+    }
+
+    fn open_now<O: Outline<Key = K> + ?Sized>(&self, outline: &O, key: &K) -> bool {
+        self.expanded.contains(key) && outline.kind(key) == Kind::Branch
+    }
+
+    fn shown_as<O: Outline<Key = K> + ?Sized>(&self, outline: &O, active: &Active<K>) -> Active<K> {
+        let chain = ancestors(outline, &active.key);
+        if chain.is_empty() && !active.ancestors.is_empty() {
+            let (last, above) = active.ancestors.split_last().expect("not empty");
+            return self.shown_as(
+                outline,
+                &Active {
+                    key: last.clone(),
+                    ancestors: above.to_vec(),
+                },
+            );
+        }
+        match chain.iter().position(|a| !self.open_now(outline, a)) {
+            Some(closed) => Active {
+                key: chain[closed].clone(),
+                ancestors: chain[..closed].to_vec(),
+            },
+            None => Active {
+                key: active.key.clone(),
+                ancestors: chain,
+            },
+        }
+    }
+
+    fn resolve<O: Outline<Key = K> + ?Sized>(&self, outline: &O, rows: &Rows<K>) -> Option<usize> {
+        let Some(active) = &self.active else {
+            return rows.tab_entry();
+        };
+        let shown = self.shown_as(outline, active);
+        rows.index_of(&shown.key)
+            .or_else(|| shown.ancestors.iter().rev().find_map(|a| rows.index_of(a)))
+            .or((!rows.is_empty()).then_some(0))
+    }
+
+    fn run<O: Outline<Key = K> + ?Sized>(
+        &mut self,
+        outline: &O,
+        pin: bool,
+        act: impl FnOnce(&mut Self, &Visible<'_, O>) -> Acted<K>,
+    ) -> Outcome<K> {
+        let before = self.view(outline);
+        self.settle(outline);
+        if pin
+            && self.active.is_none()
+            && let Some(at) = before.rows.active()
+        {
+            self.set_active(&before, at);
+        }
+        let stored = self.active.clone();
+        let count = self.count(&before);
+        let typed = self.typeahead.clone();
+        let acted = act(self, &before);
+        let after = if acted.rows_changed() {
+            self.view(outline)
+        } else {
+            let active = self.resolve(outline, &before.rows);
+            Visible {
+                outline,
+                rows: before.rows.clone().with_active(active),
+            }
+        };
+        if let Some(key) = &acted.activate
+            && let Some(at) = after.rows.index_of(key)
+        {
+            self.set_active(&after, at);
+            if acted.follow {
+                let from = after.rows.active().unwrap_or(at);
+                self.follow(&after, from, at);
+            }
+        }
+        self.settle(outline);
+        let after_active = self.resolve(outline, &after.rows);
+        let key_at = |view: &Visible<'_, O>, i: Option<usize>| {
+            i.and_then(|i| view.rows.get(i))
+                .map(|row| row.key().clone())
+        };
+        let (was, now) = (
+            key_at(&before, before.rows.active()),
+            key_at(&after, after_active),
+        );
+        let mut announce = acted.said;
+        if let (Some(key), Some(i)) = (&now, after_active)
+            && self.active.is_some()
+        {
+            let turned = before
+                .rows
+                .index_of(key)
+                .map(|b| before.row(b).disclosure());
+            match (
+                turned.and_then(Disclosure::expanded),
+                after.row(i).disclosure(),
+            ) {
+                (Some(false), Disclosure::Expanded) => {
+                    announce.push(Announce::Expanded(key.clone()))
+                }
+                (Some(true), d) if d != Disclosure::Expanded => {
+                    announce.push(Announce::Collapsed(key.clone()))
+                }
+                _ => {}
+            }
+        }
+        let new_count = self.count(&after);
+        if new_count != count {
+            announce.push(Announce::SelectedCount(new_count.unwrap_or_default()));
+        }
+        let changes = Changes {
+            active: stored != self.active || was != now,
+            selection: acted.selection,
+            expanded: acted.expanded,
+            loading: acted.loading,
+            typeahead: typed != self.typeahead,
+        };
+        Outcome {
+            handled: acted.handled,
+            changes,
+            focus: acted.focus,
+            reveal: if (was != now && self.active.is_some()) || acted.reveal {
+                now
+            } else {
+                None
+            },
+            announce,
+            loads: acted.loads,
+            action: acted.action,
+        }
+    }
+
+    fn count<O: Outline<Key = K> + ?Sized>(&self, view: &Visible<'_, O>) -> Option<usize> {
+        if !self.is_multiple() {
+            return None;
+        }
+        let rows = &view.rows;
+        let counted = |key: &K| match rows.index_of(key) {
+            Some(i) => rows.get(i).is_some_and(|row| !row.disabled()),
+            None => {
+                !view.outline.disabled(key)
+                    && ancestors(view.outline, key)
+                        .iter()
+                        .any(|a| rows.index_of(a).is_some())
+            }
+        };
+        Some(self.selection.keys().filter(|k| counted(k)).count())
+    }
+
+    fn set_active<O: Outline<Key = K> + ?Sized>(&mut self, view: &Visible<'_, O>, at: usize) {
+        let key = view.row(at).key().clone();
+        if self.active.as_ref().is_none_or(|a| a.key != key) {
+            self.loads.forget_step_into();
+        }
+        self.active = Some(Active {
+            key,
+            ancestors: view.rows.ancestors(at),
+        });
+    }
+
+    fn follow<O: Outline<Key = K> + ?Sized>(
+        &mut self,
+        view: &Visible<'_, O>,
+        at: usize,
+        to: usize,
+    ) -> bool {
+        !view.row(to).disabled()
+            && self
+                .selection
+                .navigate(view, at, to, NavigationSelection::Policy)
+    }
+
+    fn act_on_key<O: Outline<Key = K> + ?Sized>(
+        &mut self,
+        view: &Visible<'_, O>,
+        keyed: Keyed<'_>,
+        now: f64,
+    ) -> Acted<K> {
+        let mut acted = Acted::handled();
+        let Some(at) = view.rows.active() else {
+            return acted;
+        };
+        let row = view.row(at);
+        let (key, disabled, disclosure) = (row.key().clone(), row.disabled(), row.disclosure());
+        let outline = view.outline;
+        match keyed {
+            Keyed::Move { step, extend } => {
+                let to = step.land(at, view.rows.len(), Edge::Clamp).unwrap_or(at);
+                if let Some(t) = &mut self.typeahead {
+                    t.clear();
+                }
+                self.set_active(view, to);
+                acted.selection = if extend {
+                    self.selection.navigate(
+                        view,
+                        at,
+                        to,
+                        NavigationSelection::Extend(RangeMode::Add),
+                    )
+                } else {
+                    self.follow(view, at, to)
+                };
+            }
+            Keyed::Into { deep } => match disclosure {
+                Disclosure::Leaf => return Acted::pass(),
+                _ if deep => {
+                    if !disabled {
+                        self.open(outline, &key, Open::Deep, &mut acted);
+                    }
+                }
+                _ if disabled && disclosure != Disclosure::Expanded => return Acted::pass(),
+                Disclosure::Collapsed | Disclosure::Failed => {
+                    self.open(outline, &key, Open::One, &mut acted)
+                }
+                Disclosure::Loading => self.loads.want_step_into(&key),
+                Disclosure::Expanded => {
+                    if let Some(child) = view.rows.first_child(at) {
+                        self.set_active(view, child);
+                        acted.selection = self.follow(view, at, child);
+                    }
+                }
+            },
+            Keyed::OutOf { deep } => {
+                let branch = disclosure != Disclosure::Leaf;
+                if deep && branch && !disabled {
+                    self.close(outline, &key, true, &mut acted);
+                } else if disclosure == Disclosure::Expanded && !disabled {
+                    self.close(outline, &key, false, &mut acted);
+                } else if let Some(parent) = row.parent() {
+                    self.set_active(view, parent);
+                    acted.selection = self.follow(view, at, parent);
+                } else {
+                    return Acted::pass();
+                }
+            }
+            Keyed::ExpandSiblings => {
+                let parent = outline.parent(&key);
+                for sibling in outline.children(parent.as_ref()) {
+                    if !outline.disabled(sibling)
+                        && outline.kind(sibling) == Kind::Branch
+                        && self.expanded.insert(sibling.clone())
+                    {
+                        acted.expanded = true;
+                    }
+                }
+            }
+            Keyed::ToggleAll => acted.selection = self.selection.toggle_all(view),
+            Keyed::Press { extend } => {
+                if !disabled {
+                    let gesture = match (self.is_multiple(), extend) {
+                        (true, true) => Gesture::Extend,
+                        (true, false) => Gesture::Toggle,
+                        (false, _) => Gesture::Choose,
+                    };
+                    self.press(view, at, at, gesture, self.expand_on_press, &mut acted);
+                }
+            }
+            Keyed::Toggle { extend } => {
+                if !disabled {
+                    let gesture = if extend {
+                        Gesture::Extend
+                    } else {
+                        Gesture::Toggle
+                    };
+                    acted.selection = self.select(view, at, at, gesture);
+                }
+            }
+            Keyed::Type(text) => {
+                let Some(typeahead) = &mut self.typeahead else {
+                    return Acted::pass();
+                };
+                let query = typeahead.push(text, now).to_owned();
+                let Some(to) = search(&DisabledRowsMatch(view), &query, Some(at)) else {
+                    return Acted::pass();
+                };
+                self.set_active(view, to);
+                acted.selection = self.follow(view, at, to);
+            }
+            Keyed::Consume => {}
+            Keyed::Pass | Keyed::Leave => return Acted::pass(),
+        }
+        acted
+    }
+
+    fn act_on_input<O: Outline<Key = K> + ?Sized>(
+        &mut self,
+        view: &Visible<'_, O>,
+        input: Input<K>,
+    ) -> Acted<K> {
+        let outline = view.outline;
+        let mut acted = Acted::handled();
+        match input {
+            Input::Press { key, by } => {
+                let Some(at) = view.rows.index_of(&key) else {
+                    return Acted::pass();
+                };
+                let row = view.row(at);
+                let (disabled, branch) = (row.disabled(), row.disclosure() != Disclosure::Leaf);
+                let from = view.rows.active().unwrap_or(at);
+                match by {
+                    PressedBy::Pointer(mods) => {
+                        self.set_active(view, at);
+                        acted.focus = true;
+                        acted.reveal = true;
+                        if !disabled {
+                            let gesture = match (self.is_multiple(), mods.shift, mods.primary) {
+                                (true, true, _) => Gesture::Extend,
+                                (true, false, _) | (false, _, true) => Gesture::Toggle,
+                                (false, _, false) => Gesture::Choose,
+                            };
+                            self.press(view, from, at, gesture, self.expand_on_press, &mut acted);
+                        }
+                    }
+                    PressedBy::Assistive if disabled => return Acted::pass(),
+                    PressedBy::Assistive => {
+                        self.set_active(view, at);
+                        if branch {
+                            self.toggle(view, at, false, &mut acted);
+                        } else {
+                            let gesture = if self.is_multiple() {
+                                Gesture::Toggle
+                            } else {
+                                Gesture::Choose
+                            };
+                            self.press(view, from, at, gesture, false, &mut acted);
+                        }
+                    }
+                }
+            }
+            Input::Disclose { key, deep } => {
+                let Some(at) = view.rows.index_of(&key) else {
+                    return Acted::pass();
+                };
+                self.set_active(view, at);
+                acted.focus = true;
+                if !view.row(at).disabled() {
+                    self.toggle(view, at, deep, &mut acted);
+                }
+            }
+            Input::Expand(key) => self.open(outline, &key, Open::One, &mut acted),
+            Input::Collapse(key) => self.close(outline, &key, false, &mut acted),
+            Input::Reveal(key) => {
+                if !reachable_from_top(outline, &key) {
+                    return Acted::pass();
+                }
+                let chain = ancestors(outline, &key);
+                let closed: Vec<&K> = chain
+                    .iter()
+                    .filter(|a| !self.open_now(outline, a))
+                    .collect();
+                if closed
+                    .iter()
+                    .any(|a| outline.disabled(a) || outline.kind(a) != Kind::Branch)
+                {
+                    return Acted::pass();
+                }
+                for a in closed {
+                    acted.expanded |= self.expanded.insert(a.clone());
+                }
+                acted.activate = Some(key);
+                acted.focus = true;
+                acted.reveal = true;
+            }
+            Input::Finish { load, result } => {
+                let gone = !reachable_from_top(outline, &load.key) || outline.disabled(&load.key);
+                let listed = outline.kind(&load.key) == Kind::Branch;
+                let failed = result == Loaded::Failed || !listed;
+                let Some(Landed {
+                    key,
+                    open,
+                    step_into,
+                }) = self.loads.land(load.id, failed && !gone)
+                else {
+                    return Acted::pass();
+                };
+                acted.loading = true;
+                if gone {
+                    return acted;
+                }
+                if failed {
+                    acted.said.push(Announce::LoadFailed(key));
+                    return acted;
+                }
+                acted.expanded |= self.expanded.insert(key.clone());
+                if open.deep() {
+                    self.open_below(outline, &key, &mut acted);
+                }
+                let at_branch = self.active.as_ref().is_some_and(|a| a.key == key);
+                if step_into
+                    && at_branch
+                    && let Some(child) = outline.children(Some(&key)).first()
+                {
+                    acted.activate = Some(child.clone());
+                    acted.follow = true;
+                }
+            }
+        }
+        acted
+    }
+
+    fn press<O: Outline<Key = K> + ?Sized>(
+        &mut self,
+        view: &Visible<'_, O>,
+        from: usize,
+        at: usize,
+        gesture: Gesture,
+        toggles: bool,
+        acted: &mut Acted<K>,
+    ) {
+        acted.selection = self.select(view, from, at, gesture);
+        if toggles && view.row(at).disclosure() != Disclosure::Leaf {
+            self.toggle(view, at, false, acted);
+        }
+        acted.action = Some(view.row(at).key().clone());
+    }
+
+    fn select<O: Outline<Key = K> + ?Sized>(
+        &mut self,
+        view: &Visible<'_, O>,
+        from: usize,
+        at: usize,
+        gesture: Gesture,
+    ) -> bool {
+        match gesture {
+            Gesture::Choose => {
+                self.selection
+                    .activate(view, from, at, ActivationSelection::Replace)
+            }
+            Gesture::Toggle => self.selection.toggle_deselecting(view, at),
+            Gesture::Extend => {
+                self.selection
+                    .activate(view, from, at, ActivationSelection::Extend(RangeMode::Add))
+            }
+        }
+    }
+
+    fn toggle<O: Outline<Key = K> + ?Sized>(
+        &mut self,
+        view: &Visible<'_, O>,
+        at: usize,
+        deep: bool,
+        acted: &mut Acted<K>,
+    ) {
+        let row = view.row(at);
+        let key = row.key().clone();
+        if row.disclosure() == Disclosure::Expanded {
+            self.close(view.outline, &key, deep, acted);
+        } else {
+            let how = if deep { Open::Deep } else { Open::One };
+            self.open(view.outline, &key, how, acted);
+        }
+    }
+
+    fn open<O: Outline<Key = K> + ?Sized>(
+        &mut self,
+        outline: &O,
+        key: &K,
+        how: Open,
+        acted: &mut Acted<K>,
+    ) {
+        if outline.disabled(key) {
+            return;
+        }
+        match outline.kind(key) {
+            Kind::Leaf => {}
+            Kind::Unloaded => {
+                if let Some(request) = self.loads.start(key, how) {
+                    acted.loading = true;
+                    if how != Open::ByDeepIntent {
+                        acted.said.push(Announce::Loading(key.clone()));
+                    }
+                    acted.loads.push(request);
+                }
+            }
+            Kind::Branch => {
+                acted.expanded |= self.expanded.insert(key.clone());
+                if how.deep() {
+                    self.open_below(outline, key, acted);
+                }
+            }
+        }
+    }
+
+    fn open_below<O: Outline<Key = K> + ?Sized>(
+        &mut self,
+        outline: &O,
+        key: &K,
+        acted: &mut Acted<K>,
+    ) {
+        let mut stack = vec![outline.children(Some(key)).iter()];
+        let mut seen = HashSet::new();
+        while let Some(level) = stack.last_mut() {
+            let Some(child) = level.next() else {
+                stack.pop();
+                continue;
+            };
+            if !seen.insert(child) || outline.disabled(child) {
+                continue;
+            }
+            match outline.kind(child) {
+                Kind::Leaf => {}
+                Kind::Unloaded if self.loads.failed(child) => {}
+                Kind::Unloaded => self.open(outline, child, Open::ByDeepIntent, acted),
+                Kind::Branch => {
+                    acted.expanded |= self.expanded.insert(child.clone());
+                    stack.push(outline.children(Some(child)).iter());
+                }
+            }
+        }
+    }
+
+    fn close<O: Outline<Key = K> + ?Sized>(
+        &mut self,
+        outline: &O,
+        key: &K,
+        deep: bool,
+        acted: &mut Acted<K>,
+    ) {
+        if outline.disabled(key) {
+            return;
+        }
+        acted.expanded |= self.expanded.remove(key);
+        acted.loading |= self.loads.revoke(key);
+        if deep {
+            let mut stack = vec![outline.children(Some(key)).iter()];
+            let mut seen = HashSet::new();
+            while let Some(level) = stack.last_mut() {
+                let Some(child) = level.next() else {
+                    stack.pop();
+                    continue;
+                };
+                if !seen.insert(child) || outline.disabled(child) {
+                    continue;
+                }
+                acted.expanded |= self.expanded.remove(child);
+                acted.loading |= self.loads.revoke(child);
+                stack.push(outline.children(Some(child)).iter());
+            }
+        }
+        let below: Vec<(K, Open)> = self
+            .loads
+            .in_flight()
+            .filter(|(k, _)| ancestors(outline, k).contains(key))
+            .map(|(k, load)| (k.clone(), load.open))
+            .collect();
+        for (k, open) in below {
+            if open == Open::ByDeepIntent {
+                acted.loading |= self.loads.revoke(&k);
+            } else {
+                self.loads.end_deep(&k);
+            }
+        }
+    }
+}
+
+fn ancestors<O: Outline + ?Sized>(outline: &O, key: &O::Key) -> Vec<O::Key> {
+    let mut chain = Vec::new();
+    let mut next = outline.parent(key);
+    while let Some(p) = next {
+        if chain.len() == CYCLE_STOP_DEPTH {
+            break;
+        }
+        next = outline.parent(&p);
+        chain.push(p);
+    }
+    chain.reverse();
+    chain
+}
+
+fn reachable_from_top<O: Outline + ?Sized>(outline: &O, key: &O::Key) -> bool {
+    let chain = ancestors(outline, key);
+    let top = chain.first().unwrap_or(key);
+    chain.len() < CYCLE_STOP_DEPTH && outline.children(None).contains(top)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Gesture {
+    Choose,
+    Toggle,
+    Extend,
+}
+
+#[derive(Debug)]
+struct Acted<K> {
+    handled: bool,
+    expanded: bool,
+    loading: bool,
+    focus: bool,
+    reveal: bool,
+    activate: Option<K>,
+    follow: bool,
+    selection: bool,
+    loads: Vec<LoadRequest<K>>,
+    action: Option<K>,
+    said: Vec<Announce<K>>,
+}
+
+impl<K> Acted<K> {
+    fn rows_changed(&self) -> bool {
+        self.expanded || self.loading || self.selection
+    }
+
+    fn handled() -> Self {
+        Acted {
+            handled: true,
+            expanded: false,
+            loading: false,
+            focus: false,
+            reveal: false,
+            activate: None,
+            follow: false,
+            selection: false,
+            loads: Vec::new(),
+            action: None,
+            said: Vec::new(),
+        }
+    }
+
+    fn pass() -> Self {
+        Acted {
+            handled: false,
+            ..Acted::handled()
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Keyed<'a> {
+    Move { step: Step, extend: bool },
+    Into { deep: bool },
+    OutOf { deep: bool },
+    ExpandSiblings,
+    ToggleAll,
+    Press { extend: bool },
+    Toggle { extend: bool },
+    Type(&'a str),
+    Consume,
+    Leave,
+    Pass,
+}
+
+fn keymap<'a>(
+    press: &KeyPress<'a>,
+    multi: bool,
+    selects: bool,
+    query_live: bool,
+    dir: LayoutDirection,
+) -> Keyed<'a> {
+    let Mods {
+        shift,
+        primary,
+        alt,
+    } = press.mods;
+    let once = |keyed| {
+        if press.repeat { Keyed::Consume } else { keyed }
+    };
+    let vertical = Step::from_key(press.key, Orientation::Vertical, dir);
+    match press.key {
+        KeyName::Text("*") | KeyName::Shortcut('*') => Keyed::ExpandSiblings,
+        KeyName::Up | KeyName::Down | KeyName::Home | KeyName::End if !primary && !alt => vertical
+            .map_or(Keyed::Pass, |step| Keyed::Move {
+                step,
+                extend: shift && multi,
+            }),
+        KeyName::Home | KeyName::End if primary && shift && !alt && multi => {
+            vertical.map_or(Keyed::Pass, |step| Keyed::Move { step, extend: true })
+        }
+        KeyName::Left | KeyName::Right if !primary => {
+            match Step::from_key(press.key, Orientation::Horizontal, dir) {
+                Some(Step::Next) => Keyed::Into { deep: alt },
+                Some(_) => Keyed::OutOf { deep: alt },
+                None => Keyed::Pass,
+            }
+        }
+        KeyName::Shortcut('a') if primary && !shift && !alt && multi => once(Keyed::ToggleAll),
+        KeyName::Enter if !primary && !alt => once(Keyed::Press {
+            extend: shift && multi,
+        }),
+        KeyName::Space if query_live && !primary && !alt => Keyed::Type(" "),
+        KeyName::Space if selects && !alt => once(Keyed::Toggle {
+            extend: shift && multi,
+        }),
+        KeyName::Text(text) if press.typed().is_some() => Keyed::Type(text),
+        KeyName::Tab => Keyed::Leave,
+        _ => Keyed::Pass,
     }
 }

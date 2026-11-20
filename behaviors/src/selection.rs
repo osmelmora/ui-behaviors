@@ -218,6 +218,48 @@ impl<K: Clone + Eq + Hash> Selection<K> {
         changed
     }
 
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &K> {
+        let (single, multi) = match self {
+            Selection::None => (None, None),
+            Selection::Single { selected, .. } => (selected.as_ref(), None),
+            Selection::Multi { selected, .. } => (None, Some(selected.iter())),
+        };
+        single.into_iter().chain(multi.into_iter().flatten())
+    }
+
+    pub(crate) fn toggle_deselecting<C: Collection<Key = K> + ?Sized>(
+        &mut self,
+        rows: &C,
+        at: usize,
+    ) -> bool {
+        match self {
+            Selection::None => false,
+            Selection::Single { selected, .. } => {
+                let key = rows.key(at);
+                if selected.as_ref() == Some(&key) {
+                    *selected = None;
+                } else {
+                    *selected = Some(key);
+                }
+                true
+            }
+            Selection::Multi { .. } => self.activate(rows, at, at, ActivationSelection::Toggle),
+        }
+    }
+
+    pub(crate) fn toggle_all<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C) -> bool {
+        if !self.is_multi() {
+            return false;
+        }
+        let mut enabled = (0..rows.len()).filter(|&i| !rows.disabled(i)).peekable();
+        let all = enabled.peek().is_some() && enabled.all(|i| self.is_selected(rows, i));
+        if all {
+            self.clear()
+        } else {
+            self.select_all(rows)
+        }
+    }
+
     pub(crate) fn clear(&mut self) -> bool {
         match self {
             Selection::None => false,

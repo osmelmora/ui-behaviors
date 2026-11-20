@@ -1,9 +1,11 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use super::Outline;
 use super::loads::Load;
 use super::outline::Kind;
+use crate::Collection;
 
 /// A row's disclosure, as a view draws it and assistive technology reads it. Only branches
 /// have one that opens, so "expanded on a leaf" can't be said.
@@ -131,6 +133,24 @@ impl<K: Eq + Hash> Rows<K> {
             .or((!self.rows.is_empty()).then_some(0))
     }
 
+    pub(crate) fn first_child(&self, at: usize) -> Option<usize> {
+        (self.rows.get(at + 1)?.parent == Some(at)).then_some(at + 1)
+    }
+
+    pub(crate) fn ancestors(&self, at: usize) -> Vec<K>
+    where
+        K: Clone,
+    {
+        let mut keys = Vec::new();
+        let mut next = self.rows[at].parent;
+        while let Some(p) = next {
+            keys.push(self.rows[p].key.clone());
+            next = self.rows[p].parent;
+        }
+        keys.reverse();
+        keys
+    }
+
     pub(crate) fn with_active(mut self, active: Option<usize>) -> Self {
         self.active = active;
         self
@@ -205,10 +225,65 @@ pub(crate) fn walk<O: Outline + ?Sized>(
     }
 }
 
+pub(crate) struct Visible<'o, O: Outline + ?Sized> {
+    pub outline: &'o O,
+    pub rows: Rows<O::Key>,
+}
+
+impl<O: Outline + ?Sized> Visible<'_, O> {
+    pub(crate) fn row(&self, index: usize) -> &Row<O::Key> {
+        &self.rows.rows[index]
+    }
+}
+
+impl<O: Outline + ?Sized> Collection for Visible<'_, O> {
+    type Key = O::Key;
+
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn key(&self, index: usize) -> O::Key {
+        self.rows.rows[index].key.clone()
+    }
+
+    fn label(&self, index: usize) -> Cow<'_, str> {
+        self.outline.label(&self.rows.rows[index].key)
+    }
+
+    fn disabled(&self, index: usize) -> bool {
+        self.rows.rows[index].disabled
+    }
+
+    fn index_of(&self, key: &O::Key) -> Option<usize> {
+        self.rows.index_of(key)
+    }
+}
+
+pub(crate) struct DisabledRowsMatch<'a, C: ?Sized>(pub &'a C);
+
+impl<C: Collection + ?Sized> Collection for DisabledRowsMatch<'_, C> {
+    type Key = C::Key;
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn key(&self, index: usize) -> C::Key {
+        self.0.key(index)
+    }
+
+    fn label(&self, index: usize) -> Cow<'_, str> {
+        self.0.label(index)
+    }
+
+    fn index_of(&self, key: &C::Key) -> Option<usize> {
+        self.0.index_of(key)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::borrow::Cow;
-
     use super::*;
 
     struct ListedUnloadedEmpty;
