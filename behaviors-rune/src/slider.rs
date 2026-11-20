@@ -90,6 +90,11 @@ type Callback<S> = Rc<dyn Fn(&mut S, Change, &mut Tx)>;
 /// with the primary modifier reaches the app. Rune's step handler carries only assistive
 /// technology's Increment, Decrement and set value.
 ///
+/// Rune turns a set value into a whole number of steps from the value in the last frame's
+/// tree, rounding half a step away from zero, and drops a target that rounds to no step. So a
+/// target half a step from the value can land one step lower than a pointer there would, and
+/// a second set value before the next frame counts from the stale value.
+///
 /// A press on the track moves the nearest thumb there and drags it; a press on a thumb drags
 /// it from where it was grabbed. Either focuses that thumb without the ring. Escape or a
 /// window blur cancels a drag back to the values from before the press. Touch drags at once.

@@ -57,7 +57,9 @@ struct Rig {
     stacked: bool,
     value: f64,
     max: f64,
+    step: f64,
     on_step: bool,
+    step_moves_value: bool,
     on_key: OnKey,
     disabled: Disabled,
     thumb_drag: bool,
@@ -79,6 +81,7 @@ fn rig() -> Rig {
         thumbs: 1,
         value: 50.0,
         max: 100.0,
+        step: 5.0,
         on_step: true,
         ..Rig::default()
     }
@@ -106,7 +109,7 @@ fn thumb(s: &Rig, i: usize) -> El {
         .absolute(x + s.moved, 0.0)
         .label(key)
         .range_value(s.value, 0.0, s.max)
-        .range_step(5.0)
+        .range_step(s.step)
         .a11y_value(format!("{} percent", s.value));
     if s.disabled == Disabled::BeforeOnStep {
         t = t.disabled(true);
@@ -128,6 +131,9 @@ fn thumb(s: &Rig, i: usize) -> El {
     if s.on_step {
         t = t.on_step(move |s: &mut Rig, d, tx: &mut Tx| {
             s.log.push(format!("{key} step {d} keys={}", tx.by_keys()));
+            if s.step_moves_value {
+                s.value += f64::from(d) * s.step;
+            }
         });
     }
     if s.thumb_drag {
@@ -349,6 +355,53 @@ fn at_set_value_is_one_on_step_of_the_rounded_steps_from_the_reported_value_with
         (false, vec![]),
         "within half a step: refused"
     );
+}
+
+#[test]
+fn at_set_value_rounds_half_a_step_away_from_zero_and_drops_a_target_float_noise_rounds_to_none() {
+    let set = |value: f64, max: f64, step: f64, target: f64| {
+        let mut rt = run(Rig {
+            value,
+            max,
+            step,
+            ..rig()
+        });
+        let queued =
+            rt.accessibility_action("lo", Ak::SetValue, Some(ActionData::NumericValue(target)));
+        frame(&mut rt);
+        (queued, take(&mut rt))
+    };
+    assert_eq!(
+        set(80.0, 100.0, 10.0, 75.0),
+        (true, vec!["lo step -1 keys=false".to_owned()]),
+        "(75 - 80) / 10 = -0.5 rounds away from zero, a step below where a pointer snaps"
+    );
+    assert_eq!(
+        set(0.3, 1.0, 0.1, 0.35),
+        (false, vec![]),
+        "(0.35 - 0.3) / 0.1 is just under 0.5 in f64: no step, and on_step never runs"
+    );
+}
+
+#[test]
+fn at_set_values_before_a_frame_each_count_from_the_value_the_last_frame_built() {
+    let mut rt = run(Rig {
+        value: 20.0,
+        step: 1.0,
+        step_moves_value: true,
+        ..rig()
+    });
+    for target in [50.0, 50.0] {
+        let data = Some(ActionData::NumericValue(target));
+        assert!(rt.accessibility_action("lo", Ak::SetValue, data));
+    }
+    frame(&mut rt);
+    assert_eq!(
+        take(&mut rt),
+        ["lo step 30 keys=false", "lo step 30 keys=false"],
+        "the second request counts from 20 too"
+    );
+    assert_eq!(rt.state.value, 80.0, "two steps of 30 overshoot the target");
 }
 
 #[test]
