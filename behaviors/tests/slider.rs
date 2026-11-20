@@ -673,6 +673,21 @@ fn a_press_during_a_drag_starts_a_gesture_whose_cancel_restores_the_values_befor
 }
 
 #[test]
+fn a_thumb_press_during_a_drag_grabs_the_thumb_where_it_was_drawn() {
+    let mut s = slider(0.0, 100.0, 1.0, &[35.0]);
+    s.begin_drag(Press::Track, at(0.7)).drag.unwrap();
+    let thumb = s.thumbs()[0].id;
+    let next = s.begin_drag(Press::Thumb(thumb), at(0.72)).drag.unwrap();
+    assert_eq!(s.values(), [35.0], "the press cancels the stale drag");
+    let out = s.drag_to(next, at(0.52));
+    assert_eq!(
+        moved(&out),
+        Some(vec![50.0]),
+        "the thumb keeps the offset from where it was drawn under the press"
+    );
+}
+
+#[test]
 fn replacing_values_ends_a_drag_silently_and_a_refused_replacement_changes_nothing() {
     let mut s = slider(0.0, 100.0, 1.0, &[20.0, 80.0])
         .with_min_gap(Steps::new(10))

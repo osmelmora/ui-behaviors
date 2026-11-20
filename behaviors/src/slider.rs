@@ -612,7 +612,9 @@ impl Slider {
     ///
     /// A press during a drag first cancels the drag, which missed its release, putting the
     /// values from before its press back as a live change. The new gesture starts from those
-    /// values, and its outcome's change carries both.
+    /// values, and its outcome's change carries both. A thumb pressed then keeps its offset
+    /// from where it was before the cancel, the place the user grabbed it, so it follows the
+    /// pointer from the first move.
     pub fn begin_drag(&mut self, press: Press, pointer: PointerPosition) -> BeganDrag {
         let refused = BeganDrag {
             drag: None,
@@ -626,13 +628,14 @@ impl Slider {
         {
             return refused;
         }
+        let grab_offset = match press {
+            Press::Thumb(ThumbId(i)) => pointer.0 - self.grid.fraction(self.ticks[i]),
+            Press::Track => 0.0,
+        };
         let restored = self.interrupt().changed;
         let restore_on_cancel = self.ticks.clone();
-        let (target, grab_offset, moved) = match press {
-            Press::Thumb(ThumbId(i)) => {
-                let grab_offset = pointer.0 - self.grid.fraction(self.ticks[i]);
-                (self.stack_target(i, Pressed::OnThumb), grab_offset, None)
-            }
+        let (target, moved) = match press {
+            Press::Thumb(ThumbId(i)) => (self.stack_target(i, Pressed::OnThumb), None),
             Press::Track => {
                 let pressed = pointer.0.clamp(0.0, 1.0);
                 let i = self.nearest(pressed);
@@ -641,7 +644,7 @@ impl Slider {
                     Target::Thumb(i) => self.move_to(i, self.grid.at_fraction(pressed)),
                     Target::Undecided { .. } => None,
                 };
-                (target, 0.0, moved)
+                (target, moved)
             }
         };
         self.gestures += 1;

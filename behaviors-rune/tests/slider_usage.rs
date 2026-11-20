@@ -843,8 +843,8 @@ fn a_thumb_press_cancels_a_drag_that_left_the_view_and_then_follows_the_pointer(
     up(&mut rt, (x - 0.2 * w, y));
     assert_eq!(
         take(&mut rt),
-        ["change 0 [35.0]", "change 0 [15.0]", "commit 0 [15.0]"],
-        "the press restores 35 under a pointer grabbed at 70, then the thumb keeps that offset"
+        ["change 0 [35.0]", "change 0 [50.0]", "commit 0 [50.0]"],
+        "the press restores 35, then the thumb grabbed at 70 follows the pointer to 50"
     );
 }
 
