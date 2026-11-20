@@ -156,7 +156,12 @@ impl<K> Outcome<K> {
 /// outline as it is now.
 ///
 /// Its one Tab stop enters on the first selected visible row, else the first row: the host
-/// calls [`Tree::focus_left`] whenever focus is elsewhere, which forgets the active row.
+/// calls [`Tree::focus_left`] whenever focus is elsewhere, which forgets the active row, and
+/// [`Tree::settle`] whenever it is inside, which stores it.
+///
+/// When the active row stops showing, it moves to its outermost collapsed ancestor; when the
+/// app removed it, to its nearest remembered ancestor that remains (shown the same way); when
+/// none remains, to the first row.
 #[derive(Clone, Debug)]
 pub struct Tree<K> {
     active: Option<Active<K>>,
@@ -167,10 +172,29 @@ pub struct Tree<K> {
     expand_on_press: bool,
 }
 
+/// The active row as last stored. `ancestors`, outermost first, is its live parent chain at the
+/// last store: where it sat, for recovery after the app removes it. `top_hint` is where a
+/// top-level row sat among the top-level rows, looked at first.
 #[derive(Clone, Debug, PartialEq)]
 struct Active<K> {
     key: K,
     ancestors: Vec<K>,
+    top_hint: usize,
+}
+
+impl<K: Clone + Eq + Hash> Active<K> {
+    fn at(rows: &Rows<K>, at: usize) -> Self {
+        let row = rows.get(at).expect("a visible row");
+        Active {
+            key: row.key().clone(),
+            ancestors: rows.ancestors(at),
+            top_hint: if row.parent().is_none() {
+                row.position() - 1
+            } else {
+                0
+            },
+        }
+    }
 }
 
 impl<K: Clone + Eq + Hash + Debug> Default for Tree<K> {
@@ -327,9 +351,12 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
                 out.changes.active = self.focus_left();
                 out
             }
-            keyed => self.run(outline, true, |tree, view| {
-                tree.act_on_key(view, keyed, press.now)
-            }),
+            keyed => {
+                self.settle(outline);
+                self.run(outline, |tree, view| {
+                    tree.act_on_key(view, keyed, press.now)
+                })
+            }
         }
     }
 
@@ -339,7 +366,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         outline: &O,
         input: Input<K>,
     ) -> Outcome<K> {
-        self.run(outline, false, |tree, view| tree.act_on_input(view, input))
+        self.run(outline, |tree, view| tree.act_on_input(view, input))
     }
 
     /// Whether a finished load is still wanted: it is the branch's current load, and the
@@ -365,24 +392,24 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
     /// idempotent: a host calls it every frame focus is outside the tree. Whether anything
     /// changed.
     pub fn focus_left(&mut self) -> bool {
-        let stepped = self.loads.forget_step_into();
-        self.active.take().is_some() || stepped
+        self.store(None)
     }
 
-    /// Stores the row the active row shows as now: when the app's data hid it (no input of the
-    /// tree's), its outermost collapsed ancestor, so a branch that shows it again doesn't pull
-    /// it back. O(depth): a host calls it every frame. Whether it moved.
+    /// Focus is in the tree: a host calls it every frame. With no active row stored, focus just
+    /// came in: stores the row Tab enters on, walking the visible rows once. Otherwise stores
+    /// where the active row shows now, by the recovery order on [`Tree`], with its ancestry
+    /// refreshed from the outline: a row the app's data hid or removed (no input of the
+    /// tree's) stays recovered, and a branch that shows it again doesn't pull it back.
+    /// Iterative and O(depth). A top-level row is found where it last sat in the top level,
+    /// without a scan unless the top level moved; a removed row costs one pass over the top
+    /// level. Whether the stored row changed: a second call changes nothing.
     pub fn settle<O: Outline<Key = K> + ?Sized>(&mut self, outline: &O) -> bool {
-        let Some(active) = &self.active else {
-            return false;
-        };
-        let shown = self.shown_as(outline, active);
-        if shown.key == active.key {
-            return false;
+        if self.active.is_some() {
+            return self.recover(outline);
         }
-        self.loads.forget_step_into();
-        self.active = Some(shown);
-        true
+        let rows = self.rows(outline);
+        let entry = rows.active().map(|at| Active::at(&rows, at));
+        self.store(entry)
     }
 
     /// The clock reached `now`: clears an expired typeahead query. O(1), idempotent.
@@ -401,54 +428,92 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         self.expanded.contains(key) && outline.kind(key) == Kind::Branch
     }
 
-    fn shown_as<O: Outline<Key = K> + ?Sized>(&self, outline: &O, active: &Active<K>) -> Active<K> {
-        let chain = ancestors(outline, &active.key);
-        if chain.is_empty() && !active.ancestors.is_empty() {
-            let (last, above) = active.ancestors.split_last().expect("not empty");
-            return self.shown_as(
-                outline,
-                &Active {
-                    key: last.clone(),
-                    ancestors: above.to_vec(),
+    /// Where `active` shows now, by the recovery order on [`Tree`]. `None` for an empty outline.
+    fn shown_as<O: Outline<Key = K> + ?Sized>(
+        &self,
+        outline: &O,
+        active: &Active<K>,
+    ) -> Option<Active<K>> {
+        let (key, chain, top_hint) = match placed(outline, &active.key, active.top_hint) {
+            Some((chain, hint)) => (active.key.clone(), chain, hint),
+            None => {
+                let mut top: Option<HashSet<&K>> = None;
+                let remaining = active.ancestors.iter().rev().find(|a| {
+                    outline.parent(a).is_some()
+                        || top
+                            .get_or_insert_with(|| outline.children(None).iter().collect())
+                            .contains(a)
+                });
+                let Some((key, (chain, hint))) =
+                    remaining.and_then(|a| Some((a.clone(), placed(outline, a, 0)?)))
+                else {
+                    return outline.children(None).first().map(|first| Active {
+                        key: first.clone(),
+                        ancestors: Vec::new(),
+                        top_hint: 0,
+                    });
+                };
+                (key, chain, hint)
+            }
+        };
+        Some(
+            match chain.iter().position(|a| !self.open_now(outline, a)) {
+                Some(0) => Active {
+                    top_hint: placed(outline, &chain[0], 0).map_or(0, |(_, hint)| hint),
+                    key: chain.into_iter().next().expect("a closed ancestor"),
+                    ancestors: Vec::new(),
                 },
-            );
-        }
-        match chain.iter().position(|a| !self.open_now(outline, a)) {
-            Some(closed) => Active {
-                key: chain[closed].clone(),
-                ancestors: chain[..closed].to_vec(),
+                Some(closed) => Active {
+                    key: chain[closed].clone(),
+                    ancestors: chain[..closed].to_vec(),
+                    top_hint: 0,
+                },
+                None => Active {
+                    key,
+                    ancestors: chain,
+                    top_hint,
+                },
             },
-            None => Active {
-                key: active.key.clone(),
-                ancestors: chain,
-            },
-        }
+        )
     }
 
     fn resolve<O: Outline<Key = K> + ?Sized>(&self, outline: &O, rows: &Rows<K>) -> Option<usize> {
         let Some(active) = &self.active else {
             return rows.tab_entry();
         };
-        let shown = self.shown_as(outline, active);
-        rows.index_of(&shown.key)
-            .or_else(|| shown.ancestors.iter().rev().find_map(|a| rows.index_of(a)))
+        self.shown_as(outline, active)
+            .and_then(|shown| rows.index_of(&shown.key))
             .or((!rows.is_empty()).then_some(0))
+    }
+
+    fn recover<O: Outline<Key = K> + ?Sized>(&mut self, outline: &O) -> bool {
+        let Some(active) = &self.active else {
+            return false;
+        };
+        let shown = self.shown_as(outline, active);
+        self.store(shown)
+    }
+
+    /// The one writer of the active row. Another row drops a pending step into a loading
+    /// branch: focus moved, so the load landing must not pull it back.
+    fn store(&mut self, active: Option<Active<K>>) -> bool {
+        if self.active == active {
+            return false;
+        }
+        if self.active.as_ref().map(|a| &a.key) != active.as_ref().map(|a| &a.key) {
+            self.loads.forget_step_into();
+        }
+        self.active = active;
+        true
     }
 
     fn run<O: Outline<Key = K> + ?Sized>(
         &mut self,
         outline: &O,
-        pin: bool,
         act: impl FnOnce(&mut Self, &Visible<'_, O>) -> Acted<K>,
     ) -> Outcome<K> {
+        self.recover(outline);
         let before = self.view(outline);
-        self.settle(outline);
-        if pin
-            && self.active.is_none()
-            && let Some(at) = before.rows.active()
-        {
-            self.set_active(&before, at);
-        }
         let stored = self.active.clone();
         let typed = self.typeahead.clone();
         let acted = act(self, &before);
@@ -464,13 +529,13 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         if let Some(key) = &acted.activate
             && let Some(at) = after.rows.index_of(key)
         {
-            self.set_active(&after, at);
+            let from = after.rows.active().unwrap_or(at);
+            self.make_active(&after, at);
             if acted.follow {
-                let from = after.rows.active().unwrap_or(at);
                 self.follow(&after, from, at);
             }
         }
-        self.settle(outline);
+        self.recover(outline);
         let after_active = self.resolve(outline, &after.rows);
         let key_at = |view: &Visible<'_, O>, i: Option<usize>| {
             i.and_then(|i| view.rows.get(i))
@@ -545,15 +610,8 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         Some(self.selection.keys().filter(|k| counted(k)).count())
     }
 
-    fn set_active<O: Outline<Key = K> + ?Sized>(&mut self, view: &Visible<'_, O>, at: usize) {
-        let key = view.row(at).key().clone();
-        if self.active.as_ref().is_none_or(|a| a.key != key) {
-            self.loads.forget_step_into();
-        }
-        self.active = Some(Active {
-            key,
-            ancestors: view.rows.ancestors(at),
-        });
+    fn make_active<O: Outline<Key = K> + ?Sized>(&mut self, view: &Visible<'_, O>, at: usize) {
+        self.store(Some(Active::at(&view.rows, at)));
     }
 
     fn follow<O: Outline<Key = K> + ?Sized>(
@@ -587,7 +645,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
                 if let Some(t) = &mut self.typeahead {
                     t.clear();
                 }
-                self.set_active(view, to);
+                self.make_active(view, to);
                 acted.selection = if extend {
                     self.selection.navigate(
                         view,
@@ -613,7 +671,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
                 Disclosure::Loading => self.loads.want_step_into(&key),
                 Disclosure::Expanded => {
                     if let Some(child) = view.rows.first_child(at) {
-                        self.set_active(view, child);
+                        self.make_active(view, child);
                         acted.selection = self.follow(view, at, child);
                     }
                 }
@@ -625,7 +683,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
                 } else if disclosure == Disclosure::Expanded && !disabled {
                     self.close(outline, &key, false, &mut acted);
                 } else if let Some(parent) = row.parent() {
-                    self.set_active(view, parent);
+                    self.make_active(view, parent);
                     acted.selection = self.follow(view, at, parent);
                 } else {
                     return Acted::pass();
@@ -671,7 +729,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
                 let Some(to) = search(&DisabledRowsMatch(view), &query, Some(at)) else {
                     return Acted::pass();
                 };
-                self.set_active(view, to);
+                self.make_active(view, to);
                 acted.selection = self.follow(view, at, to);
             }
             Keyed::Consume => {}
@@ -697,7 +755,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
                 let from = view.rows.active().unwrap_or(at);
                 match by {
                     PressedBy::Pointer(mods) => {
-                        self.set_active(view, at);
+                        self.make_active(view, at);
                         acted.focus = true;
                         acted.reveal = true;
                         if !disabled {
@@ -711,7 +769,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
                     }
                     PressedBy::Assistive if disabled => return Acted::pass(),
                     PressedBy::Assistive => {
-                        self.set_active(view, at);
+                        self.make_active(view, at);
                         if branch {
                             self.toggle(view, at, false, &mut acted);
                         } else {
@@ -729,7 +787,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
                 let Some(at) = view.rows.index_of(&key) else {
                     return Acted::pass();
                 };
-                self.set_active(view, at);
+                self.make_active(view, at);
                 acted.focus = true;
                 if !view.row(at).disabled() {
                     self.toggle(view, at, deep, &mut acted);
@@ -963,6 +1021,26 @@ fn ancestors<O: Outline + ?Sized>(outline: &O, key: &O::Key) -> Vec<O::Key> {
     }
     chain.reverse();
     chain
+}
+
+/// `key`'s live ancestors while the outline holds it (it has a parent, or it is listed at the
+/// top level), and where a top-level key sits there, looking at `hint` first.
+fn placed<O: Outline + ?Sized>(
+    outline: &O,
+    key: &O::Key,
+    hint: usize,
+) -> Option<(Vec<O::Key>, usize)> {
+    let chain = ancestors(outline, key);
+    if !chain.is_empty() {
+        return Some((chain, 0));
+    }
+    let top = outline.children(None);
+    let at = if top.get(hint) == Some(key) {
+        Some(hint)
+    } else {
+        top.iter().position(|k| k == key)
+    };
+    at.map(|at| (chain, at))
 }
 
 fn reachable_from_top<O: Outline + ?Sized>(outline: &O, key: &O::Key) -> bool {

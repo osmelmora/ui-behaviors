@@ -933,6 +933,141 @@ fn removing_every_ancestor_falls_back_to_the_first_visible_row_not_the_first_sel
 }
 
 #[test]
+fn moving_the_active_row_to_the_top_level_keeps_it_active() {
+    let mut t = T::new("Parent+\n  Child\nOther\n", Tree::single(false));
+    t.reveal("Child");
+    t.files.nodes.get_mut("Parent").unwrap().children.clear();
+    t.files.nodes.get_mut("Child").unwrap().parent = None;
+    t.files.roots.push("Child".into());
+    assert_eq!(behaviors::tree::audit(&t.files), Ok(()));
+    assert_eq!(t.active(), "Child", "a top-level row is not a removed one");
+    t.tree.settle(&t.files);
+    assert_eq!(t.active(), "Child", "and settling keeps it");
+}
+
+#[test]
+fn a_move_by_the_app_refreshes_where_the_active_row_sits() {
+    let mut t = T::new("Old+\n  Child\nNew+\n  Sibling\n", Tree::single(false));
+    t.reveal("Child");
+    t.files.nodes.get_mut("Old").unwrap().children.clear();
+    t.files.nodes.get_mut("Child").unwrap().parent = Some("New".into());
+    t.files
+        .nodes
+        .get_mut("New")
+        .unwrap()
+        .children
+        .push("Child".into());
+    assert_eq!(behaviors::tree::audit(&t.files), Ok(()));
+    t.tree.settle(&t.files);
+    assert_eq!(t.active(), "Child");
+    t.files.remove("Child");
+    assert_eq!(
+        t.active(),
+        "New",
+        "the nearest ancestor of where it sat at the last settle"
+    );
+}
+
+#[test]
+fn recovery_from_a_removed_top_level_row_is_stored() {
+    let mut t = T::new("First\nTarget\nLast\n", Tree::single(false));
+    t.reveal("Target");
+    let node = t.files.nodes["Target"].clone();
+    t.files.remove("Target");
+    assert!(t.tree.settle(&t.files), "the first row is stored");
+    assert!(!t.tree.settle(&t.files), "idempotent");
+    t.files.nodes.insert("Target".into(), node);
+    t.files.roots.insert(1, "Target".into());
+    assert_eq!(
+        t.active(),
+        "First",
+        "restoring Target doesn't pull focus back"
+    );
+}
+
+#[test]
+fn removing_a_ten_thousand_deep_outline_recovers_without_recursion() {
+    use behaviors::tree::{Kind, Outline};
+    use std::borrow::Cow;
+
+    const DEEPEST: usize = 9_998;
+    struct Chain {
+        present: bool,
+        children: Vec<[usize; 1]>,
+    }
+    impl Outline for Chain {
+        type Key = usize;
+        fn children(&self, key: Option<&usize>) -> &[usize] {
+            match key {
+                None if self.present => &[0, DEEPEST + 1],
+                None => &[DEEPEST + 1],
+                Some(k) if self.present && *k < DEEPEST => &self.children[*k],
+                _ => &[],
+            }
+        }
+        fn parent(&self, key: &usize) -> Option<usize> {
+            (self.present && *key > 0 && *key <= DEEPEST).then(|| key - 1)
+        }
+        fn label(&self, key: &usize) -> Cow<'_, str> {
+            Cow::Owned(key.to_string())
+        }
+        fn kind(&self, key: &usize) -> Kind {
+            if self.present && *key < DEEPEST {
+                Kind::Branch
+            } else {
+                Kind::Leaf
+            }
+        }
+    }
+    let mut outline = Chain {
+        present: true,
+        children: (1..=DEEPEST).map(|i| [i]).collect(),
+    };
+    assert_eq!(behaviors::tree::audit(&outline), Ok(()));
+    let mut tree = Tree::none().with_expanded(0..DEEPEST);
+    let _ = tree.apply(&outline, Input::Reveal(DEEPEST));
+    assert_eq!(tree.rows(&outline).len(), DEEPEST + 2);
+    outline.present = false;
+    assert_eq!(behaviors::tree::audit(&outline), Ok(()));
+    assert!(tree.settle(&outline), "every remembered ancestor is gone");
+    let rows = tree.rows(&outline);
+    assert_eq!(
+        rows.get(rows.active().unwrap()).unwrap().key(),
+        &(DEEPEST + 1),
+        "the first row"
+    );
+}
+
+#[test]
+fn entry_stores_the_row_it_enters_on_so_a_hide_right_after_recovers_it() {
+    type Hide = fn(&mut T);
+    let hides: [(&str, Hide, &str); 2] = [
+        (
+            "the app collapses Vegetables",
+            |t| {
+                t.apply(Input::Collapse("Vegetables".into()));
+            },
+            "Vegetables",
+        ),
+        (
+            "the app's data makes Leafy a leaf",
+            |t| t.files.nodes.get_mut("Leafy").unwrap().kind = behaviors::tree::Kind::Leaf,
+            "Leafy",
+        ),
+    ];
+    for (name, hide, expect) in hides {
+        let mut t = T::single();
+        t.click("Kale", PLAIN);
+        t.tree.focus_left();
+        assert!(t.tree.settle(&t.files), "{name}: entry stores a row");
+        assert!(!t.tree.settle(&t.files), "{name}: idempotent");
+        assert_eq!(t.active(), "Kale", "{name}: the selected row");
+        hide(&mut t);
+        assert_eq!(t.active(), expect, "{name}: the row that shows it now");
+    }
+}
+
+#[test]
 fn reentry_is_the_first_selected_visible_row_else_the_first_row_in_every_mode() {
     for tree in [
         Tree::none(),

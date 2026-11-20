@@ -278,8 +278,10 @@ where
     /// Call from the app's one `poll` (with a [`Window`](crate::Window), through
     /// [`Window::poll_with`](crate::Window::poll_with)): clears an expired typeahead query and
     /// re-arms its wake; while focus is outside the tree, forgets the active row, so Tab
-    /// enters on the first selected row; while it is inside, settles the active row against
-    /// the app's data, so a row the data hid stays recovered. O(depth). Whether state changed.
+    /// enters on the first selected row; while it is inside, settles the active row
+    /// ([`behaviors::Tree::settle`]): the first poll after focus comes in stores the row it
+    /// entered on, and later ones keep a row the app's data hid or removed recovered.
+    /// O(depth), and one walk of the visible rows on entry. Whether state changed.
     pub fn poll(&self, s: &mut S, now: f64, tx: &mut Tx) -> bool {
         let owner = self.wiring.keys.owner();
         let (outline, state) = (self.wiring.lens.split)(s);

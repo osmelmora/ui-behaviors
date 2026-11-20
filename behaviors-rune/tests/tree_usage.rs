@@ -425,6 +425,50 @@ fn a_collapse_by_the_app_or_its_data_moves_the_active_descendant_to_the_ancestor
 }
 
 #[test]
+fn a_hide_right_after_tab_reentry_moves_the_active_descendant_to_the_row_that_shows_it() {
+    type Hide = fn(&mut App, &mut rune::Tx);
+    let hides: [(&str, Hide, &str); 2] = [
+        (
+            "the app collapses Vegetables",
+            |s, tx| {
+                sidebar(s.cfg).apply(s, Input::Collapse("Vegetables".into()), tx);
+            },
+            "Vegetables",
+        ),
+        (
+            "the app's data makes Leafy a leaf",
+            |s, _| s.files.nodes.get_mut("Leafy").unwrap().kind = behaviors::tree::Kind::Leaf,
+            "Leafy",
+        ),
+    ];
+    for (name, hide, expect) in hides {
+        let mut rt = single();
+        tab_in(&mut rt);
+        for _ in 0..6 {
+            plain(&mut rt, Key::Down);
+        }
+        plain(&mut rt, Key::Enter);
+        plain(&mut rt, Key::Tab);
+        assert_eq!(focused(&rt), "after(ring)", "{name}");
+        key(&mut rt, Key::Tab, SHIFT);
+        assert_eq!(focused(&rt), "sidebar(ring)", "{name}");
+        assert_eq!(
+            active_descendant(&rt),
+            "Kale",
+            "{name}: re-entry on the selected row"
+        );
+        rt.update(hide);
+        rt.frame(FRAME);
+        rt.frame(FRAME);
+        assert_eq!(
+            active_descendant(&rt),
+            expect,
+            "{name}: never an unrelated row"
+        );
+    }
+}
+
+#[test]
 fn a_load_is_asked_for_installed_once_and_stale_results_install_nothing() {
     let mut rt = single();
     tab_in(&mut rt);

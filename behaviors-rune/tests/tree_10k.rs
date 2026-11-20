@@ -293,7 +293,10 @@ fn the_work_per_call_stays_linear_in_the_visible_rows() {
     report.push(format!(
         "poll: {listed} children, {other} other reads, {took:?}"
     ));
-    assert_eq!(listed, 0, "poll never walks");
+    assert!(
+        listed <= 1,
+        "poll never walks: a top-level active row reads the top level once: {listed}"
+    );
     assert!(other <= 8, "poll reads O(depth): {other}");
     for line in report {
         println!("{line}");
