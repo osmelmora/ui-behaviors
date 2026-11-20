@@ -57,7 +57,8 @@ pub struct TreeRowView<'a, K> {
 impl<K> TreeRowView<'_, K> {
     /// Wires the kit's disclosure indicator (a chevron): a press on it toggles the row, deeply
     /// with Alt, and selects nothing. Assistive technology reads `expanded` on the row and
-    /// never meets the indicator. On a leaf it does nothing.
+    /// never meets the indicator. On a leaf it adds no press of its own: a press there is the
+    /// row's press.
     pub fn indicator(&self, look: El) -> El {
         (self.indicator)(look)
     }
@@ -318,6 +319,9 @@ where
     let indicator = {
         let (wiring, key) = (wiring.clone(), key.clone());
         move |look: El| {
+            if disclosure == Disclosure::Leaf {
+                return look;
+            }
             let (wiring, key) = (wiring.clone(), key.clone());
             look.on_press_tx(move |s: &mut S, tx: &mut Tx| {
                 let deep = tx.mods().alt;

@@ -283,6 +283,16 @@ fn the_indicator_toggles_without_selecting_and_alt_goes_deep() {
 }
 
 #[test]
+fn a_press_on_a_leafs_indicator_is_the_rows_press() {
+    let mut rt = single();
+    click_chevron(&mut rt, "Apple", Mods::default());
+    assert_eq!(focused(&rt), "sidebar");
+    assert_eq!(active_descendant(&rt), "Apple");
+    assert!(shown(&rt, "  Apple*"), "it selects: {:?}", rows(&rt));
+    assert_eq!(rt.state.actions, ["Apple"], "and acts");
+}
+
+#[test]
 fn assistive_technology_toggles_a_branch_only_and_selects_and_acts_on_a_leaf() {
     let mut rt = app(
         SIDEBAR,

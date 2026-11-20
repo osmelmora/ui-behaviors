@@ -117,13 +117,16 @@ fn tree_row(s: &Rig, i: usize) -> El {
                         m.shift, m.cmd, m.alt
                     ));
                 })
-                .child(
-                    el().key(format!("{key}/indicator"))
-                        .size(16.0, 16.0)
-                        .on_press_tx(move |s: &mut Rig, tx: &mut Tx| {
+                .child({
+                    let indicator = el().key(format!("{key}/indicator")).size(16.0, 16.0);
+                    if r.expanded.is_none() {
+                        indicator
+                    } else {
+                        indicator.on_press_tx(move |s: &mut Rig, tx: &mut Tx| {
                             s.log.push(format!("indicator {k3} alt={}", tx.mods().alt));
-                        }),
-                )
+                        })
+                    }
+                })
                 .child(text(key.clone())),
         );
     if let Some(open) = r.expanded {
@@ -481,6 +484,17 @@ fn a_mouse_press_on_the_surface_or_the_indicator_runs_only_that_target_once() {
         rt.state.rows[0].expanded,
         Some(true),
         "the outer row's press never ran"
+    );
+}
+
+#[test]
+fn a_press_on_an_indicator_with_no_press_of_its_own_is_the_surfaces() {
+    let mut rt = rig(8, |_| {});
+    let at = center(&rt, "apple/indicator");
+    press_at(&mut rt, at);
+    assert_eq!(
+        drain(&mut rt),
+        ["surface apple shift=false cmd=false alt=false"]
     );
 }
 
