@@ -450,7 +450,6 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
             self.set_active(&before, at);
         }
         let stored = self.active.clone();
-        let count = self.count(&before);
         let typed = self.typeahead.clone();
         let acted = act(self, &before);
         let after = if acted.rows_changed() {
@@ -502,9 +501,10 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
                 _ => {}
             }
         }
-        let new_count = self.count(&after);
-        if new_count != count {
-            announce.push(Announce::SelectedCount(new_count.unwrap_or_default()));
+        if acted.selection
+            && let Some(count) = self.count(&after)
+        {
+            announce.push(Announce::SelectedCount(count));
         }
         let changes = Changes {
             active: stored != self.active || was != now,
