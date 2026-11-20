@@ -153,8 +153,10 @@ pub enum Pattern {
     /// selected, expanded or activated, selection by key and by pointer, the indicator,
     /// assistive technology's Expand, Collapse and Click, focus recovery when the app
     /// collapses around the active row, a lazy branch busy, failing then loading, and the keys
-    /// it passes on. It ends in `UnsupportedSemantics` listing `SiblingPosition` for every row
-    /// whose place among its siblings differs from its place among visible rows, and
+    /// it passes on. A row reads its position and set size (its own, else its container's):
+    /// its siblings' numbers pass, the visible rows' flat numbers pass and list
+    /// `SiblingPosition`, and anything else fails. It ends in `UnsupportedSemantics` listing
+    /// `SiblingPosition` for every row read flat whose siblings' numbers differ, and
     /// `Multiselectable` in multiple mode.
     Tree(Box<TreePattern>),
 }

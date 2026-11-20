@@ -366,6 +366,8 @@ struct Seen {
     tree: Value,
     rows: Vec<Value>,
     active: Option<String>,
+    /// The tree's own set size: a row that carries none reads it.
+    set_size: Option<usize>,
 }
 
 impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
@@ -423,7 +425,13 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
             }
             None => None,
         };
-        Ok(Seen { tree, rows, active })
+        let set_size = host["setSize"].as_u64().map(|n| n as usize);
+        Ok(Seen {
+            tree,
+            rows,
+            active,
+            set_size,
+        })
     }
 
     fn row<'t>(&mut self, step: &str, seen: &'t Seen, name: &str) -> Step<&'t Value> {
@@ -538,16 +546,22 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
             };
             self.run
                 .check(&format!("{step}: {name}: selected"), want, selected)?;
-            let position = row["position"].as_u64().map(|p| p as usize);
-            let flat = Some(i + 1);
-            let sibling = Some(v.position);
+            let placed = (
+                row["position"].as_u64().map(|p| p as usize),
+                row["setSize"]
+                    .as_u64()
+                    .map(|n| n as usize)
+                    .or(seen.set_size),
+            );
+            let sibling = (Some(v.position), Some(v.set_size));
+            let flat = (Some(i + 1), Some(visible.len()));
             self.run.check(
-                &format!("{step}: {name}: position, among siblings or the flat rows"),
+                &format!("{step}: {name}: position and set size, among siblings or the flat rows"),
                 true,
-                position.is_none() || position == flat || position == sibling,
+                placed == sibling || placed == flat,
             )?;
             let key = row["key"].as_str().unwrap_or_default().to_owned();
-            if position != sibling && !self.sibling_gaps.iter().any(|(k, _)| *k == key) {
+            if placed != sibling && !self.sibling_gaps.iter().any(|(k, _)| *k == key) {
                 self.sibling_gaps
                     .push((key, format!("{} of {}", v.position, v.set_size)));
             }

@@ -270,6 +270,7 @@ fn passes(
 
 fn expected_gaps() -> Vec<(String, String)> {
     [
+        ("Fruits", "1 of 6"),
         ("Apple", "1 of 3"),
         ("Banana", "2 of 3"),
         ("Bitter melon", "3 of 3"),
@@ -463,6 +464,7 @@ struct Plain {
     tree: Pure<String>,
     star_passes: bool,
     selects_disabled: bool,
+    sibling_numbers: bool,
     disabled_marked_selected: HashSet<String>,
     actions: usize,
     app_keys: usize,
@@ -554,7 +556,8 @@ fn plain_view(s: &Plain, _: &mut Cx<Plain>) -> El {
         .active()
         .and_then(|i| rows.get(i))
         .map(|r| format!("plain/{}", r.key()));
-    let items = rows.iter().map(|r| {
+    let count = rows.len();
+    let items = rows.iter().enumerate().map(|(i, r)| {
         let key = r.key().clone();
         let (k1, k2, k3) = (key.clone(), key.clone(), key.clone());
         let mut item = el()
@@ -618,7 +621,11 @@ fn plain_view(s: &Plain, _: &mut Cx<Plain>) -> El {
         if r.disabled() {
             item = item.disabled(true);
         }
-        item
+        if s.sibling_numbers {
+            item.position_in_set(r.position(), r.set_size())
+        } else {
+            item.position_in_set(i + 1, count)
+        }
     });
     let mut host = col()
         .key("plain")
@@ -714,5 +721,15 @@ fn a_tree_that_selects_a_disabled_row_fails() {
     assert_eq!(
         step,
         "disabled: Space on a disabled row selects and runs nothing: Locked: selected"
+    );
+}
+
+#[test]
+fn a_tree_whose_rows_read_the_wrong_set_size_fails() {
+    let (mut rt, p) = plain(&eager(), |s| s.sibling_numbers = true);
+    let step = fails_at(check_pattern(&mut rt, Pattern::Tree(Box::new(p))));
+    assert_eq!(
+        step, "start: Leafy: position and set size, among siblings or the flat rows",
+        "Leafy reads 1 of the last row's set size, not 1 of 2"
     );
 }
