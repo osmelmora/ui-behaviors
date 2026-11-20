@@ -14,6 +14,7 @@ mod overlay;
 mod popup;
 mod slider;
 mod tabs;
+mod tree;
 
 pub use combobox::{ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase};
 pub use menus::{ContextMenuPattern, SubmenuPattern};
@@ -27,6 +28,7 @@ pub use slider::{ExpectedThumb, SliderPattern};
 pub use tabs::{
     AppSelect, ExpectedActivation, ExpectedOrientation, ExpectedPanel, ExpectedTab, TabsPattern,
 };
+pub use tree::{AppCollapse, ExpectedTreeItem, ExpectedTreeSelection, LazyBranch, TreePattern};
 
 use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::Value;
@@ -143,6 +145,18 @@ pub enum Pattern {
     /// every step. It ends in `UnsupportedSemantics` listing `Orientation` on every thumb, in
     /// either orientation: Rune can say neither (#1159).
     Slider(Box<SliderPattern>),
+    /// A tree view in none, single (manual or automatic) or multiple selection, left to right
+    /// or right to left: rows as the tree's direct children with their level, `expanded` on
+    /// branches only and selected state, one Tab stop entering on the first selected row, Up
+    /// and Down clamped over visible rows, Right and Left into and out of branches, Alt
+    /// deeply, `*` consumed, typeahead over visible rows only, disabled rows focused and never
+    /// selected, expanded or activated, selection by key and by pointer, the indicator,
+    /// assistive technology's Expand, Collapse and Click, focus recovery when the app
+    /// collapses around the active row, a lazy branch busy, failing then loading, and the keys
+    /// it passes on. It ends in `UnsupportedSemantics` listing `SiblingPosition` for every row
+    /// whose place among its siblings differs from its place among visible rows, and
+    /// `Multiselectable` in multiple mode.
+    Tree(Box<TreePattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -177,6 +191,8 @@ pub enum MissingSemantics {
     /// Not a property but a behavior Rune gives no way to build: a press on a combobox's
     /// text should open its list. Rune hands that press to the editor and runs no handler.
     PressToOpen,
+    /// A tree row's position and set size among its siblings.
+    SiblingPosition,
 }
 
 /// One property a pattern requires and the tree doesn't have.
@@ -249,6 +265,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Combobox(p) => combobox::check(rt, &p),
         Pattern::Tabs(p) => tabs::check(rt, &p),
         Pattern::Slider(p) => slider::check(rt, &p),
+        Pattern::Tree(p) => tree::check(rt, &p),
         Pattern::SingleListbox(p) => {
             let mut checker = Checker {
                 rt,
