@@ -578,6 +578,23 @@ fn single_manual_moves_without_selecting_and_automatic_selects_enabled_rows() {
 }
 
 #[test]
+fn single_automatic_moves_without_selecting_while_shift_is_held() {
+    let mut t = T::new(SIDEBAR, Tree::single(true));
+    for key in [Down, End, Up, Home] {
+        let out = t.km(key, SHIFT);
+        assert!(out.handled && !out.changes.selection, "Shift+{key:?}");
+    }
+    t.km(Down, SHIFT);
+    assert_eq!(t.active(), "Apple");
+    assert!(
+        t.selected().is_empty(),
+        "vercel follows focus only without Shift"
+    );
+    t.k(Down);
+    assert_eq!(t.selected(), ["Banana"], "a plain move still selects");
+}
+
+#[test]
 fn single_space_selects_then_deselects_and_enter_selects_toggles_and_acts() {
     let mut t = T::single();
     t.k(Down);

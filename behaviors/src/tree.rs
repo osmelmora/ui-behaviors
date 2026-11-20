@@ -326,7 +326,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
     ///
     /// | Key | Does |
     /// |---|---|
-    /// | Up, Down, Home, End | Move over visible rows, disabled ones included, clamped. Single automatic: select the enabled row landed on. Multiple: Shift extends from the anchor, Home and End with or without the primary modifier. |
+    /// | Up, Down, Home, End | Move over visible rows, disabled ones included, clamped. Single automatic: select the enabled row landed on, unless Shift is held. Multiple: Shift extends from the anchor, Home and End with or without the primary modifier. |
     /// | Right (Left right to left) | Collapsed branch: expand, or load. Loading branch: step in when it lands. Expanded branch: first child. Leaf, or a disabled collapsed branch: passes. Alt: expand deeply, loading what needs it. |
     /// | Left (Right right to left) | Expanded branch: collapse. Otherwise: the parent; at the top level, passes. Alt on a branch: collapse deeply. |
     /// | `*`, with any modifiers | Expand every loaded, enabled sibling branch of the active row, itself included. Focus stays. Always consumed. |
@@ -640,21 +640,21 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         let (key, disabled, disclosure) = (row.key().clone(), row.disabled(), row.disclosure());
         let outline = view.outline;
         match keyed {
-            Keyed::Move { step, extend } => {
+            Keyed::Move { step, shift } => {
                 let to = step.land(at, view.rows.len(), Edge::Clamp).unwrap_or(at);
                 if let Some(t) = &mut self.typeahead {
                     t.clear();
                 }
                 self.make_active(view, to);
-                acted.selection = if extend {
-                    self.selection.navigate(
+                acted.selection = match (shift, self.is_multiple()) {
+                    (true, true) => self.selection.navigate(
                         view,
                         at,
                         to,
                         NavigationSelection::Extend(RangeMode::Add),
-                    )
-                } else {
-                    self.follow(view, at, to)
+                    ),
+                    (true, false) => false,
+                    (false, _) => self.follow(view, at, to),
                 };
             }
             Keyed::Into { deep } => match disclosure {
@@ -1102,7 +1102,7 @@ impl<K> Acted<K> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Keyed<'a> {
-    Move { step: Step, extend: bool },
+    Move { step: Step, shift: bool },
     Into { deep: bool },
     OutOf { deep: bool },
     ExpandSiblings,
@@ -1133,13 +1133,11 @@ fn keymap<'a>(
     let vertical = Step::from_key(press.key, Orientation::Vertical, dir);
     match press.key {
         KeyName::Text("*") | KeyName::Shortcut('*') => Keyed::ExpandSiblings,
-        KeyName::Up | KeyName::Down | KeyName::Home | KeyName::End if !primary && !alt => vertical
-            .map_or(Keyed::Pass, |step| Keyed::Move {
-                step,
-                extend: shift && multi,
-            }),
+        KeyName::Up | KeyName::Down | KeyName::Home | KeyName::End if !primary && !alt => {
+            vertical.map_or(Keyed::Pass, |step| Keyed::Move { step, shift })
+        }
         KeyName::Home | KeyName::End if primary && shift && !alt && multi => {
-            vertical.map_or(Keyed::Pass, |step| Keyed::Move { step, extend: true })
+            vertical.map_or(Keyed::Pass, |step| Keyed::Move { step, shift: true })
         }
         KeyName::Left | KeyName::Right if !primary => {
             match Step::from_key(press.key, Orientation::Horizontal, dir) {
