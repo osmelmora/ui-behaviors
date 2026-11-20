@@ -587,35 +587,70 @@ fn a_cancel_restores_the_values_from_before_the_track_jump_and_commits_nothing()
 }
 
 #[test]
-fn one_gesture_holds_the_slider_and_keys_and_at_steps_wait_for_it() {
-    let mut s = slider(0.0, 100.0, 1.0, &[50.0]);
-    let thumb = id(&s, 0);
-    let drag = s.begin_drag(Press::Thumb(thumb), at(0.5)).drag.unwrap();
-    assert_eq!(
-        s.begin_drag(Press::Track, at(0.1)).drag,
-        None,
-        "a second press is refused"
-    );
-    let out = s.on_key(thumb, &plain(KeyName::Right), LTR);
-    assert_eq!(
-        out,
-        Outcome {
-            handled: true,
-            ..Outcome::default()
+fn a_press_a_key_or_an_at_step_during_a_drag_cancels_it_first_then_acts() {
+    #[derive(Debug)]
+    enum Input {
+        Key(Mods),
+        At(i64),
+        Track(f64),
+        Thumb(f64),
+    }
+    const PRIMARY: Mods = Mods {
+        shift: false,
+        primary: true,
+        alt: false,
+    };
+    for (input, values, change, commit, dragging) in [
+        (
+            Input::Key(Mods::default()),
+            [51.0],
+            Some([51.0]),
+            Some([51.0]),
+            false,
+        ),
+        (Input::At(3), [53.0], Some([53.0]), Some([53.0]), false),
+        (Input::At(0), [50.0], Some([50.0]), None, false),
+        (Input::Track(0.2), [20.0], Some([20.0]), None, true),
+        (Input::Thumb(0.7), [50.0], Some([50.0]), None, true),
+        (Input::Key(PRIMARY), [70.0], None, None, true),
+    ] {
+        let mut s = slider(0.0, 100.0, 1.0, &[50.0]);
+        let thumb = id(&s, 0);
+        let stale = s.begin_drag(Press::Thumb(thumb), at(0.5)).drag.unwrap();
+        let _ = s.drag_to(stale, at(0.7));
+        let out = match input {
+            Input::Key(mods) => s.on_key(thumb, &press(KeyName::Right, mods), LTR),
+            Input::At(steps) => s.adjust(thumb, StepDelta::new(steps)),
+            Input::Track(p) => s.begin_drag(Press::Track, at(p)).outcome,
+            Input::Thumb(p) => s.begin_drag(Press::Thumb(thumb), at(p)).outcome,
+        };
+        assert_eq!(
+            (s.values(), moved(&out), committed(&out), s.dragging()),
+            (
+                values.to_vec(),
+                change.map(|v| v.to_vec()),
+                commit.map(|v| v.to_vec()),
+                dragging
+            ),
+            "{input:?}"
+        );
+        if !matches!(input, Input::Key(PRIMARY)) {
+            assert_eq!(s.drag_to(stale, at(0.9)), Outcome::default(), "{input:?}");
+            assert_eq!(s.end_drag(stale, DragEnd::Commit), Outcome::default());
+            assert_eq!(s.values(), values, "{input:?}: the old token moves nothing");
         }
-    );
-    assert_eq!(s.adjust(thumb, StepDelta::new(3)).changed, None);
-    assert_eq!(s.values(), [50.0]);
-    let _ = s.end_drag(drag, DragEnd::Commit);
-    let next = s.begin_drag(Press::Track, at(0.1)).drag.unwrap();
-    assert_ne!(next, drag);
-    assert_eq!(
-        s.drag_to(drag, at(0.3)),
-        Outcome::default(),
-        "an old token moves nothing"
-    );
-    assert_eq!(s.end_drag(drag, DragEnd::Cancel), Outcome::default());
-    assert_eq!(s.values(), [10.0]);
+    }
+}
+
+#[test]
+fn a_press_during_a_drag_starts_a_gesture_whose_cancel_restores_the_values_before_both() {
+    let mut s = slider(0.0, 100.0, 1.0, &[50.0]);
+    let stale = s.begin_drag(Press::Track, at(0.7)).drag.unwrap();
+    let next = s.begin_drag(Press::Track, at(0.2)).drag.unwrap();
+    assert_ne!(next, stale);
+    assert_eq!(s.values(), [20.0]);
+    let out = s.end_drag(next, DragEnd::Cancel);
+    assert_eq!((moved(&out), committed(&out)), (Some(vec![50.0]), None));
 }
 
 #[test]

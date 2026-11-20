@@ -341,8 +341,8 @@ impl Grid {
     }
 }
 
-/// One pointer gesture, minted by [`Slider::begin_drag`]. A token from an earlier gesture, or
-/// one the app's replacement ended, moves and ends nothing.
+/// One pointer gesture, minted by [`Slider::begin_drag`]. A token from a gesture that already
+/// ended moves and ends nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DragId(u64);
 
@@ -372,6 +372,13 @@ impl Target {
             Target::Thumb(i) | Target::Undecided { low: i, .. } => i,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    ToLower,
+    ToUpper,
+    By(i64),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -561,8 +568,11 @@ impl Slider {
     /// Every arrow steps by one, Right and Left reversed only on a horizontal slider right to
     /// left; Shift with an arrow, PageUp and PageDown take the large step; Home and End go to
     /// the thumb's own bounds. Alt is a plain step and a key with the primary modifier is the
-    /// app's. A key at a bound is still the slider's, changing nothing. During a drag the
-    /// slider's keys change nothing either.
+    /// app's. A key at a bound is still the slider's, changing nothing.
+    ///
+    /// A key the slider takes during a drag first cancels the drag, which missed its release,
+    /// putting the values from before its press back as a live change. The key then steps
+    /// from those values, and the outcome's change carries both.
     pub fn on_key(&mut self, thumb: ThumbId, key: &KeyPress<'_>, dir: LayoutDirection) -> Outcome {
         let Some(i) = self.enabled(thumb) else {
             return Outcome::default();
@@ -570,51 +580,55 @@ impl Slider {
         if key.mods.primary {
             return Outcome::default();
         }
-        let (lower, upper) = self.bounds(i);
         let large = i64::from(self.large_step.get());
-        let target = match key.key {
-            KeyName::Home => lower,
-            KeyName::End => upper,
-            KeyName::PageUp => self.stepped(i, large),
-            KeyName::PageDown => self.stepped(i, -large),
+        let step = match key.key {
+            KeyName::Home => Step::ToLower,
+            KeyName::End => Step::ToUpper,
+            KeyName::PageUp => Step::By(large),
+            KeyName::PageDown => Step::By(-large),
             other => match self.axis(dir).arrow(other) {
-                Some(sign) if key.mods.shift => self.stepped(i, sign * large),
-                Some(sign) => self.stepped(i, sign),
+                Some(sign) if key.mods.shift => Step::By(sign * large),
+                Some(sign) => Step::By(sign),
                 None => return Outcome::default(),
             },
         };
-        self.step_to(i, target)
+        self.step(i, step)
     }
 
     /// Assistive technology's adjustment by `delta` steps: Increment, Decrement, or a value it
     /// set, as steps from the value it read. Clamped to the thumb's bounds. Refused while
-    /// disabled or dragging; it moves no focus.
+    /// disabled; it moves no focus. During a drag it first cancels the drag, as a key does.
     pub fn adjust(&mut self, thumb: ThumbId, delta: StepDelta) -> Outcome {
         let Some(i) = self.enabled(thumb) else {
             return Outcome::default();
         };
-        let target = self.stepped(i, delta.0);
-        self.step_to(i, target)
+        self.step(i, Step::By(delta.0))
     }
 
     /// A pointer pressed the track or a thumb at `pointer`. The values from before the press
     /// are kept for a cancel, then a track press moves the nearest thumb to the point. The
-    /// chosen thumb takes focus. Refused while disabled or while another gesture holds the
-    /// slider.
+    /// chosen thumb takes focus. Refused while disabled.
+    ///
+    /// A press during a drag first cancels the drag, which missed its release, putting the
+    /// values from before its press back as a live change. The new gesture starts from those
+    /// values, and its outcome's change carries both.
     pub fn begin_drag(&mut self, press: Press, pointer: PointerPosition) -> BeganDrag {
         let refused = BeganDrag {
             drag: None,
             outcome: Outcome::default(),
         };
-        if self.disabled || self.dragging() {
+        if self.disabled {
             return refused;
         }
+        if let Press::Thumb(id) = press
+            && id.0 >= self.ticks.len()
+        {
+            return refused;
+        }
+        let restored = self.interrupt().changed;
         let restore_on_cancel = self.ticks.clone();
         let (target, grab_offset, moved) = match press {
-            Press::Thumb(id) => {
-                let Some(i) = (id.0 < self.ticks.len()).then_some(id.0) else {
-                    return refused;
-                };
+            Press::Thumb(ThumbId(i)) => {
                 let grab_offset = pointer.0 - self.grid.fraction(self.ticks[i]);
                 (self.stack_target(i, Pressed::OnThumb), grab_offset, None)
             }
@@ -641,7 +655,7 @@ impl Slider {
             drag: Some(id),
             outcome: Outcome {
                 handled: true,
-                changed: moved,
+                changed: moved.or(restored),
                 committed: None,
                 focus: Some(ThumbId(target.thumb())),
             },
@@ -739,15 +753,19 @@ impl Slider {
     /// Disabling ends a drag first, restoring its values as a live change with no commit.
     /// Setting the state it already has does nothing.
     pub fn set_disabled(&mut self, disabled: bool) -> Outcome {
-        let mut out = Outcome::default();
         if disabled == self.disabled {
-            return out;
+            return Outcome::default();
         }
-        if let Interaction::Drag(Gesture { id, .. }) = self.interaction {
-            out = self.end_drag(id, DragEnd::Cancel);
-        }
+        let out = self.interrupt();
         self.disabled = disabled;
         out
+    }
+
+    fn interrupt(&mut self) -> Outcome {
+        match self.interaction {
+            Interaction::Drag(Gesture { id, .. }) => self.end_drag(id, DragEnd::Cancel),
+            Interaction::Idle => Outcome::default(),
+        }
     }
 
     fn enabled(&self, thumb: ThumbId) -> Option<usize> {
@@ -786,18 +804,19 @@ impl Slider {
         Tick(target.clamp(i64::from(lower.0), i64::from(upper.0)) as u32)
     }
 
-    fn step_to(&mut self, i: usize, target: Tick) -> Outcome {
-        if self.dragging() {
-            return Outcome {
-                handled: true,
-                ..Outcome::default()
-            };
-        }
-        let changed = self.move_to(i, target);
+    fn step(&mut self, i: usize, step: Step) -> Outcome {
+        let restored = self.interrupt().changed;
+        let (lower, upper) = self.bounds(i);
+        let target = match step {
+            Step::ToLower => lower,
+            Step::ToUpper => upper,
+            Step::By(steps) => self.stepped(i, steps),
+        };
+        let moved = self.move_to(i, target);
         Outcome {
             handled: true,
-            committed: changed.clone(),
-            changed,
+            committed: moved.clone(),
+            changed: moved.or(restored),
             focus: None,
         }
     }

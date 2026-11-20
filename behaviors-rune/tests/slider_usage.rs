@@ -35,6 +35,8 @@ struct App {
     scroll: bool,
     scale: Option<f32>,
     track_width: f32,
+    hidden: bool,
+    modal: bool,
     volume: SliderState,
     price: SliderState,
     gain: SliderState,
@@ -54,6 +56,8 @@ fn app(show: Show) -> App {
         scroll: false,
         scale: None,
         track_width: 200.0,
+        hidden: false,
+        modal: false,
         volume: SliderState::new(Model::new(grid(0.0, 100.0, 1.0), [35.0]).unwrap()),
         price: SliderState::new(
             Model::new(grid(0.0, 500.0, 5.0), [100.0, 300.0])
@@ -159,7 +163,19 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             el().size(20.0, 200.0).absolute(50.0, 50.0),
         ),
     };
-    let mut stage = el().size(300.0, 300.0).child(slider);
+    let mut stage = el().size(300.0, 300.0);
+    if !s.hidden {
+        stage = stage.child(slider);
+    }
+    if s.modal {
+        stage = stage.child(
+            el().key("dialog")
+                .size(100.0, 60.0)
+                .absolute(150.0, 200.0)
+                .modal(false, |s: &mut App| s.modal = false)
+                .child(stop("ok")),
+        );
+    }
     if let Some(k) = s.scale {
         stage = stage.scale(k);
     }
@@ -731,4 +747,103 @@ fn a_thumb_size_is_finite_and_positive() {
     ] {
         assert!(ThumbSize::new(w, h).is_err(), "{w} × {h}");
     }
+}
+
+fn drag_volume_then(rt: &mut Runtime<App>, lose_the_release: impl FnOnce(&mut Runtime<App>)) {
+    down(rt, at(rt, "volume", 0.5, 0.5));
+    move_to(rt, at(rt, "volume", 0.7, 0.5));
+    assert_eq!(take(rt), ["change 0 [50.0]", "change 0 [70.0]"]);
+    lose_the_release(rt);
+    for _ in 0..5 {
+        frame(rt);
+    }
+}
+
+fn open_a_modal_and_release(rt: &mut Runtime<App>) {
+    rt.update(|s, _| s.modal = true);
+    frame(rt);
+    let (x, y) = at(rt, "volume", 0.7, 0.5);
+    rt.pointer_up(x, y);
+    frame(rt);
+    rt.update(|s, _| s.modal = false);
+}
+
+fn hide_the_slider_and_release(rt: &mut Runtime<App>) {
+    let (x, y) = at(rt, "volume", 0.7, 0.5);
+    rt.update(|s, _| s.hidden = true);
+    frame(rt);
+    rt.pointer_up(x, y);
+    frame(rt);
+    rt.update(|s, _| s.hidden = false);
+}
+
+fn key_at_step_and_thumb_drag(rt: &mut Runtime<App>) -> [Vec<String>; 3] {
+    focus(rt, "volume/thumb/0");
+    plain(rt, Key::Right);
+    let key = take(rt);
+    rt.accessibility_action("volume/thumb/0", Ak::Increment, None);
+    frame(rt);
+    let assistive = take(rt);
+    let (x, y) = center(rt, "volume/thumb/0");
+    let w = rect(rt, "volume")[2];
+    down(rt, (x, y));
+    move_to(rt, (x - 0.2 * w, y));
+    up(rt, (x - 0.2 * w, y));
+    [key, assistive, take(rt)]
+}
+
+#[test]
+fn a_drag_a_modal_ended_without_a_release_is_cancelled_by_the_next_key() {
+    let mut rt = run(app(Show::Volume));
+    drag_volume_then(&mut rt, open_a_modal_and_release);
+    assert_eq!(
+        key_at_step_and_thumb_drag(&mut rt),
+        [
+            vec!["change 0 [36.0]", "commit 0 [36.0]"],
+            vec!["change 0 [37.0]", "commit 0 [37.0]"],
+            vec!["change 0 [17.0]", "commit 0 [17.0]"],
+        ],
+        "Right steps from the values before the press, then AT and a thumb drag work"
+    );
+}
+
+#[test]
+fn a_drag_on_a_slider_that_left_the_view_is_cancelled_by_the_next_key() {
+    let mut rt = run(app(Show::Volume));
+    drag_volume_then(&mut rt, hide_the_slider_and_release);
+    assert_eq!(
+        key_at_step_and_thumb_drag(&mut rt),
+        [
+            vec!["change 0 [36.0]", "commit 0 [36.0]"],
+            vec!["change 0 [37.0]", "commit 0 [37.0]"],
+            vec!["change 0 [17.0]", "commit 0 [17.0]"],
+        ]
+    );
+}
+
+#[test]
+fn a_track_press_cancels_a_drag_that_left_the_view_and_drags_from_the_values_before_it() {
+    let mut rt = run(app(Show::Volume));
+    drag_volume_then(&mut rt, hide_the_slider_and_release);
+    let p = at(&rt, "volume", 0.2, 0.5);
+    down(&mut rt, p);
+    up(&mut rt, p);
+    assert_eq!(take(&mut rt), ["change 0 [20.0]", "commit 0 [20.0]"]);
+    assert!(!rt.state.volume.model().dragging());
+}
+
+#[test]
+fn a_thumb_press_cancels_a_drag_that_left_the_view_and_then_follows_the_pointer() {
+    let mut rt = run(app(Show::Volume));
+    drag_volume_then(&mut rt, hide_the_slider_and_release);
+    let (x, y) = center(&rt, "volume/thumb/0");
+    let w = rect(&rt, "volume")[2];
+    down(&mut rt, (x, y));
+    move_to(&mut rt, (x - 0.2 * w, y));
+    up(&mut rt, (x - 0.2 * w, y));
+    assert_eq!(
+        take(&mut rt),
+        ["change 0 [35.0]", "change 0 [15.0]", "commit 0 [15.0]"],
+        "the press restores 35 under a pointer grabbed at 70, then the thumb keeps that offset"
+    );
 }

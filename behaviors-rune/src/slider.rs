@@ -99,6 +99,11 @@ type Callback<S> = Rc<dyn Fn(&mut S, Change, &mut Tx)>;
 /// it from where it was grabbed. Either focuses that thumb without the ring. Escape or a
 /// window blur cancels a drag back to the values from before the press. Touch drags at once.
 ///
+/// Rune ends some presses without a release: a modal opening mid-drag, or the slider leaving
+/// the view while the button is held. Such a drag stays open until the next press, key or
+/// assistive-technology step, which cancels it first, through [`Slider::on_change`], and then
+/// acts.
+///
 /// [`Slider::on_change`] hears every change live. [`Slider::on_commit`] hears a released
 /// drag that changed the values, and every key or assistive-technology step that did: Rune
 /// has no key-up, so a held key commits on each repeat, unlike vercel's one commit per press.

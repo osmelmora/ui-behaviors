@@ -70,6 +70,8 @@ struct Rig {
     ltr_plane: bool,
     scroll: bool,
     scale: Option<f32>,
+    hidden: bool,
+    modal: bool,
     thumb_moves_with_drag: bool,
     moved: f32,
     drawn: Vec<[f32; 4]>,
@@ -213,7 +215,25 @@ fn view(s: &Rig, cx: &mut Cx<Rig>) -> El {
         .label("before")
         .focusable(true)
         .on_key(|_: &mut Rig, _: &KeyEvent, _: &mut Tx| false);
-    let mut stage = el().size(300.0, 200.0).absolute(0.0, 0.0).child(track);
+    let mut stage = el().size(300.0, 200.0).absolute(0.0, 0.0);
+    if !s.hidden {
+        stage = stage.child(track);
+    }
+    if s.modal {
+        stage = stage.child(
+            el().key("dialog")
+                .size(100.0, 60.0)
+                .absolute(150.0, 120.0)
+                .modal(false, |s: &mut Rig| s.modal = false)
+                .child(
+                    el().key("ok")
+                        .size(40.0, 20.0)
+                        .label("OK")
+                        .focusable(true)
+                        .on_key(|_: &mut Rig, _: &KeyEvent, _: &mut Tx| false),
+                ),
+        );
+    }
     if let Some(k) = s.scale {
         stage = stage.scale(k);
     }
@@ -973,4 +993,62 @@ fn a_release_away_from_the_last_move_is_a_move_there_then_up() {
         ],
         "the adapter still applies Up's point, which this Move already brought"
     );
+}
+
+fn phases(log: Vec<String>) -> Vec<String> {
+    log.iter()
+        .map(|line| line.split(' ').take(2).collect::<Vec<_>>().join(" "))
+        .collect()
+}
+
+#[test]
+fn a_modal_opening_mid_drag_drops_the_press_with_no_up_to_the_thumb_or_the_track() {
+    for (pressed, x) in [("lo", 150.0), ("track", 100.0)] {
+        let mut rt = run(Rig {
+            thumb_drag: true,
+            track_drag: true,
+            ..rig()
+        });
+        rt.pointer_down(x, 50.0);
+        rt.pointer_move(x + 10.0, 50.0);
+        frame(&mut rt);
+        rt.update(|s, _| s.modal = true);
+        frame(&mut rt);
+        rt.pointer_move(x + 20.0, 50.0);
+        rt.pointer_up(x + 20.0, 50.0);
+        frame(&mut rt);
+        rt.update(|s, _| s.modal = false);
+        frame(&mut rt);
+        assert_eq!(
+            phases(take(&mut rt)),
+            [format!("{pressed} Down"), format!("{pressed} Move")],
+            "a press on {pressed}"
+        );
+    }
+}
+
+#[test]
+fn a_dragged_element_that_leaves_the_view_hears_no_up_when_it_comes_back() {
+    for (pressed, x) in [("lo", 150.0), ("track", 100.0)] {
+        let mut rt = run(Rig {
+            thumb_drag: true,
+            track_drag: true,
+            ..rig()
+        });
+        rt.pointer_down(x, 50.0);
+        rt.pointer_move(x + 10.0, 50.0);
+        frame(&mut rt);
+        rt.update(|s, _| s.hidden = true);
+        frame(&mut rt);
+        rt.pointer_up(x + 10.0, 50.0);
+        frame(&mut rt);
+        rt.update(|s, _| s.hidden = false);
+        frame(&mut rt);
+        frame(&mut rt);
+        assert_eq!(
+            phases(take(&mut rt)),
+            [format!("{pressed} Down"), format!("{pressed} Move")],
+            "a press on {pressed}"
+        );
+    }
 }
