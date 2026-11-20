@@ -45,24 +45,41 @@ impl RowHeight {
 #[derive(Clone, Debug)]
 pub struct VirtualState<K> {
     pub list: Listbox<K>,
-    visible: Range<usize>,
+    in_view: InView,
 }
 
 impl<K> VirtualState<K> {
     pub fn new(list: Listbox<K>) -> Self {
         VirtualState {
             list,
-            visible: 0..0,
+            in_view: InView::default(),
         }
     }
 
     fn out_of_view(&self, index: usize) -> bool {
-        !self.visible.contains(&index)
+        self.in_view.out_of_view(index)
     }
 
     fn active_crosses_view(&mut self, visible: Range<usize>, active: Option<usize>) -> bool {
+        self.in_view.record_and_report_crossing(visible, active)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct InView(Range<usize>);
+
+impl InView {
+    pub(crate) fn out_of_view(&self, index: usize) -> bool {
+        !self.0.contains(&index)
+    }
+
+    pub(crate) fn record_and_report_crossing(
+        &mut self,
+        visible: Range<usize>,
+        active: Option<usize>,
+    ) -> bool {
         let before = active.map(|i| self.out_of_view(i));
-        self.visible = visible;
+        self.0 = visible;
         before != active.map(|i| self.out_of_view(i))
     }
 }
