@@ -1229,6 +1229,24 @@ fn right_on_a_loading_branch_steps_into_its_first_child_when_it_lands() {
 }
 
 #[test]
+fn a_step_into_a_landed_load_reports_the_selection_it_makes() {
+    let mut t = T::new("Remote?\nOther\n", Tree::single(true));
+    let load = only_load(&t.k(Right));
+    t.k(Right);
+    let out = t.finish(load.id, Some(&["Child"])).unwrap();
+    assert_eq!(t.active(), "Child");
+    assert_eq!(
+        t.selected(),
+        ["Child"],
+        "single automatic selects the row it steps into"
+    );
+    assert!(
+        out.changes.selection,
+        "and reports it, so the host's selection callback runs"
+    );
+}
+
+#[test]
 fn the_step_dies_when_focus_moves_leaves_or_the_branch_goes() {
     type Interrupt = fn(&mut T);
     let interrupts: [(&str, Interrupt); 4] = [

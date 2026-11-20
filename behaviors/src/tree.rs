@@ -516,7 +516,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         let before = self.view(outline);
         let stored = self.active.clone();
         let typed = self.typeahead.clone();
-        let acted = act(self, &before);
+        let mut acted = act(self, &before);
         let after = if acted.rows_changed() {
             self.view(outline)
         } else {
@@ -532,7 +532,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
             let from = after.rows.active().unwrap_or(at);
             self.make_active(&after, at);
             if acted.follow {
-                self.follow(&after, from, at);
+                acted.selection |= self.follow(&after, from, at);
             }
         }
         self.recover(outline);
