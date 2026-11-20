@@ -104,6 +104,8 @@ pub struct LazyBranch {
     pub fail_key: String,
     /// Named by how many loads the app started.
     pub loads_key: String,
+    /// Clicking it drops the children: the branch needs a load again.
+    pub unload_key: String,
     /// The children's names once loaded, in order. At least one.
     pub children: Vec<String>,
 }
@@ -1538,6 +1540,50 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
         let before = self.lazy_end(step, &lazy.succeed_key)?;
         self.expect(
             &format!("{step}: a second success is stale and changes nothing"),
+            None,
+            &before,
+        )?;
+        let before = self.lazy_end(step, &lazy.unload_key)?;
+        self.model.loaded = false;
+        self.expected_active = lazy.name.clone();
+        self.expect(
+            &format!("{step}: the app drops the children: the branch is active again"),
+            None,
+            &before,
+        )?;
+        let before = self.key(step, self.forward(), PLAIN)?;
+        self.loads += 1;
+        self.expect(
+            &format!("{step}: Right loads it again"),
+            Some("Loading"),
+            &before,
+        )?;
+        self.loads(step, &lazy.loads_key)?;
+        let before = self.key(step, self.forward(), PLAIN)?;
+        self.expect(
+            &format!("{step}: and Right while it loads is remembered again"),
+            None,
+            &before,
+        )?;
+        self.run.key(step, Key::Tab, PLAIN)?;
+        self.app_keys += 1;
+        self.run.focused(
+            &format!("{step}: Tab leaves with the step pending"),
+            &self.p.after_key,
+            true,
+        )?;
+        self.lazy_end(step, &lazy.succeed_key)?;
+        self.model.loaded = true;
+        self.run.settle(step)?;
+        self.run.focused(
+            &format!("{step}: the load lands while focus is elsewhere and takes no focus"),
+            &self.p.after_key,
+            true,
+        )?;
+        let before = self.key(step, Key::Tab, SHIFT)?;
+        self.expected_active = self.entry();
+        self.expect(
+            &format!("{step}: re-entry is on the first selected row, not a step into the load"),
             None,
             &before,
         )?;

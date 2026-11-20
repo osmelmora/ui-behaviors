@@ -63,6 +63,7 @@ enum Break {
     NoPoll,
     NextRowAfterCollapse,
     OkWithoutChildren,
+    StepsIntoEveryLanding,
 }
 
 #[derive(Clone, Copy)]
@@ -120,6 +121,9 @@ fn end_load(s: &mut App, ok: bool, tx: &mut Tx) {
         },
         tx,
     );
+    if ok && s.fx.broken == Break::StepsIntoEveryLanding {
+        sidebar(s.fx).apply(s, Input::Reveal(LAZY[0].to_owned()), tx);
+    }
 }
 
 fn counters(actions: usize, app_keys: usize, loads: usize) -> [El; 3] {
@@ -157,6 +161,17 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .label("Fail")
                 .size(20.0, 10.0)
                 .on_press_tx(|s: &mut App, tx: &mut Tx| end_load(s, false, tx)),
+            el().key("unload")
+                .role("button")
+                .label("Unload")
+                .size(20.0, 10.0)
+                .on_press(|s: &mut App| {
+                    let remote = s.files.nodes.get_mut("Remote").unwrap();
+                    remote.kind = Kind::Unloaded;
+                    for child in std::mem::take(&mut remote.children) {
+                        s.files.nodes.remove(&child);
+                    }
+                }),
             el().key("collapse")
                 .role("button")
                 .label("Collapse")
@@ -190,6 +205,7 @@ fn pattern(selection: ExpectedTreeSelection, rtl: bool, expand_on_press: bool) -
             succeed_key: "succeed".into(),
             fail_key: "fail".into(),
             loads_key: "loads".into(),
+            unload_key: "unload".into(),
             children: LAZY.map(str::to_owned).to_vec(),
         }),
         app_collapse: Some(AppCollapse {
@@ -414,6 +430,15 @@ fn an_app_that_forgets_poll_fails_reentry_after_a_press_elsewhere() {
     assert!(
         step.starts_with("tab_stop: after a press elsewhere"),
         "{step}"
+    );
+}
+
+#[test]
+fn an_app_that_steps_into_a_load_landing_while_focus_is_elsewhere_fails() {
+    let step = broken(Break::StepsIntoEveryLanding, Pure::single(false), |_| {});
+    assert_eq!(
+        step,
+        "lazy: the load lands while focus is elsewhere and takes no focus: focus and its ring"
     );
 }
 
