@@ -3,6 +3,7 @@
 pub mod combobox;
 pub mod drive;
 pub mod menus;
+pub mod tree;
 
 use behaviors::menu::{CloseOnSelect, Input, Invocation, ItemKind};
 use behaviors::{Item, Menu, MenuItem, Overlays, Select};

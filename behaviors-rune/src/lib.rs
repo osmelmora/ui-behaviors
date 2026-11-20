@@ -24,6 +24,10 @@
 //!   `behaviors` owns every key through a handler on each thumb; Rune's step handler carries
 //!   only assistive technology's adjustments. A press on the track or a thumb drags. A
 //!   page-level widget, like [`Tabs`].
+//! - [`Tree`]: an outline of rows that expand and collapse, over `virtual_rows` for any size.
+//!   One Tab stop with `active_descendant`, as in [`VirtualListbox`]; `behaviors` owns every
+//!   key, and a branch whose children load asks the app through [`Tree::on_load`]. A
+//!   page-level widget, like [`Tabs`]; the app also runs [`Tree::poll`] from its `poll`.
 //!
 //! Every popup's open phase lives in the app's [`behaviors::Overlays`], one per window, reached
 //! through a [`Window`]. The app returns [`Layer::mount`] as its view root and calls
@@ -56,6 +60,7 @@ mod slider;
 mod tabs;
 pub mod testing;
 mod tooltip;
+mod tree;
 mod r#virtual;
 
 pub use combobox::{Combobox, ComboboxParts, ComboboxState};
@@ -72,4 +77,5 @@ pub use select::Select;
 pub use slider::{InvalidThumbSize, Slider, SliderState, ThumbSize, ThumbView};
 pub use tabs::{Panel, TabView, Tabs, TabsParts};
 pub use tooltip::Tooltip;
+pub use tree::{Tree, TreeRowView, TreeState};
 pub use r#virtual::{InvalidRowHeight, RowHeight, VirtualListbox, VirtualState};

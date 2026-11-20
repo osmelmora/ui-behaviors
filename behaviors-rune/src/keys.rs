@@ -36,6 +36,35 @@ pub(crate) fn press<'a>(ev: &'a KeyEvent, tx: &Tx) -> Option<KeyPress<'a>> {
     })
 }
 
+/// [`press`], plus Control on text without ⌘ as the primary modifier: macOS sends a tree's
+/// Ctrl+A and Ctrl+Space as `Text` with only `ctrl`, which [`press`] leaves to the app. Off
+/// macOS Control already arrives with `cmd`, so this changes nothing there.
+pub(crate) fn tree_press<'a>(ev: &'a KeyEvent, tx: &Tx) -> Option<KeyPress<'a>> {
+    if !(ev.mods.ctrl && !ev.mods.cmd && !ev.mods.logo) {
+        return press(ev, tx);
+    }
+    let Key::Text(t) = &ev.key else {
+        return None;
+    };
+    let mut chars = t.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else {
+        return None;
+    };
+    let key = match c {
+        ' ' => KeyName::Space,
+        c => KeyName::Shortcut(c.to_lowercase().next().unwrap_or(c)),
+    };
+    Some(KeyPress {
+        key,
+        mods: Mods {
+            primary: true,
+            ..mods(ev.mods)
+        },
+        repeat: tx.key_repeat(),
+        now: tx.clock(),
+    })
+}
+
 pub(crate) fn rune_dir(dir: LayoutDirection) -> Direction {
     match dir {
         LayoutDirection::LeftToRight => Direction::Ltr,
