@@ -480,6 +480,7 @@ impl Slider {
     }
 
     /// Keeps neighbouring thumbs at least `gap` steps apart, moving thumbs set closer apart.
+    /// It ends a drag without restoring or committing, as [`Slider::replace_values`] does.
     pub fn with_min_gap(mut self, gap: Steps) -> Result<Self, ConfigError> {
         self.ticks = spread(
             self.ticks.iter().map(|t| t.0).collect(),
@@ -487,6 +488,7 @@ impl Slider {
             self.grid.last,
         )?;
         self.gap = gap;
+        self.interaction = Interaction::Idle;
         Ok(self)
     }
 

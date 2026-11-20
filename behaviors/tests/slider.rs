@@ -609,6 +609,24 @@ fn replacing_values_ends_a_drag_silently_and_a_refused_replacement_changes_nothi
 }
 
 #[test]
+fn a_new_gap_ends_a_drag_silently_so_its_later_cancel_restores_nothing() {
+    let mut s = slider(0.0, 10.0, 1.0, &[0.0, 0.0]);
+    let drag = s.begin_drag(Press::Thumb(id(&s, 0)), at(0.0)).drag.unwrap();
+    let mut s = s.with_min_gap(Steps::new(2)).unwrap();
+    assert_eq!(s.values(), [0.0, 2.0]);
+    assert!(!s.dragging(), "the new gap ended the drag");
+    assert_eq!(s.drag_to(drag, at(0.5)), Outcome::default());
+    assert_eq!(
+        s.end_drag(drag, DragEnd::Cancel),
+        Outcome::default(),
+        "no restore of values closer than the new gap"
+    );
+    assert_eq!(s.values(), [0.0, 2.0]);
+    let bounds: Vec<_> = s.thumbs().iter().map(|t| (t.min, t.max)).collect();
+    assert_eq!(bounds, [(0.0, 0.0), (2.0, 10.0)]);
+}
+
+#[test]
 fn disabling_mid_drag_restores_once_and_later_ends_do_nothing() {
     let mut s = slider(0.0, 100.0, 1.0, &[50.0]);
     let drag = s.begin_drag(Press::Track, at(0.9)).drag.unwrap();
