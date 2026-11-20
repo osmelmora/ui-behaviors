@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod outline;
+
 use std::num::NonZeroUsize;
 
 use behaviors::{

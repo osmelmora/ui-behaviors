@@ -19,6 +19,7 @@ mod selection;
 pub mod slider;
 pub mod tabs;
 pub mod tooltip;
+pub mod tree;
 mod typeahead;
 
 pub use collection::{Collection, CollectionError, Item, audit};
@@ -33,4 +34,5 @@ pub use select::Select;
 pub use selection::{ActivationSelection, NavigationSelection, RangeMode};
 pub use slider::Slider;
 pub use tabs::Tabs;
+pub use tree::{Outline, Tree};
 pub use typeahead::{TypeaheadPolicy, search};

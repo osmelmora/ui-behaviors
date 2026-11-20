@@ -73,7 +73,7 @@ impl<K: Clone + Eq + Hash> Selection<K> {
         matches!(self, Selection::Multi { .. })
     }
 
-    fn contains(&self, key: &K) -> bool {
+    pub(crate) fn contains(&self, key: &K) -> bool {
         match self {
             Selection::None => false,
             Selection::Single { selected, .. } => selected.as_ref() == Some(key),
