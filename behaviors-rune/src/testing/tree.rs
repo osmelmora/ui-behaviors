@@ -133,6 +133,11 @@ const SHIFT: Mods = Mods {
     ..PLAIN
 };
 const ALT: Mods = Mods { alt: true, ..PLAIN };
+/// Control on macOS, which Rune sends without `cmd`.
+const CONTROL: Mods = Mods {
+    ctrl: true,
+    ..PLAIN
+};
 const PRIMARY: Mods = Mods {
     cmd: true,
     logo: cfg!(target_os = "macos"),
@@ -1171,8 +1176,15 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
                 said.as_deref(),
                 &before,
             )?;
-            for name in ["selects every row", "again selects none"] {
-                let before = self.key(step, Key::Command('a'), PRIMARY)?;
+            let mut chords = vec![("⌘A", Key::Command('a'), PRIMARY)];
+            if cfg!(target_os = "macos") {
+                chords.push(("Control+A", Key::Text("a".into()), CONTROL));
+            }
+            for (chord, name, key, mods) in chords.into_iter().flat_map(|(chord, key, mods)| {
+                ["selects every row", "again selects none"]
+                    .map(|name| (chord, name, key.clone(), mods))
+            }) {
+                let before = self.key(step, key, mods)?;
                 let enabled: HashSet<String> = self
                     .model
                     .visible()
@@ -1187,7 +1199,7 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
                 };
                 self.model.baseline = None;
                 let said = self.count_said();
-                self.expect(&format!("{step}: ⌘A {name}"), said.as_deref(), &before)?;
+                self.expect(&format!("{step}: {chord} {name}"), said.as_deref(), &before)?;
             }
             self.model.anchor = None;
         }

@@ -758,3 +758,17 @@ fn a_tree_whose_rows_read_the_wrong_set_size_fails() {
         "Leafy reads 1 of the last row's set size, not 1 of 2"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_multiple_tree_that_ignores_macos_control_a_fails() {
+    let (mut rt, mut p) = plain(&eager(), |s| {
+        s.tree = Pure::multiple().with_expanded(parse(&eager()).expanded);
+    });
+    p.selection = ExpectedTreeSelection::Multiple;
+    let step = fails_at(check_pattern(&mut rt, Pattern::Tree(Box::new(p))));
+    assert!(
+        step.starts_with("selection_by_key: Control+A selects every row"),
+        "the hand-built tree reads Control+A as typeahead: {step}"
+    );
+}

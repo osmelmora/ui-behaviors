@@ -145,19 +145,19 @@ pub enum Pattern {
     /// every step. It ends in `UnsupportedSemantics` listing `Orientation` on every thumb, in
     /// either orientation: Rune can say neither (#1159).
     Slider(Box<SliderPattern>),
-    /// A tree view in none, single (manual or automatic) or multiple selection, left to right
-    /// or right to left: rows as the tree's direct children with their level, `expanded` on
-    /// branches only and selected state, one Tab stop entering on the first selected row, Up
-    /// and Down clamped over visible rows, Right and Left into and out of branches, Alt
-    /// deeply, `*` consumed, typeahead over visible rows only, disabled rows focused and never
-    /// selected, expanded or activated, selection by key and by pointer, the indicator,
-    /// assistive technology's Expand, Collapse and Click, focus recovery when the app
-    /// collapses around the active row, a lazy branch busy, failing then loading, a load that
-    /// lands while focus is elsewhere taking none, and the keys it passes on. A row reads its position and set size (its own, else its container's):
-    /// its siblings' numbers pass, the visible rows' flat numbers pass and list
-    /// `SiblingPosition`, and anything else fails. It ends in `UnsupportedSemantics` listing
-    /// `SiblingPosition` for every row read flat whose siblings' numbers differ, and
-    /// `Multiselectable` in multiple mode.
+    /// A tree view in none, single (manual or automatic) or multiple selection, left to right or
+    /// right to left: rows as the tree's direct children with their level, `expanded` on branches
+    /// only and selected state, one Tab stop entering on the first selected row, Up and Down
+    /// clamped over visible rows, Right and Left into and out of branches, Alt deeply, `*`
+    /// consumed, typeahead over visible rows only, disabled rows focused and never selected,
+    /// expanded or activated, selection by key (⌘A, and Control+A on macOS) and by pointer, the
+    /// indicator, assistive technology's Expand, Collapse and Click, focus recovery when the app
+    /// collapses around the active row, a lazy branch busy, failing then loading, a load that lands
+    /// while focus is elsewhere taking none, and the keys it passes on. A row reads its position
+    /// and set size (its own, else its container's): its siblings' numbers pass, the visible rows'
+    /// flat numbers pass and list `SiblingPosition`, and anything else fails. It ends in
+    /// `UnsupportedSemantics` listing `SiblingPosition` for every row read flat whose siblings'
+    /// numbers differ, and `Multiselectable` in multiple mode.
     Tree(Box<TreePattern>),
 }
 
