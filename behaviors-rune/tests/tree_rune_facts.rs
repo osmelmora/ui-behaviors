@@ -48,6 +48,7 @@ struct Rig {
     rows: Vec<RowSpec>,
     active: usize,
     consume: bool,
+    live_only: bool,
     focus_group: bool,
     positions: bool,
     beside: bool,
@@ -150,6 +151,9 @@ fn tree_row(s: &Rig, i: usize) -> El {
 
 fn on_key(s: &mut Rig, ev: &KeyEvent, tx: &mut Tx) -> bool {
     s.log.push(format!("key {:?} {}", ev.key, mods(ev.mods)));
+    if s.live_only {
+        tx.live_only();
+    }
     let n = s.rows.len();
     match ev.key {
         Key::Down => s.active = (s.active + 1).min(n - 1),
@@ -484,6 +488,27 @@ fn an_unconsumed_letter_moves_nothing_and_page_down_scrolls() {
             .find(|e| e.key.as_deref() == Some("fruits") && !e.exiting)
             .map_or(f32::MAX, |e| e.rect[1]);
     assert!(moved > 0.0, "PageDown scrolls the viewport: moved {moved}");
+}
+
+#[test]
+fn live_only_skips_a_taken_keys_commit_and_is_taken_back_from_a_passed_one() {
+    let mut rt = rig(40, |s| s.live_only = true);
+    rt.check_live_only(false);
+    tab_in(&mut rt);
+    let commits = |rt: &mut Runtime<Rig>, k: Key| {
+        let before = rune::commit_generation();
+        plain(rt, k);
+        for _ in 0..10 {
+            rt.frame(FRAME);
+        }
+        rune::commit_generation() - before
+    };
+    assert_eq!(commits(&mut rt, Key::Escape), 0, "taken, live only");
+    rt.state.consume = false;
+    assert!(
+        commits(&mut rt, Key::PageDown) > 0,
+        "passed on: Rune's page scroll takes it and commits"
+    );
 }
 
 #[test]

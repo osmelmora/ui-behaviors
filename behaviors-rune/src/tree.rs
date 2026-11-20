@@ -419,7 +419,17 @@ where
             tx.wake_at(due);
         }
         let handled = out.handled;
+        let idle = !out.changes.any()
+            && !out.focus
+            && out.reveal.is_none()
+            && out.announce.is_empty()
+            && out.loads.is_empty()
+            && out.action.is_none();
         self.carry_out(s, tx, out);
+        // Rune takes `live_only` back from a handler that passes a key on.
+        if handled && idle {
+            tx.live_only();
+        }
         handled
     }
 

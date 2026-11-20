@@ -359,3 +359,48 @@ fn the_active_row_scrolled_away_keeps_its_place_and_the_tree_its_set_size() {
         "the same place among the visible rows, and the same set size"
     );
 }
+
+/// Commits one key makes, through the frames after it.
+fn commits(rt: &mut Runtime<App>, k: Key, mods: Mods) -> u64 {
+    let before = rune::commit_generation();
+    key(rt, k, mods);
+    for _ in 0..10 {
+        rt.frame(FRAME);
+    }
+    rune::commit_generation() - before
+}
+
+#[test]
+fn keys_the_tree_takes_that_change_nothing_commit_no_view() {
+    let mut rt = big();
+    rt.update(|_, tx| tx.focus("before", true));
+    rt.frame(FRAME);
+    plain(&mut rt, Key::Tab);
+    for _ in 0..3 {
+        rt.frame(FRAME);
+    }
+    rt.check_live_only(false);
+    let plain_mods = Mods::default();
+    for (name, k) in [
+        ("Up on the first row", Key::Up),
+        ("Home on the first row", Key::Home),
+        ("`*` with every sibling open", Key::Text("*".into())),
+    ] {
+        assert_eq!(commits(&mut rt, k, plain_mods), 0, "{name}");
+    }
+    assert!(
+        commits(&mut rt, Key::Down, plain_mods) > 0,
+        "a move still commits"
+    );
+    rt.check_live_only(true);
+    for _ in 0..20 {
+        rt.frame(FRAME);
+    }
+    plain(&mut rt, Key::Up);
+    plain(&mut rt, Key::Up);
+    assert_eq!(
+        rt.live_only_warnings(),
+        &[] as &[String],
+        "the view built nothing else"
+    );
+}
