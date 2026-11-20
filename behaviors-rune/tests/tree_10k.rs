@@ -302,3 +302,60 @@ fn the_work_per_call_stays_linear_in_the_visible_rows() {
         println!("{line}");
     }
 }
+
+fn settled(rt: &mut Runtime<App>) -> Value {
+    let mut tree = rt.accessibility_json();
+    for _ in 0..12 {
+        rt.frame(FRAME);
+        let next = rt.accessibility_json();
+        if next == tree {
+            break;
+        }
+        tree = next;
+    }
+    tree
+}
+
+/// The active row's key and position, and the tree's set size, as assistive technology reads
+/// them.
+fn place_of_active(tree: &Value) -> (String, Value, Value) {
+    let host = find(tree, "sidebar").expect("the tree");
+    let key = host["activeDescendant"].as_str().expect("an active row");
+    let row = find(tree, key).expect("the active row is mounted");
+    (
+        key.to_owned(),
+        row["position"].clone(),
+        host["setSize"].clone(),
+    )
+}
+
+#[test]
+fn the_active_row_scrolled_away_keeps_its_place_and_the_tree_its_set_size() {
+    let mut rt = big();
+    rt.update(|_, tx| tx.focus("before", true));
+    rt.frame(FRAME);
+    plain(&mut rt, Key::Tab);
+    plain(&mut rt, Key::Down);
+    plain(&mut rt, Key::Down);
+    let (key, position, size) = place_of_active(&settled(&mut rt));
+    assert_eq!(key, "sidebar/row/File 00.01");
+    assert_eq!(
+        (&position, &size),
+        (&Value::from(3), &Value::from(VISIBLE)),
+        "the flat numbers a virtual list gives its rows"
+    );
+    let (x, y) = center(&rt, "sidebar");
+    rt.pointer_move(x, y);
+    rt.frame(FRAME);
+    rt.wheel(x, y, -4000.0);
+    for _ in 0..20 {
+        rt.frame(FRAME);
+    }
+    let (key, pinned, pinned_size) = place_of_active(&settled(&mut rt));
+    assert_eq!(key, "sidebar/active/File 00.01", "the pinned copy");
+    assert_eq!(
+        (pinned, pinned_size),
+        (position, size),
+        "the same place among the visible rows, and the same set size"
+    );
+}

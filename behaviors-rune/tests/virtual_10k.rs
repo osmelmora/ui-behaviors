@@ -429,3 +429,43 @@ fn moving_on_from_a_scrolled_away_row_brings_its_option_back_in_order() {
         );
     }
 }
+
+/// The active option's position and the set size it reads: its own, else its container's.
+fn active_place(tree: &Value) -> (Value, Value) {
+    fn find_parent<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
+        let kids = v["children"].as_array()?;
+        if kids.iter().any(|c| c["key"] == key) {
+            return Some(v);
+        }
+        kids.iter().find_map(|c| find_parent(c, key))
+    }
+    let listbox = nodes(tree)
+        .into_iter()
+        .find(|n| n["name"] == "Files")
+        .unwrap();
+    let key = listbox["activeDescendant"].as_str().unwrap();
+    let option = nodes(tree).into_iter().find(|n| n["key"] == key).unwrap();
+    let size = match &option["setSize"] {
+        Value::Null => find_parent(tree, key).unwrap()["setSize"].clone(),
+        own => own.clone(),
+    };
+    (option["position"].clone(), size)
+}
+
+#[test]
+fn the_active_row_scrolled_away_reads_the_same_place_in_the_set() {
+    let mut rt = app();
+    press(&mut rt, Key::Tab, PLAIN);
+    press(&mut rt, Key::Down, PLAIN);
+    let in_view = active_place(&settle(&mut rt));
+    assert_eq!(in_view, (Value::from(2), Value::from(10_000)));
+    for _ in 0..20 {
+        rt.wheel(150.0, 140.0, -2_000.0);
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(
+        active_place(&settle(&mut rt)),
+        in_view,
+        "the pinned copy reads the same position and set size"
+    );
+}

@@ -75,7 +75,8 @@ type OnAction<S, K> = Rc<dyn Fn(&mut S, K, &mut Tx)>;
 /// One Tab stop with `active_descendant` over `virtual_rows`, for any size: `behaviors` owns
 /// every key, rows are not focusable, and only the rows in view are mounted. Tab enters on the
 /// first selected visible row, else the first row, which needs [`Tree::poll`] in the app's
-/// `poll`.
+/// `poll`. Every row, the active one scrolled away included, reads its place among the visible
+/// rows and their count.
 pub struct Tree<S, O: Outline + ?Sized> {
     wiring: Wiring<S, O>,
     row_height: RowHeight,
@@ -375,6 +376,7 @@ where
         .role("treeitem")
         .label(label.into_owned())
         .level(row.level())
+        .position_in_set(index + 1, rows.len())
         .w_full()
         .h(height)
         .on_press_tx(assistive)

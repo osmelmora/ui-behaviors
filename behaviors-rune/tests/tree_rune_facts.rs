@@ -50,6 +50,7 @@ struct Rig {
     consume: bool,
     focus_group: bool,
     positions: bool,
+    beside: bool,
     busy_row: Option<usize>,
     version: u64,
     log: Vec<String>,
@@ -200,7 +201,14 @@ fn view(s: &Rig, _: &mut Cx<Rig>) -> El {
                     tree_row,
                 )
                 .virtual_rows_version((s.rows.len(), s.version)),
-        );
+        )
+        .children(s.beside.then(|| {
+            el().key("beside")
+                .role("treeitem")
+                .label("beside")
+                .w_full()
+                .h(H)
+        }));
     if s.focus_group {
         host = host.focus_group();
     }
@@ -361,6 +369,16 @@ fn virtual_rows_number_flat_and_a_position_puts_the_last_size_on_the_container()
     assert_eq!(
         tree["setSize"], 3,
         "the last mounted row's size wins on the container, for every row"
+    );
+}
+
+#[test]
+fn a_row_beside_the_virtual_rows_gets_no_position_from_rune() {
+    let rt = rig(8, |s| s.beside = true);
+    assert_eq!(node(&rt, "apple")["position"], 2);
+    assert!(
+        node(&rt, "beside")["position"].is_null(),
+        "only a virtual row is numbered by its list"
     );
 }
 
