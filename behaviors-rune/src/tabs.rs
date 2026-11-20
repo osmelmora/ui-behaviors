@@ -4,9 +4,9 @@ use std::rc::Rc;
 
 use behaviors::tabs::Outcome;
 use behaviors::{Collection, Effect, LayoutDirection, Orientation, Tabs as State};
-use rune::{Cx, Direction, El, KeyEvent, Tx, col, row, text};
+use rune::{Cx, El, KeyEvent, Tx, col, row, text};
 
-use crate::keys::{self, Keys};
+use crate::keys::{self, Keys, rune_dir};
 use crate::lens::Lens;
 
 /// One tab, for the kit's tab renderer. The kit returns the tab's `El` with its visuals; the
@@ -315,12 +315,5 @@ fn panel_element<S: 'static, K: Display>(keys: Keys, tab: &K, content: Panel) ->
             .on_key(|_: &mut S, _: &KeyEvent, _: &mut Tx| false)
             .child(content),
         Panel::Interactive(content) => panel.child(content),
-    }
-}
-
-fn rune_dir(dir: LayoutDirection) -> Direction {
-    match dir {
-        LayoutDirection::LeftToRight => Direction::Ltr,
-        LayoutDirection::RightToLeft => Direction::Rtl,
     }
 }

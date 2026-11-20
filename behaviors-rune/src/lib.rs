@@ -20,6 +20,10 @@
 //! - [`Tabs`]: a strip of tabs and the selected tab's panel. Every tab is mounted and takes
 //!   real focus; `behaviors` owns every key, through a handler on each tab, in both activation
 //!   modes. A page-level widget: it needs no [`Layer`], only the window's layout direction.
+//! - [`Slider`]: a track and one or more thumbs, each thumb a Tab stop with real focus.
+//!   `behaviors` owns every key through a handler on each thumb; Rune's step handler carries
+//!   only assistive technology's adjustments. A press on the track or a thumb drags. A
+//!   page-level widget, like [`Tabs`].
 //!
 //! Every popup's open phase lives in the app's [`behaviors::Overlays`], one per window, reached
 //! through a [`Window`]. The app returns [`Layer::mount`] as its view root and calls
@@ -48,6 +52,7 @@ mod popover;
 mod popup;
 mod row;
 mod select;
+mod slider;
 mod tabs;
 pub mod testing;
 mod tooltip;
@@ -64,6 +69,7 @@ pub use popover::Popover;
 pub use popup::{Placement, TriggerView};
 pub use row::RowView;
 pub use select::Select;
+pub use slider::{InvalidThumbSize, Slider, SliderState, ThumbSize, ThumbView};
 pub use tabs::{Panel, TabView, Tabs, TabsParts};
 pub use tooltip::Tooltip;
 pub use r#virtual::{InvalidRowHeight, RowHeight, VirtualListbox, VirtualState};

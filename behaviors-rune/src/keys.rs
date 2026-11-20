@@ -1,8 +1,8 @@
 use std::fmt::Display;
 
 use behaviors::overlay::{Edge, FocusAt, Part, PopupId};
-use behaviors::{KeyName, KeyPress, Mods};
-use rune::{Key, KeyEvent, Tx};
+use behaviors::{KeyName, KeyPress, LayoutDirection, Mods};
+use rune::{Direction, Key, KeyEvent, Tx};
 
 /// Control without ⌘ (macOS) and the logo key alone are never ours.
 pub(crate) fn press<'a>(ev: &'a KeyEvent, tx: &Tx) -> Option<KeyPress<'a>> {
@@ -34,6 +34,13 @@ pub(crate) fn press<'a>(ev: &'a KeyEvent, tx: &Tx) -> Option<KeyPress<'a>> {
         repeat: tx.key_repeat(),
         now: tx.clock(),
     })
+}
+
+pub(crate) fn rune_dir(dir: LayoutDirection) -> Direction {
+    match dir {
+        LayoutDirection::LeftToRight => Direction::Ltr,
+        LayoutDirection::RightToLeft => Direction::Rtl,
+    }
 }
 
 pub(crate) fn mods(m: rune::Mods) -> Mods {
@@ -114,6 +121,10 @@ impl Keys {
 
     pub(crate) fn tab(self, id: &impl Display) -> String {
         format!("{}/tab/{id}", self.scope)
+    }
+
+    pub(crate) fn thumb(self, index: usize) -> String {
+        format!("{}/thumb/{index}", self.scope)
     }
 
     pub(crate) fn panel(self, id: &impl Display) -> String {

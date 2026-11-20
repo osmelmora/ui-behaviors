@@ -900,3 +900,24 @@ fn a_thumb_disabled_mid_drag_still_ends_the_drag_with_up() {
         "{log:?}"
     );
 }
+
+#[test]
+fn a_release_away_from_the_last_move_is_a_move_there_then_up() {
+    let mut rt = run(Rig {
+        thumb_drag: true,
+        ..rig()
+    });
+    rt.pointer_down(150.0, 50.0);
+    frame(&mut rt);
+    rt.pointer_up(170.0, 50.0);
+    frame(&mut rt);
+    assert_eq!(
+        take(&mut rt),
+        [
+            "lo Down x=10 dx=0 at=(150,50)",
+            "lo Move x=30 dx=20 at=(170,50)",
+            "lo Up x=30 dx=20 at=(170,50)",
+        ],
+        "the adapter still applies Up's point, which this Move already brought"
+    );
+}

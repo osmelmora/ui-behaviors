@@ -1,0 +1,734 @@
+mod common;
+
+use std::num::NonZeroU32;
+
+use behaviors::slider::{Grid, Steps};
+use behaviors::{LayoutDirection, Orientation, Slider as Model};
+use behaviors_rune::{Slider, SliderState, ThumbSize, lens};
+use common::drive::{FRAME, SHIFT, focus, focused, key, node, plain, rect};
+use rune::accesskit::{Action as Ak, ActionData};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, ScrollSpec, TouchPhase, Tx, col, el};
+use serde_json::{Value, json};
+
+const LTR: LayoutDirection = LayoutDirection::LeftToRight;
+const RTL: LayoutDirection = LayoutDirection::RightToLeft;
+const CMD: Mods = Mods {
+    shift: false,
+    ctrl: false,
+    alt: false,
+    cmd: true,
+    logo: false,
+};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Show {
+    Volume,
+    Price,
+    Gain,
+    Span,
+    Fine,
+}
+
+struct App {
+    show: Show,
+    dir: LayoutDirection,
+    scroll: bool,
+    scale: Option<f32>,
+    track_width: f32,
+    volume: SliderState,
+    price: SliderState,
+    gain: SliderState,
+    span: SliderState,
+    fine: SliderState,
+    log: Vec<String>,
+    reset_above: Option<f64>,
+    disable_above: Option<f64>,
+    reset_on_change: bool,
+}
+
+fn app(show: Show) -> App {
+    let grid = |min, max, step| Grid::new(min, max, step).unwrap();
+    App {
+        show,
+        dir: LTR,
+        scroll: false,
+        scale: None,
+        track_width: 200.0,
+        volume: SliderState::new(Model::new(grid(0.0, 100.0, 1.0), [35.0]).unwrap()),
+        price: SliderState::new(
+            Model::new(grid(0.0, 500.0, 5.0), [100.0, 300.0])
+                .unwrap()
+                .with_min_gap(Steps::new(2))
+                .unwrap(),
+        ),
+        gain: SliderState::new(
+            Model::new(grid(-12.0, 12.0, 0.5), [0.0])
+                .unwrap()
+                .with_orientation(Orientation::Vertical)
+                .with_large_step(NonZeroU32::new(6).unwrap()),
+        ),
+        span: SliderState::new(Model::new(grid(0.0, 100.0, 1.0), [50.0, 50.0]).unwrap()),
+        fine: SliderState::new(Model::new(grid(0.0, 1.0, 0.1), [0.2]).unwrap()),
+        log: Vec::new(),
+        reset_above: None,
+        disable_above: None,
+        reset_on_change: false,
+    }
+}
+
+fn logged(slider: Slider<App>) -> Slider<App> {
+    slider
+        .on_change(|s, change, tx| {
+            s.log.push(format!(
+                "change {} {:?}",
+                change.thumb().index(),
+                change.values()
+            ));
+            if s.reset_on_change {
+                s.reset_on_change = false;
+                volume().set_values(s, [0.0]).unwrap();
+            }
+            if s.reset_above.is_some_and(|v| change.value() > v) {
+                volume().set_values(s, [35.0]).unwrap();
+            }
+            if s.disable_above.is_some_and(|v| change.value() > v) {
+                volume().set_disabled(s, true, tx);
+            }
+        })
+        .on_commit(|s, change, _| {
+            s.log.push(format!(
+                "commit {} {:?}",
+                change.thumb().index(),
+                change.values()
+            ));
+        })
+}
+
+fn volume() -> Slider<App> {
+    logged(Slider::new("volume", lens!(App => volume)))
+        .value_text(|_, t| format!("{} percent", t.value))
+}
+
+fn price() -> Slider<App> {
+    logged(Slider::new("price", lens!(App => price)))
+        .thumb_size(ThumbSize::new(18.0, 20.0).unwrap())
+        .thumb_label(|_, t| {
+            if t.index == 0 {
+                "Minimum price"
+            } else {
+                "Maximum price"
+            }
+            .into()
+        })
+        .value_text(|_, t| format!("${}", t.value))
+}
+
+fn gain() -> Slider<App> {
+    logged(Slider::new("gain", lens!(App => gain))).value_text(|_, t| format!("{:+.1} dB", t.value))
+}
+
+fn span() -> Slider<App> {
+    logged(Slider::new("span", lens!(App => span)))
+        .thumb_label(|_, t| format!("Thumb {}", t.index + 1))
+}
+
+fn fine() -> Slider<App> {
+    logged(Slider::new("fine", lens!(App => fine)))
+}
+
+fn stop(key: &'static str) -> El {
+    el().key(key)
+        .size(40.0, 20.0)
+        .label(key)
+        .focusable(true)
+        .on_key(|_: &mut App, _: &KeyEvent, _: &mut Tx| false)
+}
+
+fn view(s: &App, cx: &mut Cx<App>) -> El {
+    let horizontal = || el().size(s.track_width, 20.0).absolute(50.0, 50.0);
+    let slider = match s.show {
+        Show::Volume => volume().view(s, cx, "Volume", s.dir, horizontal()),
+        Show::Price => price().view(s, cx, "Price", s.dir, horizontal()),
+        Show::Span => span().view(s, cx, "Span", s.dir, horizontal()),
+        Show::Fine => fine().view(s, cx, "Fine", s.dir, horizontal()),
+        Show::Gain => gain().view(
+            s,
+            cx,
+            "Gain",
+            s.dir,
+            el().size(20.0, 200.0).absolute(50.0, 50.0),
+        ),
+    };
+    let mut stage = el().size(300.0, 300.0).child(slider);
+    if let Some(k) = s.scale {
+        stage = stage.scale(k);
+    }
+    let body = col()
+        .child(stop("before"))
+        .child(stage)
+        .child(stop("after"))
+        .child(el().key("marker").size(10.0, 10.0))
+        .child(el().size(10.0, 2000.0));
+    if s.scroll {
+        col().size(400.0, 400.0).child(
+            col()
+                .key("page")
+                .size(400.0, 400.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(body),
+        )
+    } else {
+        col().size(400.0, 400.0).child(body)
+    }
+}
+
+fn run(s: App) -> Runtime<App> {
+    let mut rt = Runtime::new(s, view, (400.0, 400.0), Env::default());
+    rt.on_key = Some(|s: &mut App, ev: &KeyEvent, _| {
+        s.log.push(format!("app {:?}", ev.key));
+        false
+    });
+    for _ in 0..3 {
+        rt.frame(FRAME);
+    }
+    rt
+}
+
+fn frame(rt: &mut Runtime<App>) {
+    rt.frame(FRAME);
+}
+
+fn take(rt: &mut Runtime<App>) -> Vec<String> {
+    std::mem::take(&mut rt.state.log)
+}
+
+fn range(rt: &Runtime<App>, key: &str) -> Value {
+    node(rt, key)["range"].clone()
+}
+
+fn at(rt: &Runtime<App>, key: &str, across: f32, down: f32) -> (f32, f32) {
+    let r = rect(rt, key);
+    (r[0] + across * r[2], r[1] + down * r[3])
+}
+
+fn center(rt: &Runtime<App>, key: &str) -> (f32, f32) {
+    at(rt, key, 0.5, 0.5)
+}
+
+fn down(rt: &mut Runtime<App>, (x, y): (f32, f32)) {
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    frame(rt);
+}
+
+fn move_to(rt: &mut Runtime<App>, (x, y): (f32, f32)) {
+    rt.pointer_move(x, y);
+    frame(rt);
+}
+
+fn up(rt: &mut Runtime<App>, (x, y): (f32, f32)) {
+    rt.pointer_up(x, y);
+    frame(rt);
+    frame(rt);
+}
+
+fn tab_order(rt: &mut Runtime<App>, mods: Mods, presses: usize) -> Vec<String> {
+    (0..presses)
+        .map(|_| {
+            key(rt, Key::Tab, mods);
+            focused(rt)
+        })
+        .collect()
+}
+
+#[test]
+fn quickstart_tab_reaches_the_thumb_and_an_arrow_changes_live_then_commits() {
+    let mut rt = run(app(Show::Volume));
+    focus(&mut rt, "before");
+    plain(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), "volume/thumb/0(ring)");
+    plain(&mut rt, Key::Right);
+    assert_eq!(take(&mut rt), ["change 0 [36.0]", "commit 0 [36.0]"]);
+    let thumb = node(&rt, "volume/thumb/0");
+    assert_eq!(
+        (
+            &thumb["role"],
+            &thumb["name"],
+            &thumb["value"],
+            &thumb["range"]
+        ),
+        (
+            &json!("slider"),
+            &json!("Volume"),
+            &json!("36 percent"),
+            &json!([36.0, 0.0, 100.0, 1.0])
+        )
+    );
+    assert_eq!(node(&rt, "volume")["role"], "group");
+    assert_eq!(node(&rt, "volume")["name"], "Volume");
+}
+
+#[test]
+fn each_thumb_is_a_tab_stop_with_full_keyboard_access_on_or_off_and_the_track_is_none() {
+    for fka in [true, false] {
+        let mut rt = run(app(Show::Price));
+        rt.set_full_keyboard_access(fka);
+        focus(&mut rt, "before");
+        assert_eq!(
+            tab_order(&mut rt, Mods::default(), 3),
+            ["price/thumb/0(ring)", "price/thumb/1(ring)", "after(ring)"],
+            "full keyboard access {fka}"
+        );
+        assert_eq!(
+            tab_order(&mut rt, SHIFT, 3),
+            ["price/thumb/1(ring)", "price/thumb/0(ring)", "before(ring)"]
+        );
+    }
+}
+
+#[test]
+fn a_thumb_reads_its_own_bounds_and_its_neighbours_follow_a_move() {
+    let mut rt = run(app(Show::Price));
+    assert_eq!(range(&rt, "price/thumb/0"), json!([100.0, 0.0, 290.0, 5.0]));
+    assert_eq!(
+        range(&rt, "price/thumb/1"),
+        json!([300.0, 110.0, 500.0, 5.0])
+    );
+    assert_eq!(node(&rt, "price/thumb/0")["name"], "Minimum price");
+    assert_eq!(node(&rt, "price/thumb/1")["name"], "Maximum price");
+    assert_eq!(node(&rt, "price/thumb/1")["value"], "$300");
+    focus(&mut rt, "price/thumb/0");
+    plain(&mut rt, Key::Right);
+    assert_eq!(
+        range(&rt, "price/thumb/1"),
+        json!([300.0, 115.0, 500.0, 5.0])
+    );
+    plain(&mut rt, Key::End);
+    assert_eq!(range(&rt, "price/thumb/0"), json!([290.0, 0.0, 290.0, 5.0]));
+    assert_eq!(
+        take(&mut rt)[2..],
+        ["change 0 [290.0, 300.0]", "commit 0 [290.0, 300.0]"],
+        "End stops the gap short of the neighbour; the thumbs never cross"
+    );
+}
+
+#[test]
+fn the_thumbs_keys_take_a_custom_large_step_and_a_vertical_slider_ignores_right_to_left() {
+    let mut s = app(Show::Gain);
+    s.dir = RTL;
+    let mut rt = run(s);
+    focus(&mut rt, "gain/thumb/0");
+    let value = |rt: &Runtime<App>| range(rt, "gain/thumb/0")[0].as_f64().unwrap();
+    for (k, mods, expected) in [
+        (Key::PageUp, Mods::default(), 3.0),
+        (Key::Up, SHIFT, 6.0),
+        (Key::Left, Mods::default(), 5.5),
+        (Key::Right, Mods::default(), 6.0),
+        (Key::Down, Mods::default(), 5.5),
+        (Key::PageDown, Mods::default(), 2.5),
+        (Key::Left, SHIFT, -0.5),
+        (Key::Home, Mods::default(), -12.0),
+        (Key::End, Mods::default(), 12.0),
+    ] {
+        key(&mut rt, k.clone(), mods);
+        assert_eq!(value(&rt), expected, "{k:?} {mods:?}");
+    }
+    assert_eq!(node(&rt, "gain/thumb/0")["value"], "+12.0 dB");
+    take(&mut rt);
+    key(&mut rt, Key::Right, CMD);
+    assert_eq!(
+        take(&mut rt),
+        ["app Right"],
+        "a key with the primary modifier is the app's"
+    );
+}
+
+#[test]
+fn keys_at_a_bound_are_still_the_thumbs_and_never_scroll_the_page() {
+    let mut s = app(Show::Volume);
+    s.scroll = true;
+    let mut rt = run(s);
+    focus(&mut rt, "volume/thumb/0");
+    plain(&mut rt, Key::Home);
+    take(&mut rt);
+    let top = rect(&rt, "marker")[1];
+    for k in [Key::Down, Key::PageDown, Key::Home, Key::Left] {
+        plain(&mut rt, k);
+    }
+    for _ in 0..20 {
+        frame(&mut rt);
+    }
+    assert_eq!(rect(&rt, "marker")[1], top);
+    assert!(
+        take(&mut rt).is_empty(),
+        "no change, no commit, nothing for the app"
+    );
+}
+
+#[test]
+fn right_to_left_reverses_a_horizontal_sliders_arrows_and_its_pointer() {
+    let mut s = app(Show::Price);
+    s.dir = RTL;
+    let mut rt = run(s);
+    focus(&mut rt, "price/thumb/0");
+    plain(&mut rt, Key::Left);
+    assert_eq!(range(&rt, "price/thumb/0")[0], 105.0);
+    take(&mut rt);
+    let lo = center(&rt, "price/thumb/0");
+    let hi = center(&rt, "price/thumb/1");
+    assert!(
+        lo.0 > hi.0,
+        "the minimum thumb is on the right: {lo:?} {hi:?}"
+    );
+    let track = rect(&rt, "price");
+    assert_eq!(
+        lo.0,
+        track[0] + track[2] * (1.0 - 105.0 / 500.0),
+        "mirrored once"
+    );
+    let p = at(&rt, "price", 0.1, 0.5);
+    down(&mut rt, p);
+    up(&mut rt, p);
+    assert_eq!(
+        take(&mut rt),
+        ["change 1 [105.0, 450.0]", "commit 1 [105.0, 450.0]"],
+        "a press near the left end is near the maximum"
+    );
+}
+
+#[test]
+fn a_vertical_slider_grows_from_the_bottom() {
+    let mut rt = run(app(Show::Gain));
+    let track = rect(&rt, "gain");
+    assert_eq!(center(&rt, "gain/thumb/0").1, track[1] + track[3] / 2.0);
+    let p = at(&rt, "gain", 0.5, 0.25);
+    down(&mut rt, p);
+    up(&mut rt, p);
+    assert_eq!(take(&mut rt), ["change 0 [6.0]", "commit 0 [6.0]"]);
+    assert_eq!(center(&rt, "gain/thumb/0").1, track[1] + track[3] * 0.25);
+}
+
+#[test]
+fn at_steps_and_any_set_value_move_the_thumb_and_commit_without_moving_focus() {
+    let mut rt = run(app(Show::Price));
+    focus(&mut rt, "before");
+    let act = |rt: &mut Runtime<App>, key: &str, action, data| {
+        assert!(rt.accessibility_action(key, action, data));
+        frame(rt);
+        frame(rt);
+        take(rt)
+    };
+    assert_eq!(
+        act(&mut rt, "price/thumb/0", Ak::Increment, None),
+        ["change 0 [105.0, 300.0]", "commit 0 [105.0, 300.0]"]
+    );
+    assert_eq!(
+        act(&mut rt, "price/thumb/1", Ak::Decrement, None),
+        ["change 1 [105.0, 295.0]", "commit 1 [105.0, 295.0]"]
+    );
+    let set = |v| Some(ActionData::NumericValue(v));
+    assert_eq!(
+        act(&mut rt, "price/thumb/0", Ak::SetValue, set(167.0)),
+        ["change 0 [165.0, 295.0]", "commit 0 [165.0, 295.0]"],
+        "twelve steps at once, rounded to the grid"
+    );
+    assert_eq!(
+        act(&mut rt, "price/thumb/0", Ak::SetValue, set(1000.0)),
+        ["change 0 [285.0, 295.0]", "commit 0 [285.0, 295.0]"],
+        "held at the neighbour less the gap"
+    );
+    assert_eq!(
+        focused(&rt),
+        "before(ring)",
+        "assistive technology moves no focus"
+    );
+}
+
+#[test]
+fn a_disabled_slider_takes_no_at_step_key_or_press_and_leaves_tab() {
+    let mut rt = run(app(Show::Volume));
+    rt.update(|s, tx| volume().set_disabled(s, true, tx));
+    frame(&mut rt);
+    let actions = node(&rt, "volume/thumb/0")["actions"].clone();
+    assert!(
+        !actions
+            .as_array()
+            .is_some_and(|a| a.contains(&json!("increment"))),
+        "{actions}"
+    );
+    rt.accessibility_action("volume/thumb/0", Ak::Increment, None);
+    frame(&mut rt);
+    let p = at(&rt, "volume", 0.9, 0.5);
+    down(&mut rt, p);
+    up(&mut rt, p);
+    focus(&mut rt, "before");
+    plain(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), "after(ring)");
+    assert_eq!(range(&rt, "volume/thumb/0")[0], 35.0);
+    assert!(take(&mut rt).is_empty());
+}
+
+#[test]
+fn a_track_press_moves_the_nearest_thumb_there_and_focuses_it_without_the_ring() {
+    let mut rt = run(app(Show::Price));
+    focus(&mut rt, "price/thumb/0");
+    let p = at(&rt, "price", 0.9, 0.5);
+    down(&mut rt, p);
+    assert_eq!(focused(&rt), "price/thumb/1");
+    assert_eq!(take(&mut rt), ["change 1 [100.0, 450.0]"]);
+    up(&mut rt, p);
+    assert_eq!(take(&mut rt), ["commit 1 [100.0, 450.0]"]);
+    assert_eq!(focused(&rt), "price/thumb/1");
+}
+
+#[test]
+fn a_thumb_drag_keeps_its_grab_follows_off_the_window_and_commits_where_released() {
+    let mut rt = run(app(Show::Volume));
+    let track = rect(&rt, "volume");
+    let (x, y) = center(&rt, "volume/thumb/0");
+    down(&mut rt, (x + 4.0, y));
+    assert_eq!(focused(&rt), "volume/thumb/0");
+    assert!(take(&mut rt).is_empty(), "a thumb press doesn't jump");
+    move_to(&mut rt, (x + 4.0 + 0.2 * track[2], y + 50.0));
+    assert_eq!(
+        take(&mut rt),
+        ["change 0 [55.0]"],
+        "the grab offset is kept"
+    );
+    move_to(&mut rt, (x + 4.0 + 0.2 * track[2], y + 50.0));
+    move_to(&mut rt, (900.0, y));
+    move_to(&mut rt, (-500.0, y));
+    assert_eq!(take(&mut rt), ["change 0 [100.0]", "change 0 [0.0]"]);
+    up(&mut rt, (x + 4.0 + 0.1 * track[2], y));
+    assert_eq!(
+        take(&mut rt),
+        ["change 0 [45.0]", "commit 0 [45.0]"],
+        "Up carries the final point"
+    );
+}
+
+#[test]
+fn escape_and_window_blur_put_the_values_from_before_a_track_press_back_with_no_commit() {
+    for blur in [false, true] {
+        let mut rt = run(app(Show::Volume));
+        let p = at(&rt, "volume", 0.9, 0.5);
+        down(&mut rt, p);
+        let q = at(&rt, "volume", 0.95, 0.5);
+        move_to(&mut rt, q);
+        assert_eq!(take(&mut rt), ["change 0 [90.0]", "change 0 [95.0]"]);
+        if blur {
+            rt.window_focus(false);
+            frame(&mut rt);
+        } else {
+            plain(&mut rt, Key::Escape);
+        }
+        up(&mut rt, p);
+        assert_eq!(take(&mut rt), ["change 0 [35.0]"], "blur {blur}");
+        assert_eq!(range(&rt, "volume/thumb/0")[0], 35.0);
+    }
+}
+
+#[test]
+fn a_release_where_the_drag_began_changes_live_but_commits_nothing() {
+    let mut rt = run(app(Show::Volume));
+    let p = center(&rt, "volume/thumb/0");
+    down(&mut rt, p);
+    let q = at(&rt, "volume", 0.8, 0.5);
+    move_to(&mut rt, q);
+    up(&mut rt, p);
+    assert_eq!(take(&mut rt), ["change 0 [80.0]", "change 0 [35.0]"]);
+}
+
+#[test]
+fn a_touch_drags_at_once_commits_once_and_a_cancelled_touch_restores() {
+    let mut rt = run(app(Show::Volume));
+    let (x, y) = center(&rt, "volume/thumb/0");
+    let w = rect(&rt, "volume")[2];
+    rt.touch(1, TouchPhase::Started, x, y, 0.0);
+    frame(&mut rt);
+    rt.touch(1, TouchPhase::Moved, x + 0.02 * w, y, 0.02);
+    frame(&mut rt);
+    rt.touch(1, TouchPhase::Moved, x + 0.1 * w, y, 0.04);
+    frame(&mut rt);
+    rt.touch(1, TouchPhase::Ended, x + 0.1 * w, y, 0.06);
+    frame(&mut rt);
+    assert_eq!(
+        take(&mut rt),
+        ["change 0 [37.0]", "change 0 [45.0]", "commit 0 [45.0]"],
+        "a 2 point move counts, the lift's repeated move changes nothing"
+    );
+
+    let (x, y) = center(&rt, "volume/thumb/0");
+    rt.touch(2, TouchPhase::Started, x, y, 1.0);
+    frame(&mut rt);
+    rt.touch(2, TouchPhase::Moved, x + 0.1 * w, y, 1.02);
+    frame(&mut rt);
+    rt.touch(2, TouchPhase::Cancelled, x + 0.1 * w, y, 1.04);
+    frame(&mut rt);
+    assert_eq!(take(&mut rt), ["change 0 [55.0]", "change 0 [45.0]"]);
+}
+
+#[test]
+fn a_press_on_stacked_thumbs_waits_and_the_first_moves_direction_picks_one() {
+    for (to, picked, values) in [(-0.2, 0, "[30.0, 50.0]"), (0.2, 1, "[50.0, 70.0]")] {
+        let mut rt = run(app(Show::Span));
+        let p = center(&rt, "span/thumb/1");
+        down(&mut rt, p);
+        assert_eq!(focused(&rt), "span/thumb/0", "the stack's lowest first");
+        assert!(take(&mut rt).is_empty());
+        let q = at(&rt, "span", 0.5 + to, 0.5);
+        move_to(&mut rt, q);
+        assert_eq!(focused(&rt), format!("span/thumb/{picked}"));
+        let q = at(&rt, "span", 0.5 + to, 0.5);
+        up(&mut rt, q);
+        assert_eq!(
+            take(&mut rt),
+            [
+                format!("change {picked} {values}"),
+                format!("commit {picked} {values}")
+            ]
+        );
+    }
+    let mut rt = run(app(Show::Span));
+    rt.update(|s, _| span().set_values(s, [100.0, 100.0]).unwrap());
+    for _ in 0..120 {
+        frame(&mut rt);
+    }
+    let p = center(&rt, "span/thumb/1");
+    down(&mut rt, p);
+    let q = at(&rt, "span", 0.6, 0.5);
+    move_to(&mut rt, q);
+    let q = at(&rt, "span", 0.6, 0.5);
+    up(&mut rt, q);
+    assert_eq!(
+        take(&mut rt)[1],
+        "commit 0 [60.0, 100.0]",
+        "a stack at the end still parts downward"
+    );
+}
+
+#[test]
+fn a_reset_or_disable_from_a_live_callback_ends_the_drag_with_no_commit() {
+    let mut s = app(Show::Volume);
+    s.reset_above = Some(60.0);
+    let mut rt = run(s);
+    let p = at(&rt, "volume", 0.5, 0.5);
+    down(&mut rt, p);
+    let q = at(&rt, "volume", 0.7, 0.5);
+    move_to(&mut rt, q);
+    let q = at(&rt, "volume", 0.9, 0.5);
+    move_to(&mut rt, q);
+    let q = at(&rt, "volume", 0.95, 0.5);
+    up(&mut rt, q);
+    assert_eq!(take(&mut rt), ["change 0 [50.0]", "change 0 [70.0]"]);
+    assert_eq!(range(&rt, "volume/thumb/0")[0], 35.0, "the reset stands");
+
+    let mut s = app(Show::Volume);
+    s.disable_above = Some(60.0);
+    let mut rt = run(s);
+    down(&mut rt, p);
+    let q = at(&rt, "volume", 0.7, 0.5);
+    move_to(&mut rt, q);
+    let q = at(&rt, "volume", 0.9, 0.5);
+    move_to(&mut rt, q);
+    let q = at(&rt, "volume", 0.95, 0.5);
+    up(&mut rt, q);
+    assert_eq!(
+        take(&mut rt),
+        ["change 0 [50.0]", "change 0 [70.0]", "change 0 [35.0]"],
+        "disabling restores the values from before the press, once"
+    );
+}
+
+#[test]
+fn a_callback_that_resets_the_slider_leaves_the_commit_its_own_snapshot() {
+    let mut s = app(Show::Volume);
+    s.reset_on_change = true;
+    let mut rt = run(s);
+    focus(&mut rt, "volume/thumb/0");
+    plain(&mut rt, Key::Right);
+    assert_eq!(take(&mut rt), ["change 0 [36.0]", "commit 0 [36.0]"]);
+    assert_eq!(range(&rt, "volume/thumb/0")[0], 0.0);
+}
+
+#[test]
+fn the_default_value_text_has_the_grids_decimals() {
+    let mut rt = run(app(Show::Fine));
+    assert_eq!(node(&rt, "fine/thumb/0")["value"], "0.2");
+    focus(&mut rt, "fine/thumb/0");
+    plain(&mut rt, Key::Right);
+    assert_eq!(node(&rt, "fine/thumb/0")["value"], "0.3");
+    assert_eq!(
+        node(&rt, "fine/thumb/0")["name"],
+        "Fine",
+        "one thumb takes the slider's name"
+    );
+}
+
+#[test]
+fn a_press_under_a_scaled_parent_maps_by_the_drawn_track() {
+    let mut s = app(Show::Volume);
+    s.scale = Some(1.5);
+    let mut rt = run(s);
+    for _ in 0..30 {
+        frame(&mut rt);
+    }
+    let p = at(&rt, "volume", 0.25, 0.5);
+    down(&mut rt, p);
+    let q = at(&rt, "volume", 0.75, 0.5);
+    move_to(&mut rt, q);
+    let q = at(&rt, "volume", 0.75, 0.5);
+    up(&mut rt, q);
+    assert_eq!(
+        take(&mut rt),
+        ["change 0 [25.0]", "change 0 [75.0]", "commit 0 [75.0]"]
+    );
+}
+
+#[test]
+fn thumbs_follow_the_track_when_it_resizes() {
+    let mut rt = run(app(Show::Volume));
+    rt.update(|s, _| s.track_width = 300.0);
+    for _ in 0..120 {
+        frame(&mut rt);
+    }
+    let track = rect(&rt, "volume");
+    assert_eq!(track[2], 300.0);
+    assert_eq!(center(&rt, "volume/thumb/0").0, track[0] + 0.35 * 300.0);
+    let p = at(&rt, "volume", 0.6, 0.5);
+    down(&mut rt, p);
+    up(&mut rt, p);
+    assert_eq!(take(&mut rt)[1], "commit 0 [60.0]");
+}
+
+#[test]
+#[should_panic(expected = "needs a thumb_label")]
+fn a_range_without_thumb_labels_is_refused() {
+    struct Bare {
+        range: SliderState,
+    }
+    let grid = Grid::new(0.0, 10.0, 1.0).unwrap();
+    let state = Bare {
+        range: SliderState::new(Model::new(grid, [2.0, 8.0]).unwrap()),
+    };
+    let view = |s: &Bare, cx: &mut Cx<Bare>| {
+        Slider::new("bare", lens!(Bare => range)).view(s, cx, "Range", LTR, el().size(100.0, 20.0))
+    };
+    let mut rt = Runtime::new(state, view, (200.0, 100.0), Env::default());
+    rt.frame(0.0);
+}
+
+#[test]
+fn a_thumb_size_is_finite_and_positive() {
+    assert!(ThumbSize::new(18.0, 24.0).is_ok());
+    for (w, h) in [
+        (0.0, 10.0),
+        (10.0, -1.0),
+        (f32::NAN, 10.0),
+        (10.0, f32::INFINITY),
+    ] {
+        assert!(ThumbSize::new(w, h).is_err(), "{w} × {h}");
+    }
+}

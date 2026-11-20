@@ -25,13 +25,20 @@ impl<S, C: ?Sized, M> Lens<S, C, M> {
 }
 
 /// `lens!(App => rows, list)`: a [`Lens`] over the fields `rows` and `list` of `App`. Field
-/// paths work too: `lens!(App => files.rows, files.list)`.
+/// paths work too: `lens!(App => files.rows, files.list)`. A widget with no rows, such as a
+/// slider, takes one field: `lens!(App => volume)` is a `Lens<App, (), _>`.
 #[macro_export]
 macro_rules! lens {
     ($S:ty => $($rows:ident).+ , $($state:ident).+) => {
         $crate::Lens::<$S, _, _>::new(
             |s: &$S| (&s.$($rows).+, &s.$($state).+),
             |s: &mut $S| (&s.$($rows).+, &mut s.$($state).+),
+        )
+    };
+    ($S:ty => $($state:ident).+) => {
+        $crate::Lens::<$S, (), _>::new(
+            |s: &$S| (&(), &s.$($state).+),
+            |s: &mut $S| (&(), &mut s.$($state).+),
         )
     };
 }
