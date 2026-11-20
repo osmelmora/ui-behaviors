@@ -12,6 +12,7 @@ mod combobox;
 mod menus;
 mod overlay;
 mod popup;
+mod slider;
 mod tabs;
 
 pub use combobox::{ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase};
@@ -22,6 +23,7 @@ pub use overlay::{
 pub use popup::{
     ExpectedMenuItem, ExpectedMenuKind, MenuButtonPattern, PopupFixture, SelectPattern,
 };
+pub use slider::{ExpectedThumb, SliderPattern};
 pub use tabs::{
     AppSelect, ExpectedActivation, ExpectedOrientation, ExpectedPanel, ExpectedTab, TabsPattern,
 };
@@ -131,6 +133,16 @@ pub enum Pattern {
     /// app-made selection. It ends in `UnsupportedSemantics` listing `Controls`, and
     /// `Orientation` for a vertical strip.
     Tabs(Box<TabsPattern>),
+    /// A slider of one or more thumbs, horizontal or vertical, left to right or right to
+    /// left: every arrow stepping by one (right to left reversing Left and Right only when
+    /// horizontal), Shift with an arrow and the Page keys taking the large step, Home and End
+    /// to the thumb's own bounds, assistive technology's Increment, Decrement and set value
+    /// moving no focus, a track press, a drag past the track and the window, Escape and a
+    /// window blur cancelling it, thumbs that never cross, disabled, each thumb a Tab stop, and
+    /// each thumb's role, name, own range, step and value text, with the callback counts after
+    /// every step. It ends in `UnsupportedSemantics` listing `Orientation` on every thumb, in
+    /// either orientation: Rune can say neither (#1159).
+    Slider(Box<SliderPattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -236,6 +248,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::ContextMenu(p) => menus::check_context_menu(rt, &p),
         Pattern::Combobox(p) => combobox::check(rt, &p),
         Pattern::Tabs(p) => tabs::check(rt, &p),
+        Pattern::Slider(p) => slider::check(rt, &p),
         Pattern::SingleListbox(p) => {
             let mut checker = Checker {
                 rt,
