@@ -97,6 +97,43 @@ fn a_grid_refuses_what_it_cannot_count_exactly() {
 }
 
 #[test]
+fn a_grid_refuses_a_step_not_above_the_f64_spacing_at_its_largest_value() {
+    let two_53 = 2f64.powi(53);
+    for (min, max, step) in [
+        (1e16, 1e16 + 4.0, 1.0),
+        (-1e16 - 4.0, -1e16, 1.0),
+        (two_53, two_53 + 6.0, 1.5),
+        (two_53 - 1.0, two_53 + 6.0, 2.0),
+    ] {
+        assert_eq!(
+            Grid::new(min, max, step),
+            Err(ConfigError::StepBelowPrecision),
+            "{min}..{max} by {step}"
+        );
+    }
+    assert_eq!(
+        grid(1e16, 1e16, 1.0).steps(),
+        0,
+        "one value has no neighbour"
+    );
+}
+
+#[test]
+fn a_grid_just_above_the_f64_spacing_gives_every_step_a_distinct_value() {
+    let mut s = slider(1e16, 1e16 + 10.0, 2.5, &[1e16]);
+    let mut values = s.values();
+    for _ in 0..s.grid().steps() {
+        let out = s.adjust(id(&s, 0), StepDelta::new(1));
+        assert_eq!(moved(&out), Some(s.values()));
+        values.extend(s.values());
+    }
+    assert!(
+        values.windows(2).all(|w| w[0] < w[1]),
+        "every step lands on a larger f64: {values:?}"
+    );
+}
+
+#[test]
 fn a_grid_knows_the_decimals_its_values_need() {
     for (min, step, decimals) in [
         (0.0, 1.0, 0),

@@ -131,6 +131,9 @@ pub enum ConfigError {
     TooManySteps,
     /// The bounds and the step differ too much in scale to count the steps exactly.
     UnresolvableStep,
+    /// The step isn't above the gap between neighbouring `f64`s at the grid's largest value,
+    /// so two neighbouring values could be the same `f64`.
+    StepBelowPrecision,
     /// A slider needs at least one value.
     EmptyValues,
     /// The thumbs can't all keep the minimum gap between `min` and `max`.
@@ -148,6 +151,9 @@ impl std::fmt::Display for ConfigError {
             ConfigError::TooManySteps => "more than i32::MAX steps fit between min and max",
             ConfigError::UnresolvableStep => {
                 "the bounds and the step differ too much in scale to count steps exactly"
+            }
+            ConfigError::StepBelowPrecision => {
+                "the step is too fine for f64 to tell neighbouring values apart"
             }
             ConfigError::EmptyValues => "a slider needs at least one value",
             ConfigError::ImpossibleGap => "the thumbs can't keep the minimum gap in the range",
@@ -254,7 +260,7 @@ impl Grid {
             .ok_or(ConfigError::TooManySteps)?;
         let places = |d: Decimal| if d.mantissa == 0 { 0 } else { -d.exponent };
         let decimals = places(parts[0]).max(places(parts[2])).max(0) as usize;
-        Ok(Grid {
+        let grid = Grid {
             min,
             max,
             step,
@@ -263,7 +269,14 @@ impl Grid {
             exponent,
             last: Tick(last),
             decimals,
-        })
+        };
+        // Two values a step apart can round to one `f64` only when the step is at most the
+        // spacing there, which is widest at the largest magnitude.
+        let top = min.abs().max(grid.end().abs());
+        if last > 0 && step <= top.next_up() - top {
+            return Err(ConfigError::StepBelowPrecision);
+        }
+        Ok(grid)
     }
 
     pub fn min(&self) -> f64 {
