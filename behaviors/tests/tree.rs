@@ -301,7 +301,7 @@ fn alt_left_collapses_deeply_even_from_a_collapsed_branch_and_on_a_leaf_goes_up(
 }
 
 #[test]
-fn star_expands_loaded_enabled_siblings_moves_nothing_and_is_consumed_with_any_modifiers() {
+fn star_expands_loaded_enabled_siblings_moves_nothing_and_is_consumed_with_shift_primary_or_alt() {
     let spec = "
 A
   A1

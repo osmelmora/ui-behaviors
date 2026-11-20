@@ -76,7 +76,8 @@ type OnAction<S, K> = Rc<dyn Fn(&mut S, K, &mut Tx)>;
 /// every key, rows are not focusable, and only the rows in view are mounted. Tab enters on the
 /// first selected visible row, else the first row, which needs [`Tree::poll`] in the app's
 /// `poll`. Every row, the active one scrolled away included, reads its place among the visible
-/// rows and their count.
+/// rows and their count. A press with ⌘ toggles a row's selection on macOS, where Control-click
+/// is the context menu's gesture; elsewhere a press with Control does.
 pub struct Tree<S, O: Outline + ?Sized> {
     wiring: Wiring<S, O>,
     row_height: RowHeight,
@@ -283,7 +284,9 @@ where
     /// enters on the first selected row; while it is inside, settles the active row
     /// ([`behaviors::Tree::settle`]): the first poll after focus comes in stores the row it
     /// entered on, and later ones keep a row the app's data hid or removed recovered.
-    /// O(depth), and one walk of the visible rows on entry. Whether state changed.
+    /// O(depth), and one walk of the visible rows on entry. Rune tells it only where focus is
+    /// when the frame ends, so a re-entry in the same frame as the exit keeps the last active
+    /// row. Whether state changed.
     pub fn poll(&self, s: &mut S, now: f64, tx: &mut Tx) -> bool {
         let owner = self.wiring.keys.owner();
         let (outline, state) = (self.wiring.lens.split)(s);

@@ -12,11 +12,13 @@
 //! selection, Ctrl or ⌘+A selects all or none, and printable text runs typeahead over visible
 //! rows. The Page keys and every other key pass through.
 //!
-//! Two choices differ from vercel. Shift+Home and Shift+End extend a multiple selection with
+//! Three choices differ from vercel. Shift+Home and Shift+End extend a multiple selection with
 //! or without Ctrl or ⌘ (vercel needs one): Shift means "extend" on every key, as in the
-//! listbox and in native outlines. And assistive technology's press on a branch only opens or
+//! listbox and in native outlines. Assistive technology's press on a branch only opens or
 //! closes it, since Rune runs Click, Expand and Collapse through one handler: a reader
-//! activates a branch with Enter on the focused tree.
+//! activates a branch with Enter on the focused tree. And the primary modifier with Up or Down
+//! passes, where vercel moves: on macOS ⌘↓ and ⌘↑ are the app's, as Finder opens an item with
+//! ⌘↓ and goes to its parent with ⌘↑.
 
 mod loads;
 mod outline;
@@ -47,7 +49,8 @@ const CYCLE_STOP_DEPTH: usize = u16::MAX as usize;
 pub enum PressedBy {
     /// With the modifiers held. Multiple: Shift extends from the anchor, anything else
     /// toggles. Otherwise the primary modifier toggles (single: deselects the selected row),
-    /// and a plain press selects.
+    /// and a plain press selects. The primary modifier is ⌘ on macOS, where Control-click is
+    /// the context menu's gesture, and Control elsewhere.
     Pointer(Mods),
     /// Click, Expand or Collapse. On a branch it opens or closes it and nothing else; on a leaf
     /// it selects it as a plain press would and runs the action.
@@ -329,14 +332,16 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
     /// | Up, Down, Home, End | Move over visible rows, disabled ones included, clamped. Single automatic: select the enabled row landed on, unless Shift is held. Multiple: Shift extends from the anchor, Home and End with or without the primary modifier. |
     /// | Right (Left right to left) | Collapsed branch: expand, or load. Loading branch: step in when it lands. Expanded branch: first child. Leaf, or a disabled collapsed branch: passes. Alt: expand deeply, loading what needs it. |
     /// | Left (Right right to left) | Expanded branch: collapse. Otherwise: the parent; at the top level, passes. Alt on a branch: collapse deeply. |
-    /// | `*`, with any modifiers | Expand every loaded, enabled sibling branch of the active row, itself included. Focus stays. Always consumed. |
+    /// | `*`, with any modifiers the tree receives (logo chords are the OS's) | Expand every loaded, enabled sibling branch of the active row, itself included. Focus stays. Always consumed. |
     /// | Enter | Press the active row: select it (multiple: toggle; Shift extends), toggle a branch when expand-on-press is on, run the action. |
     /// | Space, Ctrl or ⌘+Space | Typeahead while a query is live; else toggle the active row's selection (single: deselects it when selected); Shift extends in multiple mode. Passes in none mode. |
     /// | Ctrl or ⌘+A | Multiple: select every visible enabled row, or none when all are. |
     /// | Printable text | Typeahead over visible rows' labels, disabled ones included, with the one-second pause. |
     /// | Tab | Passes, and forgets the active row: focus is leaving. |
     ///
-    /// Repeats of Enter, Space and Ctrl or ⌘+A are consumed and do nothing.
+    /// Repeats of Enter, Space and Ctrl or ⌘+A are consumed and do nothing. On macOS, Control
+    /// counts as the primary modifier for A and Space only: with the other keys it is the
+    /// system's, so ⌃⇧End passes where ⌘⇧End extends.
     pub fn on_key<O: Outline<Key = K> + ?Sized>(
         &mut self,
         outline: &O,

@@ -263,6 +263,19 @@ fn a_press_on_a_row_selects_focuses_and_acts_and_modifiers_follow_the_mode() {
 }
 
 #[test]
+fn a_press_with_control_and_no_command_doesnt_toggle_a_single_selection() {
+    let mut rt = single();
+    click_row(&mut rt, "Apple", Mods::default());
+    click_row(&mut rt, "Apple", MAC_CTRL);
+    assert!(
+        shown(&rt, "  Apple*"),
+        "Control-click is macOS's context menu gesture; Rune sends Control as ⌘ elsewhere"
+    );
+    click_row(&mut rt, "Apple", CMD);
+    assert!(shown(&rt, "  Apple"), "⌘-click toggles");
+}
+
+#[test]
 fn a_press_on_a_branch_selects_then_toggles_it() {
     let mut rt = single();
     click_row(&mut rt, "Roots", Mods::default());
@@ -397,6 +410,34 @@ fn tab_reentry_is_the_first_selected_visible_row_even_rapidly_and_across_a_blur(
         active_descendant(&rt),
         "Banana",
         "re-entry after a blur: the selected row"
+    );
+}
+
+#[test]
+fn a_press_elsewhere_and_shift_tab_in_one_frame_keep_the_last_active_row() {
+    let mut rt = single();
+    tab_in(&mut rt);
+    plain(&mut rt, Key::Down);
+    plain(&mut rt, Key::Down);
+    plain(&mut rt, Key::Enter);
+    plain(&mut rt, Key::Down);
+    assert_eq!(active_descendant(&rt), "Bitter melon");
+    let r = common::drive::rect(&rt, "after");
+    let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.key(KeyEvent {
+        key: Key::Tab,
+        mods: SHIFT,
+    });
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    assert_eq!(focused(&rt), "sidebar(ring)");
+    assert_eq!(
+        active_descendant(&rt),
+        "Bitter melon",
+        "no frame saw focus elsewhere, and the tree sees no key: Rune has no focus-change hook"
     );
 }
 
