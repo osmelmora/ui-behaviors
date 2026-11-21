@@ -45,7 +45,7 @@ fn poll(s: &mut Root, _: f64, tx: &mut Tx) -> bool {
 pub fn spec() -> AppSpec<Root> {
     AppSpec {
         poll: Some(poll),
-        ..AppSpec::new("Behaviors gallery", (1240.0, 780.0), init, view)
+        ..AppSpec::new("Behaviors gallery", (1400.0, 860.0), init, view)
     }
 }
 

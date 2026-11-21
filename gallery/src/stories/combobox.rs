@@ -1,0 +1,254 @@
+//! Inputs/Combobox: a text field and, while open, a non-modal list beside it that typing filters.
+//! Focus stays in the field.
+
+use behaviors::Overlays;
+use behaviors::combobox::{Combobox as Machine, Config, Filter, Value};
+use behaviors_rune::testing::{
+    ComboboxFixture, ComboboxPattern, ExpectedOption, FilterCase, InlineCase, Pattern,
+};
+use behaviors_rune::{Combobox, ComboboxState, Layer, Window, lens, window};
+use rune::{Cx, El, Transition, Tx, row, text};
+
+use crate::look::{self, Pal};
+use crate::script::{Press, Step};
+use crate::staged;
+use crate::story::{Def, Slot, Variant};
+
+pub struct Fruit {
+    name: &'static str,
+    enabled: bool,
+}
+
+impl behaviors::Item for Fruit {
+    type Key = &'static str;
+    fn key(&self) -> &'static str {
+        self.name
+    }
+    fn label(&self) -> &str {
+        self.name
+    }
+    fn disabled(&self) -> bool {
+        !self.enabled
+    }
+}
+
+const FRUIT: [(&str, bool); 5] = [
+    ("Apple", true),
+    ("Apricot", false),
+    ("Banana", true),
+    ("Blueberry", true),
+    ("Cherry", true),
+];
+
+pub struct ComboboxStory {
+    overlays: Overlays,
+    fruits: Vec<Fruit>,
+    fruit: ComboboxState<&'static str>,
+    config: Config,
+    log: Vec<String>,
+    outside: usize,
+    kept: usize,
+    slot: Slot,
+}
+
+staged!(ComboboxStory);
+
+const WINDOW: Window<ComboboxStory> = window!(ComboboxStory => overlays);
+
+const STRICT: Config = Config {
+    allow_custom_value: false,
+    inline: false,
+    auto_highlight: false,
+    filter: Filter::Contains,
+};
+
+fn with(config: Config) -> ComboboxStory {
+    let fruits: Vec<Fruit> = FRUIT.map(|(name, enabled)| Fruit { name, enabled }).into();
+    let machine = Machine::new(&fruits, Value::Empty, config).expect("no value to find");
+    ComboboxStory {
+        overlays: Overlays::new(),
+        fruit: ComboboxState::new(machine),
+        fruits,
+        config,
+        log: Vec::new(),
+        outside: 0,
+        kept: 0,
+        slot: Slot::default(),
+    }
+}
+
+/// How the log reads a value, as the pattern expects it.
+fn said(value: &Value<&'static str>) -> String {
+    match value {
+        Value::Empty => "empty".to_owned(),
+        Value::Option(key) => format!("option:{key}"),
+        Value::Custom(text) => format!("custom:{text}"),
+    }
+}
+
+/// The combobox's wiring without its look, for the poll.
+fn wiring() -> Combobox<ComboboxStory, Vec<Fruit>> {
+    Combobox::new("fruit", WINDOW, lens!(ComboboxStory => fruits, fruit))
+        .transition(Transition::none())
+        .on_change(|s: &mut ComboboxStory, value, _: &mut Tx| s.log.push(said(&value)))
+}
+
+fn fruit(p: Pal) -> Combobox<ComboboxStory, Vec<Fruit>> {
+    wiring()
+        .field(move |_, field| {
+            field
+                .w(200.0)
+                .h(look::CONTROL)
+                .px(8.0)
+                .radius(look::RADIUS)
+                .fill(p.sunken)
+                .color(p.text)
+                .focus_within_ring(2.0, 0.0, p.accent)
+        })
+        .surface(move |_| look::surface(p).w(240.0))
+        .row(move |_, r| look::list_row(p, &r.label, r.selected, r.active, r.disabled))
+        .trigger_button(move |_, open| {
+            row()
+                .w(28.0)
+                .h(look::CONTROL)
+                .center()
+                .radius(look::RADIUS)
+                .hover(p.hover)
+                .press(p.press)
+                .child(
+                    text(if open { "▴" } else { "▾" })
+                        .font(look::BODY)
+                        .color(p.muted),
+                )
+        })
+        .clear_button("Clear", move |_| {
+            row()
+                .w(28.0)
+                .h(look::CONTROL)
+                .center()
+                .radius(look::RADIUS)
+                .hover(p.hover)
+                .press(p.press)
+                .child(text("×").font(look::STRONG).color(p.muted))
+        })
+}
+
+fn poll(s: &mut ComboboxStory, now: f64, tx: &mut Tx) -> bool {
+    WINDOW.poll_with(s, now, tx, &[&|s, now, tx| wiring().poll(s, now, tx)])
+}
+
+fn view(s: &ComboboxStory, cx: &mut Cx<ComboboxStory>) -> El {
+    let p = look::pal(cx);
+    let mut layer = Layer::new(WINDOW, s);
+    let control = fruit(p).view(s, cx, look::label(p, "Fruit"), &mut layer, |parts| {
+        row().gap(6.0).center_y().child(parts.label).child(
+            row()
+                .gap(2.0)
+                .center_y()
+                .child(parts.field)
+                .child(parts.trigger)
+                .child(parts.clear),
+        )
+    });
+    let kept = look::button(p, &format!("Keeps focus, pressed {}", s.kept))
+        .w(220.0)
+        .key("keeps-focus")
+        .role("button")
+        .label(s.kept.to_string())
+        .keeps_text_selection()
+        .on_press(|s: &mut ComboboxStory| s.kept += 1);
+    let lines: Vec<&str> = s.log.iter().map(String::as_str).collect();
+    let page = look::page(p, "Combobox", "Typing filters the list and the window announces how many match. Down highlights, Enter commits, Escape closes and puts the text back. Apricot is out of season.")
+        .child(row().gap(10.0).child(look::outside(p, s.outside, |s: &mut ComboboxStory| s.outside += 1)).child(kept))
+        .child(row().child(look::stop::<ComboboxStory>(p, "before", "Before")))
+        .child(control)
+        .child(row().child(look::stop::<ComboboxStory>(p, "after", "After")))
+        .child(look::log(p, "log", "Values", &lines));
+    layer
+        .mount(page)
+        .unwrap_or_else(|error| text(error.to_string()).key("mount-error"))
+}
+
+fn case(text: &str, listed: &[&str], announcement: Option<&str>) -> FilterCase {
+    FilterCase {
+        text: text.to_owned(),
+        listed: listed.iter().map(|name| (*name).to_owned()).collect(),
+        announcement: announcement.map(str::to_owned),
+    }
+}
+
+fn pattern(s: &ComboboxStory) -> Pattern {
+    Pattern::Combobox(Box::new(ComboboxPattern {
+        fixture: ComboboxFixture {
+            combobox_key: "fruit/box".into(),
+            field_key: "fruit".into(),
+            list_key: "fruit-popup".into(),
+            before_key: "before".into(),
+            after_key: "after".into(),
+            name: "Fruit".into(),
+            trigger_key: Some("fruit/trigger".into()),
+            clear_key: Some("fruit/clear".into()),
+            outside_key: "outside".into(),
+            keeps_focus_key: "keeps-focus".into(),
+            log_key: "log".into(),
+            dialog: None,
+        },
+        options: s
+            .fruits
+            .iter()
+            .map(|f| ExpectedOption {
+                name: f.name.into(),
+                enabled: f.enabled,
+            })
+            .collect(),
+        allow_custom_value: s.config.allow_custom_value,
+        auto_highlight: s.config.auto_highlight,
+        // Contains, ignoring case; a count is said only when it differs from the last one said.
+        filtering: vec![
+            case("b", &["Banana", "Blueberry"], Some("2 results")),
+            case("an", &["Banana"], Some("1 result")),
+            case("AP", &["Apple", "Apricot"], Some("2 results")),
+            case("e", &["Apple", "Blueberry", "Cherry"], Some("3 results")),
+            case("rr", &["Blueberry", "Cherry"], Some("2 results")),
+            case("ch", &["Cherry"], Some("1 result")),
+            case("che", &["Cherry"], None),
+        ],
+        no_match: "zz".into(),
+        inline: s.config.inline.then(|| InlineCase {
+            typed: "b".into(),
+            shown: "banana".into(),
+            next: "l".into(),
+            next_shown: "blueberry".into(),
+        }),
+        virtual_rows: false,
+        page_down_from_first: "Cherry".into(),
+    }))
+}
+
+const SCRIPT: &[Step] = &[
+    Step::key(Press::Tab, "Tab to the field"),
+    Step::key(Press::Text("b"), "Typing b lists the b fruit"),
+    Step::key(Press::Text("e"), "be narrows it to one"),
+    Step::key(Press::Backspace, "Backspace widens it again"),
+    Step::key(Press::Down, "Down highlights the first match"),
+    Step::key(Press::Down, "Down to the next"),
+    Step::key(Press::Enter, "Enter commits it and closes"),
+    Step::key(Press::Down, "Alt Down opens the list without typing").alt(),
+    Step::key(Press::Escape, "Escape closes it"),
+];
+
+pub static DEF: Def<ComboboxStory> = Def {
+    path: "Inputs/Combobox",
+    init: || with(STRICT),
+    view,
+    poll: Some(poll),
+    size: (720.0, 520.0),
+    widget: "fruit/box",
+    variants: &[Variant {
+        name: "Strict",
+        apply: |_| {},
+        start: "before",
+        script: SCRIPT,
+        pattern,
+    }],
+};

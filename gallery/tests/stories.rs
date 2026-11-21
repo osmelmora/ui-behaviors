@@ -10,14 +10,51 @@ use rune::{App, Env};
 
 use MissingSemantics::*;
 
-/// What `check_pattern` says of each variant: `None` passes outright, `Some` lists what Rune
-/// can't express, in the order the checker meets it.
+/// What `check_pattern` says of each variant: `None` passes outright, `Some` lists the kinds
+/// of property Rune can't express, each once, in the order the checker first meets it.
 const VERDICTS: &[(&str, &str, Option<&[MissingSemantics]>)] = &[
     ("Navigation/Tabs", "Automatic", Some(&[Controls])),
     (
         "Inputs/Select",
         "Coffee",
         Some(&[HasPopup, Controls, ExpandedWhileOpen]),
+    ),
+    ("Lists/Native listbox", "Single", None),
+    ("Lists/Virtual listbox", "Single", None),
+    ("Inputs/Slider", "Volume", Some(&[Orientation])),
+    (
+        "Menus/Menu button",
+        "Left to right",
+        Some(&[HasPopup, ExpandedWhileOpen, Owns]),
+    ),
+    (
+        "Menus/Context menu",
+        "Over an area",
+        Some(&[ContextMenuSwitch]),
+    ),
+    (
+        "Overlays/Dialog",
+        "Dialog",
+        Some(&[ExpandedWhileOpen, HasPopup]),
+    ),
+    (
+        "Overlays/Popover",
+        "Flow",
+        Some(&[UnseenOutsidePress, HasPopup, Controls]),
+    ),
+    ("Overlays/Tooltip", "Two triggers", Some(&[TooltipReadOnce])),
+    ("Lists/Tree", "Single", Some(&[SiblingPosition])),
+    (
+        "Inputs/Combobox",
+        "Strict",
+        Some(&[
+            UnseenOutsidePress,
+            PressToOpen,
+            AutoComplete,
+            Controls,
+            HasPopup,
+            FieldComboboxRole,
+        ]),
     ),
 ];
 
@@ -58,12 +95,15 @@ fn every_variant_has_its_known_verdict_and_a_whole_transcript() {
                 .unwrap_or_else(|| panic!("{what}: no report"));
             let verdict = match &report.verdict {
                 Verdict::Checked(Ok(_)) => None,
-                Verdict::Checked(Err(PatternError::UnsupportedSemantics(r))) => Some(
-                    r.unsupported
-                        .iter()
-                        .map(|u| u.semantics)
-                        .collect::<Vec<_>>(),
-                ),
+                Verdict::Checked(Err(PatternError::UnsupportedSemantics(r))) => {
+                    let mut kinds = Vec::new();
+                    for u in &r.unsupported {
+                        if !kinds.contains(&u.semantics) {
+                            kinds.push(u.semantics);
+                        }
+                    }
+                    Some(kinds)
+                }
                 other => panic!("{what}: {other:?}"),
             };
             let expected = VERDICTS

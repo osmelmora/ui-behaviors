@@ -110,3 +110,63 @@ fn a_select_opens_under_its_trigger_and_escape_gives_focus_back_on_the_stage() {
         "the Playground is still open on the story: Escape was the popup's"
     );
 }
+
+/// A modal on the stage shares its trap with the Playground's side column, which Rune lays out
+/// after the stage (see `stage_modal_trap.rs`). Escape and focus return still work there.
+#[test]
+fn a_dialog_on_the_stage_loses_tab_to_the_side_column_but_escape_gives_focus_back() {
+    let entry = gallery::stories::all()
+        .into_iter()
+        .find(|e| e.path() == "Overlays/Dialog")
+        .expect("the story");
+    let steps = entry.script(0);
+    let mut rt = stage(entry.path());
+    let mut ran = 0.0;
+
+    after_step(&mut rt, &mut ran, steps, 1);
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some("rename"),
+        "Return opened it on its first control"
+    );
+    let card = rt
+        .playground_element("rename")
+        .expect("the dialog's first control")
+        .rect;
+    assert!(
+        inside(card, the_stage(&rt).rect),
+        "the dialog is inside the stage"
+    );
+
+    after_step(&mut rt, &mut ran, steps, 3);
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some("done"),
+        "Tab moves through the dialog"
+    );
+    after_step(&mut rt, &mut ran, steps, 4);
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some("playground-variant-0"),
+        "pinned Rune limit: Tab from the last control leaves for the side column"
+    );
+
+    let escape = steps
+        .iter()
+        .position(|s| s.press == script::Press::Escape)
+        .expect("the script presses Escape");
+    after_step(&mut rt, &mut ran, steps, escape);
+    assert!(
+        rt.playground_element("rename").is_none(),
+        "Escape closed the dialog"
+    );
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some("settings"),
+        "focus went back to its button"
+    );
+    assert!(
+        rt.playground_element("settings").is_some(),
+        "the Playground is still open on the story"
+    );
+}

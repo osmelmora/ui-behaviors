@@ -192,7 +192,7 @@ pub fn page(p: Pal, title: &str, note: &str) -> El {
 }
 
 pub fn caption(p: Pal, words: &str) -> El {
-    text(words.to_owned()).font(SMALL).color(p.muted)
+    text(words.to_owned()).font(SMALL).color(p.muted).wrap()
 }
 
 pub fn label(p: Pal, words: &str) -> El {
@@ -357,4 +357,58 @@ pub fn outside<S: 'static>(p: Pal, presses: usize, press: fn(&mut S)) -> El {
         .role("button")
         .label(presses.to_string())
         .on_press(press)
+}
+
+/// What a menu row shows at its start: nothing, a checkbox's check, or a radio's dot.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    None,
+    Check(bool),
+    Radio(bool),
+}
+
+/// One menu row. `active` is the row the keyboard or pointer is on, or whose submenu is open,
+/// filled with the accent, and `submenu` is whether it opens one, `Some(open)`.
+pub fn menu_row(
+    p: Pal,
+    words: &str,
+    mark: Mark,
+    active: bool,
+    disabled: bool,
+    submenu: Option<bool>,
+    rtl: bool,
+) -> El {
+    let ink = match (active, disabled) {
+        (_, true) => p.faint,
+        (true, false) => p.on_accent,
+        (false, false) => p.text,
+    };
+    let lead = match mark {
+        Mark::Check(true) => "✓",
+        Mark::Radio(true) => "●",
+        _ => "",
+    };
+    let chevron = match submenu {
+        Some(_) if rtl => "‹",
+        Some(_) => "›",
+        None => "",
+    };
+    row()
+        .w_full()
+        .h(ROW)
+        .px(8.0)
+        .gap(6.0)
+        .center_y()
+        .radius(4.0)
+        .fill(if active && !disabled {
+            p.accent
+        } else if active {
+            p.sunken
+        } else {
+            Color::TRANSPARENT
+        })
+        .press(p.press)
+        .child(text(lead).font(SMALL_STRONG).color(ink).w(12.0))
+        .child(text(words.to_owned()).font(BODY).color(ink).grow(1.0))
+        .child(text(chevron).font(STRONG).color(ink).w(10.0))
 }

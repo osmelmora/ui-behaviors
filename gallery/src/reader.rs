@@ -51,6 +51,8 @@ pub struct Heard {
     pub key: Option<String>,
     pub name: Option<String>,
     pub value: Option<String>,
+    /// Its description, where a tooltip's words land.
+    pub description: Option<String>,
     /// Selected, checked, expanded and disabled, in Rune's words.
     pub states: Vec<String>,
     /// Its position, and the set size it or its parent carries.
@@ -218,7 +220,9 @@ fn heard(tree: &Value) -> Option<Heard> {
         None => (focused, parent, None),
     };
     let text = |v: &Value| v.as_str().map(str::to_owned);
-    let value = text(&node["value"]).or_else(|| node["range"][0].as_f64().map(|x| format!("{x}")));
+    let value = text(&node["value"])
+        .filter(|v| !v.is_empty())
+        .or_else(|| node["range"][0].as_f64().map(|x| format!("{x}")));
     let shown = [
         "selected",
         "checked",
@@ -237,6 +241,7 @@ fn heard(tree: &Value) -> Option<Heard> {
         key: text(&node["key"]),
         name: text(&node["name"]),
         value,
+        description: text(&node["description"]),
         states: states(node)
             .into_iter()
             .filter(|s| shown.contains(s))
@@ -258,6 +263,9 @@ impl Heard {
         if let Some(value) = &self.value {
             parts.push(format!("value {value}"));
         }
+        if let Some(description) = &self.description {
+            parts.push(format!("described as “{description}”"));
+        }
         parts.extend(self.states.iter().cloned());
         match self.position {
             Some((k, Some(n))) => parts.push(format!("{k} of {n}")),
@@ -268,15 +276,15 @@ impl Heard {
             parts.push(format!("level {level}"));
         }
         if let Some(within) = &self.within {
-            parts.push(format!("(active in the {within})"));
+            parts.push(format!("in the {within}"));
         }
         parts.join(" · ")
     }
 }
 
-/// A missing property, in plain words.
-pub fn plain(u: &UnsupportedProperty) -> String {
-    let what = match u.semantics {
+/// A missing kind of property, in plain words.
+pub fn what(semantics: MissingSemantics) -> &'static str {
+    match semantics {
         MissingSemantics::Controls => "which element it controls",
         MissingSemantics::HasPopup => "that it opens a popup",
         MissingSemantics::Orientation => "its orientation",
@@ -296,13 +304,46 @@ pub fn plain(u: &UnsupportedProperty) -> String {
         MissingSemantics::FieldComboboxRole => "the combobox role on the field itself",
         MissingSemantics::PressToOpen => "a press on the text opening the list",
         MissingSemantics::SiblingPosition => "a row's position among its siblings",
-    };
+    }
+}
+
+/// One missing property, in plain words: what, where and what the pattern expected.
+pub fn plain(u: &UnsupportedProperty) -> String {
     let on = u
         .node_key
         .as_deref()
         .map(|k| format!(" (on {k})"))
         .unwrap_or_default();
-    format!("{what}{on}, expected {}", u.expected)
+    format!("{}{on}, expected {}", what(u.semantics), u.expected)
+}
+
+/// The missing properties, one line per kind: a kind met once reads in full, a kind met on
+/// many elements gives their count and the first.
+fn grouped(unsupported: &[UnsupportedProperty]) -> Vec<String> {
+    let mut kinds: Vec<MissingSemantics> = Vec::new();
+    for u in unsupported {
+        if !kinds.contains(&u.semantics) {
+            kinds.push(u.semantics);
+        }
+    }
+    kinds
+        .into_iter()
+        .map(|kind| {
+            let all: Vec<&UnsupportedProperty> =
+                unsupported.iter().filter(|u| u.semantics == kind).collect();
+            match all.as_slice() {
+                [one] => plain(one),
+                [first, ..] => format!(
+                    "{}, on {} elements, the first {} expecting {}",
+                    what(kind),
+                    all.len(),
+                    first.node_key.as_deref().unwrap_or("the pattern"),
+                    first.expected
+                ),
+                [] => String::new(),
+            }
+        })
+        .collect()
 }
 
 fn small(words: impl Into<String>, color: Color) -> El {
@@ -325,10 +366,9 @@ fn verdict(p: Pal, verdict: &Verdict) -> El {
             .child(small(format!("{} checks passed", report.assertions), ok))
             .child(small("Rune can't express:", p.muted))
             .children(
-                report
-                    .unsupported
-                    .iter()
-                    .map(|u| small(format!("• {}", plain(u)), p.text)),
+                grouped(&report.unsupported)
+                    .into_iter()
+                    .map(|line| small(format!("• {line}"), p.text)),
             ),
         Verdict::Checked(Err(PatternError::Assertion {
             step,
@@ -369,7 +409,7 @@ fn line(p: Pal, l: &Line) -> El {
         .w_full()
         .gap(2.0)
         .child(head)
-        .child(row().w_full().pl(52.0).child(small(heard, p.text)))
+        .child(col().w_full().pl(52.0).child(small(heard, p.text)))
         .children(l.said.as_ref().map(|s| {
             row()
                 .w_full()
