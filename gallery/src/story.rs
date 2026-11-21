@@ -162,6 +162,8 @@ impl<P: Staged + 'static> Entry for Def<P> {
                 move |p: &mut P, play: &mut Play<'_, P>| {
                     let v = &self.variants[p.slot().variant];
                     play.focus(v.start, true);
+                    // The steps, and what they start, run on the story's timers, so keep them going.
+                    crate::ticker::keep_awake(script::end(v.script) + crate::ticker::AFTER_INPUT);
                     // A recording whose script sends keys drives the story with them, so its
                     // keycaps are keys that reached the stage. R then only sets the start.
                     if script::recording_sends_keys() {

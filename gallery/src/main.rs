@@ -16,6 +16,14 @@ fn main() {
     // another thread draws a whole frame, which polls the story.
     let handle = app.handle();
     gallery::reader::start_with(story.map(String::as_str), move || handle.wake());
+    // The same wake keeps a story's own timers running while the stage is active. A headless
+    // run steps its frames itself, so there the ticker calls nothing.
+    let handle = app.handle();
+    gallery::ticker::start(move || {
+        if rune::tooling::headless_run().is_none() {
+            handle.wake();
+        }
+    });
     // A headless recording of the whole window shows the reader column, and its virtual clock
     // won't wait for the reader's thread, so it waits here, before the app starts. A still of
     // the stage alone shows no column and needs no wait.
