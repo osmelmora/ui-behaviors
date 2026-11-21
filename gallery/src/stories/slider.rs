@@ -11,7 +11,7 @@ use rune::{Cx, Direction, El, Tx, el, row};
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
 use crate::staged;
-use crate::story::{Def, Slot, Variant};
+use crate::story::{Check, Def, Slot, Variant};
 
 /// Along the track, in points.
 const TRACK: f32 = 300.0;
@@ -49,6 +49,23 @@ const VOLUME: Config = Config {
     vertical: false,
     rtl: false,
     words: percent,
+};
+
+fn dollars(v: f64) -> String {
+    format!("${v:.0}")
+}
+
+const PRICE: Config = Config {
+    name: "Price",
+    min: 0.0,
+    max: 500.0,
+    step: 5.0,
+    thumbs: &[("Minimum price", 100.0), ("Maximum price", 300.0)],
+    large: 10,
+    gap: 2,
+    vertical: false,
+    rtl: false,
+    words: dollars,
 };
 
 pub struct SliderStory {
@@ -138,11 +155,8 @@ fn track(p: Pal, s: &SliderStory) -> El {
                     .fill(p.accent),
             )
     } else {
-        let x = if s.config.rtl {
-            TRACK - start - len
-        } else {
-            start
-        };
+        // Rune mirrors an absolute place in a right to left layout itself.
+        let x = start;
         el().w(TRACK)
             .h(THICK)
             .child(
@@ -169,7 +183,7 @@ fn view(s: &SliderStory, cx: &mut Cx<SliderStory>) -> El {
     let widget = slider(p).view(s, cx, c.name, dir(c), track(p, s));
     let page = look::page(p, "Slider", "Arrows step by one, Shift with an arrow and the Page keys by ten, Home and End go to the ends. A press on the track drags the nearest thumb.")
         .child(row().child(look::stop::<SliderStory>(p, "before", "Before")))
-        .child(row().gap(16.0).center_y().px(THUMB / 2.0).py(8.0).child(look::label(p, c.name)).child(widget).child(look::caption(p, &values.join(" to ")).w(160.0)))
+        .child(row().gap(16.0).center_y().px(THUMB / 2.0).py(8.0).child(look::label(p, c.name)).child(widget).child(look::caption(p, &values.join(" to ")).w(160.0).dir(Direction::Ltr)))
         .child(row().child(look::stop::<SliderStory>(p, "after", "After")))
         .child(look::readouts().child(look::readout(p, "changes", "Changes", s.changes)).child(look::readout(p, "commits", "Commits", s.commits)));
     if c.rtl {
@@ -225,6 +239,25 @@ const SCRIPT: &[Step] = &[
     Step::key(Press::Tab, "Tab leaves"),
 ];
 
+const RANGE: &[Step] = &[
+    Step::key(Press::Tab, "Tab to the minimum"),
+    Step::key(Press::Right, "Right steps up by five dollars"),
+    Step::key(Press::PageUp, "Page Up takes ten steps"),
+    Step::key(Press::Tab, "Tab to the maximum"),
+    Step::key(Press::Home, "Home stops two steps above the minimum"),
+    Step::key(Press::Tab, "Shift Tab back to the minimum").shift(),
+    Step::key(Press::Home, "Home sends the minimum to the bottom"),
+];
+
+const RIGHT_TO_LEFT: &[Step] = &[
+    Step::key(Press::Tab, "Tab to the thumb"),
+    Step::key(Press::Left, "Left steps up, right to left"),
+    Step::key(Press::Left, "Left again"),
+    Step::key(Press::Right, "Right steps down"),
+    Step::key(Press::Up, "Up steps up in either direction"),
+    Step::key(Press::Tab, "Tab leaves"),
+];
+
 pub static DEF: Def<SliderStory> = Def {
     path: "Inputs/Slider",
     init: || with(VOLUME),
@@ -232,11 +265,32 @@ pub static DEF: Def<SliderStory> = Def {
     poll: None,
     size: (720.0, 480.0),
     widget: "level",
-    variants: &[Variant {
-        name: "Volume",
-        apply: |_| {},
-        start: "before",
-        script: SCRIPT,
-        pattern,
-    }],
+    variants: &[
+        Variant {
+            name: "Volume",
+            apply: |_| {},
+            start: "before",
+            script: SCRIPT,
+            check: Check::Pattern(pattern),
+        },
+        Variant {
+            name: "Price range",
+            apply: |s| *s = with(PRICE),
+            start: "before",
+            script: RANGE,
+            check: Check::Pattern(pattern),
+        },
+        Variant {
+            name: "Right to left",
+            apply: |s| {
+                *s = with(Config {
+                    rtl: true,
+                    ..VOLUME
+                })
+            },
+            start: "before",
+            script: RIGHT_TO_LEFT,
+            check: Check::Pattern(pattern),
+        },
+    ],
 };

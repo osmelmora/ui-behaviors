@@ -20,6 +20,8 @@ pub enum Verdict {
     Checked(Result<PatternReport, PatternError>),
     /// The check panicked, with these words.
     Stopped(String),
+    /// The variant runs no check, for this reason.
+    Skipped(&'static str),
 }
 
 /// One variant's report: the pattern verdict and the reader transcript of its script.
@@ -383,6 +385,7 @@ fn verdict(p: Pal, verdict: &Verdict) -> El {
             col().child(small(format!("The tree kept changing after: {step}"), bad))
         }
         Verdict::Stopped(words) => col().child(small(format!("The check stopped: {words}"), bad)),
+        Verdict::Skipped(why) => col().child(small(format!("Not checked: {why}"), p.muted)),
     }
 }
 

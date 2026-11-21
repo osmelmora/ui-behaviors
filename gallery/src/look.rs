@@ -376,7 +376,6 @@ pub fn menu_row(
     active: bool,
     disabled: bool,
     submenu: Option<bool>,
-    rtl: bool,
 ) -> El {
     let ink = match (active, disabled) {
         (_, true) => p.faint,
@@ -388,11 +387,8 @@ pub fn menu_row(
         Mark::Radio(true) => "●",
         _ => "",
     };
-    let chevron = match submenu {
-        Some(_) if rtl => "‹",
-        Some(_) => "›",
-        None => "",
-    };
+    // One glyph both ways: Rune mirrors it in a right to left run.
+    let chevron = if submenu.is_some() { "›" } else { "" };
     row()
         .w_full()
         .h(ROW)

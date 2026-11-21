@@ -10,11 +10,16 @@ use rune::{Cx, El, Transition, Tx, row, text};
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
 use crate::staged;
-use crate::story::{Def, Slot, Variant};
+use crate::story::{Check, Def, Slot, Variant};
 
 pub struct Drink {
-    name: &'static str,
-    enabled: bool,
+    pub(crate) name: &'static str,
+    pub(crate) enabled: bool,
+}
+
+/// The drinks, as rows.
+pub(crate) fn drinks() -> Vec<Drink> {
+    DRINKS.map(|(name, enabled)| Drink { name, enabled }).into()
 }
 
 impl Item for Drink {
@@ -34,6 +39,8 @@ pub struct SelectStory {
     overlays: Overlays,
     drinks: Vec<Drink>,
     coffee: behaviors::Select<&'static str>,
+    /// The value at the start.
+    value: Option<&'static str>,
     log: Vec<&'static str>,
     outside: usize,
     slot: Slot,
@@ -43,7 +50,7 @@ staged!(SelectStory);
 
 const WINDOW: Window<SelectStory> = window!(SelectStory => overlays);
 
-const DRINKS: [(&str, bool); 7] = [
+pub(crate) const DRINKS: [(&str, bool); 7] = [
     ("Americano", true),
     ("Cappuccino", true),
     ("Cortado", false),
@@ -54,10 +61,15 @@ const DRINKS: [(&str, bool); 7] = [
 ];
 
 fn init() -> SelectStory {
+    starting_on(Some("Latte"))
+}
+
+fn starting_on(value: Option<&'static str>) -> SelectStory {
     SelectStory {
         overlays: Overlays::new(),
-        drinks: DRINKS.map(|(name, enabled)| Drink { name, enabled }).into(),
-        coffee: behaviors::Select::new(Some("Latte")),
+        drinks: drinks(),
+        coffee: behaviors::Select::new(value),
+        value,
         log: Vec::new(),
         outside: 0,
         slot: Slot::default(),
@@ -121,7 +133,7 @@ fn pattern(s: &SelectStory) -> Pattern {
                 enabled: d.enabled,
             })
             .collect(),
-        value: s.coffee.value().map(|v| (*v).to_owned()),
+        value: s.value.map(str::to_owned),
         disabled: false,
         closed_typeahead: vec![
             typed("m", false, "Macchiato"),
@@ -151,6 +163,17 @@ const SCRIPT: &[Step] = &[
     Step::key(Press::Escape, "Escape cancels, focus goes back"),
 ];
 
+const SOLD_OUT: &[Step] = &[
+    Step::key(Press::Tab, "Tab to the trigger, on a sold out value"),
+    Step::key(Press::Enter, "Enter opens the list"),
+    Step::key(Press::Down, "Down to the next option"),
+    Step::key(Press::Enter, "Enter chooses it"),
+    Step::key(
+        Press::Text("a"),
+        "Typing a on the closed trigger picks Americano",
+    ),
+];
+
 pub static DEF: Def<SelectStory> = Def {
     path: "Inputs/Select",
     init,
@@ -158,11 +181,20 @@ pub static DEF: Def<SelectStory> = Def {
     poll: Some(poll),
     size: (640.0, 480.0),
     widget: "coffee",
-    variants: &[Variant {
-        name: "Coffee",
-        apply: |_| {},
-        start: "before",
-        script: SCRIPT,
-        pattern,
-    }],
+    variants: &[
+        Variant {
+            name: "Coffee",
+            apply: |_| {},
+            start: "before",
+            script: SCRIPT,
+            check: Check::Pattern(pattern),
+        },
+        Variant {
+            name: "Sold out value",
+            apply: |s| *s = starting_on(Some("Cortado")),
+            start: "before",
+            script: SOLD_OUT,
+            check: Check::Pattern(pattern),
+        },
+    ],
 };

@@ -12,7 +12,7 @@ use rune::{Cx, El, Transition, Tx, row, text};
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
 use crate::staged;
-use crate::story::{Def, Slot, Variant};
+use crate::story::{Check, Def, Slot, Variant};
 
 pub struct Fruit {
     name: &'static str,
@@ -237,6 +237,14 @@ const SCRIPT: &[Step] = &[
     Step::key(Press::Escape, "Escape closes it"),
 ];
 
+const INLINE: &[Step] = &[
+    Step::key(Press::Tab, "Tab to the field"),
+    Step::key(Press::Text("b"), "Typing b completes the first b fruit"),
+    Step::key(Press::Text("l"), "bl completes the next"),
+    Step::key(Press::Enter, "Enter commits the fruit the field spells"),
+    Step::key(Press::Tab, "Tab leaves"),
+];
+
 pub static DEF: Def<ComboboxStory> = Def {
     path: "Inputs/Combobox",
     init: || with(STRICT),
@@ -244,11 +252,25 @@ pub static DEF: Def<ComboboxStory> = Def {
     poll: Some(poll),
     size: (720.0, 520.0),
     widget: "fruit/box",
-    variants: &[Variant {
-        name: "Strict",
-        apply: |_| {},
-        start: "before",
-        script: SCRIPT,
-        pattern,
-    }],
+    variants: &[
+        Variant {
+            name: "Strict",
+            apply: |_| {},
+            start: "before",
+            script: SCRIPT,
+            check: Check::Pattern(pattern),
+        },
+        Variant {
+            name: "Inline completion",
+            apply: |s| {
+                *s = with(Config {
+                    inline: true,
+                    ..STRICT
+                })
+            },
+            start: "before",
+            script: INLINE,
+            check: Check::Pattern(pattern),
+        },
+    ],
 };

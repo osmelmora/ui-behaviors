@@ -4,15 +4,17 @@
 use behaviors::Overlays;
 use behaviors::popup::{CloseReason, Input};
 use behaviors_rune::testing::{
-    DialogPattern, OverlayFixture, Pattern, PopoverPattern, TooltipPattern,
+    DialogPattern, ExpectedOption, OverlayFixture, Pattern, PopoverPattern, SelectInDialogPattern,
+    TooltipPattern,
 };
-use behaviors_rune::{Dialog, Layer, Popover, Tooltip, Window, window};
-use rune::{Cx, El, TextEdit, Transition, Tx, col, el, row, text, text_input};
+use behaviors_rune::{Dialog, Layer, PartKey, Popover, Select, Tooltip, Window, lens, window};
+use rune::{Cx, El, Key, KeyEvent, Mods, TextEdit, Transition, Tx, col, el, row, text, text_input};
 
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
 use crate::staged;
-use crate::story::{Def, Slot, Variant};
+use crate::stories::select::{Drink, drinks};
+use crate::story::{Check, Def, Slot, Variant};
 
 fn fixture(trigger: &str, name: &str) -> OverlayFixture {
     OverlayFixture {
@@ -42,10 +44,22 @@ fn action(p: Pal, key: &str, words: &str) -> El {
         .focusable(true)
 }
 
+/// What the dialog story's dialog is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DialogKind {
+    Settings,
+    Alert,
+    /// A dialog with a select inside: a modal opened from another modal.
+    Order,
+}
+
 pub struct DialogStory {
     overlays: Overlays,
+    kind: DialogKind,
     locked: bool,
     outside: usize,
+    drinks: Vec<Drink>,
+    coffee: behaviors::Select<&'static str>,
     slot: Slot,
 }
 
@@ -53,44 +67,123 @@ staged!(DialogStory);
 
 const DIALOG_WINDOW: Window<DialogStory> = window!(DialogStory => overlays);
 
-fn settings(p: Pal) -> Dialog<DialogStory> {
-    Dialog::new("settings", DIALOG_WINDOW)
-        .trigger(move |_, t| look::trigger(p, t.name, t.open, 140.0))
-        .surface(move |_| dialog_surface(p))
+/// The alert dialog's least destructive action, where focus opens.
+const KEEP: PartKey = PartKey("keep");
+
+impl DialogKind {
+    /// The trigger's name, and the dialog's title.
+    fn name(self) -> &'static str {
+        match self {
+            DialogKind::Settings => "Settings",
+            DialogKind::Alert => "Delete project",
+            DialogKind::Order => "Order",
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            DialogKind::Settings => "Changes apply at once.",
+            DialogKind::Alert => "Its files go too, and this can't be undone.",
+            DialogKind::Order => "Pick a drink, then apply.",
+        }
+    }
+}
+
+/// The dialog's wiring without its look, for handlers that close it.
+fn dialog_wiring(kind: DialogKind) -> Dialog<DialogStory> {
+    let dialog = match kind {
+        DialogKind::Alert => Dialog::alert("settings", DIALOG_WINDOW, KEEP),
+        _ => Dialog::new("settings", DIALOG_WINDOW),
+    };
+    dialog
         .transition(Transition::none())
         .dismissible(|s: &DialogStory| !s.locked)
 }
 
+fn settings(p: Pal, kind: DialogKind) -> Dialog<DialogStory> {
+    dialog_wiring(kind)
+        .trigger(move |_, t| look::trigger(p, t.name, t.open, 160.0))
+        .surface(move |_| dialog_surface(p))
+}
+
 fn close_settings(s: &mut DialogStory, tx: &mut Tx) {
-    Dialog::new("settings", DIALOG_WINDOW).dispatch(s, Input::Close(CloseReason::Programmatic), tx);
+    dialog_wiring(s.kind).dispatch(s, Input::Close(CloseReason::Programmatic), tx);
+}
+
+fn coffee(p: Pal) -> Select<DialogStory, Vec<Drink>> {
+    Select::new(
+        "coffee",
+        DIALOG_WINDOW,
+        lens!(DialogStory => drinks, coffee),
+    )
+    .trigger(move |_, t| look::trigger(p, t.value.as_deref().unwrap_or("Pick one"), t.open, 180.0))
+    .surface(move |_| look::surface(p).w(180.0))
+    // A story has no app-level key handler, and keys in the open list don't reach the layer's
+    // root, so the app's shortcut sits on the options too, which hold focus then.
+    .row(move |_, r| look::list_row(p, &r.label, r.selected, false, r.disabled).on_key(shortcut))
+    .highlight(look::highlight(p))
+    .transition(Transition::none())
+}
+
+/// The app's own shortcut: Control K closes the dialog, as an app would on a timer or a
+/// message.
+fn shortcut(s: &mut DialogStory, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let closes = ev.key == Key::Text("k".into()) && ev.mods.ctrl;
+    if closes {
+        close_settings(s, tx);
+    }
+    closes
+}
+
+fn dialog_content(
+    p: Pal,
+    s: &DialogStory,
+    cx: &mut Cx<DialogStory>,
+    inner: &mut Layer<DialogStory>,
+) -> El {
+    let kind = s.kind;
+    let lock = if s.locked {
+        "Allow Escape"
+    } else {
+        "Refuse Escape"
+    };
+    let lock = action(p, "lock", lock)
+        .w(130.0)
+        .on_press(|s: &mut DialogStory| s.locked = !s.locked);
+    let head = col()
+        .gap(12.0)
+        .child(inner.title(text(kind.name()).font(look::TITLE).color(p.text)))
+        .child(inner.description(look::caption(p, kind.description())));
+    let actions = match kind {
+        DialogKind::Settings => row()
+            .gap(8.0)
+            .child(action(p, "rename", "Rename"))
+            .child(lock)
+            .child(action(p, "done", "Done").on_press_tx(close_settings)),
+        DialogKind::Alert => row()
+            .gap(8.0)
+            .child(action(p, "delete", "Delete").on_press_tx(close_settings))
+            .child(lock)
+            .child(inner.cancel(
+                KEEP,
+                action(p, "keep", "Keep it").on_press_tx(close_settings),
+            )),
+        DialogKind::Order => row()
+            .gap(8.0)
+            .center_y()
+            .child(coffee(p).view(s, cx, "Coffee", inner))
+            .child(action(p, "apply", "Apply").on_press_tx(close_settings)),
+    };
+    head.child(actions)
 }
 
 fn dialog_view(s: &DialogStory, cx: &mut Cx<DialogStory>) -> El {
     let p = look::pal(cx);
-    let mut layer = Layer::new(DIALOG_WINDOW, s);
-    let dialog = settings(p).view(s, cx, "Settings", &mut layer, move |s, _, inner| {
-        let lock = if s.locked {
-            "Allow Escape"
-        } else {
-            "Refuse Escape"
-        };
-        col()
-            .gap(12.0)
-            .child(inner.title(text("Settings").font(look::TITLE).color(p.text)))
-            .child(inner.description(look::caption(p, "Changes apply at once.")))
-            .child(
-                row()
-                    .gap(8.0)
-                    .child(action(p, "rename", "Rename"))
-                    .child(
-                        action(p, "lock", lock)
-                            .w(130.0)
-                            .on_press(|s: &mut DialogStory| s.locked = !s.locked),
-                    )
-                    .child(action(p, "done", "Done").on_press_tx(close_settings)),
-            )
+    let mut layer = Layer::new(DIALOG_WINDOW, s).on_key(shortcut);
+    let dialog = settings(p, s.kind).view(s, cx, s.kind.name(), &mut layer, move |s, cx, inner| {
+        dialog_content(p, s, cx, inner)
     });
-    let page = look::page(p, "Dialog", "Return or Space opens it on its first control. Escape closes it and focus goes back to the button. On this stage Tab can leave it for the side column, a Playground limit.")
+    let page = look::page(p, "Dialog", "Return or Space opens it. Escape closes it and focus goes back to the button. On this stage Tab can leave it for the side column, a Playground limit.")
         .child(row().child(outside(p, s.outside, |s: &mut DialogStory| s.outside += 1)))
         .child(row().child(look::stop::<DialogStory>(p, "before", "Before")))
         .child(row().child(dialog))
@@ -104,15 +197,50 @@ fn dialog_poll(s: &mut DialogStory, now: f64, tx: &mut Tx) -> bool {
     DIALOG_WINDOW.poll(s, now, tx)
 }
 
-fn dialog_pattern(_: &DialogStory) -> Pattern {
-    Pattern::Dialog(DialogPattern {
-        fixture: fixture("settings", "Settings"),
-        title: "Settings".into(),
-        description: Some("Changes apply at once.".into()),
-        initial_focus: "rename".into(),
-        stops: vec!["rename".into(), "lock".into(), "done".into()],
-        close_key: "done".into(),
+fn dialog_pattern(s: &DialogStory) -> Pattern {
+    let (initial, stops, close) = match s.kind {
+        DialogKind::Alert => (
+            "settings/keep",
+            ["delete", "lock", "settings/keep"],
+            "settings/keep",
+        ),
+        _ => ("rename", ["rename", "lock", "done"], "done"),
+    };
+    let pattern = DialogPattern {
+        fixture: fixture("settings", s.kind.name()),
+        title: s.kind.name().into(),
+        description: Some(s.kind.description().into()),
+        initial_focus: initial.into(),
+        stops: stops.map(String::from).into(),
+        close_key: close.into(),
         refuse_toggle: Some("lock".into()),
+    };
+    match s.kind {
+        DialogKind::Alert => Pattern::AlertDialog(pattern),
+        _ => Pattern::Dialog(pattern),
+    }
+}
+
+fn order_pattern(s: &DialogStory) -> Pattern {
+    Pattern::SelectInDialog(SelectInDialogPattern {
+        dialog: fixture("settings", s.kind.name()),
+        title: s.kind.name().into(),
+        select_key: "coffee".into(),
+        select_name: "Coffee".into(),
+        options: s
+            .drinks
+            .iter()
+            .map(|d| ExpectedOption {
+                name: d.name.into(),
+                enabled: d.enabled,
+            })
+            .collect(),
+        after_select_key: "apply".into(),
+        close_dialog_key: Key::Text("k".into()),
+        close_dialog_mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
     })
 }
 
@@ -126,25 +254,67 @@ const DIALOG_SCRIPT: &[Step] = &[
     Step::key(Press::Escape, "Escape closes it, focus goes back"),
 ];
 
-pub static DIALOG: Def<DialogStory> = Def {
-    path: "Overlays/Dialog",
-    init: || DialogStory {
+const ALERT_SCRIPT: &[Step] = &[
+    Step::key(Press::Tab, "Tab to the button"),
+    Step::key(Press::Enter, "Return opens it on Keep it, the safe choice"),
+    Step::key(Press::Tab, "Shift Tab").shift(),
+    Step::key(Press::Space, "Space refuses Escape"),
+    Step::key(Press::Escape, "Escape is refused, it stays open"),
+    Step::key(Press::Space, "Space allows Escape again"),
+    Step::key(Press::Escape, "Escape closes it, focus goes back"),
+];
+
+const ORDER_SCRIPT: &[Step] = &[
+    Step::key(Press::Tab, "Tab to the button"),
+    Step::key(Press::Enter, "Return opens the dialog on the select"),
+    Step::key(Press::Space, "Space opens the list over the dialog"),
+    Step::key(Press::Down, "Down to the next option"),
+    Step::key(Press::Escape, "Escape closes only the list"),
+    Step::key(Press::Escape, "Escape closes the dialog"),
+];
+
+fn with_kind(kind: DialogKind) -> DialogStory {
+    DialogStory {
         overlays: Overlays::new(),
+        kind,
         locked: false,
         outside: 0,
+        drinks: drinks(),
+        coffee: behaviors::Select::new(Some("Latte")),
         slot: Slot::default(),
-    },
+    }
+}
+
+pub static DIALOG: Def<DialogStory> = Def {
+    path: "Overlays/Dialog",
+    init: || with_kind(DialogKind::Settings),
     view: dialog_view,
     poll: Some(dialog_poll),
     size: (720.0, 520.0),
     widget: "settings",
-    variants: &[Variant {
-        name: "Dialog",
-        apply: |_| {},
-        start: "before",
-        script: DIALOG_SCRIPT,
-        pattern: dialog_pattern,
-    }],
+    variants: &[
+        Variant {
+            name: "Dialog",
+            apply: |_| {},
+            start: "before",
+            script: DIALOG_SCRIPT,
+            check: Check::Pattern(dialog_pattern),
+        },
+        Variant {
+            name: "Alert dialog",
+            apply: |s| s.kind = DialogKind::Alert,
+            start: "before",
+            script: ALERT_SCRIPT,
+            check: Check::Pattern(dialog_pattern),
+        },
+        Variant {
+            name: "Select inside",
+            apply: |s| s.kind = DialogKind::Order,
+            start: "before",
+            script: ORDER_SCRIPT,
+            check: Check::Pattern(order_pattern),
+        },
+    ],
 };
 
 pub struct PopoverStory {
@@ -266,7 +436,7 @@ pub static POPOVER: Def<PopoverStory> = Def {
         apply: |_| {},
         start: "before",
         script: POPOVER_SCRIPT,
-        pattern: popover_pattern,
+        check: Check::Pattern(popover_pattern),
     }],
 };
 
@@ -365,6 +535,6 @@ pub static TOOLTIP: Def<TooltipStory> = Def {
         apply: |_| {},
         start: "before",
         script: TOOLTIP_SCRIPT,
-        pattern: tooltip_pattern,
+        check: Check::Pattern(tooltip_pattern),
     }],
 };

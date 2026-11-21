@@ -17,7 +17,7 @@ use rune::{Color, Cx, Direction, El, KeyEvent, Tx, col, el, row, text};
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
 use crate::staged;
-use crate::story::{Def, Slot, Variant};
+use crate::story::{Check, Def, Slot, Variant};
 
 /// The outline, one row a line: two spaces a level, `!` disabled, `+` expanded at first, `?`
 /// children that load when it opens.
@@ -50,7 +50,12 @@ const LAZY: &str = "Shared drive";
 const COLLAPSES: &str = "Music";
 /// How long the shared drive takes to answer on its own.
 const LOAD_SECS: f64 = 0.8;
-const ROWS_SHOWN: f32 = 12.0;
+/// Rows the tree shows at once: every row the outline can show, lazy files included. The
+/// pattern check presses the last visible row where its bounds say it is, so that row has to
+/// be in view.
+const ROWS_SHOWN: f32 = 21.0;
+/// A row's height, shorter than other lists' so the whole outline fits.
+const ROW: f32 = 22.0;
 
 #[derive(Clone, Debug)]
 struct Node {
@@ -185,7 +190,7 @@ fn sidebar() -> Tree<TreeStory, Files> {
     Tree::new(
         "files",
         lens!(TreeStory => files, sidebar),
-        RowHeight::fixed(look::ROW).expect("a row height"),
+        RowHeight::fixed(ROW).expect("a row height"),
     )
     .on_load(|s: &mut TreeStory, load, tx: &mut Tx| {
         s.loads += 1;
@@ -219,7 +224,7 @@ fn row_look(p: Pal, rtl: bool, r: &TreeRowView<'_, String>) -> El {
     );
     let base = row()
         .w_full()
-        .h(look::ROW)
+        .h(ROW)
         .pl(6.0 + 16.0 * (r.level - 1) as f32)
         .pr(6.0)
         .gap(4.0)
@@ -301,7 +306,7 @@ fn view(s: &TreeStory, cx: &mut Cx<TreeStory>) -> El {
     let rtl = s.dir == LayoutDirection::RightToLeft;
     let host = col()
         .w(300.0)
-        .h(ROWS_SHOWN * look::ROW + 8.0)
+        .h(ROWS_SHOWN * ROW + 8.0)
         .padding(4.0)
         .radius(look::RADIUS)
         .fill(p.surface)
@@ -310,7 +315,7 @@ fn view(s: &TreeStory, cx: &mut Cx<TreeStory>) -> El {
     let tree = sidebar()
         .row(move |_, r| row_look(p, rtl, r))
         .view(s, cx, host, "Files", s.dir);
-    let controls = row()
+    let controls = col()
         .gap(8.0)
         .child(
             button(p, "succeed", "Finish loading")
@@ -328,17 +333,26 @@ fn view(s: &TreeStory, cx: &mut Cx<TreeStory>) -> El {
         ));
     let page = look::page(p, "Tree", "Arrows walk the visible rows, Right and Left open and close, typing jumps by name. The shared drive loads its files when it opens.")
         .child(row().child(look::stop::<TreeStory>(p, "before", "Before")))
-        .child(col().child(tree).on_key(|s: &mut TreeStory, _: &KeyEvent, _: &mut Tx| {
-            s.app_keys += 1;
-            false
-        }))
-        .child(row().child(look::stop::<TreeStory>(p, "after", "After")))
-        .child(controls)
         .child(
-            look::readouts()
-                .child(look::readout(p, "actions", "Actions", s.actions))
-                .child(look::readout(p, "loads", "Loads", s.loads))
-                .child(look::readout(p, "app-keys", "Keys that reached the app", s.app_keys)),
+            row()
+                .gap(24.0)
+                .child(col().child(tree).on_key(|s: &mut TreeStory, _: &KeyEvent, _: &mut Tx| {
+                    s.app_keys += 1;
+                    false
+                }))
+                .child(
+                    col()
+                        .gap(12.0)
+                        .child(row().child(look::stop::<TreeStory>(p, "after", "After")))
+                        .child(controls)
+                        .child(
+                            col()
+                                .gap(6.0)
+                                .child(look::readout(p, "actions", "Actions", s.actions))
+                                .child(look::readout(p, "loads", "Loads", s.loads))
+                                .child(look::readout(p, "app-keys", "Keys that reached the app", s.app_keys)),
+                        ),
+                ),
         );
     if rtl {
         page.dir(Direction::Rtl)
@@ -414,6 +428,44 @@ const SCRIPT: &[Step] = &[
     Step::key(Press::Enter, "Enter selects it"),
 ];
 
+const MULTIPLE: &[Step] = &[
+    Step::key(Press::Tab, "Tab into the tree"),
+    Step::key(Press::Space, "Space selects Documents"),
+    Step::key(Press::Down, "Down moves without selecting"),
+    Step::key(Press::Down, "Shift Down extends the selection").shift(),
+    Step::key(Press::Text("a"), "Command A toggles every row").cmd(),
+];
+
+const RIGHT_TO_LEFT: &[Step] = &[
+    Step::key(Press::Tab, "Tab into the tree"),
+    Step::key(Press::Left, "Left opens Documents, right to left"),
+    Step::key(Press::Left, "Left steps into it"),
+    Step::key(Press::Right, "Right goes back to its parent"),
+    Step::key(Press::Right, "Right closes it"),
+];
+
+const THOUSANDS: &[Step] = &[
+    Step::key(Press::Tab, "Tab into the tree"),
+    Step::key(Press::End, "End goes to the last of the log files"),
+    Step::key(Press::Up, "Up to the one before"),
+    Step::key(Press::Left, "Left goes up to Server logs"),
+    Step::key(Press::Left, "Left closes it, ten thousand rows fewer"),
+    Step::key(Press::Home, "Home goes back to the first row"),
+];
+
+/// How many log files the large variant lists.
+const LOGS: usize = 10_000;
+const LOGS_BRANCH: &str = "Server logs";
+
+/// Adds a top-level branch of ten thousand files, open.
+fn add_logs(s: &mut TreeStory) {
+    s.files.add(None, LOGS_BRANCH);
+    let names: Vec<String> = (1..=LOGS).map(|i| format!("log {i:05}.txt")).collect();
+    s.files.list(LOGS_BRANCH, &names);
+    s.expanded.push(LOGS_BRANCH.to_owned());
+    s.sidebar = Pure::single(false).with_expanded(s.expanded.clone()).into();
+}
+
 pub static DEF: Def<TreeStory> = Def {
     path: "Lists/Tree",
     init: || with(Pure::single(false)),
@@ -421,11 +473,39 @@ pub static DEF: Def<TreeStory> = Def {
     poll: Some(poll),
     size: (720.0, 720.0),
     widget: "files",
-    variants: &[Variant {
-        name: "Single",
-        apply: |_| {},
-        start: "before",
-        script: SCRIPT,
-        pattern,
-    }],
+    variants: &[
+        Variant {
+            name: "Single",
+            apply: |_| {},
+            start: "before",
+            script: SCRIPT,
+            check: Check::Pattern(pattern),
+        },
+        Variant {
+            name: "Multiple",
+            apply: |s| {
+                *s = with(Pure::multiple());
+                s.multiple = true;
+            },
+            start: "before",
+            script: MULTIPLE,
+            check: Check::Pattern(pattern),
+        },
+        Variant {
+            name: "Right to left",
+            apply: |s| s.dir = LayoutDirection::RightToLeft,
+            start: "before",
+            script: RIGHT_TO_LEFT,
+            check: Check::Pattern(pattern),
+        },
+        Variant {
+            name: "Ten thousand rows",
+            apply: add_logs,
+            start: "before",
+            script: THOUSANDS,
+            check: Check::Skipped(
+                "the pattern check compares every visible row with the rows in the accessibility tree, and a virtual tree mounts only the rows near its view",
+            ),
+        },
+    ],
 };

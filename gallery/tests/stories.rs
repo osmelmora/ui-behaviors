@@ -3,60 +3,107 @@
 
 use std::time::Duration;
 
-use behaviors_rune::testing::{MissingSemantics, PatternError};
+use behaviors_rune::testing::{MissingSemantics, PatternError, PatternReport};
 use gallery::reader::{self, Verdict};
 use gallery::script;
 use rune::{App, Env};
 
 use MissingSemantics::*;
 
-/// What `check_pattern` says of each variant: `None` passes outright, `Some` lists the kinds
-/// of property Rune can't express, each once, in the order the checker first meets it.
-const VERDICTS: &[(&str, &str, Option<&[MissingSemantics]>)] = &[
-    ("Navigation/Tabs", "Automatic", Some(&[Controls])),
+/// What each variant's pattern verdict must be.
+#[derive(Debug, PartialEq)]
+enum Expect {
+    /// Every check passes and nothing is missing.
+    Pass,
+    /// Every check passes; these kinds of property are missing, each once, in the order the
+    /// checker first meets them.
+    Missing(&'static [MissingSemantics]),
+    /// The variant runs no check.
+    Skipped,
+}
+
+use Expect::*;
+
+const COMBOBOX: &[MissingSemantics] = &[
+    UnseenOutsidePress,
+    PressToOpen,
+    AutoComplete,
+    Controls,
+    HasPopup,
+    FieldComboboxRole,
+];
+const SELECT: &[MissingSemantics] = &[HasPopup, Controls, ExpandedWhileOpen];
+const SUBMENU: &[MissingSemantics] = &[HasPopup, ExpandedWhileOpen, Owns];
+const DIALOG: &[MissingSemantics] = &[ExpandedWhileOpen, HasPopup];
+
+const VERDICTS: &[(&str, &str, Expect)] = &[
+    ("Navigation/Tabs", "Automatic", Missing(&[Controls])),
+    ("Navigation/Tabs", "Manual", Missing(&[Controls])),
+    ("Navigation/Tabs", "Right to left", Missing(&[Controls])),
     (
-        "Inputs/Select",
-        "Coffee",
-        Some(&[HasPopup, Controls, ExpandedWhileOpen]),
+        "Navigation/Tabs",
+        "Vertical",
+        Missing(&[Controls, Orientation]),
     ),
-    ("Lists/Native listbox", "Single", None),
-    ("Lists/Virtual listbox", "Single", None),
-    ("Inputs/Slider", "Volume", Some(&[Orientation])),
+    ("Inputs/Slider", "Volume", Missing(&[Orientation])),
+    ("Inputs/Slider", "Price range", Missing(&[Orientation])),
+    ("Inputs/Slider", "Right to left", Missing(&[Orientation])),
+    ("Inputs/Combobox", "Strict", Missing(COMBOBOX)),
+    ("Inputs/Combobox", "Inline completion", Missing(COMBOBOX)),
+    ("Inputs/Select", "Coffee", Missing(SELECT)),
+    ("Inputs/Select", "Sold out value", Missing(SELECT)),
+    ("Lists/Native listbox", "Single", Pass),
+    ("Lists/Native listbox", "Banana selected", Pass),
+    ("Lists/Virtual listbox", "Single", Pass),
     (
-        "Menus/Menu button",
-        "Left to right",
-        Some(&[HasPopup, ExpandedWhileOpen, Owns]),
+        "Lists/Virtual listbox",
+        "Multiple",
+        Missing(&[Multiselectable]),
     ),
+    ("Lists/Tree", "Single", Missing(&[SiblingPosition])),
+    (
+        "Lists/Tree",
+        "Multiple",
+        Missing(&[Multiselectable, SiblingPosition]),
+    ),
+    ("Lists/Tree", "Right to left", Missing(&[SiblingPosition])),
+    ("Lists/Tree", "Ten thousand rows", Skipped),
+    ("Menus/Menu button", "Left to right", Missing(SUBMENU)),
+    ("Menus/Menu button", "Right to left", Missing(SUBMENU)),
     (
         "Menus/Context menu",
         "Over an area",
-        Some(&[ContextMenuSwitch]),
+        Missing(&[ContextMenuSwitch]),
     ),
+    ("Overlays/Dialog", "Dialog", Missing(DIALOG)),
+    ("Overlays/Dialog", "Alert dialog", Missing(DIALOG)),
     (
         "Overlays/Dialog",
-        "Dialog",
-        Some(&[ExpandedWhileOpen, HasPopup]),
+        "Select inside",
+        Missing(&[ParentModalHidden, HasPopup, Controls, ExpandedWhileOpen]),
     ),
     (
         "Overlays/Popover",
         "Flow",
-        Some(&[UnseenOutsidePress, HasPopup, Controls]),
+        Missing(&[UnseenOutsidePress, HasPopup, Controls]),
     ),
-    ("Overlays/Tooltip", "Two triggers", Some(&[TooltipReadOnce])),
-    ("Lists/Tree", "Single", Some(&[SiblingPosition])),
     (
-        "Inputs/Combobox",
-        "Strict",
-        Some(&[
-            UnseenOutsidePress,
-            PressToOpen,
-            AutoComplete,
-            Controls,
-            HasPopup,
-            FieldComboboxRole,
-        ]),
+        "Overlays/Tooltip",
+        "Two triggers",
+        Missing(&[TooltipReadOnce]),
     ),
 ];
+
+/// The kinds of missing property, each once, in the order first met.
+fn kinds(report: &PatternReport) -> Vec<MissingSemantics> {
+    let mut kinds = Vec::new();
+    for u in &report.unsupported {
+        if !kinds.contains(&u.semantics) {
+            kinds.push(u.semantics);
+        }
+    }
+    kinds
+}
 
 const FRAME: f64 = 1.0 / 60.0;
 
@@ -93,26 +140,21 @@ fn every_variant_has_its_known_verdict_and_a_whole_transcript() {
             let what = format!("{} / {name}", entry.path());
             let report = reader::wait(entry.path(), i, Duration::from_secs(900))
                 .unwrap_or_else(|| panic!("{what}: no report"));
-            let verdict = match &report.verdict {
-                Verdict::Checked(Ok(_)) => None,
-                Verdict::Checked(Err(PatternError::UnsupportedSemantics(r))) => {
-                    let mut kinds = Vec::new();
-                    for u in &r.unsupported {
-                        if !kinds.contains(&u.semantics) {
-                            kinds.push(u.semantics);
-                        }
-                    }
-                    Some(kinds)
-                }
-                other => panic!("{what}: {other:?}"),
-            };
-            let expected = VERDICTS
+            let expected = &VERDICTS
                 .iter()
                 .find(|(path, variant, _)| *path == entry.path() && *variant == name)
                 .unwrap_or_else(|| panic!("{what}: no expected verdict"))
-                .2
-                .map(<[MissingSemantics]>::to_vec);
-            assert_eq!(verdict, expected, "{what}");
+                .2;
+            match (&report.verdict, expected) {
+                (Verdict::Checked(Ok(_)), Pass) | (Verdict::Skipped(_), Skipped) => {}
+                (
+                    Verdict::Checked(Err(PatternError::UnsupportedSemantics(r))),
+                    Missing(kinds_expected),
+                ) => {
+                    assert_eq!(kinds(r), kinds_expected.to_vec(), "{what}")
+                }
+                (other, expected) => panic!("{what}: {other:?}, expected {expected:?}"),
+            }
             assert_eq!(report.replay_stopped, None, "{what}");
             assert_eq!(
                 report.lines.len(),

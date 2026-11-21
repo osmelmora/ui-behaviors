@@ -12,7 +12,7 @@ use rune::{Cx, Direction, El, KeyEvent, Tx, col, row, text};
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
 use crate::staged;
-use crate::story::{Def, Slot, Variant};
+use crate::story::{Check, Def, Slot, Variant};
 
 pub struct Tab {
     name: &'static str,
@@ -264,6 +264,34 @@ const AUTOMATIC: &[Step] = &[
     Step::key(Press::Right, "Wraps to the first"),
 ];
 
+const MANUAL: &[Step] = &[
+    Step::key(Press::Tab, "Tab into the strip"),
+    Step::key(Press::Right, "Right moves focus only"),
+    Step::key(Press::Right, "Right again, still no selection"),
+    Step::key(Press::Enter, "Enter selects the focused tab"),
+    Step::key(Press::Home, "Home goes to the first tab"),
+    Step::key(Press::Space, "Space selects it"),
+];
+
+const RIGHT_TO_LEFT: &[Step] = &[
+    Step::key(Press::Tab, "Tab into the strip"),
+    Step::key(
+        Press::Left,
+        "Left is next, right to left: disabled, focus only",
+    ),
+    Step::key(Press::Left, "Left again selects it"),
+    Step::key(Press::Right, "Right goes back"),
+    Step::key(Press::End, "End goes to the last tab"),
+];
+
+const VERTICAL: &[Step] = &[
+    Step::key(Press::Tab, "Tab into the strip"),
+    Step::key(Press::Down, "Down is next: disabled, focus only"),
+    Step::key(Press::Down, "Down again selects it"),
+    Step::key(Press::Right, "Right belongs to the page, not the strip"),
+    Step::key(Press::Up, "Up goes back"),
+];
+
 pub static DEF: Def<TabsStory> = Def {
     path: "Navigation/Tabs",
     init,
@@ -271,11 +299,43 @@ pub static DEF: Def<TabsStory> = Def {
     poll: None,
     size: (640.0, 420.0),
     widget: "tabs",
-    variants: &[Variant {
-        name: "Automatic",
-        apply: configure,
-        start: "before",
-        script: AUTOMATIC,
-        pattern,
-    }],
+    variants: &[
+        Variant {
+            name: "Automatic",
+            apply: configure,
+            start: "before",
+            script: AUTOMATIC,
+            check: Check::Pattern(pattern),
+        },
+        Variant {
+            name: "Manual",
+            apply: |s| {
+                s.activation = Activation::Manual;
+                configure(s);
+            },
+            start: "before",
+            script: MANUAL,
+            check: Check::Pattern(pattern),
+        },
+        Variant {
+            name: "Right to left",
+            apply: |s| {
+                s.dir = LayoutDirection::RightToLeft;
+                configure(s);
+            },
+            start: "before",
+            script: RIGHT_TO_LEFT,
+            check: Check::Pattern(pattern),
+        },
+        Variant {
+            name: "Vertical",
+            apply: |s| {
+                s.orientation = Orientation::Vertical;
+                configure(s);
+            },
+            start: "before",
+            script: VERTICAL,
+            check: Check::Pattern(pattern),
+        },
+    ],
 };

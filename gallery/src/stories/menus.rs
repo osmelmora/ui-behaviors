@@ -12,7 +12,7 @@ use rune::{Cx, Direction, El, Transition, Tx, col, row, text};
 use crate::look::{self, Mark, Pal};
 use crate::script::{Press, Step};
 use crate::staged;
-use crate::story::{Def, Slot, Variant};
+use crate::story::{Check, Def, Slot, Variant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Group {
@@ -130,10 +130,7 @@ fn expected(rows: &[Entry]) -> Vec<ExpectedMenuItem> {
         .collect()
 }
 
-fn item<S>(
-    p: Pal,
-    rtl: bool,
-) -> impl Fn(&S, &MenuItemView<'_, &'static str, Group>) -> El + 'static {
+fn item<S>(p: Pal) -> impl Fn(&S, &MenuItemView<'_, &'static str, Group>) -> El + 'static {
     move |_, item| {
         let mark = match (&item.kind, item.checked) {
             (ItemKind::Checkbox, Some(on)) => Mark::Check(on),
@@ -147,7 +144,6 @@ fn item<S>(
             item.active,
             item.disabled,
             item.expanded,
-            rtl,
         )
     }
 }
@@ -179,11 +175,11 @@ staged!(MenuStory);
 
 const MENU_WINDOW: Window<MenuStory> = window!(MenuStory => overlays);
 
-fn menu_button(p: Pal, rtl: bool) -> MenuButton<MenuStory, Vec<Entry>> {
+fn menu_button(p: Pal) -> MenuButton<MenuStory, Vec<Entry>> {
     MenuButton::new("file", MENU_WINDOW, lens!(MenuStory => entries, menu))
         .trigger(move |_, t| look::trigger(p, t.name, t.open, 120.0))
         .surface(move |_| surface(p))
-        .item(item(p, rtl))
+        .item(item(p))
         .transition(Transition::none())
         .on_invoke(|s: &mut MenuStory, invocation, _: &mut Tx| {
             log_invocation(&mut s.log, invocation)
@@ -193,7 +189,7 @@ fn menu_button(p: Pal, rtl: bool) -> MenuButton<MenuStory, Vec<Entry>> {
 fn menu_view(s: &MenuStory, cx: &mut Cx<MenuStory>) -> El {
     let p = look::pal(cx);
     let mut layer = Layer::new(MENU_WINDOW, s).rtl(s.rtl);
-    let button = menu_button(p, s.rtl).view(s, cx, "File", &mut layer);
+    let button = menu_button(p).view(s, cx, "File", &mut layer);
     let page = look::page(p, "Menu button", "Enter, Space or Down opens on the first item. The forward arrow opens a submenu, the back arrow and Escape close one level.")
         .child(row().child(look::outside(p, s.outside, |s: &mut MenuStory| s.outside += 1)))
         .child(row().child(look::stop::<MenuStory>(p, "before", "Before")))
@@ -251,6 +247,18 @@ fn menu_init() -> MenuStory {
     }
 }
 
+const MENU_SCRIPT_RTL: &[Step] = &[
+    Step::key(Press::Tab, "Tab to the button"),
+    Step::key(Press::Enter, "Enter opens on the first item"),
+    Step::key(Press::Down, "Down to Share"),
+    Step::key(Press::Left, "Left opens Share, right to left"),
+    Step::key(Press::Down, "Down to More"),
+    Step::key(Press::Left, "Left opens More"),
+    Step::key(Press::Right, "Right closes More"),
+    Step::key(Press::Escape, "Escape closes Share"),
+    Step::key(Press::Escape, "Escape closes the menu"),
+];
+
 pub static MENU_BUTTON: Def<MenuStory> = Def {
     path: "Menus/Menu button",
     init: menu_init,
@@ -258,13 +266,22 @@ pub static MENU_BUTTON: Def<MenuStory> = Def {
     poll: Some(menu_poll),
     size: (1000.0, 560.0),
     widget: "file",
-    variants: &[Variant {
-        name: "Left to right",
-        apply: |_| {},
-        start: "before",
-        script: MENU_SCRIPT,
-        pattern: menu_pattern,
-    }],
+    variants: &[
+        Variant {
+            name: "Left to right",
+            apply: |_| {},
+            start: "before",
+            script: MENU_SCRIPT,
+            check: Check::Pattern(menu_pattern),
+        },
+        Variant {
+            name: "Right to left",
+            apply: |s| s.rtl = true,
+            start: "before",
+            script: MENU_SCRIPT_RTL,
+            check: Check::Pattern(menu_pattern),
+        },
+    ],
 };
 
 pub struct ContextStory {
@@ -287,7 +304,7 @@ fn context_menu(p: Pal) -> ContextMenu<ContextStory, Vec<Entry>> {
         lens!(ContextStory => entries, menu),
     )
     .surface(move |_| surface(p))
-    .item(item(p, false))
+    .item(item(p))
     .transition(Transition::none())
     .on_invoke(|s: &mut ContextStory, invocation, _: &mut Tx| {
         log_invocation(&mut s.log, invocation)
@@ -364,6 +381,6 @@ pub static CONTEXT_MENU: Def<ContextStory> = Def {
         apply: |_| {},
         start: "inner",
         script: CONTEXT_SCRIPT,
-        pattern: context_pattern,
+        check: Check::Pattern(context_pattern),
     }],
 };

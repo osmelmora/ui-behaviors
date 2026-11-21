@@ -13,7 +13,7 @@ use rune::{Cx, El, Tx, col, row};
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
 use crate::staged;
-use crate::story::{Def, Slot, Variant};
+use crate::story::{Check, Def, Slot, Variant};
 
 pub struct Fruit {
     name: &'static str,
@@ -119,6 +119,22 @@ const SCRIPT: &[Step] = &[
     Step::key(Press::Tab, "Tab leaves: one Tab stop"),
 ];
 
+const FROM_A_SELECTION: &[Step] = &[
+    Step::key(Press::Tab, "Tab enters on the selected row"),
+    Step::key(Press::Up, "Up skips the disabled Apricot"),
+    Step::key(Press::Tab, "Tab leaves"),
+    Step::key(Press::Tab, "Shift Tab comes back to the selected row").shift(),
+];
+
+const MULTIPLE: &[Step] = &[
+    Step::key(Press::Tab, "Tab into the list"),
+    Step::key(Press::Space, "Space selects Apple"),
+    Step::key(Press::Down, "Down skips the disabled Apricot"),
+    Step::key(Press::Down, "Shift Down selects a range").shift(),
+    Step::key(Press::Text("a"), "Command A selects every row").cmd(),
+    Step::key(Press::Space, "Space unselects Blueberry"),
+];
+
 pub struct NativeStory {
     rows: Vec<Fruit>,
     state: NativeState<&'static str>,
@@ -159,13 +175,22 @@ pub static NATIVE: Def<NativeStory> = Def {
     poll: None,
     size: (520.0, 420.0),
     widget: "fruit",
-    variants: &[Variant {
-        name: "Single",
-        apply: |_| {},
-        start: "before",
-        script: SCRIPT,
-        pattern: |s| pattern(&s.rows, FocusModel::RovingItems),
-    }],
+    variants: &[
+        Variant {
+            name: "Single",
+            apply: |_| {},
+            start: "before",
+            script: SCRIPT,
+            check: Check::Pattern(|s| pattern(&s.rows, FocusModel::RovingItems)),
+        },
+        Variant {
+            name: "Banana selected",
+            apply: |s| s.state = NativeState::single(Some("Banana"), false),
+            start: "before",
+            script: FROM_A_SELECTION,
+            check: Check::Pattern(|s| pattern(&s.rows, FocusModel::RovingItems)),
+        },
+    ],
 };
 
 pub struct VirtualStory {
@@ -218,11 +243,20 @@ pub static VIRTUAL: Def<VirtualStory> = Def {
     poll: Some(virtual_poll),
     size: (520.0, 420.0),
     widget: "fruit",
-    variants: &[Variant {
-        name: "Single",
-        apply: |_| {},
-        start: "before",
-        script: SCRIPT,
-        pattern: |s| pattern(&s.rows, FocusModel::ActiveDescendant),
-    }],
+    variants: &[
+        Variant {
+            name: "Single",
+            apply: |_| {},
+            start: "before",
+            script: SCRIPT,
+            check: Check::Pattern(|s| pattern(&s.rows, FocusModel::ActiveDescendant)),
+        },
+        Variant {
+            name: "Multiple",
+            apply: |s| s.state = Listbox::multi(false).into(),
+            start: "before",
+            script: MULTIPLE,
+            check: Check::Pattern(|_| Pattern::MultiListbox),
+        },
+    ],
 };
