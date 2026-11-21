@@ -1,0 +1,406 @@
+//! The reader column: what a screen reader gets from each story. Its reports are made on one
+//! background thread, never in a view, poll or handler, and every word in them comes from Rune's
+//! accessibility tree or from `check_pattern`.
+
+use std::any::Any;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use behaviors_rune::testing::{MissingSemantics, PatternError, PatternReport, UnsupportedProperty};
+use rune::{Color, Cx, El, Runtime, col, row, text};
+use serde_json::Value;
+
+use crate::look::{self, Pal, SMALL, SMALL_STRONG};
+use crate::script::{LEAD, Step};
+
+/// What `check_pattern` said, or how it stopped.
+#[derive(Debug)]
+pub enum Verdict {
+    Checked(Result<PatternReport, PatternError>),
+    /// The check panicked, with these words.
+    Stopped(String),
+}
+
+/// One variant's report: the pattern verdict and the reader transcript of its script.
+#[derive(Debug)]
+pub struct Report {
+    pub verdict: Verdict,
+    /// The start, then one line per step.
+    pub lines: Vec<Line>,
+    /// The replay panicked, with these words.
+    pub replay_stopped: Option<String>,
+}
+
+/// What a reader got after one step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    /// The key, as a keycap reads, empty for the start.
+    pub caps: String,
+    pub label: &'static str,
+    /// The node a reader is on: the focused one, or its active descendant.
+    pub heard: Option<Heard>,
+    /// What the window's announcer said since the last line.
+    pub said: Option<String>,
+}
+
+/// One node, as Rune's tree describes it.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Heard {
+    pub role: String,
+    pub key: Option<String>,
+    pub name: Option<String>,
+    pub value: Option<String>,
+    /// Selected, checked, expanded and disabled, in Rune's words.
+    pub states: Vec<String>,
+    /// Its position, and the set size it or its parent carries.
+    pub position: Option<(u64, Option<u64>)>,
+    pub level: Option<u64>,
+    /// The focused node's role when this is its active descendant.
+    pub within: Option<String>,
+}
+
+const FRAME: f64 = 1.0 / 60.0;
+
+type Store = Mutex<HashMap<(&'static str, usize), Arc<Report>>>;
+
+fn store() -> &'static Store {
+    static STORE: OnceLock<Store> = OnceLock::new();
+    STORE.get_or_init(Default::default)
+}
+
+/// Starts the reader's thread, once per process: it reports on every story's every variant,
+/// in the playground's order.
+pub fn start() {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    STARTED.get_or_init(|| {
+        std::thread::Builder::new()
+            .name("gallery-reader".into())
+            .spawn(|| {
+                for entry in crate::stories::all() {
+                    for v in 0..entry.variant_names().len() {
+                        let report = Arc::new(entry.report(v));
+                        store()
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert((entry.path(), v), report);
+                    }
+                }
+            })
+            .expect("the reader's thread starts");
+    });
+}
+
+/// The report on a story's variant, once the reader's thread has made it.
+pub fn report(path: &str, variant: usize) -> Option<Arc<Report>> {
+    let store = store().lock().unwrap_or_else(|e| e.into_inner());
+    store
+        .iter()
+        .find(|((p, v), _)| *p == path && *v == variant)
+        .map(|(_, r)| r.clone())
+}
+
+/// Waits up to `limit` for a report.
+pub fn wait(path: &str, variant: usize, limit: Duration) -> Option<Arc<Report>> {
+    let until = Instant::now() + limit;
+    loop {
+        if let Some(r) = report(path, variant) {
+            return Some(r);
+        }
+        if Instant::now() > until {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Waits up to `limit` for every report; true when they're all in.
+pub fn wait_all(limit: Duration) -> bool {
+    let until = Instant::now() + limit;
+    crate::stories::all().iter().all(|e| {
+        (0..e.variant_names().len())
+            .all(|v| wait(e.path(), v, until.saturating_duration_since(Instant::now())).is_some())
+    })
+}
+
+pub(crate) fn panic_words(panic: &Box<dyn Any + Send>) -> String {
+    panic
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+        .unwrap_or_default()
+}
+
+fn run<P: 'static>(rt: &mut Runtime<P>, secs: f64) {
+    for _ in 0..(secs / FRAME).round() as usize {
+        rt.frame(FRAME);
+    }
+}
+
+/// Replays `script` from `start` as the stage's R does, reading the tree after each step.
+pub(crate) fn replay<P: 'static>(
+    rt: &mut Runtime<P>,
+    start: &'static str,
+    script: &[Step],
+) -> Vec<Line> {
+    rt.update(move |_, tx| tx.focus(start, true));
+    run(rt, LEAD);
+    let tree = rt.accessibility_json();
+    let mut said = announcer(&tree);
+    let mut lines = vec![Line {
+        caps: String::new(),
+        label: "Start",
+        heard: heard(&tree),
+        said: None,
+    }];
+    for step in script {
+        rt.key(step.event());
+        run(rt, step.hold);
+        let tree = rt.accessibility_json();
+        let now = announcer(&tree);
+        let new = (now != said)
+            .then(|| now.trim_end_matches('\u{200B}').to_owned())
+            .filter(|s| !s.is_empty());
+        said = now;
+        lines.push(Line {
+            caps: step.caps(),
+            label: step.label,
+            heard: heard(&tree),
+            said: new,
+        });
+    }
+    lines
+}
+
+fn states(n: &Value) -> Vec<&str> {
+    n["states"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+/// Every node with its parent, depth first.
+fn walk<'t>(
+    n: &'t Value,
+    parent: Option<&'t Value>,
+    out: &mut Vec<(&'t Value, Option<&'t Value>)>,
+) {
+    out.push((n, parent));
+    for c in n["children"].as_array().into_iter().flatten() {
+        walk(c, Some(n), out);
+    }
+}
+
+/// The words of the window's announcer: the root's keyless `status` node.
+fn announcer(tree: &Value) -> String {
+    tree["children"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|n| n["role"] == "status" && n.get("key").is_none())
+        .and_then(|n| n["name"].as_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// What a reader is on: the focused node, or the active descendant it names.
+fn heard(tree: &Value) -> Option<Heard> {
+    let mut all = Vec::new();
+    walk(tree, None, &mut all);
+    let &(focused, parent) = all.iter().find(|(n, _)| states(n).contains(&"focused"))?;
+    let active = focused["activeDescendant"]
+        .as_str()
+        .and_then(|k| all.iter().find(|(n, _)| n["key"] == k).copied());
+    let (node, parent, within) = match active {
+        Some((n, p)) => (n, p, focused["role"].as_str().map(str::to_owned)),
+        None => (focused, parent, None),
+    };
+    let text = |v: &Value| v.as_str().map(str::to_owned);
+    let value = text(&node["value"]).or_else(|| node["range"][0].as_f64().map(|x| format!("{x}")));
+    let shown = [
+        "selected",
+        "checked",
+        "unchecked",
+        "mixed",
+        "expanded",
+        "collapsed",
+        "disabled",
+        "busy",
+    ];
+    let set = node["setSize"]
+        .as_u64()
+        .or_else(|| parent.and_then(|p| p["setSize"].as_u64()));
+    Some(Heard {
+        role: node["role"].as_str().unwrap_or_default().replace('-', " "),
+        key: text(&node["key"]),
+        name: text(&node["name"]),
+        value,
+        states: states(node)
+            .into_iter()
+            .filter(|s| shown.contains(s))
+            .map(str::to_owned)
+            .collect(),
+        position: node["position"].as_u64().map(|k| (k, set)),
+        level: node["level"].as_u64(),
+        within: within.map(|r| r.replace('-', " ")),
+    })
+}
+
+impl Heard {
+    /// The node as one line: role, name, value, states, position and level.
+    pub fn words(&self) -> String {
+        let mut parts = vec![self.role.clone()];
+        if let Some(name) = &self.name {
+            parts.push(format!("“{name}”"));
+        }
+        if let Some(value) = &self.value {
+            parts.push(format!("value {value}"));
+        }
+        parts.extend(self.states.iter().cloned());
+        match self.position {
+            Some((k, Some(n))) => parts.push(format!("{k} of {n}")),
+            Some((k, None)) => parts.push(format!("position {k}")),
+            None => {}
+        }
+        if let Some(level) = self.level {
+            parts.push(format!("level {level}"));
+        }
+        if let Some(within) = &self.within {
+            parts.push(format!("(active in the {within})"));
+        }
+        parts.join(" · ")
+    }
+}
+
+/// A missing property, in plain words.
+pub fn plain(u: &UnsupportedProperty) -> String {
+    let what = match u.semantics {
+        MissingSemantics::Controls => "which element it controls",
+        MissingSemantics::HasPopup => "that it opens a popup",
+        MissingSemantics::Orientation => "its orientation",
+        MissingSemantics::Multiselectable => "that it takes more than one selection",
+        MissingSemantics::Required => "that it is required",
+        MissingSemantics::Owns => "which popup it owns",
+        MissingSemantics::ExpandedWhileOpen => {
+            "its trigger's expanded state while the popup is open"
+        }
+        MissingSemantics::ParentModalHidden => "the outer dialog while an inner one is open",
+        MissingSemantics::UnseenOutsidePress => "a press outside that leaves the popup open",
+        MissingSemantics::TooltipReadOnce => "whether a reader reads the tooltip once",
+        MissingSemantics::ContextMenuSwitch => {
+            "a right-click on another area moving the menu there"
+        }
+        MissingSemantics::AutoComplete => "its autocomplete mode",
+        MissingSemantics::FieldComboboxRole => "the combobox role on the field itself",
+        MissingSemantics::PressToOpen => "a press on the text opening the list",
+        MissingSemantics::SiblingPosition => "a row's position among its siblings",
+    };
+    let on = u
+        .node_key
+        .as_deref()
+        .map(|k| format!(" (on {k})"))
+        .unwrap_or_default();
+    format!("{what}{on}, expected {}", u.expected)
+}
+
+fn small(words: impl Into<String>, color: Color) -> El {
+    text(words.into()).font(SMALL).color(color).wrap()
+}
+
+fn heading(p: Pal, words: &str) -> El {
+    text(words.to_owned()).font(SMALL_STRONG).color(p.muted)
+}
+
+fn verdict(p: Pal, verdict: &Verdict) -> El {
+    let ok = p.accent;
+    let bad = rune::oklch(0.58, 0.19, 27.0);
+    match verdict {
+        Verdict::Checked(Ok(report)) => {
+            col().child(small(format!("{} checks passed", report.assertions), ok))
+        }
+        Verdict::Checked(Err(PatternError::UnsupportedSemantics(report))) => col()
+            .gap(4.0)
+            .child(small(format!("{} checks passed", report.assertions), ok))
+            .child(small("Rune can't express:", p.muted))
+            .children(
+                report
+                    .unsupported
+                    .iter()
+                    .map(|u| small(format!("• {}", plain(u)), p.text)),
+            ),
+        Verdict::Checked(Err(PatternError::Assertion {
+            step,
+            expected,
+            observed,
+        })) => col()
+            .gap(4.0)
+            .child(small(format!("Failed: {step}"), bad))
+            .child(small(format!("expected {expected}"), p.text))
+            .child(small(format!("observed {observed}"), p.text)),
+        Verdict::Checked(Err(PatternError::DidNotSettle { step })) => {
+            col().child(small(format!("The tree kept changing after: {step}"), bad))
+        }
+        Verdict::Stopped(words) => col().child(small(format!("The check stopped: {words}"), bad)),
+    }
+}
+
+fn line(p: Pal, l: &Line) -> El {
+    let head = row()
+        .gap(6.0)
+        .w_full()
+        .child(
+            text(if l.caps.is_empty() {
+                "·".to_owned()
+            } else {
+                l.caps.clone()
+            })
+            .font(SMALL_STRONG)
+            .color(p.accent)
+            .w(46.0),
+        )
+        .child(text(l.label).font(SMALL).color(p.muted));
+    let heard = l
+        .heard
+        .as_ref()
+        .map_or("nothing focused".to_owned(), Heard::words);
+    col()
+        .w_full()
+        .gap(2.0)
+        .child(head)
+        .child(row().w_full().pl(52.0).child(small(heard, p.text)))
+        .children(l.said.as_ref().map(|s| {
+            row()
+                .w_full()
+                .pl(52.0)
+                .child(small(format!("announced “{s}”"), p.accent))
+        }))
+}
+
+/// The side column for a story's variant.
+pub fn column<S: 'static>(path: &str, variant: usize, cx: &mut Cx<S>) -> El {
+    let p = look::pal(cx);
+    let body = match report(path, variant) {
+        None => col().child(small("Checking…", p.muted)),
+        Some(r) => col()
+            .w_full()
+            .gap(10.0)
+            .child(heading(p, "PATTERN CHECK"))
+            .child(verdict(p, &r.verdict))
+            .child(heading(p, "SCREEN READER · a headless replay of R"))
+            .children(
+                r.replay_stopped
+                    .as_ref()
+                    .map(|w| small(format!("The replay stopped: {w}"), p.muted)),
+            )
+            .children(r.lines.iter().map(|l| line(p, l))),
+    };
+    col()
+        .key("reader")
+        .w_full()
+        .gap(8.0)
+        .px(12.0)
+        .py(10.0)
+        .child(body)
+}

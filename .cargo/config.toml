@@ -1,0 +1,2 @@
+[alias]
+gallery = "run -p gallery --features window --"

@@ -1,0 +1,22 @@
+[package]
+name = "gallery"
+description = "A Rune Playground of every behaviors-rune widget, with what a screen reader gets beside each."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+# What a real window and its recordings need. Off by default, so `cargo test --workspace`
+# builds Rune with the same features as before the gallery existed.
+window = ["rune/metal-backend", "rune/keys-overlay"]
+
+[dependencies]
+behaviors.workspace = true
+behaviors-rune.workspace = true
+rune.workspace = true
+serde_json.workspace = true
+
+[[bin]]
+name = "gallery"
+required-features = ["window"]
