@@ -9,7 +9,13 @@ fn main() {
         .position(|a| a == "--playground")
         .and_then(|i| args.get(i + 1))
         .filter(|a| !a.starts_with("--"));
-    gallery::reader::start_with(story.map(String::as_str));
+    let app = gallery::app();
+    // Each stored report wakes the window, so the column shows it without input. A story's own
+    // `wake_after` can't do that once the window rests. A resting window's timer runs only the
+    // app's poll, never the open story's, and the app's poll has nothing new. A wake from
+    // another thread draws a whole frame, which polls the story.
+    let handle = app.handle();
+    gallery::reader::start_with(story.map(String::as_str), move || handle.wake());
     // A headless recording of the whole window shows the reader column, and its virtual clock
     // won't wait for the reader's thread, so it waits here, before the app starts. A still of
     // the stage alone shows no column and needs no wait.
@@ -27,5 +33,5 @@ fn main() {
             eprintln!("gallery: some reports weren't ready; their columns say Checking…");
         }
     }
-    gallery::app().run();
+    app.run();
 }

@@ -76,11 +76,12 @@ fn store() -> &'static Store {
 /// Starts the reader's thread, once per process: it reports on every story's every variant,
 /// in the playground's order.
 pub fn start() {
-    start_with(None);
+    start_with(None, || {});
 }
 
-/// [`start`], reporting first on the story that `first` names (its path, name or slug).
-pub fn start_with(first: Option<&str>) {
+/// [`start`], reporting first on the story that `first` names (its path, name or slug), and
+/// calling `stored` after each report it stores. A window passes its app's wake there.
+pub fn start_with(first: Option<&str>, stored: impl Fn() + Send + 'static) {
     static STARTED: OnceLock<()> = OnceLock::new();
     let first = first.map(str::to_owned);
     STARTED.get_or_init(move || {
@@ -96,6 +97,7 @@ pub fn start_with(first: Option<&str>) {
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .insert((entry.path(), v), report);
+                        stored();
                     }
                 }
             })
