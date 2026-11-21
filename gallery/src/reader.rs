@@ -76,12 +76,20 @@ fn store() -> &'static Store {
 /// Starts the reader's thread, once per process: it reports on every story's every variant,
 /// in the playground's order.
 pub fn start() {
+    start_with(None);
+}
+
+/// [`start`], reporting first on the story that `first` names (its path, name or slug).
+pub fn start_with(first: Option<&str>) {
     static STARTED: OnceLock<()> = OnceLock::new();
-    STARTED.get_or_init(|| {
+    let first = first.map(str::to_owned);
+    STARTED.get_or_init(move || {
         std::thread::Builder::new()
             .name("gallery-reader".into())
-            .spawn(|| {
-                for entry in crate::stories::all() {
+            .spawn(move || {
+                let mut entries = crate::stories::all();
+                entries.sort_by_key(|e| !first.as_deref().is_some_and(|f| names(e.path(), f)));
+                for entry in entries {
                     for v in 0..entry.variant_names().len() {
                         let report = Arc::new(entry.report(v));
                         store()
@@ -93,6 +101,25 @@ pub fn start() {
             })
             .expect("the reader's thread starts");
     });
+}
+
+/// Whether `name` names the story at `path`, as `--playground` does: its path, its name or
+/// its slug.
+pub fn names(path: &str, name: &str) -> bool {
+    path == name || path.rsplit('/').next() == Some(name) || rune::playground::slug(path) == name
+}
+
+/// Waits up to `limit` for every report on the story `name` names.
+pub fn wait_story(name: &str, limit: Duration) -> bool {
+    let until = Instant::now() + limit;
+    crate::stories::all()
+        .iter()
+        .filter(|e| names(e.path(), name))
+        .all(|e| {
+            (0..e.variant_names().len()).all(|v| {
+                wait(e.path(), v, until.saturating_duration_since(Instant::now())).is_some()
+            })
+        })
 }
 
 /// The report on a story's variant, once the reader's thread has made it.

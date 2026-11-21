@@ -3,13 +3,29 @@
 use std::time::Duration;
 
 fn main() {
-    gallery::reader::start();
-    // A headless capture renders on a virtual clock that won't wait for the reader's thread, so
-    // it waits here, before the app starts, and its frames show every report.
-    let capture =
-        std::env::args().any(|a| matches!(a.as_str(), "--snap" | "--video" | "--out" | "--strip"));
-    if capture && !gallery::reader::wait_all(Duration::from_secs(600)) {
-        eprintln!("gallery: some reports weren't ready; their columns say Checking…");
+    let args: Vec<String> = std::env::args().collect();
+    let story = args
+        .iter()
+        .position(|a| a == "--playground")
+        .and_then(|i| args.get(i + 1))
+        .filter(|a| !a.starts_with("--"));
+    gallery::reader::start_with(story.map(String::as_str));
+    // A headless recording of the whole window shows the reader column, and its virtual clock
+    // won't wait for the reader's thread, so it waits here, before the app starts. A still of
+    // the stage alone shows no column and needs no wait.
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    let shows_column = has("--video")
+        || has("--out")
+        || has("--strip")
+        || (has("--snap") && has("--whole-window"));
+    if shows_column {
+        let ready = match story {
+            Some(story) => gallery::reader::wait_story(story, Duration::from_secs(600)),
+            None => gallery::reader::wait_all(Duration::from_secs(600)),
+        };
+        if !ready {
+            eprintln!("gallery: some reports weren't ready; their columns say Checking…");
+        }
     }
     gallery::app().run();
 }

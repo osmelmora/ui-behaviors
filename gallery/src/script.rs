@@ -155,42 +155,36 @@ impl Step {
         s
     }
 
-    /// The key as a physical chord in a `--script` file (`"down"`, `"shift+tab"`), for a
-    /// recording's keycaps.
-    pub fn chord(&self) -> String {
+    /// The key as a `--script` file's key event at `t` seconds: real input, which reaches
+    /// the focused element as a person's key does.
+    pub fn script_event(&self, t: f64) -> serde_json::Value {
         let name = match self.press {
-            Press::Up => "up".to_owned(),
-            Press::Down => "down".to_owned(),
-            Press::Left => "left".to_owned(),
-            Press::Right => "right".to_owned(),
-            Press::Home => "home".to_owned(),
-            Press::End => "end".to_owned(),
-            Press::PageUp => "pageup".to_owned(),
-            Press::PageDown => "pagedown".to_owned(),
-            Press::Enter => "enter".to_owned(),
-            Press::Space => "space".to_owned(),
-            Press::Escape => "escape".to_owned(),
-            Press::Tab => "tab".to_owned(),
-            Press::Backspace => "backspace".to_owned(),
-            Press::Menu => "contextmenu".to_owned(),
-            Press::F10 => "f10".to_owned(),
-            Press::Text(t) => t.to_lowercase(),
+            Press::Up => "Up",
+            Press::Down => "Down",
+            Press::Left => "Left",
+            Press::Right => "Right",
+            Press::Home => "Home",
+            Press::End => "End",
+            Press::PageUp => "PageUp",
+            Press::PageDown => "PageDown",
+            Press::Enter => "Enter",
+            Press::Space => " ",
+            Press::Escape => "Escape",
+            Press::Tab => "Tab",
+            Press::Backspace => "Backspace",
+            Press::Menu => "ContextMenu",
+            Press::F10 => "F10",
+            Press::Text(t) => t,
         };
-        let mut mods = Vec::new();
-        if self.ctrl {
-            mods.push("ctrl");
-        }
-        if self.alt {
-            mods.push("alt");
-        }
-        if self.shift {
-            mods.push("shift");
-        }
-        if self.cmd {
-            mods.push("cmd");
-        }
-        mods.push(&name);
-        mods.join("+")
+        serde_json::json!({
+            "t": (t * 1000.0).round() / 1000.0,
+            "type": "key",
+            "name": name,
+            "shift": self.shift,
+            "alt": self.alt,
+            "cmd": self.cmd,
+            "ctrl": self.ctrl,
+        })
     }
 }
 
@@ -210,4 +204,25 @@ pub fn times(steps: &[Step]) -> Vec<f64> {
 /// When the last step has run its hold.
 pub fn end(steps: &[Step]) -> f64 {
     LEAD + steps.iter().map(|s| s.hold).sum::<f64>()
+}
+
+/// A `--script` file for `steps`: each key at the time R would press it, then an `end` mark a
+/// moment after the last step's hold.
+pub fn script_file(steps: &[Step]) -> serde_json::Value {
+    let mut events: Vec<serde_json::Value> = steps
+        .iter()
+        .zip(times(steps))
+        .map(|(step, t)| step.script_event(t))
+        .collect();
+    events.push(serde_json::json!({"t": end(steps) + 0.5, "type": "mark", "name": "end"}));
+    serde_json::json!({ "events": events })
+}
+
+/// Whether this process is a headless recording whose script sends keys of its own.
+pub fn recording_sends_keys() -> bool {
+    rune::tooling::headless_run().is_some_and(|run| {
+        run.events()
+            .iter()
+            .any(|e| matches!(e.event, rune::tooling::ScriptEvent::Key { .. }))
+    })
 }

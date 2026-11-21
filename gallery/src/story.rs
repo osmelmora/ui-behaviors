@@ -162,6 +162,11 @@ impl<P: Staged + 'static> Entry for Def<P> {
                 move |p: &mut P, play: &mut Play<'_, P>| {
                     let v = &self.variants[p.slot().variant];
                     play.focus(v.start, true);
+                    // A recording whose script sends keys drives the story with them, so its
+                    // keycaps are keys that reached the stage. R then only sets the start.
+                    if script::recording_sends_keys() {
+                        return;
+                    }
                     for (step, at) in v.script.iter().zip(script::times(v.script)) {
                         let key = step.event();
                         play.after(at, move |_, play| play.press(key));
