@@ -176,9 +176,12 @@ pub fn pal<S>(cx: &Cx<S>) -> Pal {
     }
 }
 
-/// A story's page: its widget and the fixture controls around it, on the page colour.
+/// A story's page: its widget and the fixture controls around it, on the page colour. Changes
+/// inside it land at once. A value whose words change would otherwise ease its width over a
+/// dozen frames, and the pattern check waits for a still tree after every key.
 pub fn page(p: Pal, title: &str, note: &str) -> El {
     col()
+        .instant_changes()
         .w_full()
         .h_full()
         .padding(24.0)
@@ -243,41 +246,42 @@ pub fn trigger(p: Pal, words: &str, open: bool, width: f32) -> El {
         .child(text(if open { "▴" } else { "▾" }).font(BODY).color(p.muted))
 }
 
-/// One row's look in a list, menu or tree. `active` is the keyboard's row (a ring, since
-/// focus may sit elsewhere), `selected` fills it with the accent, and `disabled` dims it.
+/// One row's look in a list, menu or tree. `selected` shows a check on a soft accent fill,
+/// `active` is the keyboard's row when focus sits elsewhere (an inset ring), and `disabled`
+/// dims the words.
 pub fn list_row(p: Pal, words: &str, selected: bool, active: bool, disabled: bool) -> El {
-    let ink = match (selected, disabled) {
-        (_, true) => p.faint,
-        (true, false) => p.on_accent,
-        (false, false) => p.text,
-    };
-    let fill = match (selected, disabled) {
-        (true, false) => p.accent,
-        (true, true) => p.sunken,
-        (false, _) => Color::TRANSPARENT,
-    };
+    let ink = if disabled { p.faint } else { p.text };
     let base = row()
         .w_full()
         .h(ROW)
-        .px(10.0)
-        .gap(8.0)
+        .px(8.0)
+        .gap(6.0)
         .center_y()
         .radius(4.0)
-        .fill(fill)
+        .fill(if selected {
+            p.accent_soft
+        } else {
+            Color::TRANSPARENT
+        })
         .press(p.press)
         .child(
-            text(if selected { "✓" } else { " " })
+            text(if selected { "✓" } else { "" })
                 .font(SMALL_STRONG)
-                .color(ink)
-                .w(10.0),
+                .color(p.accent)
+                .w(12.0),
         )
         .child(text(words.to_owned()).font(BODY).color(ink));
     let base = if disabled { base } else { base.hover(p.hover) };
     if active {
-        base.outline(2.0, -2.0, if selected { p.on_accent } else { p.accent })
+        base.outline(2.0, -2.0, p.accent)
     } else {
         base
     }
+}
+
+/// The fill Rune paints on a menu's or a select's focused row (`focus_highlight`).
+pub fn highlight(p: Pal) -> Color {
+    p.accent.alpha(0.28)
 }
 
 /// A floating surface: a popup's panel or a dialog's card.
@@ -306,12 +310,51 @@ pub fn readout(p: Pal, key: &'static str, caption_words: &str, value: impl ToStr
         .center_y()
         .child(text(caption_words.to_owned()).font(SMALL).color(p.muted))
         .child(
-            // A fixed width: Rune eases a text's width when its words change, and a tree that
-            // keeps moving never settles for the pattern check.
             el().key(key)
                 .role("status")
                 .label(value.clone())
                 .w(30.0)
                 .child(text(value).font(SMALL_STRONG).color(p.text).w(30.0)),
         )
+}
+
+/// The app's callback log, one line per call, as the pattern check reads it: the element's
+/// name is the lines, and the words show them in a row.
+pub fn log(p: Pal, key: &'static str, caption_words: &str, lines: &[&str]) -> El {
+    let shown = if lines.is_empty() {
+        "none yet".to_owned()
+    } else {
+        lines.join(", ")
+    };
+    row()
+        .gap(4.0)
+        .center_y()
+        .child(text(caption_words.to_owned()).font(SMALL).color(p.muted))
+        .child(
+            el().key(key)
+                .role("status")
+                .label(lines.join("\n"))
+                .w(360.0)
+                // Hidden from readers: an empty log's name would otherwise fall back to these
+                // words, and the log is named by its lines alone.
+                .child(
+                    text(shown)
+                        .font(SMALL_STRONG)
+                        .color(p.text)
+                        .w(360.0)
+                        .truncate()
+                        .a11y_hidden(),
+                ),
+        )
+}
+
+/// A button named by how often it was pressed, which a popup never covers: the pattern check
+/// presses it to prove a press that closes a popup reaches nothing.
+pub fn outside<S: 'static>(p: Pal, presses: usize, press: fn(&mut S)) -> El {
+    button(p, &format!("Outside the popup, pressed {presses}"))
+        .w(240.0)
+        .key("outside")
+        .role("button")
+        .label(presses.to_string())
+        .on_press(press)
 }

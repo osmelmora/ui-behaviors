@@ -124,8 +124,6 @@ fn tabs(p: Pal) -> Tabs<TabsStory, Vec<Tab>> {
             })
             .press(p.press)
             .focus_ring(2.0, 0.0, p.accent)
-            // One weight for every tab: a bolder selected tab would change its width, and Rune eases
-            // that, so the tree would keep moving after each selection.
             .child(text(tab.label.to_string()).font(look::STRONG).color(ink))
             .child(rune::el().w_full().h(2.0).fill(if tab.selected {
                 p.accent

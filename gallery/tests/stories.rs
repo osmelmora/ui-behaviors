@@ -12,8 +12,14 @@ use MissingSemantics::*;
 
 /// What `check_pattern` says of each variant: `None` passes outright, `Some` lists what Rune
 /// can't express, in the order the checker meets it.
-const VERDICTS: &[(&str, &str, Option<&[MissingSemantics]>)] =
-    &[("Navigation/Tabs", "Automatic", Some(&[Controls]))];
+const VERDICTS: &[(&str, &str, Option<&[MissingSemantics]>)] = &[
+    ("Navigation/Tabs", "Automatic", Some(&[Controls])),
+    (
+        "Inputs/Select",
+        "Coffee",
+        Some(&[HasPopup, Controls, ExpandedWhileOpen]),
+    ),
+];
 
 const FRAME: f64 = 1.0 / 60.0;
 
