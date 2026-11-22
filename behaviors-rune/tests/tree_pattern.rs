@@ -71,6 +71,8 @@ struct Fx {
     says: bool,
     dir: LayoutDirection,
     broken: Break,
+    /// The tree's height: 400 shows every row, 100 shows five.
+    height: f32,
 }
 
 struct App {
@@ -140,7 +142,7 @@ fn counters(actions: usize, app_keys: usize, loads: usize) -> [El; 3] {
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     s.shown_keys.set(s.app_keys);
-    let tree = sidebar(s.fx).view(s, cx, col().size(240.0, 400.0), "Food", s.fx.dir);
+    let tree = sidebar(s.fx).view(s, cx, col().size(240.0, s.fx.height), "Food", s.fx.dir);
     col()
         .children([
             el().key("before").focusable(true).size(40.0, 20.0),
@@ -243,7 +245,10 @@ const FX: Fx = Fx {
     says: true,
     dir: LayoutDirection::LeftToRight,
     broken: Break::Nothing,
+    height: 400.0,
 };
+
+const SHORT: f32 = 100.0;
 
 fn report(result: Result<PatternReport, PatternError>) -> PatternReport {
     match result {
@@ -403,6 +408,36 @@ fn without_disclosure_words() {
     );
 }
 
+#[test]
+fn a_tree_taller_than_its_view_passes_in_every_selection_mode() {
+    let fx = Fx {
+        height: SHORT,
+        ..FX
+    };
+    for (selection, tree) in [
+        (
+            ExpectedTreeSelection::Single {
+                follows_focus: false,
+            },
+            Pure::single(false),
+        ),
+        (
+            ExpectedTreeSelection::Single {
+                follows_focus: true,
+            },
+            Pure::single(true),
+        ),
+        (ExpectedTreeSelection::Multiple, Pure::multiple()),
+        (ExpectedTreeSelection::None, Pure::none()),
+    ] {
+        let report = passes(selection, tree, fx, true);
+        assert!(
+            semantics(&report).contains(&MissingSemantics::SiblingPosition),
+            "{selection:?}"
+        );
+    }
+}
+
 fn fails_at(result: Result<PatternReport, PatternError>) -> String {
     match result {
         Err(PatternError::Assertion { step, .. }) => step,
@@ -490,6 +525,8 @@ struct Plain {
     star_passes: bool,
     selects_disabled: bool,
     sibling_numbers: bool,
+    leaves_out: Option<&'static str>,
+    height: f32,
     disabled_marked_selected: HashSet<String>,
     actions: usize,
     app_keys: usize,
@@ -582,7 +619,11 @@ fn plain_view(s: &Plain, _: &mut Cx<Plain>) -> El {
         .and_then(|i| rows.get(i))
         .map(|r| format!("plain/{}", r.key()));
     let count = rows.len();
-    let items = rows.iter().enumerate().map(|(i, r)| {
+    let shown = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| s.leaves_out != Some(r.key().as_str()));
+    let items = shown.map(|(i, r)| {
         let key = r.key().clone();
         let (k1, k2, k3) = (key.clone(), key.clone(), key.clone());
         let mut item = el()
@@ -658,7 +699,7 @@ fn plain_view(s: &Plain, _: &mut Cx<Plain>) -> El {
         .label("Food")
         .focusable(true)
         .focus_group()
-        .size(240.0, 400.0)
+        .size(240.0, s.height)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
@@ -687,6 +728,7 @@ fn plain(spec: &str, setup: impl FnOnce(&mut Plain)) -> (Runtime<Plain>, TreePat
     let mut s = Plain {
         files,
         tree: Pure::single(false).with_expanded(expanded),
+        height: 400.0,
         ..Plain::default()
     };
     setup(&mut s);
@@ -727,6 +769,30 @@ fn the_hand_built_tree_passes_until_its_fault() {
     let (mut rt, p) = plain(&eager(), |_| {});
     let report = report(check_pattern(&mut rt, Pattern::Tree(Box::new(p))));
     assert_eq!(semantics(&report), [MissingSemantics::SiblingPosition]);
+}
+
+#[test]
+fn the_hand_built_tree_passes_in_a_view_shorter_than_its_rows() {
+    let (mut rt, p) = plain(&eager(), |s| s.height = SHORT);
+    let report = report(check_pattern(&mut rt, Pattern::Tree(Box::new(p))));
+    assert_eq!(semantics(&report), [MissingSemantics::SiblingPosition]);
+}
+
+#[test]
+fn a_tree_that_leaves_out_its_last_row_fails() {
+    let (mut rt, p) = plain(&eager(), |s| s.leaves_out = Some("Zucchini"));
+    let step = fails_at(check_pattern(&mut rt, Pattern::Tree(Box::new(p))));
+    assert_eq!(
+        step,
+        "start: Locked, the last row mounted, reaches the bottom of the view"
+    );
+}
+
+#[test]
+fn a_tree_that_leaves_out_a_row_between_two_fails() {
+    let (mut rt, p) = plain(&eager(), |s| s.leaves_out = Some("Kale"));
+    let step = fails_at(check_pattern(&mut rt, Pattern::Tree(Box::new(p))));
+    assert_eq!(step, "start: the tree's rows, in order");
 }
 
 #[test]

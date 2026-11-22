@@ -5,12 +5,16 @@ use rune::{Key, Mods, PhysicalInput, Runtime};
 use serde_json::Value;
 
 use super::overlay::PatternRun;
-use super::{MissingSemantics, PatternError, PatternReport, all, states};
+use super::{MissingSemantics, PatternError, PatternReport, all, bounds, middle, states};
 
 /// A tree view between two focusable sentinels, checked through the keyboard, the pointer,
 /// assistive-technology actions and the accessibility tree. Expected values come from the
 /// fixture's outline and the pattern's rules, run on the checker's own model of which rows
 /// show; never from `behaviors`.
+///
+/// The tree may be taller than its view and mount only the rows near it. The check turns the
+/// wheel to bring a row into view before it presses the row, as a person would. Down and Up
+/// walk every row that shows, or the first and last hundred when more than two hundred show.
 ///
 /// The fixture names three elements by a count: how often the app's action ran, how many keys
 /// reached the app's key handler around the tree (keys the tree passed on), and how many loads
@@ -121,6 +125,12 @@ pub struct AppCollapse {
 
 const FRAME: f64 = 1.0 / 60.0;
 const PAUSE: f64 = 1.5;
+/// How far, in points, a row may miss an edge of the tree's view and still count as reaching it.
+const EDGE: f32 = 1.0;
+/// Turns of the wheel that bring a row into view before the check gives up.
+const WHEEL_TURNS: usize = 12;
+/// Rows the vertical walk covers at each end of a tree that shows more than twice as many.
+const WALK_ENDS: usize = 100;
 const PLAIN: Mods = Mods {
     shift: false,
     ctrl: false,
@@ -371,6 +381,8 @@ struct TreeCheck<'a, 'p, S: 'static> {
 
 struct Seen {
     tree: Value,
+    /// The tree element's bounds: its scroll view.
+    view: [f32; 4],
     rows: Vec<Value>,
     active: Option<String>,
     /// The tree's own set size: a row that carries none reads it.
@@ -434,6 +446,7 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
         };
         let set_size = host["setSize"].as_u64().map(|n| n as usize);
         Ok(Seen {
+            view: bounds(&host),
             tree,
             rows,
             active,
@@ -446,6 +459,56 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
         self.run
             .check(&format!("{step}: one row named {name}"), 1, found.len())?;
         Ok(found[0])
+    }
+
+    /// Turns the wheel over the tree until the row `name` is mounted and inside its view, as a
+    /// person does before pressing a row out of view. The wheel moves neither focus nor the
+    /// active row.
+    fn reveal(&mut self, step: &str, name: &str) -> Step<Seen> {
+        let target = self.model.index(name);
+        let visible = self.model.visible();
+        let mut seen = self.observe(step)?;
+        for _ in 0..WHEEL_TURNS {
+            let [_, top, _, height] = seen.view;
+            let center = top + height / 2.0;
+            let aim = match seen.rows.iter().find(|r| r["name"] == name).map(bounds) {
+                Some([_, y, _, h]) => {
+                    let inside = if h <= height {
+                        y >= top - EDGE && y + h <= top + height + EDGE
+                    } else {
+                        (top..=top + height).contains(&(y + h / 2.0))
+                    };
+                    if inside {
+                        return Ok(seen);
+                    }
+                    y + h / 2.0
+                }
+                // Not mounted: aim by its distance from a row that is.
+                None => {
+                    let known = seen.rows.iter().find_map(|r| {
+                        let i = visible.iter().position(|v| r["name"] == v.name.as_str())?;
+                        Some((i, bounds(r)))
+                    });
+                    let Some((i, [_, y, _, h])) = known else {
+                        break;
+                    };
+                    y + h / 2.0 + (target as f32 - i as f32) * h
+                }
+            };
+            let (x, y) = middle(seen.view);
+            self.run.rt.wheel(x, y, center - aim);
+            self.run.rt.frame(FRAME);
+            seen = self.observe(step)?;
+        }
+        let shown = seen.rows.iter().find(|r| r["name"] == name).map(bounds);
+        Err(PatternError::Assertion {
+            step: format!("{step}: the wheel brings {name} into the tree's view"),
+            expected: format!("inside {:?}", seen.view),
+            observed: match shown {
+                Some(b) => format!("at {b:?}"),
+                None => "not mounted".into(),
+            },
+        })
     }
 
     fn count(&mut self, step: &str, tree: &Value, key: &str) -> Step<u64> {
@@ -501,20 +564,100 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
         Ok(seen)
     }
 
-    fn rows(&mut self, step: &str, seen: &Seen) -> Step {
-        let visible = self.model.visible();
+    /// The shown rows the tree mounts, each as its index among them and its node. A tree may
+    /// mount only the rows near its view, and keep its active row mounted after them while it
+    /// is scrolled away. So its rows are a run of the shown rows, in order, perhaps followed by
+    /// the active row, which the run then skips. The run reaches both edges of the view, unless
+    /// it holds the first or the last row, so no row in view is missing.
+    fn mounted<'t>(
+        &mut self,
+        step: &str,
+        visible: &[Vis],
+        seen: &'t Seen,
+    ) -> Step<Vec<(usize, &'t Value)>> {
+        let index: HashMap<&str, usize> = visible
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (v.name.as_str(), i))
+            .collect();
         let names: Vec<&str> = seen
             .rows
             .iter()
             .map(|r| r["name"].as_str().unwrap_or(""))
             .collect();
-        let expected: Vec<&str> = visible.iter().map(|v| v.name.as_str()).collect();
+        let unknown: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|n| !index.contains_key(n))
+            .collect();
+        self.run.check(
+            &format!("{step}: the tree's rows are rows it shows"),
+            Vec::<&str>::new(),
+            unknown,
+        )?;
+        self.run.check(
+            &format!("{step}: the tree mounts rows"),
+            !visible.is_empty(),
+            !names.is_empty(),
+        )?;
+        let Some(last) = names.len().checked_sub(1) else {
+            return Ok(Vec::new());
+        };
+        let at: Vec<usize> = names.iter().map(|n| index[n]).collect();
+        let pinned = (last > 0
+            && seen.active.as_deref() == Some(names[last])
+            && at[last] != at[last - 1] + 1)
+            .then_some(at[last]);
+        let run = if pinned.is_some() {
+            &at[..last]
+        } else {
+            &at[..]
+        };
+        let expected: Vec<&str> = (run[0]..visible.len())
+            .filter(|&i| Some(i) != pinned)
+            .take(run.len())
+            .map(|i| visible[i].name.as_str())
+            .collect();
+        let observed: Vec<&str> = run.iter().map(|&i| visible[i].name.as_str()).collect();
         self.run.check(
             &format!("{step}: the tree's rows, in order"),
             expected,
-            names,
+            observed,
         )?;
-        for (i, (v, row)) in visible.iter().zip(&seen.rows).enumerate() {
+        let (first, end) = (run[0], run[run.len() - 1]);
+        let lo = pinned.filter(|&p| p + 1 == first).unwrap_or(first);
+        let hi = pinned.filter(|&p| p == end + 1).unwrap_or(end);
+        let at_row = |i: usize| bounds(&seen.rows[at.iter().position(|&j| j == i).unwrap()]);
+        let [_, top, _, height] = seen.view;
+        if lo > 0 {
+            let [_, y, _, _] = at_row(lo);
+            self.run.check(
+                &format!(
+                    "{step}: {}, the first row mounted, reaches the top of the view",
+                    visible[lo].name
+                ),
+                true,
+                y <= top + EDGE,
+            )?;
+        }
+        if hi + 1 < visible.len() {
+            let [_, y, _, h] = at_row(hi);
+            self.run.check(
+                &format!(
+                    "{step}: {}, the last row mounted, reaches the bottom of the view",
+                    visible[hi].name
+                ),
+                true,
+                y + h >= top + height - EDGE,
+            )?;
+        }
+        Ok(at.into_iter().zip(&seen.rows).collect())
+    }
+
+    fn rows(&mut self, step: &str, seen: &Seen) -> Step {
+        let visible = self.model.visible();
+        for (i, row) in self.mounted(step, &visible, seen)? {
+            let v = &visible[i];
             let st = states(row);
             let name = &v.name;
             self.run.check(
@@ -754,8 +897,11 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
     fn vertical(&mut self) -> Step {
         let step = "vertical";
         let rows = self.model.visible();
+        let n = rows.len();
+        let ends = n > 2 * WALK_ENDS;
+        let last = rows[n - 1].name.clone();
         self.go(&format!("{step}: Home"), Key::Home, PLAIN, &rows[0].name)?;
-        for r in &rows[1..] {
+        for r in &rows[1..=if ends { WALK_ENDS } else { n - 1 }] {
             self.go(
                 &format!("{step}: Down to {}", r.name),
                 Key::Down,
@@ -763,20 +909,28 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
                 &r.name,
             )?;
         }
-        let last = rows.last().unwrap().name.clone();
+        if ends {
+            self.go(&format!("{step}: End"), Key::End, PLAIN, &last)?;
+        }
         self.go(
             &format!("{step}: Down at the last row stays"),
             Key::Down,
             PLAIN,
             &last,
         )?;
-        for r in rows[..rows.len() - 1].iter().rev() {
+        for r in rows[if ends { n - 1 - WALK_ENDS } else { 0 }..n - 1]
+            .iter()
+            .rev()
+        {
             self.go(
                 &format!("{step}: Up to {}", r.name),
                 Key::Up,
                 PLAIN,
                 &r.name,
             )?;
+        }
+        if ends {
+            self.go(&format!("{step}: Home"), Key::Home, PLAIN, &rows[0].name)?;
         }
         self.go(
             &format!("{step}: Up at the first row stays"),
@@ -975,18 +1129,10 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
     }
 
     fn press_row(&mut self, step: &str, name: &str, held: Mods) -> Step<String> {
-        let seen = self.observe(step)?;
-        let row = self.row(step, &seen, name)?;
-        let b: Vec<f32> = row["bounds"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|v| v.as_f64())
-            .map(|v| v as f32)
-            .collect();
-        let (x, y) = (b[0] + b[2] / 2.0, b[1] + b[3] / 2.0);
+        let seen = self.reveal(step, name)?;
+        let at = middle(bounds(self.row(step, &seen, name)?));
         let before = Self::said(&seen.tree);
-        self.click_at(held, (x, y));
+        self.click_at(held, at);
         Ok(before)
     }
 
@@ -1004,7 +1150,7 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
     }
 
     fn press_indicator(&mut self, step: &str, name: &str, held: Mods) -> Step<String> {
-        let before = Self::said(&self.run.settle(step)?);
+        let before = Self::said(&self.reveal(step, name)?.tree);
         let at = self
             .run
             .point(step, &format!("{}{name}", self.p.indicator_prefix))?;
@@ -1013,7 +1159,7 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
     }
 
     fn assist(&mut self, step: &str, name: &str, action: Ak) -> Step<String> {
-        let seen = self.observe(step)?;
+        let seen = self.reveal(step, name)?;
         let key = self.row(step, &seen, name)?["key"]
             .as_str()
             .unwrap_or_default()
@@ -1459,7 +1605,7 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
     }
 
     fn busy(&mut self, step: &str, name: &str, expected: bool) -> Step {
-        let seen = self.observe(step)?;
+        let seen = self.reveal(step, name)?;
         let key = self.row(step, &seen, name)?["key"]
             .as_str()
             .unwrap_or_default()
