@@ -105,6 +105,7 @@ pub struct App {
     pub indent: f32,
     pub default_item: bool,
     pub context_menu: Menu<&'static str, Group>,
+    pub context_menu_width: f32,
     pub area: Option<AreaIn>,
     pub invoke_focuses: Option<&'static str>,
     pub outside_presses: usize,
@@ -139,6 +140,7 @@ impl Default for App {
             indent: 0.0,
             default_item: false,
             context_menu: Menu::new(),
+            context_menu_width: 128.0,
             area: None,
             invoke_focuses: None,
             outside_presses: 0,
@@ -185,7 +187,7 @@ pub fn edit(s: &App) -> MenuButton<App, Vec<Entry>> {
 
 pub fn files() -> ContextMenu<App, Vec<Entry>> {
     ContextMenu::new("files", WINDOW, lens!(App => entries, context_menu))
-        .surface(|_| col().w(128.0).padding(4.0))
+        .surface(|s: &App| col().w(s.context_menu_width).padding(4.0))
         .item(item)
         .on_invoke(invoked)
 }

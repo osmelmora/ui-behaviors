@@ -3,7 +3,7 @@ use rune::{Key, Mods, Runtime};
 use serde_json::Value;
 
 use super::overlay::{PLAIN, PatternRun, SHIFT};
-use super::{ExpectedOrientation, MissingSemantics, PatternError, PatternReport, states};
+use super::{ExpectedOrientation, MissingSemantics, PatternError, PatternReport, bounds, states};
 
 const CMD: Mods = Mods { cmd: true, ..PLAIN };
 
@@ -586,15 +586,4 @@ impl<'a, 'p, S: 'static> SliderCheck<'a, 'p, S> {
         self.run.rt.pointer_up(x, y);
         self.run.rt.frame(super::FRAME);
     }
-}
-
-fn bounds(node: &Value) -> [f32; 4] {
-    let b: Vec<f32> = node["bounds"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_f64)
-        .map(|v| v as f32)
-        .collect();
-    [b[0], b[1], b[2], b[3]]
 }

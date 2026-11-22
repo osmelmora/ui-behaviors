@@ -4,13 +4,16 @@ use serde_json::Value;
 use super::overlay::{PLAIN, PatternRun, SHIFT};
 use super::{
     ExpectedMenuItem, ExpectedMenuKind, FRAME, MissingSemantics, PatternError, PatternReport,
-    PopupFixture, all, states,
+    PopupFixture, all, bounds, middle, states,
 };
 
 const MENU: &str = "menu";
 const ITEM_ROLES: [&str; 3] = ["menu-item", "menu-item-check-box", "menu-item-radio"];
 const REFERENCE_PAD: f32 = 8.0;
 const ABOVE_THE_AREAS_BOTTOM: f32 = 20.0;
+/// How far a second right-click keeps from the menu and the area's controls, and the step it
+/// searches the area in.
+const CLEARANCE: f32 = 4.0;
 const SHORT_OF: f64 = 0.0005;
 const PAST: f64 = 0.001;
 
@@ -44,7 +47,9 @@ pub struct SubmenuPattern {
 #[derive(Clone, Debug)]
 pub struct ContextMenuPattern {
     /// The area: at least 200 by 80 points, at least 20 points from the window's edges, with
-    /// room for the menu below and to the right of its top left part.
+    /// room for the menu below and to the right of its top left part. A right-click goes 30
+    /// points in from its left edge and 20 up from its bottom. Some of the area above and left
+    /// of that point is clear of focusable controls, for a second right-click.
     pub area_key: String,
     /// The menu's accessible name.
     pub name: String,
@@ -93,17 +98,9 @@ fn names(nodes: &[&Value]) -> Vec<String> {
         .collect()
 }
 
-fn bounds(node: &Value) -> [f32; 4] {
-    let mut bounds = [0.0; 4];
-    let reported = node["bounds"].as_array().into_iter().flatten();
-    for (side, value) in bounds.iter_mut().zip(reported) {
-        *side = value.as_f64().unwrap_or_default() as f32;
-    }
-    bounds
-}
-
-fn middle([x, y, w, h]: [f32; 4]) -> (f32, f32) {
-    (x + w / 2.0, y + h / 2.0)
+/// On `[x, y, w, h]` or within [`CLEARANCE`] of it.
+fn near([x, y, w, h]: [f32; 4], (px, py): (f32, f32)) -> bool {
+    px >= x - CLEARANCE && px <= x + w + CLEARANCE && py >= y - CLEARANCE && py <= y + h + CLEARANCE
 }
 
 fn strictly_inside([x, y, w, h]: [f32; 4], (px, py): (f32, f32)) -> bool {
@@ -924,6 +921,45 @@ impl<S: 'static> ContextMenuCheck<'_, S> {
         Ok((x + across, y + h - ABOVE_THE_AREAS_BOTTOM))
     }
 
+    /// A point in the area off the menu open at `first` and off every focusable element. It
+    /// lies above and left of `first`, so a menu opened there has at least the room below and
+    /// to the right that it had at `first`.
+    fn elsewhere_in_area(
+        &mut self,
+        step: &str,
+        tree: &Value,
+        first: (f32, f32),
+    ) -> Result<(f32, f32), PatternError> {
+        let p = self.p;
+        let [x, y, _, _] = self.rect(step, &p.area_key)?;
+        let menu = bounds(self.run.menu(step, tree, &p.name)?);
+        let mut taken: Vec<[f32; 4]> = self
+            .run
+            .rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.focusable && !e.exiting && e.key.as_deref() != Some(&p.area_key))
+            .map(|e| e.rect)
+            .collect();
+        taken.push(menu);
+        let clear = |at: (f32, f32)| !taken.iter().any(|&r| near(r, at));
+        let mut below = first.1 - CLEARANCE;
+        while below > y + CLEARANCE {
+            let mut across = first.0;
+            while across > x + CLEARANCE {
+                if clear((across, below)) {
+                    return Ok((across, below));
+                }
+                across -= CLEARANCE;
+            }
+            below -= CLEARANCE;
+        }
+        Err(fixture_error(
+            "room in the area above and left of the first right-click, off its controls",
+            format!("the area at {:?}, the menu at {menu:?}", (x, y)),
+        ))
+    }
+
     fn expect_open_at(
         &mut self,
         step: &str,
@@ -1008,11 +1044,11 @@ impl<S: 'static> ContextMenuCheck<'_, S> {
             .presses("before a second right-click", &tree, &p.outside_key)?;
         self.run.focus("focus outside the area", &p.before_key)?;
         let first = self.in_area("a right-click in the area", 30.0)?;
-        let second = (first.0 + 150.0, first.1);
         self.run.right_click(first);
-        self.run.settle("a right-click in the area")?;
+        let tree = self.run.settle("a right-click in the area")?;
 
         let step = "a second right-click in the area, one frame on";
+        let second = self.elsewhere_in_area(step, &tree, first)?;
         let tree = self.run.right_click(second);
         self.expect_open_at(step, &tree, second)?;
         let tree = self.run.settle(step)?;

@@ -655,6 +655,20 @@ fn states(v: &Value) -> Vec<&str> {
         .collect()
 }
 
+/// A node's bounds, `[x, y, width, height]` in window points: zeros for what it doesn't give.
+fn bounds(node: &Value) -> [f32; 4] {
+    let mut bounds = [0.0; 4];
+    let reported = node["bounds"].as_array().into_iter().flatten();
+    for (side, value) in bounds.iter_mut().zip(reported) {
+        *side = value.as_f64().unwrap_or_default() as f32;
+    }
+    bounds
+}
+
+fn middle([x, y, w, h]: [f32; 4]) -> (f32, f32) {
+    (x + w / 2.0, y + h / 2.0)
+}
+
 fn all(root: &Value, pred: impl Fn(&Value) -> bool + Copy) -> Vec<&Value> {
     with_parents(root, pred)
         .into_iter()

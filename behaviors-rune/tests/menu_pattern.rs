@@ -145,6 +145,20 @@ fn a_context_menu_passes_the_context_menu_pattern() {
 }
 
 #[test]
+fn a_wide_context_menu_passes_the_context_menu_pattern() {
+    let mut rt = runtime(App {
+        area: Some(AreaIn::Page),
+        context_menu_width: 240.0,
+        ..App::default()
+    });
+    let report = unsupported(check_pattern(&mut rt, Pattern::ContextMenu(context_menu())));
+    assert_eq!(
+        missing(&report),
+        [(Some("files"), MissingSemantics::ContextMenuSwitch)]
+    );
+}
+
+#[test]
 fn a_submenu_behavior_failure_comes_before_the_missing_semantics() {
     let app = || App {
         indent: 240.0,
