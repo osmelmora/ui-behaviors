@@ -56,11 +56,11 @@ The column has two parts. Every word in it comes from Rune's accessibility tree 
 
 **Screen reader.** The story's script is a short list of keys, each with a label. The column replays it on a fresh headless runtime, the same replay R plays on the stage. After each step it shows what a reader is on. That is the focused node, or the active descendant it names. It shows the node's role, name, value, description and states, its place as "k of n", its level, and anything the window's announcer said.
 
-Both are computed on one background thread, started when the app starts. The column says "Checking…" until its report is in. The stage, the checker and the replay all build from the same init, view, variants and script, so they can't drift apart.
+Both are computed on one background thread, started when the app starts. It does the opened story first, then every story's first variant, then every second one, and so on. The column says "Checking…" until its report is in. The stage, the checker and the replay all build from the same init, view, variants and script, so they can't drift apart.
 
-Two variants check less, and the column says why.
-- The multiple selection virtual listbox shows 0 checks. At this revision the kit's checker has no behavior check for a multiple selection listbox, only the property Rune can't express.
-- The ten thousand row tree runs no pattern check. The checker compares every visible row with the rows in the accessibility tree, and a virtual tree mounts only the rows near its view.
+The ten thousand row tree's check takes about 25 seconds in a debug build. It walks the first and last hundred rows with Down and Up, not all of them.
+
+The multiple selection virtual listbox shows 0 checks. At this revision the kit's checker has no behavior check for a multiple selection listbox, only the property Rune can't express.
 
 ## Captures
 

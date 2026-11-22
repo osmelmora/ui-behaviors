@@ -18,8 +18,6 @@ enum Expect {
     /// Every check passes; these kinds of property are missing, each once, in the order the
     /// checker first meets them.
     Missing(&'static [MissingSemantics]),
-    /// The variant runs no check.
-    Skipped,
 }
 
 use Expect::*;
@@ -67,7 +65,11 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
         Missing(&[Multiselectable, SiblingPosition]),
     ),
     ("Lists/Tree", "Right to left", Missing(&[SiblingPosition])),
-    ("Lists/Tree", "Ten thousand rows", Skipped),
+    (
+        "Lists/Tree",
+        "Ten thousand rows",
+        Missing(&[SiblingPosition]),
+    ),
     ("Menus/Menu button", "Left to right", Missing(SUBMENU)),
     ("Menus/Menu button", "Right to left", Missing(SUBMENU)),
     (
@@ -146,7 +148,7 @@ fn every_variant_has_its_known_verdict_and_a_whole_transcript() {
                 .unwrap_or_else(|| panic!("{what}: no expected verdict"))
                 .2;
             match (&report.verdict, expected) {
-                (Verdict::Checked(Ok(_)), Pass) | (Verdict::Skipped(_), Skipped) => {}
+                (Verdict::Checked(Ok(_)), Pass) => {}
                 (
                     Verdict::Checked(Err(PatternError::UnsupportedSemantics(r))),
                     Missing(kinds_expected),

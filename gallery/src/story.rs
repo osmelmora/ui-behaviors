@@ -34,15 +34,8 @@ pub struct Variant<P: 'static> {
     /// Focused, with a visible ring, before the first key.
     pub start: &'static str,
     pub script: &'static [Step],
-    pub check: Check<P>,
-}
-
-/// What the column's pattern verdict comes from.
-pub enum Check<P: 'static> {
     /// The pattern the checker runs, built from the state the variant made.
-    Pattern(fn(&P) -> Pattern),
-    /// No check, for this reason, shown in the column: the transcript alone.
-    Skipped(&'static str),
+    pub pattern: fn(&P) -> Pattern,
 }
 
 pub struct Def<P: 'static> {
@@ -90,11 +83,7 @@ impl<P: Staged + 'static> Def<P> {
     }
 
     fn verdict(&self, variant: usize) -> Verdict {
-        let v = &self.variants[variant];
-        let pattern = match v.check {
-            Check::Pattern(pattern) => pattern,
-            Check::Skipped(why) => return Verdict::Skipped(why),
-        };
+        let pattern = self.variants[variant].pattern;
         let checked = catch_unwind(AssertUnwindSafe(|| {
             let mut rt = self.runtime(variant);
             let pattern = pattern(&rt.state);

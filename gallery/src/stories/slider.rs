@@ -11,7 +11,7 @@ use rune::{Cx, Direction, El, Tx, el, row};
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
 use crate::staged;
-use crate::story::{Check, Def, Slot, Variant};
+use crate::story::{Def, Slot, Variant};
 
 /// Along the track, in points.
 const TRACK: f32 = 300.0;
@@ -271,14 +271,14 @@ pub static DEF: Def<SliderStory> = Def {
             apply: |_| {},
             start: "before",
             script: SCRIPT,
-            check: Check::Pattern(pattern),
+            pattern,
         },
         Variant {
             name: "Price range",
             apply: |s| *s = with(PRICE),
             start: "before",
             script: RANGE,
-            check: Check::Pattern(pattern),
+            pattern,
         },
         Variant {
             name: "Right to left",
@@ -290,7 +290,7 @@ pub static DEF: Def<SliderStory> = Def {
             },
             start: "before",
             script: RIGHT_TO_LEFT,
-            check: Check::Pattern(pattern),
+            pattern,
         },
     ],
 };

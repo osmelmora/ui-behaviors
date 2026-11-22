@@ -14,7 +14,7 @@ use crate::look::{self, Pal};
 use crate::script::{Press, Step};
 use crate::staged;
 use crate::stories::select::{Drink, drinks};
-use crate::story::{Check, Def, Slot, Variant};
+use crate::story::{Def, Slot, Variant};
 
 fn fixture(trigger: &str, name: &str) -> OverlayFixture {
     OverlayFixture {
@@ -298,21 +298,21 @@ pub static DIALOG: Def<DialogStory> = Def {
             apply: |_| {},
             start: "before",
             script: DIALOG_SCRIPT,
-            check: Check::Pattern(dialog_pattern),
+            pattern: dialog_pattern,
         },
         Variant {
             name: "Alert dialog",
             apply: |s| s.kind = DialogKind::Alert,
             start: "before",
             script: ALERT_SCRIPT,
-            check: Check::Pattern(dialog_pattern),
+            pattern: dialog_pattern,
         },
         Variant {
             name: "Select inside",
             apply: |s| s.kind = DialogKind::Order,
             start: "before",
             script: ORDER_SCRIPT,
-            check: Check::Pattern(order_pattern),
+            pattern: order_pattern,
         },
     ],
 };
@@ -436,7 +436,7 @@ pub static POPOVER: Def<PopoverStory> = Def {
         apply: |_| {},
         start: "before",
         script: POPOVER_SCRIPT,
-        check: Check::Pattern(popover_pattern),
+        pattern: popover_pattern,
     }],
 };
 
@@ -535,6 +535,6 @@ pub static TOOLTIP: Def<TooltipStory> = Def {
         apply: |_| {},
         start: "before",
         script: TOOLTIP_SCRIPT,
-        check: Check::Pattern(tooltip_pattern),
+        pattern: tooltip_pattern,
     }],
 };

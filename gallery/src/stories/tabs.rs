@@ -12,7 +12,7 @@ use rune::{Cx, Direction, El, KeyEvent, Tx, col, row, text};
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
 use crate::staged;
-use crate::story::{Check, Def, Slot, Variant};
+use crate::story::{Def, Slot, Variant};
 
 pub struct Tab {
     name: &'static str,
@@ -305,7 +305,7 @@ pub static DEF: Def<TabsStory> = Def {
             apply: configure,
             start: "before",
             script: AUTOMATIC,
-            check: Check::Pattern(pattern),
+            pattern,
         },
         Variant {
             name: "Manual",
@@ -315,7 +315,7 @@ pub static DEF: Def<TabsStory> = Def {
             },
             start: "before",
             script: MANUAL,
-            check: Check::Pattern(pattern),
+            pattern,
         },
         Variant {
             name: "Right to left",
@@ -325,7 +325,7 @@ pub static DEF: Def<TabsStory> = Def {
             },
             start: "before",
             script: RIGHT_TO_LEFT,
-            check: Check::Pattern(pattern),
+            pattern,
         },
         Variant {
             name: "Vertical",
@@ -335,7 +335,7 @@ pub static DEF: Def<TabsStory> = Def {
             },
             start: "before",
             script: VERTICAL,
-            check: Check::Pattern(pattern),
+            pattern,
         },
     ],
 };

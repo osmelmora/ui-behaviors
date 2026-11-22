@@ -12,7 +12,7 @@ use rune::{Cx, El, Transition, Tx, row, text};
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
 use crate::staged;
-use crate::story::{Check, Def, Slot, Variant};
+use crate::story::{Def, Slot, Variant};
 
 pub struct Fruit {
     name: &'static str,
@@ -258,7 +258,7 @@ pub static DEF: Def<ComboboxStory> = Def {
             apply: |_| {},
             start: "before",
             script: SCRIPT,
-            check: Check::Pattern(pattern),
+            pattern,
         },
         Variant {
             name: "Inline completion",
@@ -270,7 +270,7 @@ pub static DEF: Def<ComboboxStory> = Def {
             },
             start: "before",
             script: INLINE,
-            check: Check::Pattern(pattern),
+            pattern,
         },
     ],
 };

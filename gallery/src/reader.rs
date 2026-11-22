@@ -20,8 +20,6 @@ pub enum Verdict {
     Checked(Result<PatternReport, PatternError>),
     /// The check panicked, with these words.
     Stopped(String),
-    /// The variant runs no check, for this reason.
-    Skipped(&'static str),
 }
 
 /// One variant's report: the pattern verdict and the reader transcript of its script.
@@ -88,17 +86,23 @@ pub fn start_with(first: Option<&str>, stored: impl Fn() + Send + 'static) {
         std::thread::Builder::new()
             .name("gallery-reader".into())
             .spawn(move || {
-                let mut entries = crate::stories::all();
-                entries.sort_by_key(|e| !first.as_deref().is_some_and(|f| names(e.path(), f)));
-                for entry in entries {
-                    for v in 0..entry.variant_names().len() {
-                        let report = Arc::new(entry.report(v));
-                        store()
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .insert((entry.path(), v), report);
-                        stored();
-                    }
+                // The opened story first, then every story's first variant, then every second
+                // one, and so on. A slow variant, such as the ten thousand row tree, then holds
+                // back only variants after it.
+                let mut work: Vec<_> = crate::stories::all()
+                    .into_iter()
+                    .flat_map(|e| (0..e.variant_names().len()).map(move |v| (e, v)))
+                    .collect();
+                work.sort_by_key(|&(e, v)| {
+                    (!first.as_deref().is_some_and(|f| names(e.path(), f)), v)
+                });
+                for (entry, v) in work {
+                    let report = Arc::new(entry.report(v));
+                    store()
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert((entry.path(), v), report);
+                    stored();
                 }
             })
             .expect("the reader's thread starts");
@@ -414,7 +418,6 @@ fn verdict(p: Pal, verdict: &Verdict) -> El {
             col().child(small(format!("The tree kept changing after: {step}"), bad))
         }
         Verdict::Stopped(words) => col().child(small(format!("The check stopped: {words}"), bad)),
-        Verdict::Skipped(why) => col().child(small(format!("Not checked: {why}"), p.muted)),
     }
 }
 

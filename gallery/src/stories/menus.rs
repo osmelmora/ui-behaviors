@@ -12,7 +12,7 @@ use rune::{Cx, Direction, El, Transition, Tx, col, row, text};
 use crate::look::{self, Mark, Pal};
 use crate::script::{Press, Step};
 use crate::staged;
-use crate::story::{Check, Def, Slot, Variant};
+use crate::story::{Def, Slot, Variant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Group {
@@ -148,8 +148,6 @@ fn item<S>(p: Pal) -> impl Fn(&S, &MenuItemView<'_, &'static str, Group>) -> El 
     }
 }
 
-/// Narrower than 150 points: the context menu check right-clicks again 150 points to the right
-/// of its first right-click and expects that point to be off the open menu.
 fn surface(p: Pal) -> El {
     look::surface(p).w(144.0)
 }
@@ -272,14 +270,14 @@ pub static MENU_BUTTON: Def<MenuStory> = Def {
             apply: |_| {},
             start: "before",
             script: MENU_SCRIPT,
-            check: Check::Pattern(menu_pattern),
+            pattern: menu_pattern,
         },
         Variant {
             name: "Right to left",
             apply: |s| s.rtl = true,
             start: "before",
             script: MENU_SCRIPT_RTL,
-            check: Check::Pattern(menu_pattern),
+            pattern: menu_pattern,
         },
     ],
 };
@@ -381,6 +379,6 @@ pub static CONTEXT_MENU: Def<ContextStory> = Def {
         apply: |_| {},
         start: "inner",
         script: CONTEXT_SCRIPT,
-        check: Check::Pattern(context_pattern),
+        pattern: context_pattern,
     }],
 };

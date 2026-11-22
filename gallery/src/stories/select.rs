@@ -10,7 +10,7 @@ use rune::{Cx, El, Transition, Tx, row, text};
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
 use crate::staged;
-use crate::story::{Check, Def, Slot, Variant};
+use crate::story::{Def, Slot, Variant};
 
 pub struct Drink {
     pub(crate) name: &'static str,
@@ -187,14 +187,14 @@ pub static DEF: Def<SelectStory> = Def {
             apply: |_| {},
             start: "before",
             script: SCRIPT,
-            check: Check::Pattern(pattern),
+            pattern,
         },
         Variant {
             name: "Sold out value",
             apply: |s| *s = starting_on(Some("Cortado")),
             start: "before",
             script: SOLD_OUT,
-            check: Check::Pattern(pattern),
+            pattern,
         },
     ],
 };

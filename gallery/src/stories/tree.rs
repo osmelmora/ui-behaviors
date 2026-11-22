@@ -17,7 +17,7 @@ use rune::{Color, Cx, Direction, El, KeyEvent, Tx, col, el, row, text};
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
 use crate::staged;
-use crate::story::{Check, Def, Slot, Variant};
+use crate::story::{Def, Slot, Variant};
 
 /// The outline, one row a line: two spaces a level, `!` disabled, `+` expanded at first, `?`
 /// children that load when it opens.
@@ -50,9 +50,7 @@ const LAZY: &str = "Shared drive";
 const COLLAPSES: &str = "Music";
 /// How long the shared drive takes to answer on its own.
 const LOAD_SECS: f64 = 0.8;
-/// Rows the tree shows at once: every row the outline can show, lazy files included. The
-/// pattern check presses the last visible row where its bounds say it is, so that row has to
-/// be in view.
+/// Rows the tree shows at once: every row the outline can show, lazy files included.
 const ROWS_SHOWN: f32 = 21.0;
 /// A row's height, shorter than other lists' so the whole outline fits.
 const ROW: f32 = 22.0;
@@ -479,7 +477,7 @@ pub static DEF: Def<TreeStory> = Def {
             apply: |_| {},
             start: "before",
             script: SCRIPT,
-            check: Check::Pattern(pattern),
+            pattern,
         },
         Variant {
             name: "Multiple",
@@ -489,23 +487,21 @@ pub static DEF: Def<TreeStory> = Def {
             },
             start: "before",
             script: MULTIPLE,
-            check: Check::Pattern(pattern),
+            pattern,
         },
         Variant {
             name: "Right to left",
             apply: |s| s.dir = LayoutDirection::RightToLeft,
             start: "before",
             script: RIGHT_TO_LEFT,
-            check: Check::Pattern(pattern),
+            pattern,
         },
         Variant {
             name: "Ten thousand rows",
             apply: add_logs,
             start: "before",
             script: THOUSANDS,
-            check: Check::Skipped(
-                "the pattern check compares every visible row with the rows in the accessibility tree, and a virtual tree mounts only the rows near its view",
-            ),
+            pattern,
         },
     ],
 };

@@ -13,7 +13,7 @@ use rune::{Cx, El, Tx, col, row};
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
 use crate::staged;
-use crate::story::{Check, Def, Slot, Variant};
+use crate::story::{Def, Slot, Variant};
 
 pub struct Fruit {
     name: &'static str,
@@ -181,14 +181,14 @@ pub static NATIVE: Def<NativeStory> = Def {
             apply: |_| {},
             start: "before",
             script: SCRIPT,
-            check: Check::Pattern(|s| pattern(&s.rows, FocusModel::RovingItems)),
+            pattern: |s| pattern(&s.rows, FocusModel::RovingItems),
         },
         Variant {
             name: "Banana selected",
             apply: |s| s.state = NativeState::single(Some("Banana"), false),
             start: "before",
             script: FROM_A_SELECTION,
-            check: Check::Pattern(|s| pattern(&s.rows, FocusModel::RovingItems)),
+            pattern: |s| pattern(&s.rows, FocusModel::RovingItems),
         },
     ],
 };
@@ -249,14 +249,14 @@ pub static VIRTUAL: Def<VirtualStory> = Def {
             apply: |_| {},
             start: "before",
             script: SCRIPT,
-            check: Check::Pattern(|s| pattern(&s.rows, FocusModel::ActiveDescendant)),
+            pattern: |s| pattern(&s.rows, FocusModel::ActiveDescendant),
         },
         Variant {
             name: "Multiple",
             apply: |s| s.state = Listbox::multi(false).into(),
             start: "before",
             script: MULTIPLE,
-            check: Check::Pattern(|_| Pattern::MultiListbox),
+            pattern: |_| Pattern::MultiListbox,
         },
     ],
 };
