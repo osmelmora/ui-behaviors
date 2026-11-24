@@ -18,40 +18,26 @@ use crate::tooltip::{self, Tooltip};
 /// - Tab runs trigger, popover, then what follows the trigger, and closes it on the way out.
 ///   Shift-Tab from its first stop returns to the trigger, and Shift-Tab from the trigger
 ///   closes it and moves to what comes before the trigger.
-/// - Escape closes it and returns focus to the trigger. It is heard with focus inside, and
-///   through the layer's root with focus elsewhere on the page.
+/// - Escape closes it and returns focus to the trigger.
 /// - Focus leaving it closes it on the next frame: Tab out, or a press elsewhere, which goes
 ///   through to what was pressed.
 /// - Window blur leaves it open.
 ///
-/// **What counts as inside.** Rune tells a library which element has focus, not where it is.
-/// So focus is inside when the popover owns the key (its own parts, keys made with
-/// [`Layer::key`] in its content, widgets built in its content), or when it saw the input that
-/// moved focus: a key pressed with focus inside it, a press with the pointer over it, or a
-/// pick in a Select or Menu Button open inside it. An app-keyed control in the content
-/// therefore works by pointer and keyboard. These cases read wrong:
-/// - **Key every focusable control in the content**, best with [`Layer::key`]. Rune names an
-///   unkeyed element by its position among its siblings, a name that elements on the page
-///   share. So focus on an unkeyed control always counts as outside, and the popover closes.
-///   Debug builds print a warning the first time that happens.
-/// - A control in the content and one on the page that share an app key read alike. Focus
-///   moving from the one inside to the one on the page is not seen, and the popover stays
-///   open. Keys made with [`Layer::key`] can't collide with the page's.
-/// - A text field must be wrapped with [`Layer::field`]. A raw field hides its keys from the
-///   popover, so Tab from it onto an app-keyed control closes the popover. Its Escape goes
-///   past the popover too. At the page level it only blurs the field, and the popover then
-///   closes without taking focus back. Inside a modal it reaches the modal's own dismissal,
-///   which closes the topmost popup open above the modal first: this popover, with focus
-///   back on its trigger.
-/// - A key heard inside that makes the app move focus out (a shortcut) keeps the popover open
-///   until focus moves again.
+/// **What counts as inside.** Rune tells the library when focus is anywhere in the popover's
+/// surface, keyed or not. That is inside, and so are its trigger and any popup open inside it
+/// (a Select's list). Focus anywhere else is outside, however the element is keyed. These cases
+/// still read wrong:
+/// - A text field should be wrapped with [`Layer::field`]. A raw field's Escape goes past the
+///   popover. At the page level it only blurs the field, and the popover then closes without
+///   taking focus back. Inside a modal it reaches the modal's own dismissal, which closes the
+///   topmost popup open above the modal first: this popover, with focus back on its trigger.
 /// - A press outside that moves no focus (on a `preserve_focus_on_press` control) is not seen
 ///   at all, and the popover stays open.
 ///
 /// [`Popover::modal`] makes it Rune's modal instead: Tab is trapped, the page is inert, and an
 /// outside press closes it and reaches nothing.
 ///
-/// The library sets the surface's `on_key` and `on_hover_change`.
+/// The library sets the surface's `on_key`, `on_hover_change` and focus-within callback.
 pub struct Popover<S> {
     keys: Keys,
     window: Window<S>,

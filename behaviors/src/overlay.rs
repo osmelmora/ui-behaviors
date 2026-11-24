@@ -316,6 +316,13 @@ enum FocusAsHeard {
     Cleared,
 }
 
+/// How [`Overlays::poll`] tells focus inside a popup's surface: from the host, or by the
+/// observed guess.
+enum Inside<'a> {
+    Told(&'a dyn Fn(PopupId) -> bool),
+    Guessed,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct FocusAtLastPoll {
     key: Option<String>,
@@ -775,6 +782,31 @@ impl Overlays {
     ///
     /// Outermost popups are judged first, so a parent's close takes its children with it.
     pub fn poll(&mut self, now: f64, at: FocusAt<'_>, ring: bool) -> Polled {
+        self.poll_judged(now, at, ring, &Inside::Guessed)
+    }
+
+    /// [`Overlays::poll`] for a host that can tell whether focus is in a popup's own surface,
+    /// its content included, whatever the focused element's name. `in_surface` answers that
+    /// for each open popup, and replaces the **observed** guess: focus on an element inside a
+    /// popup's surface is inside, keyed or not, and focus anywhere else is inside only as
+    /// **owned** says, on its trigger or in an open descendant.
+    pub fn poll_within(
+        &mut self,
+        now: f64,
+        at: FocusAt<'_>,
+        ring: bool,
+        in_surface: impl Fn(PopupId) -> bool,
+    ) -> Polled {
+        self.poll_judged(now, at, ring, &Inside::Told(&in_surface))
+    }
+
+    fn poll_judged(
+        &mut self,
+        now: f64,
+        at: FocusAt<'_>,
+        ring: bool,
+        inside: &Inside<'_>,
+    ) -> Polled {
         self.health.poll(now);
         let mut out = Polled::default();
         for owed in self.owed_polls.values_mut() {
@@ -790,7 +822,8 @@ impl Overlays {
             let left_for_unkeyed = saw
                 && at == FocusAt::Unkeyed
                 && open.watch.had_focus
-                && open.policy.watches_focus();
+                && open.policy.watches_focus()
+                && matches!(inside, Inside::Guessed);
             if left_for_unkeyed && !self.reported_unkeyed_focus {
                 self.reported_unkeyed_focus = true;
                 out.unkeyed_focus = Some(open.id);
@@ -804,7 +837,7 @@ impl Overlays {
             .collect();
         for id in watched {
             if self.is_open(id) {
-                self.watch(id, at, ring, now, &mut out);
+                self.watch(id, at, ring, now, inside, &mut out);
             }
         }
 
@@ -840,8 +873,16 @@ impl Overlays {
         out
     }
 
-    fn watch(&mut self, id: PopupId, at: FocusAt<'_>, ring: bool, now: f64, out: &mut Polled) {
-        let inside = self.focus_is_inside(id, at);
+    fn watch(
+        &mut self,
+        id: PopupId,
+        at: FocusAt<'_>,
+        ring: bool,
+        now: f64,
+        judged: &Inside<'_>,
+        out: &mut Polled,
+    ) {
+        let inside = self.focus_is_inside(id, at, judged);
         let Some(open) = self.open.get_mut(id) else {
             return;
         };
@@ -899,18 +940,28 @@ impl Overlays {
         }
     }
 
-    fn focus_is_inside(&self, id: PopupId, at: FocusAt<'_>) -> bool {
+    fn focus_is_inside(&self, id: PopupId, at: FocusAt<'_>, judged: &Inside<'_>) -> bool {
         let level = Within::popup(id);
         let mut subtree = self
             .open
             .parents_first()
             .filter(|open| self.in_subtree(Within::popup(open.id), level));
+        let in_surface = |open: &Open| match judged {
+            Inside::Told(in_surface) => in_surface(open.id),
+            Inside::Guessed => false,
+        };
         let FocusAt::Element { key, part } = at else {
-            return subtree.any(|open| open.id != id && open.policy.is_modal());
+            return subtree
+                .any(|open| in_surface(open) || (open.id != id && open.policy.is_modal()));
+        };
+        let observed = |open: &Open| match judged {
+            Inside::Told(_) => false,
+            Inside::Guessed => open.watch.observed.as_deref() == Some(key),
         };
         subtree.any(|open| {
-            open.owns(key, part)
-                || open.watch.observed.as_deref() == Some(key)
+            in_surface(open)
+                || open.owns(key, part)
+                || observed(open)
                 || (open.id != id && open.policy.is_modal())
         }) || self
             .sites

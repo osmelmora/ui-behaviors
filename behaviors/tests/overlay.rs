@@ -542,6 +542,71 @@ fn a_focus_move_the_popover_saw_the_input_for_counts_as_inside() {
 }
 
 #[test]
+fn a_host_that_tells_the_surface_replaces_the_observed_guess() {
+    struct Case {
+        name: &'static str,
+        heard_key: bool,
+        at: FocusAt<'static>,
+        in_surface: bool,
+        open: bool,
+    }
+    let cases = [
+        Case {
+            name: "an unkeyed control inside the surface",
+            heard_key: true,
+            at: FocusAt::Unkeyed,
+            in_surface: true,
+            open: true,
+        },
+        Case {
+            name: "an app-keyed control inside the surface, with no input seen",
+            heard_key: false,
+            at: el("email"),
+            in_surface: true,
+            open: true,
+        },
+        Case {
+            name: "an app shortcut heard inside that moved focus out",
+            heard_key: true,
+            at: el("search"),
+            in_surface: false,
+            open: false,
+        },
+        Case {
+            name: "an unkeyed control on the page",
+            heard_key: false,
+            at: FocusAt::Unkeyed,
+            in_surface: false,
+            open: false,
+        },
+    ];
+    for case in cases {
+        let mut overlays = focused_popover();
+        if case.heard_key {
+            overlays.heard_key(PopupId("pop"), 0.0);
+        }
+        let polled = overlays.poll_within(0.0, case.at, true, |id| {
+            id == PopupId("pop") && case.in_surface
+        });
+        assert_eq!(overlays.is_open(PopupId("pop")), case.open, "{}", case.name);
+        assert_eq!(
+            polled.unkeyed_focus, None,
+            "{}: nothing to warn of",
+            case.name
+        );
+    }
+}
+
+#[test]
+fn a_host_that_tells_the_surface_still_counts_the_trigger_inside() {
+    let mut overlays = focused_popover();
+    let _ = overlays.poll_within(0.0, el("pop"), false, |_| false);
+    assert!(overlays.is_open(PopupId("pop")));
+    let _ = overlays.poll_within(0.0, el("before"), false, |_| false);
+    assert!(!overlays.is_open(PopupId("pop")));
+}
+
+#[test]
 fn an_observed_verdict_holds_while_focus_stays_and_no_longer() {
     let mut overlays = focused_popover();
     overlays.heard_key(PopupId("pop"), 0.0);

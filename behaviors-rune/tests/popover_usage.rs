@@ -393,26 +393,12 @@ fn focus_leaving_by_keyboard_closes_it_while_the_pointer_rests_inside() {
 }
 
 #[test]
-fn limitation_an_app_shortcut_heard_inside_that_moves_focus_out_leaves_it_open() {
+fn an_app_shortcut_heard_inside_that_moves_focus_out_closes_it() {
     let mut rt = opened(Content::Full);
     typed(&mut rt, "j");
     settle(&mut rt);
     assert_eq!(focused(&rt), "after(ring)");
-    assert!(open(&rt), "the popover heard the key that moved focus");
-
-    focus(&mut rt, "before");
-    assert!(!open(&rt));
-}
-
-#[test]
-fn escape_with_focus_elsewhere_on_the_page_closes_it_and_leaves_focus() {
-    let mut rt = opened(Content::Full);
-    typed(&mut rt, "j");
-    settle(&mut rt);
-    assert!(open(&rt));
-    plain(&mut rt, Key::Escape);
-    assert!(!open(&rt));
-    assert_eq!(focused(&rt), "after(ring)");
+    assert!(!open(&rt), "Rune tells focus is no longer in the surface");
 }
 
 #[test]
@@ -443,17 +429,14 @@ fn a_select_inside_it_keeps_it_open_while_its_list_has_focus() {
 }
 
 #[test]
-fn tab_from_a_raw_field_onto_an_app_keyed_control_reads_as_focus_leaving() {
+fn tab_from_a_raw_field_onto_an_app_keyed_control_inside_keeps_it_open() {
     let mut rt = opened(Content::RawField);
     plain(&mut rt, Key::Tab);
     assert_eq!(focused(&rt), "mail(ring)");
     assert!(open(&rt));
     plain(&mut rt, Key::Tab);
     settle(&mut rt);
-    assert!(
-        !open(&rt),
-        "the documented miss: wrap fields with Layer::field"
-    );
+    assert!(open(&rt), "focus is still in the surface");
 }
 
 #[test]
@@ -827,7 +810,7 @@ mod widgets_inside_move_focus_inside {
     }
 }
 
-mod names_rune_cannot_tell_apart {
+mod names_alike_inside_and_out {
     use behaviors::Overlays;
     use behaviors_rune::{Layer, Popover, Window, window};
     use rune::{Cx, El, Env, Runtime, Transition, col, el, text};
@@ -914,19 +897,19 @@ mod names_rune_cannot_tell_apart {
     }
 
     #[test]
-    fn focus_on_an_unkeyed_control_inside_closes_the_popover() {
+    fn focus_on_an_unkeyed_control_inside_keeps_the_popover_open() {
         let mut rt = opened();
         click(&mut rt, "unkeyed-inside");
         settle(&mut rt);
         assert_eq!(rt.state.presses, ["inside"]);
         assert!(
-            !open(&rt),
-            "an unkeyed control reads like any other: it must not hold the popover open"
+            open(&rt),
+            "Rune tells focus is in the surface, keyed or not"
         );
     }
 
     #[test]
-    fn limitation_a_page_control_keyed_like_one_inside_leaves_the_popover_open() {
+    fn a_page_control_keyed_like_one_inside_closes_the_popover() {
         let mut rt = opened();
         press_the_one_keyed_close_under(&mut rt, "filters-popup");
         assert!(open(&rt), "a press inside keeps it open");
@@ -934,8 +917,8 @@ mod names_rune_cannot_tell_apart {
         press_the_one_keyed_close_under(&mut rt, "footer");
         assert_eq!(rt.state.presses, ["close inside", "close on the page"]);
         assert!(
-            open(&rt),
-            "Rune names both controls `close`, so focus is not seen to move"
+            !open(&rt),
+            "both are named `close`, but Rune tells focus left the surface"
         );
     }
 }

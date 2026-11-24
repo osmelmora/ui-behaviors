@@ -277,15 +277,6 @@ pub(crate) fn carry_polled(tx: &mut Tx, polled: Polled) -> bool {
             }
         }
     }
-    if cfg!(debug_assertions)
-        && let Some(PopupId(popup)) = polled.unkeyed_focus
-    {
-        eprintln!(
-            "behaviors: focus left popup {popup:?} for an unkeyed element, which Rune names by \
-             position, so the popup can't tell it from the page and closes. If the element is \
-             in the popup's content, key it with Layer::key."
-        );
-    }
     if polled.shown.is_some_and(|shown| shown.instant) {
         tx.instant();
     }

@@ -63,7 +63,10 @@ impl<S: 'static> Window<S> {
     /// inputs the library's own widgets take are checked.
     pub fn poll(self, s: &mut S, now: f64, tx: &mut Tx) -> bool {
         let ring = tx.focus_visible();
-        let polled = (self.write)(s).poll(now, keys::focus_at(tx.focused()), ring);
+        let at = keys::focus_at(tx.focused());
+        // Rune says whether focus is anywhere in a popup's surface, keyed or not.
+        let in_surface = |id: PopupId| tx.focus_within(&Keys::new(id.0).popup());
+        let polled = (self.write)(s).poll_within(now, at, ring, in_surface);
         popup::carry_polled(tx, polled)
     }
 
@@ -377,13 +380,9 @@ impl<S: 'static> Layer<S> {
         self.nonmodal.push(overlay);
     }
 
-    /// A key for an element of this popup's content, owned by the popup: focus on it counts as
-    /// inside. At the page level it is `name` itself.
-    ///
-    /// Key every focusable control in a non-modal popup's content, best with this. Rune names
-    /// an unkeyed element by its position among its siblings, a name the page's elements
-    /// share, so focus on one counts as outside and closes the popup. An app key works too,
-    /// as long as no control outside the popup has the same one.
+    /// A key for an element of this popup's content, owned by the popup, so it can't collide
+    /// with a key on the page. At the page level it is `name` itself. Focus anywhere in a
+    /// popup's surface counts as inside, whatever its key.
     pub fn key(&self, name: &str) -> String {
         match self.within.parent() {
             Some(PopupId(scope)) => Keys::new(scope).part(name),
