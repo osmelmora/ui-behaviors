@@ -250,20 +250,12 @@ const FX: Fx = Fx {
 
 const SHORT: f32 = 100.0;
 
+/// Every behavioral check passed: the report, with what the tree can't say.
 fn report(result: Result<PatternReport, PatternError>) -> PatternReport {
     match result {
-        Err(PatternError::UnsupportedSemantics(report)) => report,
-        other => panic!("expected the unsupported list, got {other:?}"),
+        Ok(report) | Err(PatternError::UnsupportedSemantics(report)) => report,
+        other => panic!("expected every check to pass, got {other:?}"),
     }
-}
-
-fn sibling_gaps(report: &PatternReport) -> Vec<(String, String)> {
-    report
-        .unsupported
-        .iter()
-        .filter(|u| u.semantics == MissingSemantics::SiblingPosition)
-        .map(|u| (u.node_key.clone().unwrap_or_default(), u.expected.clone()))
-        .collect()
 }
 
 fn semantics(report: &PatternReport) -> Vec<MissingSemantics> {
@@ -289,41 +281,6 @@ fn passes(
     report(check_pattern(&mut rt, Pattern::Tree(Box::new(p))))
 }
 
-fn expected_gaps() -> Vec<(String, String)> {
-    [
-        ("Fruits", "1 of 6"),
-        ("Apple", "1 of 3"),
-        ("Banana", "2 of 3"),
-        ("Bitter melon", "3 of 3"),
-        ("Nuts", "2 of 6"),
-        ("Vegetables", "3 of 6"),
-        ("Leafy", "1 of 2"),
-        ("Kale", "1 of 2"),
-        ("Chard", "2 of 2"),
-        ("Roots", "2 of 2"),
-        ("Locked", "4 of 6"),
-        ("Remote", "5 of 6"),
-        ("Zucchini", "6 of 6"),
-        ("Tree nuts", "1 of 2"),
-        ("Almond", "1 of 2"),
-        ("Cashew", "2 of 2"),
-        ("Peanut", "2 of 2"),
-        ("Doc 1", "1 of 2"),
-        ("Doc 2", "2 of 2"),
-    ]
-    .iter()
-    .map(|(k, e)| (format!("food/row/{k}"), (*e).to_owned()))
-    .collect()
-}
-
-fn assert_gaps(report: &PatternReport) {
-    let mut seen = sibling_gaps(report);
-    let mut want = expected_gaps();
-    seen.sort();
-    want.sort();
-    assert_eq!(seen, want);
-}
-
 #[test]
 fn single_manual_left_to_right() {
     let report = passes(
@@ -334,8 +291,7 @@ fn single_manual_left_to_right() {
         FX,
         true,
     );
-    assert_eq!(semantics(&report), [MissingSemantics::SiblingPosition]);
-    assert_gaps(&report);
+    assert_eq!(semantics(&report), []);
     assert!(report.assertions > 500, "{} assertions", report.assertions);
 }
 
@@ -353,33 +309,24 @@ fn single_automatic_right_to_left() {
         fx,
         true,
     );
-    assert_eq!(semantics(&report), [MissingSemantics::SiblingPosition]);
-    assert_gaps(&report);
+    assert_eq!(semantics(&report), []);
 }
 
 #[test]
 fn multiple() {
     let report = passes(ExpectedTreeSelection::Multiple, Pure::multiple(), FX, true);
-    assert_eq!(
-        semantics(&report),
-        [
-            MissingSemantics::Multiselectable,
-            MissingSemantics::SiblingPosition
-        ]
-    );
+    assert_eq!(semantics(&report), [MissingSemantics::Multiselectable]);
     assert!(report.unsupported.contains(&UnsupportedProperty {
         node_key: Some("food".into()),
         semantics: MissingSemantics::Multiselectable,
         expected: "true".into(),
     }));
-    assert_gaps(&report);
 }
 
 #[test]
 fn none() {
     let report = passes(ExpectedTreeSelection::None, Pure::none(), FX, true);
-    assert_eq!(semantics(&report), [MissingSemantics::SiblingPosition]);
-    assert_gaps(&report);
+    assert_eq!(semantics(&report), []);
 }
 
 #[test]
@@ -392,20 +339,14 @@ fn expand_on_press_off() {
         FX,
         false,
     );
-    assert_eq!(semantics(&report), [MissingSemantics::SiblingPosition]);
+    assert_eq!(semantics(&report), []);
 }
 
 #[test]
 fn without_disclosure_words() {
     let fx = Fx { says: false, ..FX };
     let report = passes(ExpectedTreeSelection::Multiple, Pure::multiple(), fx, true);
-    assert_eq!(
-        semantics(&report),
-        [
-            MissingSemantics::Multiselectable,
-            MissingSemantics::SiblingPosition
-        ]
-    );
+    assert_eq!(semantics(&report), [MissingSemantics::Multiselectable]);
 }
 
 #[test]
@@ -432,7 +373,9 @@ fn a_tree_taller_than_its_view_passes_in_every_selection_mode() {
     ] {
         let report = passes(selection, tree, fx, true);
         assert!(
-            semantics(&report).contains(&MissingSemantics::SiblingPosition),
+            semantics(&report)
+                .iter()
+                .all(|m| *m == MissingSemantics::Multiselectable),
             "{selection:?}"
         );
     }
@@ -476,16 +419,8 @@ fn an_app_that_forgets_poll_still_passes_the_check() {
         false,
         true,
     );
-    match check_pattern(&mut rt, Pattern::Tree(Box::new(pattern))) {
-        Err(PatternError::UnsupportedSemantics(report)) => assert!(
-            report
-                .unsupported
-                .iter()
-                .all(|u| u.semantics == MissingSemantics::SiblingPosition),
-            "{report:?}"
-        ),
-        other => panic!("expected only sibling position to be missing: {other:?}"),
-    }
+    let report = report(check_pattern(&mut rt, Pattern::Tree(Box::new(pattern))));
+    assert_eq!(semantics(&report), []);
 }
 
 #[test]
@@ -544,7 +479,8 @@ struct Plain {
     tree: Pure<String>,
     star_passes: bool,
     selects_disabled: bool,
-    sibling_numbers: bool,
+    /// Numbers rows over the visible rows rather than among their siblings.
+    flat_numbers: bool,
     leaves_out: Option<&'static str>,
     height: f32,
     disabled_marked_selected: HashSet<String>,
@@ -707,10 +643,10 @@ fn plain_view(s: &Plain, _: &mut Cx<Plain>) -> El {
         if r.disabled() {
             item = item.disabled(true);
         }
-        if s.sibling_numbers {
-            item.position_in_set(r.position(), r.set_size())
-        } else {
+        if s.flat_numbers {
             item.position_in_set(i + 1, count)
+        } else {
+            item.position_in_set(r.position(), r.set_size())
         }
     });
     let mut host = col()
@@ -788,14 +724,14 @@ fn eager() -> String {
 fn the_hand_built_tree_passes_until_its_fault() {
     let (mut rt, p) = plain(&eager(), |_| {});
     let report = report(check_pattern(&mut rt, Pattern::Tree(Box::new(p))));
-    assert_eq!(semantics(&report), [MissingSemantics::SiblingPosition]);
+    assert_eq!(semantics(&report), []);
 }
 
 #[test]
 fn the_hand_built_tree_passes_in_a_view_shorter_than_its_rows() {
     let (mut rt, p) = plain(&eager(), |s| s.height = SHORT);
     let report = report(check_pattern(&mut rt, Pattern::Tree(Box::new(p))));
-    assert_eq!(semantics(&report), [MissingSemantics::SiblingPosition]);
+    assert_eq!(semantics(&report), []);
 }
 
 #[test]
@@ -835,15 +771,16 @@ fn a_tree_that_selects_a_disabled_row_fails() {
     );
 }
 
-/// Since anomalyco/rune#533, each row keeps its own set size, so rows numbered among their
-/// siblings read right, and nothing is left unsupported.
+/// Rune keeps each row's own set size (anomalyco/rune#533), so a tree must number its rows
+/// among their siblings. Numbers over the visible rows fail at the first row where they differ.
 #[test]
-fn a_tree_whose_rows_count_among_their_siblings_passes_in_full() {
-    let (mut rt, p) = plain(&eager(), |s| s.sibling_numbers = true);
-    match check_pattern(&mut rt, Pattern::Tree(Box::new(p))) {
-        Ok(report) => assert_eq!(report.unsupported, vec![]),
-        other => panic!("expected a full pass: {other:?}"),
-    }
+fn a_tree_whose_rows_count_over_the_visible_rows_fails() {
+    let (mut rt, p) = plain(&eager(), |s| s.flat_numbers = true);
+    let step = fails_at(check_pattern(&mut rt, Pattern::Tree(Box::new(p))));
+    assert!(
+        step.ends_with("position and set size among its siblings"),
+        "{step}"
+    );
 }
 
 #[cfg(target_os = "macos")]

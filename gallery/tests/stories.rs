@@ -58,18 +58,10 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
         "Multiple",
         Missing(&[Multiselectable]),
     ),
-    ("Lists/Tree", "Single", Missing(&[SiblingPosition])),
-    (
-        "Lists/Tree",
-        "Multiple",
-        Missing(&[Multiselectable, SiblingPosition]),
-    ),
-    ("Lists/Tree", "Right to left", Missing(&[SiblingPosition])),
-    (
-        "Lists/Tree",
-        "Ten thousand rows",
-        Missing(&[SiblingPosition]),
-    ),
+    ("Lists/Tree", "Single", Pass),
+    ("Lists/Tree", "Multiple", Missing(&[Multiselectable])),
+    ("Lists/Tree", "Right to left", Pass),
+    ("Lists/Tree", "Ten thousand rows", Pass),
     ("Menus/Menu button", "Left to right", Missing(SUBMENU)),
     ("Menus/Menu button", "Right to left", Missing(SUBMENU)),
     (

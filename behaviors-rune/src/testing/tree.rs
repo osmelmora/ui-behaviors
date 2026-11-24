@@ -376,7 +376,6 @@ struct TreeCheck<'a, 'p, S: 'static> {
     actions: u64,
     app_keys: u64,
     loads: u64,
-    sibling_gaps: Vec<(String, String)>,
 }
 
 struct Seen {
@@ -405,7 +404,6 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
             actions: 0,
             app_keys: 0,
             loads: 0,
-            sibling_gaps: Vec::new(),
         })
     }
 
@@ -703,18 +701,11 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
                     .map(|n| n as usize)
                     .or(seen.set_size),
             );
-            let sibling = (Some(v.position), Some(v.set_size));
-            let flat = (Some(i + 1), Some(visible.len()));
             self.run.check(
-                &format!("{step}: {name}: position and set size, among siblings or the flat rows"),
-                true,
-                placed == sibling || placed == flat,
+                &format!("{step}: {name}: position and set size among its siblings"),
+                (Some(v.position), Some(v.set_size)),
+                placed,
             )?;
-            let key = row["key"].as_str().unwrap_or_default().to_owned();
-            if placed != sibling && !self.sibling_gaps.iter().any(|(k, _)| *k == key) {
-                self.sibling_gaps
-                    .push((key, format!("{} of {}", v.position, v.set_size)));
-            }
             let actions = row["actions"].to_string();
             if !v.enabled {
                 self.run.check(
@@ -1768,10 +1759,6 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
             let tree = self.p.tree_key.clone();
             self.run
                 .missing(&tree, MissingSemantics::Multiselectable, "true");
-        }
-        for (key, expected) in std::mem::take(&mut self.sibling_gaps) {
-            self.run
-                .missing(&key, MissingSemantics::SiblingPosition, &expected);
         }
     }
 }

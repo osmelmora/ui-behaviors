@@ -316,8 +316,7 @@ fn settled(rt: &mut Runtime<App>) -> Value {
     tree
 }
 
-/// The active row's key and position, and the tree's set size, as assistive technology reads
-/// them.
+/// The active row's key, position and set size, as assistive technology reads them.
 fn place_of_active(tree: &Value) -> (String, Value, Value) {
     let host = find(tree, "sidebar").expect("the tree");
     let key = host["activeDescendant"].as_str().expect("an active row");
@@ -325,12 +324,12 @@ fn place_of_active(tree: &Value) -> (String, Value, Value) {
     (
         key.to_owned(),
         row["position"].clone(),
-        host["setSize"].clone(),
+        row["setSize"].clone(),
     )
 }
 
 #[test]
-fn the_active_row_scrolled_away_keeps_its_place_and_the_tree_its_set_size() {
+fn the_active_row_scrolled_away_keeps_its_place_among_its_siblings() {
     let mut rt = big();
     rt.update(|_, tx| tx.focus("before", true));
     rt.frame(FRAME);
@@ -341,8 +340,8 @@ fn the_active_row_scrolled_away_keeps_its_place_and_the_tree_its_set_size() {
     assert_eq!(key, "sidebar/row/File 00.01");
     assert_eq!(
         (&position, &size),
-        (&Value::from(3), &Value::from(VISIBLE)),
-        "the flat numbers a virtual list gives its rows"
+        (&Value::from(2), &Value::from(FILES)),
+        "the second of its folder's files"
     );
     let (x, y) = center(&rt, "sidebar");
     rt.pointer_move(x, y);
@@ -356,7 +355,7 @@ fn the_active_row_scrolled_away_keeps_its_place_and_the_tree_its_set_size() {
     assert_eq!(
         (pinned, pinned_size),
         (position, size),
-        "the same place among the visible rows, and the same set size"
+        "the same place among its siblings"
     );
 }
 

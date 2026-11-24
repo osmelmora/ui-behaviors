@@ -154,11 +154,9 @@ pub enum Pattern {
     /// expanded or activated, selection by key (⌘A, and Control+A on macOS) and by pointer, the
     /// indicator, assistive technology's Expand, Collapse and Click, focus recovery when the app
     /// collapses around the active row, a lazy branch busy, failing then loading, a load that lands
-    /// while focus is elsewhere taking none, and the keys it passes on. A row reads its position
-    /// and set size (its own, else its container's): its siblings' numbers pass, the visible rows'
-    /// flat numbers pass and list `SiblingPosition`, and anything else fails. It ends in
-    /// `UnsupportedSemantics` listing `SiblingPosition` for every row read flat whose siblings'
-    /// numbers differ, and `Multiselectable` in multiple mode.
+    /// while focus is elsewhere taking none, and the keys it passes on. Each row reads its position
+    /// and set size among its siblings, its own set size else its container's. It ends in
+    /// `UnsupportedSemantics` listing `Multiselectable` in multiple mode.
     Tree(Box<TreePattern>),
 }
 
@@ -194,8 +192,6 @@ pub enum MissingSemantics {
     /// Not a property but a behavior Rune gives no way to build: a press on a combobox's
     /// text should open its list. Rune hands that press to the editor and runs no handler.
     PressToOpen,
-    /// A tree row's position and set size among its siblings.
-    SiblingPosition,
 }
 
 /// One property a pattern requires and the tree doesn't have.

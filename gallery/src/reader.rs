@@ -338,7 +338,6 @@ pub fn what(semantics: MissingSemantics) -> &'static str {
         MissingSemantics::AutoComplete => "its autocomplete mode",
         MissingSemantics::FieldComboboxRole => "the combobox role on the field itself",
         MissingSemantics::PressToOpen => "a press on the text opening the list",
-        MissingSemantics::SiblingPosition => "a row's position among its siblings",
     }
 }
 

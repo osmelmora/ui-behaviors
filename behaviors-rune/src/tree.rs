@@ -74,10 +74,11 @@ type OnAction<S, K> = Rc<dyn Fn(&mut S, K, &mut Tx)>;
 ///
 /// One Tab stop with `active_descendant` over `virtual_rows`, for any size: `behaviors` owns
 /// every key, rows are not focusable, and only the rows in view are mounted. Tab enters on the
-/// first selected visible row, else the first row, which needs [`Tree::poll`] in the app's
-/// `poll`. Every row, the active one scrolled away included, reads its place among the visible
-/// rows and their count. A press with ⌘ toggles a row's selection on macOS, where Control-click
-/// is the context menu's gesture; elsewhere a press with Control does.
+/// first selected visible row, else the first row. Every row, the active one scrolled away
+/// included, reads its place among its siblings and their count. AccessKit's macOS adapter
+/// passes no set size on, so VoiceOver doesn't say it; Rune's Windows and Linux adapters do. A
+/// press with ⌘ toggles a row's selection on macOS, where Control-click is the context menu's
+/// gesture; elsewhere a press with Control does.
 pub struct Tree<S, O: Outline + ?Sized> {
     wiring: Wiring<S, O>,
     row_height: RowHeight,
@@ -388,7 +389,7 @@ where
         .role("treeitem")
         .label(label.into_owned())
         .level(row.level())
-        .position_in_set(index + 1, rows.len())
+        .position_in_set(row.position(), row.set_size())
         .w_full()
         .h(height)
         .on_press_tx(assistive)
