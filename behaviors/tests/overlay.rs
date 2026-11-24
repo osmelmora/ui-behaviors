@@ -765,9 +765,14 @@ fn an_input_in_a_frame_with_no_poll_reports_the_poll_missing() {
     overlays.commit(PopupId("settings"), PAGE, popup.clone(), 1.0);
     assert!(!overlays.poll_missing(), "the frame's poll ran first");
 
-    overlays.commit(PopupId("settings"), PAGE, popup, 1.016);
-    assert!(overlays.poll_missing(), "a frame later with no poll");
-    let _ = overlays.poll(1.032, FocusAt::Nothing, false);
+    overlays.commit(PopupId("settings"), PAGE, popup.clone(), 1.016);
+    assert!(
+        !overlays.poll_missing(),
+        "a frame later with no poll may be the one a timer's poll stood for"
+    );
+    overlays.commit(PopupId("settings"), PAGE, popup, 1.032);
+    assert!(overlays.poll_missing(), "a second frame with no poll");
+    let _ = overlays.poll(1.048, FocusAt::Nothing, false);
     assert!(!overlays.poll_missing(), "polling again clears it");
 
     let mut never_polled = Overlays::new();
@@ -829,6 +834,11 @@ fn every_library_input_checks_for_the_poll() {
         input(&mut overlays, 1.0);
         assert!(!overlays.poll_missing(), "{name} in the poll's frame");
         input(&mut overlays, 2.0);
+        assert!(
+            !overlays.poll_missing(),
+            "{name} in the frame the poll stood for"
+        );
+        input(&mut overlays, 3.0);
         assert!(overlays.poll_missing(), "{name} in a frame with no poll");
     }
 }

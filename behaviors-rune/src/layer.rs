@@ -54,11 +54,13 @@ impl<S: 'static> Window<S> {
     /// calls [`Window::poll_with`] instead, which runs them all. Combining polls by hand
     /// with `a || b` skips the second whenever the first reports a change.
     ///
-    /// A frame that skips it is caught. Any popup or tooltip input in that frame, any pointer
-    /// move over the page, and any key that reaches the layer's root marks the window, and
-    /// the next [`Layer::mount`] returns [`LayerError::PollMissing`] (debug builds panic
-    /// there). One case goes unseen: while a modal is open Rune sends the root no pointer
-    /// moves, so only inputs the library's own widgets take are checked.
+    /// An app that skips it is caught by the second frame in a row without it. Any popup or
+    /// tooltip input in such a frame, any pointer move over the page, and any key that reaches
+    /// the layer's root marks the window, and the next [`Layer::mount`] returns
+    /// [`LayerError::PollMissing`] (debug builds panic there). One frame after each poll is let
+    /// off, because Rune doesn't poll again in the frame a resting window's timer asked for.
+    /// One case goes unseen: while a modal is open Rune sends the root no pointer moves, so only
+    /// inputs the library's own widgets take are checked.
     pub fn poll(self, s: &mut S, now: f64, tx: &mut Tx) -> bool {
         let ring = tx.focus_visible();
         let polled = (self.write)(s).poll(now, keys::focus_at(tx.focused()), ring);
