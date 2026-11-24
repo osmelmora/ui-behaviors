@@ -219,6 +219,7 @@ where
             .key(keys.owner())
             .role("tree")
             .label(name)
+            .multiselectable(state.tree.is_multiple())
             .dir(rune_dir(dir))
             .focusable(true)
             .scroll(ScrollSpec {

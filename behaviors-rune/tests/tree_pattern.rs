@@ -7,7 +7,7 @@ use behaviors::tree::{Announce, Input, Kind, LoadRequest, PressedBy};
 use behaviors::{KeyName, KeyPress, LayoutDirection, Tree as Pure};
 use behaviors_rune::testing::{
     AppCollapse, ExpectedTreeItem, ExpectedTreeSelection, LazyBranch, MissingSemantics, Pattern,
-    PatternError, PatternReport, TreePattern, UnsupportedProperty, check_pattern,
+    PatternError, PatternReport, TreePattern, check_pattern,
 };
 use behaviors_rune::{RowHeight, Tree, TreeState, lens};
 use common::drive::FRAME;
@@ -315,12 +315,7 @@ fn single_automatic_right_to_left() {
 #[test]
 fn multiple() {
     let report = passes(ExpectedTreeSelection::Multiple, Pure::multiple(), FX, true);
-    assert_eq!(semantics(&report), [MissingSemantics::Multiselectable]);
-    assert!(report.unsupported.contains(&UnsupportedProperty {
-        node_key: Some("food".into()),
-        semantics: MissingSemantics::Multiselectable,
-        expected: "true".into(),
-    }));
+    assert_eq!(semantics(&report), []);
 }
 
 #[test]
@@ -346,7 +341,7 @@ fn expand_on_press_off() {
 fn without_disclosure_words() {
     let fx = Fx { says: false, ..FX };
     let report = passes(ExpectedTreeSelection::Multiple, Pure::multiple(), fx, true);
-    assert_eq!(semantics(&report), [MissingSemantics::Multiselectable]);
+    assert_eq!(semantics(&report), []);
 }
 
 #[test]
@@ -372,12 +367,7 @@ fn a_tree_taller_than_its_view_passes_in_every_selection_mode() {
         (ExpectedTreeSelection::None, Pure::none()),
     ] {
         let report = passes(selection, tree, fx, true);
-        assert!(
-            semantics(&report)
-                .iter()
-                .all(|m| *m == MissingSemantics::Multiselectable),
-            "{selection:?}"
-        );
+        assert_eq!(semantics(&report), [], "{selection:?}");
     }
 }
 

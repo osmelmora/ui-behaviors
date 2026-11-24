@@ -104,9 +104,6 @@ type Callback<S> = Rc<dyn Fn(&mut S, Change, &mut Tx)>;
 /// [`Slider::on_change`] hears every change live. [`Slider::on_commit`] hears a released
 /// drag that changed the values, and every key or assistive-technology step that did: Rune
 /// has no key-up, so a held key commits on each repeat, unlike vercel's one commit per press.
-///
-/// Rune can't say a slider's orientation (#1159), so a vertical slider reads as a horizontal
-/// one to assistive technology.
 pub struct Slider<S> {
     wiring: Wiring<S>,
     size: ThumbSize,
@@ -368,6 +365,10 @@ impl<S: 'static> Slider<S> {
             .absolute(x, y)
             .dir(rune_dir(dir))
             .role("slider")
+            .orientation(match model.orientation() {
+                behaviors::Orientation::Horizontal => rune::Orientation::Horizontal,
+                behaviors::Orientation::Vertical => rune::Orientation::Vertical,
+            })
             .label(label)
             .range_value(view.value, view.min, view.max)
             .range_step(model.grid().step())

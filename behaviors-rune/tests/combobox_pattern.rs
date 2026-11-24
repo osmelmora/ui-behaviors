@@ -16,12 +16,10 @@ const STRICT: Config = Config {
     filter: Filter::Contains,
 };
 
-const COMBOBOX_GAPS: [MissingSemantics; 6] = [
+const COMBOBOX_GAPS: [MissingSemantics; 4] = [
     MissingSemantics::UnseenOutsidePress,
     MissingSemantics::PressToOpen,
     MissingSemantics::AutoComplete,
-    MissingSemantics::Controls,
-    MissingSemantics::HasPopup,
     MissingSemantics::FieldComboboxRole,
 ];
 
@@ -197,8 +195,6 @@ fn a_combobox_passes_the_combobox_pattern() {
             Some("keeps-focus"),
             Some("fruit"),
             Some("fruit"),
-            Some("fruit"),
-            Some("fruit"),
             Some("fruit")
         ]
     );
@@ -209,14 +205,7 @@ fn a_combobox_passes_the_combobox_pattern() {
         .collect();
     assert_eq!(
         expected,
-        [
-            "the list closes",
-            "the list opens",
-            "list",
-            "fruit-popup",
-            "listbox",
-            "combobox"
-        ]
+        ["the list closes", "the list opens", "list", "combobox"]
     );
 }
 

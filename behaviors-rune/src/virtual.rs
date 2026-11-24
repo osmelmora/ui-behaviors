@@ -197,6 +197,7 @@ where
             .key(keys.owner())
             .role("listbox")
             .label(name)
+            .multiselectable(state.list.is_multiple())
             .focusable(true)
             .focus_group()
             .scroll(ScrollSpec {

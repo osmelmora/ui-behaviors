@@ -440,10 +440,6 @@ impl<S: 'static> PopoverCheck<'_, S> {
             );
         }
 
-        self.run
-            .missing(&f.trigger_key, MissingSemantics::HasPopup, "dialog");
-        self.run
-            .missing(&f.trigger_key, MissingSemantics::Controls, "the popover");
         Ok(())
     }
 
@@ -458,6 +454,23 @@ impl<S: 'static> PopoverCheck<'_, S> {
             .count(step, &tree, DIALOG, &f.name, usize::from(open))?;
         let state = if open { "expanded" } else { "collapsed" };
         self.run.trigger(step, &tree, f, state)?;
+        let trigger = self.run.keyed(step, &tree, &f.trigger_key)?;
+        let (popup, controls) = (
+            trigger["hasPopup"].as_str().unwrap_or_default().to_owned(),
+            super::named(trigger, "controls"),
+        );
+        self.run
+            .check(&format!("{step}: the trigger's hasPopup"), DIALOG, &popup)?;
+        if open {
+            let shown: Vec<String> = all(&tree, |n| {
+                n["role"] == DIALOG && n["name"] == f.name.as_str()
+            })
+            .iter()
+            .filter_map(|n| n["key"].as_str().map(str::to_owned))
+            .collect();
+            self.run
+                .check(&format!("{step}: the trigger controls it"), shown, controls)?;
+        }
         for dialog in all(&tree, |n| {
             n["role"] == DIALOG && n["name"] == f.name.as_str()
         }) {
@@ -589,8 +602,12 @@ impl<S: 'static> DialogCheck<'_, S> {
         self.run
             .count("Escape after blur", &tree, self.role, &p.title, 0)?;
 
+        let step = "the closed dialog's trigger";
+        let tree = self.run.settle(step)?;
+        let trigger = self.run.keyed(step, &tree, &f.trigger_key)?;
+        let popup = trigger["hasPopup"].as_str().unwrap_or_default().to_owned();
         self.run
-            .missing(&f.trigger_key, MissingSemantics::HasPopup, "dialog");
+            .check(&format!("{step}: hasPopup"), "dialog", &popup)?;
         Ok(())
     }
 
@@ -825,8 +842,14 @@ impl<S: 'static> NestingCheck<'_, S> {
             states(select).contains(&"collapsed"),
         )?;
 
+        let popup = select["hasPopup"].as_str().unwrap_or_default().to_owned();
+        self.run.check(
+            "reopen the dialog: the select's hasPopup",
+            "listbox",
+            &popup,
+        )?;
+        // The list shows only while open, and its modal leaves the select out of the tree.
         for (semantics, expected) in [
-            (MissingSemantics::HasPopup, "listbox"),
             (MissingSemantics::Controls, "the list"),
             (MissingSemantics::ExpandedWhileOpen, "expanded"),
         ] {

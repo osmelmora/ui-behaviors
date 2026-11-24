@@ -11,7 +11,7 @@ use behaviors::overlay::Within;
 use behaviors::popup::{Opener, Popup};
 use behaviors::safe_area::{Point, Rect};
 use behaviors::{Effect, LayoutDirection, Menu as State, MenuCollection};
-use rune::{Align, Color, Cx, El, KeyEvent, Side, Transition, Tx, el, text};
+use rune::{Align, Color, Cx, El, HasPopup, KeyEvent, Side, Transition, Tx, el, text};
 
 use crate::keys::{self, Keys};
 use crate::layer::{self, Layer, LayerError, Window};
@@ -182,7 +182,7 @@ where
             open: popup.is_open(),
             disabled: menu.disabled(),
         };
-        let trigger = popup::trigger(&self.trigger, s, keys, "button", &view);
+        let trigger = popup::trigger(&self.trigger, s, keys, "button", &view, HasPopup::Menu);
         let trigger = tooltip::place_trigger(trigger, s, layer, keys, self.tooltip.as_ref());
         if view.open {
             self.menu
@@ -532,7 +532,11 @@ where
         .position_in_set(view.index + 1, len);
     let el = match (view.checked, view.expanded) {
         (Some(checked), _) => el.checked(checked),
-        (None, Some(expanded)) => el.expanded(expanded),
+        // Rune lays a submenu out beside the menu, not inside its row, so the row owns it.
+        (None, Some(expanded)) => el
+            .expanded(expanded)
+            .has_popup(HasPopup::Menu)
+            .owns(wiring.keys.submenu(view.key)),
         (None, None) => el,
     };
     let (on_move, on_leave) = (wiring.clone(), wiring.clone());

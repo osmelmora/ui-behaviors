@@ -26,26 +26,20 @@ const COMBOBOX: &[MissingSemantics] = &[
     UnseenOutsidePress,
     PressToOpen,
     AutoComplete,
-    Controls,
-    HasPopup,
     FieldComboboxRole,
 ];
-const SELECT: &[MissingSemantics] = &[HasPopup, Controls, ExpandedWhileOpen];
-const SUBMENU: &[MissingSemantics] = &[HasPopup, ExpandedWhileOpen, Owns];
-const DIALOG: &[MissingSemantics] = &[ExpandedWhileOpen, HasPopup];
+const SELECT: &[MissingSemantics] = &[Controls, ExpandedWhileOpen];
+const SUBMENU: &[MissingSemantics] = &[ExpandedWhileOpen];
+const DIALOG: &[MissingSemantics] = &[ExpandedWhileOpen];
 
 const VERDICTS: &[(&str, &str, Expect)] = &[
-    ("Navigation/Tabs", "Automatic", Missing(&[Controls])),
-    ("Navigation/Tabs", "Manual", Missing(&[Controls])),
-    ("Navigation/Tabs", "Right to left", Missing(&[Controls])),
-    (
-        "Navigation/Tabs",
-        "Vertical",
-        Missing(&[Controls, Orientation]),
-    ),
-    ("Inputs/Slider", "Volume", Missing(&[Orientation])),
-    ("Inputs/Slider", "Price range", Missing(&[Orientation])),
-    ("Inputs/Slider", "Right to left", Missing(&[Orientation])),
+    ("Navigation/Tabs", "Automatic", Pass),
+    ("Navigation/Tabs", "Manual", Pass),
+    ("Navigation/Tabs", "Right to left", Pass),
+    ("Navigation/Tabs", "Vertical", Pass),
+    ("Inputs/Slider", "Volume", Pass),
+    ("Inputs/Slider", "Price range", Pass),
+    ("Inputs/Slider", "Right to left", Pass),
     ("Inputs/Combobox", "Strict", Missing(COMBOBOX)),
     ("Inputs/Combobox", "Inline completion", Missing(COMBOBOX)),
     ("Inputs/Select", "Coffee", Missing(SELECT)),
@@ -59,7 +53,7 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
         Missing(&[Multiselectable]),
     ),
     ("Lists/Tree", "Single", Pass),
-    ("Lists/Tree", "Multiple", Missing(&[Multiselectable])),
+    ("Lists/Tree", "Multiple", Pass),
     ("Lists/Tree", "Right to left", Pass),
     ("Lists/Tree", "Ten thousand rows", Pass),
     ("Menus/Menu button", "Left to right", Missing(SUBMENU)),
@@ -74,13 +68,9 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     (
         "Overlays/Dialog",
         "Select inside",
-        Missing(&[ParentModalHidden, HasPopup, Controls, ExpandedWhileOpen]),
+        Missing(&[ParentModalHidden, Controls, ExpandedWhileOpen]),
     ),
-    (
-        "Overlays/Popover",
-        "Flow",
-        Missing(&[UnseenOutsidePress, HasPopup, Controls]),
-    ),
+    ("Overlays/Popover", "Flow", Missing(&[UnseenOutsidePress])),
     (
         "Overlays/Tooltip",
         "Two triggers",

@@ -515,20 +515,14 @@ impl<'a, S: 'static> SelectCheck<'a, S> {
         let tree = self.closed("closed")?;
         let f = &self.p.fixture;
         let trigger = self.d.keyed("closed", &tree, &f.trigger_key)?;
-        match trigger.get("hasPopup") {
-            Some(popup) => self.d.check(
-                "trigger hasPopup",
-                "listbox",
-                popup.as_str().unwrap_or_default(),
-            )?,
-            None => self.d.missing(MissingSemantics::HasPopup, "listbox"),
-        }
-        match trigger.get("controls") {
-            Some(controls) => {
-                self.d
-                    .check("trigger controls its list", true, controls.is_string())?
-            }
-            None => self.d.missing(MissingSemantics::Controls, "the list"),
+        self.d.check(
+            "trigger hasPopup",
+            "listbox",
+            trigger["hasPopup"].as_str().unwrap_or_default(),
+        )?;
+        // The list shows only while open, and an open modal leaves the trigger out of the tree.
+        if trigger.get("controls").is_none() {
+            self.d.missing(MissingSemantics::Controls, "the list");
         }
         if self.p.disabled {
             return self.cannot_open(&tree);
@@ -848,14 +842,11 @@ impl<'a, S: 'static> MenuCheck<'a, S> {
     fn run(&mut self) -> Result<(), PatternError> {
         let tree = self.d.closed("closed")?;
         let trigger = self.d.keyed("closed", &tree, &self.p.fixture.trigger_key)?;
-        match trigger.get("hasPopup") {
-            Some(popup) => self.d.check(
-                "trigger hasPopup",
-                "menu",
-                popup.as_str().unwrap_or_default(),
-            )?,
-            None => self.d.missing(MissingSemantics::HasPopup, "menu"),
-        }
+        self.d.check(
+            "trigger hasPopup",
+            "menu",
+            trigger["hasPopup"].as_str().unwrap_or_default(),
+        )?;
         self.d.tab_stop()?;
         self.opening_keys()?;
         self.navigation()?;

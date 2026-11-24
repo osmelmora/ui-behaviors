@@ -6,7 +6,7 @@ use behaviors::overlay::Within;
 use behaviors::popup::{Opener, Popup};
 use behaviors::select::{Input, Outcome, ValueChange};
 use behaviors::{Collection, ListTarget, Select as State};
-use rune::{Color, Cx, El, KeyEvent, Transition, Tx};
+use rune::{Color, Cx, El, HasPopup, KeyEvent, Transition, Tx};
 
 use crate::keys::{self, Keys};
 use crate::layer::{Layer, Window};
@@ -146,7 +146,9 @@ where
             open: popup.is_open(),
             disabled: select.disabled(),
         };
-        let trigger = self.chrome.trigger(s, keys, "combobox", &view);
+        let trigger = self
+            .chrome
+            .trigger(s, keys, "combobox", &view, HasPopup::Listbox);
         let trigger = match &view.value {
             Some(value) => trigger.a11y_value(value.to_string()),
             None => trigger,

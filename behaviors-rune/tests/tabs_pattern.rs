@@ -311,12 +311,15 @@ fn check(config: Config, full_keyboard_access: bool) -> Result<(), PatternError>
 
 fn missing(config: Config) -> Vec<MissingSemantics> {
     let runs: Vec<Vec<MissingSemantics>> = [true, false]
-        .map(|fka| match check(config, fka) {
-            Err(PatternError::UnsupportedSemantics(report)) => {
-                assert!(report.assertions > 100, "fka={fka}: {}", report.assertions);
-                report.unsupported.iter().map(|u| u.semantics).collect()
+        .map(|fka| {
+            let mut rt = runtime(config, fka);
+            match check_pattern(&mut rt, Pattern::Tabs(Box::new(pattern(config)))) {
+                Ok(report) | Err(PatternError::UnsupportedSemantics(report)) => {
+                    assert!(report.assertions > 100, "fka={fka}: {}", report.assertions);
+                    report.unsupported.iter().map(|u| u.semantics).collect()
+                }
+                other => panic!("full keyboard access {fka}: {other:?}"),
             }
-            other => panic!("full keyboard access {fka}: {other:?}"),
         })
         .into();
     assert_eq!(
@@ -328,7 +331,7 @@ fn missing(config: Config) -> Vec<MissingSemantics> {
 
 #[test]
 fn automatic_horizontal_left_to_right_wrapping() {
-    assert_eq!(missing(DEFAULT), [MissingSemantics::Controls]);
+    assert_eq!(missing(DEFAULT), []);
 }
 
 #[test]
@@ -337,19 +340,16 @@ fn manual() {
         activation: Activation::Manual,
         ..DEFAULT
     };
-    assert_eq!(missing(config), [MissingSemantics::Controls]);
+    assert_eq!(missing(config), []);
 }
 
 #[test]
-fn vertical_reports_orientation() {
+fn vertical() {
     let config = Config {
         orientation: Orientation::Vertical,
         ..DEFAULT
     };
-    assert_eq!(
-        missing(config),
-        [MissingSemantics::Controls, MissingSemantics::Orientation]
-    );
+    assert_eq!(missing(config), []);
 }
 
 #[test]
@@ -358,7 +358,7 @@ fn right_to_left() {
         dir: LayoutDirection::RightToLeft,
         ..DEFAULT
     };
-    assert_eq!(missing(config), [MissingSemantics::Controls]);
+    assert_eq!(missing(config), []);
 }
 
 #[test]
@@ -370,10 +370,7 @@ fn manual_vertical_right_to_left_clamped() {
         edge: Edge::Clamp,
         ..DEFAULT
     };
-    assert_eq!(
-        missing(config),
-        [MissingSemantics::Controls, MissingSemantics::Orientation]
-    );
+    assert_eq!(missing(config), []);
 }
 
 #[test]
@@ -382,7 +379,7 @@ fn scrolling_strip_reveals_an_app_selection() {
         scrolling_strip_of_twelve: true,
         ..DEFAULT
     };
-    assert_eq!(missing(config), [MissingSemantics::Controls]);
+    assert_eq!(missing(config), []);
 }
 
 #[test]

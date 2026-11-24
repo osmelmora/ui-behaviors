@@ -102,6 +102,11 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
         }
     }
 
+    /// Whether more than one row can be selected.
+    pub fn is_multiple(&self) -> bool {
+        self.selection.is_multi()
+    }
+
     /// No selection: a list of actions.
     pub fn none() -> Self {
         Listbox::new(Selection::None)

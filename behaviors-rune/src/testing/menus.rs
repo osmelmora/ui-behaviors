@@ -462,16 +462,11 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
 
         let tree = self.run.close_menus("closed")?;
         let trigger = self.run.keyed("closed", &tree, &f.trigger_key)?;
-        match trigger.get("hasPopup") {
-            Some(popup) => self.run.check(
-                "the trigger's hasPopup",
-                MENU,
-                popup.as_str().unwrap_or_default(),
-            )?,
-            None => self
-                .run
-                .missing(&f.trigger_key, MissingSemantics::HasPopup, MENU),
-        }
+        self.run.check(
+            "the trigger's hasPopup",
+            MENU,
+            trigger["hasPopup"].as_str().unwrap_or_default(),
+        )?;
 
         let tree = self.open_by_key("Enter opens the menu")?;
         if all(&tree, |n| n["key"] == f.trigger_key.as_str()).is_empty() {
@@ -494,11 +489,11 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
             true,
             states(item).contains(&"collapsed"),
         )?;
-        let item_key = item["key"].as_str().unwrap_or_default().to_owned();
-        if item.get("hasPopup").is_none() {
-            self.run
-                .missing(&item_key, MissingSemantics::HasPopup, MENU);
-        }
+        self.run.check(
+            &format!("{step}: its hasPopup"),
+            MENU,
+            item["hasPopup"].as_str().unwrap_or_default(),
+        )?;
 
         let openers = [
             ("the forward arrow", into.clone()),
@@ -524,14 +519,11 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
             )?;
             let submenu = self.run.menu(&step, &tree, &parent.name)?;
             let submenu_key = submenu["key"].as_str().unwrap_or_default().to_owned();
-            let reported = |report: &PatternReport| {
-                let owns = |p: &super::UnsupportedProperty| p.semantics == MissingSemantics::Owns;
-                report.unsupported.iter().any(owns)
-            };
-            if item.get("owns").is_none() && !reported(&self.run.report) {
-                self.run
-                    .missing(&submenu_key, MissingSemantics::Owns, &item_key);
-            }
+            self.run.check(
+                &format!("{step}: the row owns its submenu, laid out beside the menu"),
+                vec![submenu_key],
+                super::named(item, "owns"),
+            )?;
             self.expect_placement(&step, &tree)?;
 
             let step = format!("{closer} in {}'s submenu", parent.name);

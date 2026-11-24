@@ -321,11 +321,7 @@ impl Heard {
 pub fn what(semantics: MissingSemantics) -> &'static str {
     match semantics {
         MissingSemantics::Controls => "which element it controls",
-        MissingSemantics::HasPopup => "that it opens a popup",
-        MissingSemantics::Orientation => "its orientation",
         MissingSemantics::Multiselectable => "that it takes more than one selection",
-        MissingSemantics::Required => "that it is required",
-        MissingSemantics::Owns => "which popup it owns",
         MissingSemantics::ExpandedWhileOpen => {
             "its trigger's expanded state while the popup is open"
         }

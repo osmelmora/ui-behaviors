@@ -5,7 +5,7 @@ use rune::{Key, Mods, PhysicalInput, Runtime};
 use serde_json::Value;
 
 use super::overlay::PatternRun;
-use super::{MissingSemantics, PatternError, PatternReport, all, bounds, middle, states};
+use super::{PatternError, PatternReport, all, bounds, middle, states};
 
 /// A tree view between two focusable sentinels, checked through the keyboard, the pointer,
 /// assistive-technology actions and the accessibility tree. Expected values come from the
@@ -172,7 +172,7 @@ pub(super) fn check<S: 'static>(rt: &mut Runtime<S>, p: &TreePattern) -> Step<Pa
     c.collapse_with_focus_inside()?;
     c.lazy()?;
     c.passes_through()?;
-    c.unsupported();
+    c.multiselectable()?;
     c.run.report.result()
 }
 
@@ -1754,11 +1754,12 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
         Ok(())
     }
 
-    fn unsupported(&mut self) {
-        if self.multi() {
-            let tree = self.p.tree_key.clone();
-            self.run
-                .missing(&tree, MissingSemantics::Multiselectable, "true");
-        }
+    fn multiselectable(&mut self) -> Result<(), PatternError> {
+        let step = "the end";
+        let tree = self.run.settle(step)?;
+        let host = self.run.keyed(step, &tree, &self.p.tree_key)?;
+        let says = states(host).contains(&"multiselectable");
+        self.run
+            .check(&format!("{step}: multiselectable"), self.multi(), says)
     }
 }

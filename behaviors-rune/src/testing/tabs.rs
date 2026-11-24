@@ -3,7 +3,7 @@ use rune::{Key, Mods, Runtime};
 use serde_json::Value;
 
 use super::overlay::{PLAIN, PatternRun, SHIFT};
-use super::{ExpectedEdge, MissingSemantics, PatternError, PatternReport, all, states};
+use super::{ExpectedEdge, PatternError, PatternReport, all, states};
 
 const TABLIST: &str = "tab-list";
 const TAB: &str = "tab";
@@ -102,14 +102,24 @@ pub(super) fn check<S: 'static>(
     c.tab_order()?;
     c.pointer()?;
     c.app_select()?;
-    let tree = c.run.settle("the end")?;
-    let panel = c.tabpanel_key("the end", &tree)?;
+    let step = "the end";
+    let tree = c.run.settle(step)?;
+    let panel = c.tabpanel_key(step, &tree)?;
     let tab = c.keys[c.expected_selected].clone();
-    c.run.missing(&tab, MissingSemantics::Controls, &panel);
-    if p.orientation == ExpectedOrientation::Vertical {
-        c.run
-            .missing(&p.list_key, MissingSemantics::Orientation, "vertical");
-    }
+    let controls = super::named(c.run.keyed(step, &tree, &tab)?, "controls");
+    c.run.check(
+        "the end: the selected tab controls its panel",
+        vec![panel],
+        controls,
+    )?;
+    let list = c.run.keyed(step, &tree, &p.list_key)?;
+    let orientation = list["orientation"].as_str().unwrap_or_default().to_owned();
+    let expected = match p.orientation {
+        ExpectedOrientation::Horizontal => "horizontal",
+        ExpectedOrientation::Vertical => "vertical",
+    };
+    c.run
+        .check("the end: the list's orientation", expected, &orientation)?;
     c.run.report.result()
 }
 

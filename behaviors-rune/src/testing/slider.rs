@@ -3,7 +3,7 @@ use rune::{Key, Mods, Runtime};
 use serde_json::Value;
 
 use super::overlay::{PLAIN, PatternRun, SHIFT};
-use super::{ExpectedOrientation, MissingSemantics, PatternError, PatternReport, bounds, states};
+use super::{ExpectedOrientation, PatternError, PatternReport, bounds, states};
 
 const CMD: Mods = Mods { cmd: true, ..PLAIN };
 
@@ -74,9 +74,16 @@ pub(super) fn check<S: 'static>(
         ExpectedOrientation::Horizontal => "horizontal",
         ExpectedOrientation::Vertical => "vertical",
     };
+    let step = "the end";
+    let tree = c.run.settle(step)?;
     for thumb in &p.thumbs {
-        c.run
-            .missing(&thumb.key, MissingSemantics::Orientation, orientation);
+        let node = c.run.keyed(step, &tree, &thumb.key)?;
+        let read = node["orientation"].as_str().unwrap_or_default().to_owned();
+        c.run.check(
+            &format!("{step}: {}'s orientation", thumb.key),
+            orientation,
+            &read,
+        )?;
     }
     c.run.report.result()
 }

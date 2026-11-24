@@ -8,7 +8,9 @@ use behaviors::popup::{
     Change, CloseReason, OutsidePress, OutsideTarget, Popup, PopupPolicy, ReturnPlan, ReturnTarget,
 };
 use behaviors::{Collection, Direction, Effect};
-use rune::{Align, Color, El, Key, KeyEvent, Mods, ScrollSpec, Side, Transition, Tx, el, text};
+use rune::{
+    Align, Color, El, HasPopup, Key, KeyEvent, Mods, ScrollSpec, Side, Transition, Tx, el, text,
+};
 
 use crate::keys::{self, Keys};
 use crate::layer::Window;
@@ -75,8 +77,9 @@ impl<S> Chrome<S> {
         keys: Keys,
         role: &'static str,
         view: &TriggerView<'_>,
+        popup: HasPopup,
     ) -> El {
-        trigger(&self.trigger, s, keys, role, view)
+        trigger(&self.trigger, s, keys, role, view, popup)
     }
 
     pub(crate) fn surface(&self, s: &S, keys: Keys, role: &'static str) -> El {
@@ -91,18 +94,23 @@ impl<S> Chrome<S> {
     }
 }
 
+/// A trigger names the popup it opens: its kind always, and the popup itself while it shows.
+/// Rune leaves out a `controls` whose element isn't there.
 pub(crate) fn trigger<S>(
     render: &RenderTrigger<S>,
     s: &S,
     keys: Keys,
     role: &'static str,
     view: &TriggerView<'_>,
+    popup: HasPopup,
 ) -> El {
     render(s, view)
         .key(keys.owner())
         .role(role)
         .label(view.name)
         .expanded(view.open)
+        .has_popup(popup)
+        .controls(keys.popup())
         .focusable(true)
         // After `focusable`: `El::disabled` also takes the trigger out of the Tab order.
         .disabled(view.disabled)
@@ -298,6 +306,7 @@ pub(crate) fn button_trigger<S>(
     keys: Keys,
     name: &str,
     open: bool,
+    popup: HasPopup,
 ) -> El {
     let view = TriggerView {
         name,
@@ -310,6 +319,8 @@ pub(crate) fn button_trigger<S>(
         .role("button")
         .label(name)
         .expanded(open)
+        .has_popup(popup)
+        .controls(keys.popup())
         .focusable(true)
 }
 

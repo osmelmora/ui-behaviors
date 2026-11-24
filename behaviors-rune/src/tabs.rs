@@ -152,6 +152,10 @@ where
             .key(self.wiring.keys.owner())
             .role("tablist")
             .label(name)
+            .orientation(match state.orientation() {
+                Orientation::Horizontal => rune::Orientation::Horizontal,
+                Orientation::Vertical => rune::Orientation::Vertical,
+            })
             .dir(rune_dir(dir))
             .child(axis().role("presentation").focus_group().children(tabs));
         let panel = selected.map(|i| {
@@ -200,7 +204,9 @@ where
             .disabled(view.disabled)
             .focusable(true)
             .focus_selected(view.selected)
-            .position_in_set(index + 1, rows.len());
+            .position_in_set(index + 1, rows.len())
+            // Only the selected tab's panel is mounted, and Rune leaves out the others.
+            .controls(self.wiring.keys.panel(&key));
         let disabled = view.disabled;
         let on = key.clone();
         let wiring = self.wiring.clone();

@@ -119,7 +119,6 @@ fn select_passes_the_select_pattern() {
     assert_eq!(
         missing(&report),
         [
-            (Some("fruit"), MissingSemantics::HasPopup),
             (Some("fruit"), MissingSemantics::Controls),
             (Some("fruit"), MissingSemantics::ExpandedWhileOpen),
         ],
@@ -135,7 +134,7 @@ fn a_select_whose_value_is_disabled_passes_the_select_pattern() {
         &mut rt,
         Pattern::Select(select_pattern("Apricot")),
     ));
-    assert_eq!(report.unsupported.len(), 3);
+    assert_eq!(report.unsupported.len(), 2);
 }
 
 #[test]
@@ -150,10 +149,7 @@ fn a_disabled_select_passes_as_one_that_cannot_open() {
     let report = unsupported(check_pattern(&mut rt, Pattern::Select(pattern)));
     assert_eq!(
         missing(&report),
-        [
-            (Some("fruit"), MissingSemantics::HasPopup),
-            (Some("fruit"), MissingSemantics::Controls),
-        ],
+        [(Some("fruit"), MissingSemantics::Controls)],
         "it never opens, so the open trigger is never looked for"
     );
 }
@@ -164,10 +160,7 @@ fn menu_button_passes_the_menu_button_pattern() {
     let report = unsupported(check_pattern(&mut rt, Pattern::MenuButton(menu_pattern())));
     assert_eq!(
         missing(&report),
-        [
-            (Some("edit"), MissingSemantics::HasPopup),
-            (Some("edit"), MissingSemantics::ExpandedWhileOpen),
-        ],
+        [(Some("edit"), MissingSemantics::ExpandedWhileOpen)],
         "pinned: a Rune change here is a diff to review"
     );
     assert!(report.assertions > 300, "{} assertions", report.assertions);

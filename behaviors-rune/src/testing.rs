@@ -82,22 +82,23 @@ pub struct SingleListboxPattern {
 #[derive(Clone, Debug)]
 pub enum Pattern {
     SingleListbox(SingleListboxPattern),
-    /// At this Rune revision always `UnsupportedSemantics` (`Multiselectable`), never success.
+    /// Not checked yet: always `UnsupportedSemantics` (`Multiselectable`), never success.
     MultiListbox,
     /// A select-only combobox, with vercel's (native) choices where they differ from the APG:
     /// typing on the closed trigger selects without opening, Up opens on the value, Tab closes
-    /// and moves on. At this Rune revision it ends in `UnsupportedSemantics` listing `HasPopup`,
-    /// `Controls` and `ExpandedWhileOpen`.
+    /// and moves on, and the trigger's `hasPopup`. At this Rune revision it ends in
+    /// `UnsupportedSemantics` listing `Controls` and `ExpandedWhileOpen`.
     Select(SelectPattern),
-    /// A menu button with action, checkbox and radio items. At this Rune revision it ends in
-    /// `UnsupportedSemantics` listing `HasPopup` and `ExpandedWhileOpen`.
+    /// A menu button with action, checkbox and radio items, and the trigger's `hasPopup`. At
+    /// this Rune revision it ends in `UnsupportedSemantics` listing `ExpandedWhileOpen`.
     MenuButton(MenuButtonPattern),
     /// A non-modal popover: toggle, flow Tab order, Escape, focus-out with the press going
-    /// through, and what counts as inside. At this Rune revision it ends in
-    /// `UnsupportedSemantics` listing `UnseenOutsidePress`, `HasPopup` and `Controls`.
+    /// through, what counts as inside, and the trigger's `hasPopup` and, while open, its
+    /// `controls`. At this Rune revision it ends in `UnsupportedSemantics` listing
+    /// `UnseenOutsidePress`.
     Popover(PopoverPattern),
-    /// A modal dialog. At this Rune revision it ends in `UnsupportedSemantics` listing
-    /// `ExpandedWhileOpen` and `HasPopup`.
+    /// A modal dialog, and its trigger's `hasPopup`. At this Rune revision it ends in
+    /// `UnsupportedSemantics` listing `ExpandedWhileOpen`.
     Dialog(DialogPattern),
     /// An alert dialog: a dialog that no outside press closes and that opens on its cancel
     /// action. It ends as `Dialog` does.
@@ -107,15 +108,15 @@ pub enum Pattern {
     /// verify.
     Tooltip(TooltipPattern),
     /// A select inside a dialog: two modals, one level of Escape each, Tab moving on inside
-    /// the dialog, and both closing in one commit. It ends in `UnsupportedSemantics` listing
-    /// `ParentModalHidden` and the select's own `HasPopup`, `Controls` and
+    /// the dialog, both closing in one commit, and the select's `hasPopup`. It ends in
+    /// `UnsupportedSemantics` listing `ParentModalHidden` and the select's own `Controls` and
     /// `ExpandedWhileOpen`.
     SelectInDialog(SelectInDialogPattern),
     /// A menu button whose menu has submenus: the keys of each level, hover with its delay,
     /// a pointer crossing a sibling on its way to the open submenu, the sibling switch, and
-    /// every way the whole menu closes. Left to right or right to left. It ends in
-    /// `UnsupportedSemantics` listing the trigger's `HasPopup` and `ExpandedWhileOpen`, the
-    /// submenu item's `HasPopup` and the submenu's `Owns`.
+    /// every way the whole menu closes, with the trigger's and the submenu item's `hasPopup`
+    /// and the item owning its open submenu. Left to right or right to left. It ends in
+    /// `UnsupportedSemantics` listing the trigger's `ExpandedWhileOpen`.
     Submenu(SubmenuPattern),
     /// A context menu over an area: a right-click and the keyboard open it, Escape gives
     /// focus back, and a right-click moves or closes it. It ends in `UnsupportedSemantics`
@@ -124,16 +125,16 @@ pub enum Pattern {
     /// An editable combobox: what opens it, filtering and its announcements, the highlight,
     /// commits by Enter, by a press and by label, every close settling the text, composition,
     /// and, where the fixture has them, inline completion, a virtual list and a dialog around
-    /// it. It ends in `UnsupportedSemantics` listing `UnseenOutsidePress`, `PressToOpen`,
-    /// `AutoComplete`, `Controls`, `HasPopup` and `FieldComboboxRole`.
+    /// it, and the field's `hasPopup` and, while open, its `controls`. It ends in
+    /// `UnsupportedSemantics` listing `UnseenOutsidePress`, `PressToOpen`, `AutoComplete` and
+    /// `FieldComboboxRole`.
     Combobox(Box<ComboboxPattern>),
     /// A tab strip and its panel, automatic or manual, horizontal or vertical, left to right
     /// or right to left, wrapping or not: the arrows along the axis only, disabled tabs
     /// focused and never selected, no typeahead, keys with a modifier left to the app, Enter
     /// and Space selecting once and never pressing the default button, the selected tab as the
-    /// one Tab stop, Tab into and out of the panel, the panel's name, the pointer, and an
-    /// app-made selection. It ends in `UnsupportedSemantics` listing `Controls`, and
-    /// `Orientation` for a vertical strip.
+    /// one Tab stop, Tab into and out of the panel, the panel's name, the pointer, an app-made
+    /// selection, the selected tab controlling its panel, and the list's orientation.
     Tabs(Box<TabsPattern>),
     /// A slider of one or more thumbs, horizontal or vertical, left to right or right to left:
     /// every arrow stepping by one (right to left reversing Left and Right only when
@@ -142,9 +143,7 @@ pub enum Pattern {
     /// (halfway between two steps, the greater) moving no focus, a track press, a drag past the
     /// track and the window, Escape and a window blur cancelling it, thumbs that never cross,
     /// disabled, each thumb a Tab stop, and each thumb's role, name, own range, step and value
-    /// text, with the callback counts after every step. It ends in `UnsupportedSemantics`
-    /// listing `Orientation` on every thumb, in either orientation: Rune can say neither
-    /// (#1159).
+    /// text and orientation, with the callback counts after every step.
     Slider(Box<SliderPattern>),
     /// A tree view in none, single (manual or automatic) or multiple selection, left to right or
     /// right to left: rows as the tree's direct children with their level, `expanded` on branches
@@ -155,20 +154,20 @@ pub enum Pattern {
     /// indicator, assistive technology's Expand, Collapse and Click, focus recovery when the app
     /// collapses around the active row, a lazy branch busy, failing then loading, a load that lands
     /// while focus is elsewhere taking none, and the keys it passes on. Each row reads its position
-    /// and set size among its siblings, its own set size else its container's. It ends in
-    /// `UnsupportedSemantics` listing `Multiselectable` in multiple mode.
+    /// and set size among its siblings, its own set size else its container's, and the tree
+    /// says `multiselectable` exactly in multiple mode.
     Tree(Box<TreePattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MissingSemantics {
+    /// A trigger's `controls` naming its modal popup: the popup shows only while open, and an
+    /// open Rune modal leaves the trigger out of the tree.
     Controls,
-    HasPopup,
-    Orientation,
+    /// Multiple selection in a listbox: [`Pattern::MultiListbox`] checks nothing yet and
+    /// reports this.
     Multiselectable,
-    Required,
-    Owns,
     /// A trigger's `expanded` while its popup is open: an open Rune modal leaves only itself in
     /// the tree, so the trigger is absent until it closes.
     ExpandedWhileOpen,
@@ -664,6 +663,17 @@ fn bounds(node: &Value) -> [f32; 4] {
 
 fn middle([x, y, w, h]: [f32; 4]) -> (f32, f32) {
     (x + w / 2.0, y + h / 2.0)
+}
+
+/// The keys a node's `controls` or `owns` names. Rune leaves out a key whose element isn't
+/// there.
+fn named(node: &Value, relation: &str) -> Vec<String> {
+    node[relation]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|key| key.as_str().map(str::to_owned))
+        .collect()
 }
 
 fn all(root: &Value, pred: impl Fn(&Value) -> bool + Copy) -> Vec<&Value> {

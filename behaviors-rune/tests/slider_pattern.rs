@@ -3,8 +3,7 @@ use std::num::NonZeroU32;
 use behaviors::slider::{Grid, Steps};
 use behaviors::{LayoutDirection, Orientation, Slider as Model};
 use behaviors_rune::testing::{
-    ExpectedOrientation, ExpectedThumb, MissingSemantics, Pattern, PatternError, SliderPattern,
-    check_pattern,
+    ExpectedOrientation, ExpectedThumb, Pattern, PatternError, SliderPattern, check_pattern,
 };
 use behaviors_rune::{Slider, SliderState, lens};
 use rune::{Cx, Direction, El, Env, Key, KeyEvent, Runtime, Tx, col, el};
@@ -162,7 +161,12 @@ fn hand_built(s: &App, broken: NegativeControl, track: El) -> El {
             .label(NAMES[i])
             .range_value(v, lower, upper)
             .range_step(1.0)
-            .a11y_value(words(v));
+            .a11y_value(words(v))
+            .orientation(if s.vertical {
+                rune::Orientation::Vertical
+            } else {
+                rune::Orientation::Horizontal
+            });
         let thumb = match broken {
             NegativeControl::VerticalOnRunesKeys => thumb
                 .dir(Direction::Rtl)
@@ -261,32 +265,16 @@ fn pattern(c: &Config) -> Pattern {
 }
 
 fn passes(c: &Config) {
-    let orientation = if c.vertical { "vertical" } else { "horizontal" };
     for fka in [true, false] {
         let mut rt = run(c, None, fka);
         match check_pattern(&mut rt, pattern(c)) {
-            Err(PatternError::UnsupportedSemantics(report)) => {
+            Ok(report) => {
                 let least = if c.disabled { 50 } else { 300 };
                 assert!(
                     report.assertions > least,
                     "fka={fka}: {}",
                     report.assertions
                 );
-                let unsupported: Vec<_> = report
-                    .unsupported
-                    .iter()
-                    .map(|u| (u.node_key.clone(), u.semantics, u.expected.clone()))
-                    .collect();
-                let expected: Vec<_> = (0..c.values.len())
-                    .map(|i| {
-                        (
-                            Some(format!("level/thumb/{i}")),
-                            MissingSemantics::Orientation,
-                            orientation.to_owned(),
-                        )
-                    })
-                    .collect();
-                assert_eq!(unsupported, expected, "fka={fka}");
             }
             other => panic!("full keyboard access {fka}: {other:?}"),
         }
@@ -404,14 +392,7 @@ fn a_disabled_slider_without_its_own_guard_still_takes_no_at_steps() {
         ..config(0.0, 100.0, 1.0, &[50.0])
     };
     let mut rt = run(&c, Some(NegativeControl::UnguardedDisabled), true);
-    match check_pattern(&mut rt, pattern(&c)) {
-        Err(PatternError::UnsupportedSemantics(report)) => assert!(
-            report
-                .unsupported
-                .iter()
-                .all(|u| u.semantics == MissingSemantics::Orientation),
-            "{report:?}"
-        ),
-        other => panic!("expected only orientation to be missing: {other:?}"),
+    if let Err(error) = check_pattern(&mut rt, pattern(&c)) {
+        panic!("expected a pass: {error:?}");
     }
 }

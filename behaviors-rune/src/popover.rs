@@ -3,7 +3,7 @@ use std::rc::Rc;
 use behaviors::Direction;
 use behaviors::overlay::{Edge, Within};
 use behaviors::popup::{Change, CloseReason, Input, Opener, OpeningKey, PopupKind, PopupPolicy};
-use rune::{Cx, El, Key, KeyEvent, Transition, Tx};
+use rune::{Cx, El, HasPopup, Key, KeyEvent, Transition, Tx};
 
 use crate::keys::Keys;
 use crate::layer::{self, EscapeAt, Layer, OnKey, Window};
@@ -124,7 +124,8 @@ impl<S: 'static> Popover<S> {
     ) -> El {
         let within = layer.within();
         let open = layer.overlays(s).is_open(self.keys.id());
-        let trigger = popup::button_trigger(&self.trigger, s, self.keys, name, open);
+        let trigger =
+            popup::button_trigger(&self.trigger, s, self.keys, name, open, HasPopup::Dialog);
         let tooltip = self.tooltip.as_ref();
         let trigger = tooltip::place_trigger(trigger, s, layer, self.keys, tooltip);
         let wiring = self.wiring(within);

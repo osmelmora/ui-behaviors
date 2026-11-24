@@ -44,11 +44,13 @@
 //! focus-within callback, and a tree's host takes its focus callback. One the app set on them
 //! is replaced.
 //!
-//! Rune has no setters for `controls`, `haspopup`, `autocomplete`, `orientation`,
-//! `multiselectable`, `required` or `owns`, so this adapter emits none of them. A text field
-//! keeps the editor's role, so a combobox's `combobox` role is on the element around it. An open modal leaves only itself
-//! in the accessibility tree, so a popup's trigger and its `expanded` state read only while it
-//! is closed.
+//! Every trigger says what kind of popup it opens and, while it shows, which element.
+//! A menu row that opens a submenu owns it, a selected tab controls its panel, a tab list
+//! and a slider thumb say their orientation, and a listbox or tree in multiple selection
+//! says it is multiselectable. Rune has no setter for `autocomplete`. A text field keeps the
+//! editor's role, so a combobox's `combobox` role is on the element around it. An open modal
+//! leaves only itself in the accessibility tree, so a popup's trigger, its `expanded` state
+//! and the popup it controls read only while it is closed.
 
 mod combobox;
 mod context_menu;

@@ -1097,6 +1097,17 @@ impl<S: 'static> Checker<'_, S> {
         let now = self.run.presses(step, &tree, &f.keeps_focus_key)?;
         self.check(&format!("{step}: the press went through"), presses + 1, now)?;
         self.open_state(&format!("{step} leaves the list open"), &tree, true)?;
+        let field = self.run.keyed(step, &tree, &f.field_key)?;
+        let (popup, controls) = (
+            field["hasPopup"].as_str().unwrap_or_default().to_owned(),
+            super::named(field, "controls"),
+        );
+        self.check(&format!("{step}: the field's hasPopup"), "listbox", &popup)?;
+        self.check(
+            &format!("{step}: the field controls the open list"),
+            vec![f.list_key.clone()],
+            controls,
+        )?;
         self.run.missing(
             &f.keeps_focus_key,
             MissingSemantics::UnseenOutsidePress,
@@ -1120,10 +1131,6 @@ impl<S: 'static> Checker<'_, S> {
         };
         self.run
             .missing(&f.field_key, MissingSemantics::AutoComplete, autocomplete);
-        self.run
-            .missing(&f.field_key, MissingSemantics::Controls, &f.list_key);
-        self.run
-            .missing(&f.field_key, MissingSemantics::HasPopup, "listbox");
         let field = self.run.keyed(step, &tree, &f.field_key)?;
         let role = field["role"].as_str().unwrap_or_default();
         self.check("the field reads as the editor it is", TEXT_INPUT, role)?;

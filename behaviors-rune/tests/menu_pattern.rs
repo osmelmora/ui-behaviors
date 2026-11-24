@@ -113,12 +113,7 @@ fn a_menu_with_submenus_passes_the_submenu_pattern_in_both_directions() {
         let report = unsupported(check_pattern(&mut rt, Pattern::Submenu(submenus(rtl))));
         assert_eq!(
             missing(&report),
-            [
-                (Some("edit"), MissingSemantics::HasPopup),
-                (Some("edit"), MissingSemantics::ExpandedWhileOpen),
-                (Some("edit/row/Share"), MissingSemantics::HasPopup),
-                (Some("edit/sub/Share"), MissingSemantics::Owns),
-            ],
+            [(Some("edit"), MissingSemantics::ExpandedWhileOpen)],
             "pinned: a Rune change here is a diff to review"
         );
         assert!(

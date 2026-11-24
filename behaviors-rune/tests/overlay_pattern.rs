@@ -223,11 +223,7 @@ fn popover_passes_the_popover_pattern() {
     let report = unsupported(check_pattern(&mut rt, Pattern::Popover(pattern)));
     assert_eq!(
         missing(&report),
-        [
-            (Some("filters"), MissingSemantics::UnseenOutsidePress),
-            (Some("filters"), MissingSemantics::HasPopup),
-            (Some("filters"), MissingSemantics::Controls),
-        ],
+        [(Some("filters"), MissingSemantics::UnseenOutsidePress)],
         "pinned: a Rune change here is a diff to review"
     );
     assert!(report.assertions > 100, "{} assertions", report.assertions);
@@ -245,10 +241,8 @@ fn dialog_pattern(initial_focus: &str, stops: [&str; 3], close_key: &str) -> Dia
     }
 }
 
-const DIALOG_GAPS: [(Option<&str>, MissingSemantics); 2] = [
-    (Some("settings"), MissingSemantics::ExpandedWhileOpen),
-    (Some("settings"), MissingSemantics::HasPopup),
-];
+const DIALOG_GAPS: [(Option<&str>, MissingSemantics); 1] =
+    [(Some("settings"), MissingSemantics::ExpandedWhileOpen)];
 
 #[test]
 fn dialog_passes_the_dialog_pattern() {
@@ -332,7 +326,6 @@ fn a_select_in_a_dialog_passes_the_nesting_pattern() {
         missing(&report),
         [
             (Some("settings"), MissingSemantics::ParentModalHidden),
-            (Some("fruit"), MissingSemantics::HasPopup),
             (Some("fruit"), MissingSemantics::Controls),
             (Some("fruit"), MissingSemantics::ExpandedWhileOpen),
         ],
