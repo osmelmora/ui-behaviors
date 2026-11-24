@@ -16,11 +16,10 @@ const STRICT: Config = Config {
     filter: Filter::Contains,
 };
 
-const COMBOBOX_GAPS: [MissingSemantics; 4] = [
+const COMBOBOX_GAPS: [MissingSemantics; 3] = [
     MissingSemantics::UnseenOutsidePress,
     MissingSemantics::PressToOpen,
     MissingSemantics::AutoComplete,
-    MissingSemantics::FieldComboboxRole,
 ];
 
 fn unsupported(result: Result<PatternReport, PatternError>) -> PatternReport {
@@ -48,7 +47,6 @@ fn fruit_fixture(dialog: bool) -> ComboboxFixture {
         false => name.to_owned(),
     };
     ComboboxFixture {
-        combobox_key: "fruit/box".into(),
         field_key: "fruit".into(),
         list_key: "fruit-popup".into(),
         before_key: around("before"),
@@ -129,7 +127,6 @@ fn check_towns(config: Config) -> PatternReport {
     let mut rt = runtime(app);
     let pattern = ComboboxPattern {
         fixture: ComboboxFixture {
-            combobox_key: "town/box".into(),
             field_key: "town".into(),
             list_key: "town-popup".into(),
             before_key: "city".into(),
@@ -189,24 +186,13 @@ fn a_combobox_passes_the_combobox_pattern() {
         .iter()
         .map(|u| u.node_key.as_deref())
         .collect();
-    assert_eq!(
-        keys,
-        [
-            Some("keeps-focus"),
-            Some("fruit"),
-            Some("fruit"),
-            Some("fruit")
-        ]
-    );
+    assert_eq!(keys, [Some("keeps-focus"), Some("fruit"), Some("fruit")]);
     let expected: Vec<&str> = report
         .unsupported
         .iter()
         .map(|u| u.expected.as_str())
         .collect();
-    assert_eq!(
-        expected,
-        ["the list closes", "the list opens", "list", "combobox"]
-    );
+    assert_eq!(expected, ["the list closes", "the list opens", "list"]);
 }
 
 #[test]

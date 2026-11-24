@@ -329,7 +329,6 @@ pub fn what(semantics: MissingSemantics) -> &'static str {
         MissingSemantics::UnseenOutsidePress => "a press outside that leaves the popup open",
         MissingSemantics::TooltipReadOnce => "whether a reader reads the tooltip once",
         MissingSemantics::AutoComplete => "its autocomplete mode",
-        MissingSemantics::FieldComboboxRole => "the combobox role on the field itself",
         MissingSemantics::PressToOpen => "a press on the text opening the list",
     }
 }

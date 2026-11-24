@@ -180,7 +180,6 @@ fn case(text: &str, listed: &[&str], announcement: Option<&str>) -> FilterCase {
 fn pattern(s: &ComboboxStory) -> Pattern {
     Pattern::Combobox(Box::new(ComboboxPattern {
         fixture: ComboboxFixture {
-            combobox_key: "fruit/box".into(),
             field_key: "fruit".into(),
             list_key: "fruit-popup".into(),
             before_key: "before".into(),

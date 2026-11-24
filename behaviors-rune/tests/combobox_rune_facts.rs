@@ -1142,6 +1142,53 @@ mod wrapper {
         }
     }
 
+    /// Since anomalyco/rune#534, a text field takes the `combobox` role. With a press handler
+    /// it offers Expand or Collapse by its `expanded` state and runs that handler for them, and
+    /// a pointer's press on its text still goes to the editor alone.
+    #[test]
+    fn a_field_with_the_combobox_role_takes_expand_and_collapse_through_its_press() {
+        struct Field {
+            q: TextEdit,
+            open: bool,
+            presses: usize,
+        }
+        fn view(s: &Field, _: &mut Cx<Field>) -> El {
+            text_input(&s.q, TextStyle::new(14.0, 400.0))
+                .single_line()
+                .key("cb")
+                .role("combobox")
+                .label("Fruit")
+                .size(200.0, 24.0)
+                .expanded(s.open)
+                .on_edit(|s: &mut Field| &mut s.q)
+                .on_press(|s: &mut Field| {
+                    s.presses += 1;
+                    s.open = !s.open;
+                })
+        }
+        let app = Field {
+            q: TextEdit::default(),
+            open: false,
+            presses: 0,
+        };
+        let mut rt = Runtime::new(app, view, (400.0, 300.0), Env::default());
+        rt.frame(0.0);
+        let field = node(&rt, "cb");
+        assert_eq!(field["role"], "editable-combo-box");
+        assert!(actions(&field).contains(&"expand"), "{field}");
+        assert!(rt.accessibility_action("cb", Ak::Expand, None));
+        rt.frame(FRAME);
+        assert_eq!((rt.state.presses, rt.state.open), (1, true));
+        assert!(actions(&node(&rt, "cb")).contains(&"collapse"));
+        assert!(rt.accessibility_action("cb", Ak::Collapse, None));
+        rt.frame(FRAME);
+        assert_eq!((rt.state.presses, rt.state.open), (2, false));
+
+        let at = press_down(&mut rt, "cb");
+        press_up(&mut rt, at);
+        assert_eq!(rt.state.presses, 2, "a press on the text runs no handler");
+    }
+
     #[test]
     fn an_assistive_set_value_goes_through_the_editor_and_fires_change() {
         let mut rt = runtime(S::default());

@@ -551,13 +551,13 @@ fn the_trigger_and_assistive_technology_toggle_the_list_and_the_padding_opens_it
     press_at(&mut rt, "fruit/box", 2.0, 2.0);
     assert!(is_open(&rt, "fruit"), "a second press leaves it open");
 
-    assert!(rt.accessibility_action("fruit/box", Ak::Collapse, None));
+    assert!(rt.accessibility_action("fruit", Ak::Collapse, None));
     settle(&mut rt);
     assert!(!is_open(&rt, "fruit"), "an assistive technology's collapse");
-    assert!(rt.accessibility_action("fruit/box", Ak::Expand, None));
+    assert!(rt.accessibility_action("fruit", Ak::Expand, None));
     settle(&mut rt);
     assert!(is_open(&rt, "fruit"), "an assistive technology's expand");
-    assert!(rt.accessibility_action("fruit/box", Ak::Collapse, None));
+    assert!(rt.accessibility_action("fruit", Ak::Collapse, None));
     settle(&mut rt);
     assert!(!is_open(&rt, "fruit"));
 }
@@ -575,7 +575,7 @@ fn a_press_on_the_padding_leaves_an_open_list_and_what_was_typed_alone() {
     assert_eq!(focused(&rt), "fruit");
     assert!(rt.state.log.is_empty());
 
-    assert!(rt.accessibility_action("fruit/box", Ak::Collapse, None));
+    assert!(rt.accessibility_action("fruit", Ak::Collapse, None));
     settle(&mut rt);
     assert!(
         !is_open(&rt, "fruit"),

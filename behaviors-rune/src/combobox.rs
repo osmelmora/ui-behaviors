@@ -39,8 +39,6 @@ pub struct ComboboxState<K> {
     editor: TextEdit,
     unseen_edit: Option<UnseenEdit>,
     before_next_change: FieldBefore,
-    /// The clock of the last pointer move over the combobox element.
-    pointer_over_box_at: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -68,7 +66,6 @@ impl<K: Clone + Eq + Hash + Debug> ComboboxState<K> {
             editor,
             unseen_edit: None,
             before_next_change,
-            pointer_over_box_at: None,
         }
     }
 
@@ -138,8 +135,9 @@ pub struct ComboboxParts {
 /// [`ComboboxState`] the app stores. A cheap descriptor: build it where needed, in `view`
 /// and in the app's `poll`.
 ///
-/// The view is a `combobox` element around a text field. While open, a non-modal `listbox`
-/// anchored to it goes into the [`Layer`]. Focus never leaves the field: the highlighted
+/// The view is a box around a text field, and the field is the `combobox`: it is named by
+/// the label, says whether it is expanded, and controls the list. While open, a non-modal
+/// `listbox` anchored to the box goes into the [`Layer`]. Focus never leaves the field: the highlighted
 /// option is its `active_descendant`, options take no focus, and a press on one keeps the
 /// field focused. Typing filters and opens the list. Down and Up open it on the first and
 /// last option, Alt+Down on none. While it is open the arrows wrap, PageUp and PageDown stop
@@ -329,8 +327,8 @@ where
         self
     }
 
-    /// The combobox element, to place in the page or in a popup's content: what `layout`
-    /// makes of the parts, with the combobox's role, name and state. `label` is the app's
+    /// The combobox, to place in the page or in a popup's content: what `layout` makes of the
+    /// parts, the field with the combobox's role, name and state. `label` is the app's
     /// visible label. While open, the list goes into `layer`.
     pub fn view(
         &self,
@@ -361,9 +359,10 @@ where
         layer.site(keys.owner(), false);
 
         let lens = wiring.lens;
-        let (on_change, on_key) = (wiring.clone(), wiring.clone());
+        let (on_change, on_key, on_assistive) = (wiring.clone(), wiring.clone(), wiring.clone());
         let field = (self.field)(s, text_input(&state.editor, self.style).single_line())
             .key(keys.owner())
+            .role("combobox")
             .labelled_by(named_by.clone())
             .expanded(open)
             .has_popup(HasPopup::Listbox)
@@ -373,6 +372,11 @@ where
             .on_input_change(move |s: &mut S, tx: &mut Tx| on_change.record_unseen_edit(s, tx))
             .on_input_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
                 on_key.field_key(s, ev, tx, within, page, &level_key)
+            })
+            // A pointer's press on the text goes to the editor and runs no handler, so only
+            // assistive technology's Expand, Collapse and Click come here.
+            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                on_assistive.run(s, tx, within, Input::Action(Action::Toggle));
             });
         let field = crate::layer::polls_when_focus_moves(field);
         let descendant = view.highlighted().map(|index| match self.rows {
@@ -414,16 +418,10 @@ where
                 wiring.run(s, tx, within, Input::Action(Action::Clear));
             }),
         };
-        let frame = layout(parts)
-            .key(keys.part("box"))
-            .role("combobox")
-            .labelled_by(named_by)
-            .expanded(open)
-            .on_pointer_move_local(move |s: &mut S, _, tx: &mut Tx| {
-                (lens.split)(s).1.pointer_over_box_at = Some(tx.clock());
-                tx.live_only();
-            });
-        pressed(frame, Wiring::press_on_the_box)
+        // The field is the combobox. The box only takes a pointer's press on its padding, and
+        // leaves the accessibility tree, its children staying, rather than read as a button.
+        let frame = layout(parts).key(keys.part("box")).role("presentation");
+        pressed(frame, Wiring::press_that_only_opens)
     }
 
     /// Call from the app's one `poll` (Rune allows one), every frame, through
@@ -676,16 +674,6 @@ where
         let seen = self.act_on_unseen_edit(s, tx, within);
         if !(self.window.read)(s).is_open(self.keys.id()) {
             self.hand_to_machine(s, tx, within, &seen, Input::Action(Action::Toggle));
-        }
-    }
-
-    /// Rune runs an assistive expand or collapse as this same press. Only a pointer's press
-    /// comes in the frame of a pointer move over the element: its release moves it there first.
-    fn press_on_the_box(&self, s: &mut S, tx: &mut Tx, within: Within) {
-        if (self.lens.read)(s).1.pointer_over_box_at == Some(tx.clock()) {
-            self.press_that_only_opens(s, tx, within);
-        } else {
-            self.run(s, tx, within, Input::Action(Action::Toggle));
         }
     }
 

@@ -246,17 +246,12 @@ fn rows_the_app_changes_under_an_open_list_are_announced_without_a_keystroke() {
 }
 
 #[test]
-fn the_combobox_its_field_and_its_list_are_each_named_by_the_visible_label() {
+fn the_field_is_the_combobox_and_it_and_its_list_are_named_by_the_visible_label() {
     let mut rt = runtime(app(STRICT, Value::Option("Banana")));
     focus(&mut rt, "fruit");
-    let (frame, field) = (node(&rt, "fruit/box"), node(&rt, "fruit"));
-    assert_eq!(frame["role"], "combo-box");
-    assert_eq!(frame["name"], "Fruit");
-    assert!(states(&frame).contains(&"collapsed"));
-    assert_eq!(
-        field["role"], "text-input",
-        "the field keeps the editor's role"
-    );
+    let field = node(&rt, "fruit");
+    assert!(!has(&rt, "fruit/box"), "the box around it is presentation");
+    assert_eq!(field["role"], "editable-combo-box");
     assert_eq!(field["name"], "Fruit");
     assert_eq!(field["value"], "Banana");
     assert!(states(&field).contains(&"collapsed"));
@@ -271,16 +266,11 @@ fn the_combobox_its_field_and_its_list_are_each_named_by_the_visible_label() {
         (&clear["role"], &clear["name"]),
         (&"button".into(), &"Clear".into())
     );
-    let actions = frame["actions"].to_string();
+    let actions = field["actions"].to_string();
     assert!(actions.contains("expand"), "{actions}");
 
     key(&mut rt, Key::Down, ALT);
-    let (frame, field, list) = (
-        node(&rt, "fruit/box"),
-        node(&rt, "fruit"),
-        node(&rt, "fruit-popup"),
-    );
-    assert!(states(&frame).contains(&"expanded"));
+    let (field, list) = (node(&rt, "fruit"), node(&rt, "fruit-popup"));
     assert!(states(&field).contains(&"expanded"));
     assert!(
         field.get("activeDescendant").is_none(),
@@ -288,7 +278,7 @@ fn the_combobox_its_field_and_its_list_are_each_named_by_the_visible_label() {
     );
     assert_eq!(list["role"], "list-box");
     assert_eq!(list["name"], "Fruit");
-    assert!(frame["actions"].to_string().contains("collapse"));
+    assert!(field["actions"].to_string().contains("collapse"));
     assert!(
         !states(&node(&rt, "fruit-popup")).contains(&"modal"),
         "the list is no modal: the page stays in the tree"

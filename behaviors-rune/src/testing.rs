@@ -125,9 +125,9 @@ pub enum Pattern {
     /// An editable combobox: what opens it, filtering and its announcements, the highlight,
     /// commits by Enter, by a press and by label, every close settling the text, composition,
     /// and, where the fixture has them, inline completion, a virtual list and a dialog around
-    /// it, and the field's `hasPopup` and, while open, its `controls`. It ends in
-    /// `UnsupportedSemantics` listing `UnseenOutsidePress`, `PressToOpen`, `AutoComplete` and
-    /// `FieldComboboxRole`.
+    /// it, and the field as the combobox, with its `hasPopup` and, while open, its `controls`.
+    /// It ends in `UnsupportedSemantics` listing `UnseenOutsidePress`, `PressToOpen` and
+    /// `AutoComplete`.
     Combobox(Box<ComboboxPattern>),
     /// A tab strip and its panel, automatic or manual, horizontal or vertical, left to right
     /// or right to left, wrapping or not: the arrows along the axis only, disabled tabs
@@ -181,9 +181,6 @@ pub enum MissingSemantics {
     TooltipReadOnce,
     /// `aria-autocomplete` on a combobox's field: `list`, or `both` with inline completion.
     AutoComplete,
-    /// The `combobox` role on the field itself: Rune keeps a text field's own role, so the
-    /// role sits on the element around it.
-    FieldComboboxRole,
     /// Not a property but a behavior Rune gives no way to build: a press on a combobox's
     /// text should open its list. Rune hands that press to the editor and runs no handler.
     PressToOpen,

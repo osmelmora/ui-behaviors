@@ -8,8 +8,7 @@ use super::{
     states,
 };
 
-const COMBOBOX: &str = "combo-box";
-const TEXT_INPUT: &str = "text-input";
+const COMBOBOX: &str = "editable-combo-box";
 const DIALOG: &str = "dialog";
 const STATUS: &str = "status";
 const ALT: Mods = Mods { alt: true, ..PLAIN };
@@ -18,8 +17,6 @@ const ALT: Mods = Mods { alt: true, ..PLAIN };
 /// text.
 #[derive(Clone, Debug)]
 pub struct ComboboxFixture {
-    /// The element with the `combobox` role, around the field.
-    pub combobox_key: String,
     pub field_key: String,
     /// The list's key while it is open.
     pub list_key: String,
@@ -248,11 +245,9 @@ impl<S: 'static> Checker<'_, S> {
     fn open_state(&mut self, step: &str, tree: &Value, open: bool) -> Step {
         let f = &self.p.fixture;
         let state = if open { "expanded" } else { "collapsed" };
-        for key in [&f.combobox_key, &f.field_key] {
-            let node = self.run.keyed(step, tree, key)?;
-            let reads = states(node).contains(&state);
-            self.check(&format!("{step}: {key} is {state}"), true, reads)?;
-        }
+        let node = self.run.keyed(step, tree, &f.field_key)?;
+        let reads = states(node).contains(&state);
+        self.check(&format!("{step}: {} is {state}", f.field_key), true, reads)?;
         let lists = all(tree, |n| n["key"] == f.list_key.as_str());
         self.check(
             &format!("{step}: the list is in the tree"),
@@ -418,12 +413,9 @@ impl<S: 'static> Checker<'_, S> {
         let step = "closed";
         let tree = self.run.settle(step)?;
         let f = &self.p.fixture;
-        let frame = self.run.keyed(step, &tree, &f.combobox_key)?;
-        let role = frame["role"].as_str().unwrap_or_default();
-        self.check("closed: the combobox's role", COMBOBOX, role)?;
-        let name = frame["name"].as_str().unwrap_or_default();
-        self.check("closed: the combobox's name", f.name.as_str(), name)?;
         let field = self.run.keyed(step, &tree, &f.field_key)?;
+        let role = field["role"].as_str().unwrap_or_default();
+        self.check("closed: the field is the combobox", COMBOBOX, role)?;
         let name = field["name"].as_str().unwrap_or_default();
         self.check("closed: the field's name", f.name.as_str(), name)?;
         self.open_state(step, &tree, false)?;
@@ -1051,7 +1043,7 @@ impl<S: 'static> Checker<'_, S> {
         let accepted = self
             .run
             .rt
-            .accessibility_action(&f.combobox_key, Ak::Expand, None);
+            .accessibility_action(&f.field_key, Ak::Expand, None);
         self.check(&format!("{step}: the combobox takes it"), true, accepted)?;
         self.run.rt.frame(FRAME);
         let tree = self.run.settle(step)?;
@@ -1065,7 +1057,7 @@ impl<S: 'static> Checker<'_, S> {
         let accepted = self
             .run
             .rt
-            .accessibility_action(&f.combobox_key, Ak::Collapse, None);
+            .accessibility_action(&f.field_key, Ak::Collapse, None);
         self.check(&format!("{step}: the combobox takes it"), true, accepted)?;
         self.run.rt.frame(FRAME);
         let tree = self.run.settle(step)?;
@@ -1131,14 +1123,6 @@ impl<S: 'static> Checker<'_, S> {
         };
         self.run
             .missing(&f.field_key, MissingSemantics::AutoComplete, autocomplete);
-        let field = self.run.keyed(step, &tree, &f.field_key)?;
-        let role = field["role"].as_str().unwrap_or_default();
-        self.check("the field reads as the editor it is", TEXT_INPUT, role)?;
-        self.run.missing(
-            &f.field_key,
-            MissingSemantics::FieldComboboxRole,
-            "combobox",
-        );
         Ok(())
     }
 
