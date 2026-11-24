@@ -181,6 +181,15 @@ pub(crate) fn ticker<S: 'static>(
 
 pub(crate) const WINDOW_FILLING_ROOT: &str = "behaviors/root";
 
+/// Asks for the next frame whenever focus reaches or leaves `element`. Rune runs `poll` at the
+/// start of a frame, before the frame's input, and a frame whose input moves focus asks for no
+/// other. The focus rules in [`Window::poll`] and a widget's own poll would then wait for the
+/// next input. So what they watch asks: a trigger, a popover's surface, an edge stop, a
+/// combobox's field.
+pub(crate) fn polls_when_focus_moves(element: El) -> El {
+    element.on_focus_within_change_any(|_, tx: &mut Tx| tx.wake_at(tx.clock()))
+}
+
 type OnWindowFocus<S> = Rc<dyn Fn(&mut S, bool, &mut Tx)>;
 pub(crate) type OnKey<S> = Rc<dyn Fn(&mut S, &KeyEvent, &mut Tx) -> bool>;
 

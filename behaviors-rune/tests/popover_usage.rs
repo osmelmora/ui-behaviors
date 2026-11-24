@@ -314,6 +314,30 @@ fn a_press_outside_goes_through_and_closes_it_on_the_next_frame() {
 }
 
 #[test]
+fn in_a_resting_window_a_press_outside_closes_it() {
+    let mut rt = opened(Content::Full);
+    let (x, y) = center(&rt, "outside");
+    resting(&mut rt, |rt| {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    });
+    assert!(
+        !open(&rt),
+        "focus leaving the surface asked for the poll that closes it"
+    );
+    assert_eq!(focused(&rt), "outside");
+}
+
+#[test]
+fn in_a_resting_window_tab_from_the_last_stop_closes_it_and_moves_past_the_trigger() {
+    let mut rt = opened(Content::Full);
+    focus(&mut rt, "filters/last");
+    resting_key(&mut rt, Key::Tab, rune::Mods::default());
+    assert!(!open(&rt), "the end edge asked for the poll that closes it");
+    assert_eq!(focused(&rt), "after(ring)");
+}
+
+#[test]
 fn a_press_on_empty_space_or_an_unkeyed_page_control_closes_it() {
     for target in ["empty", "page-unkeyed"] {
         let mut rt = opened(Content::Full);

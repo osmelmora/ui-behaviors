@@ -316,10 +316,12 @@ pub(crate) fn button_trigger<S>(
 /// A flow popover's edge stop: focusable, out of the accessibility tree, and one point square,
 /// since Rune can't focus an element with no area.
 pub(crate) fn edge(keys: Keys, edge: Edge) -> El {
-    el().key(keys.edge(edge))
+    let stop = el()
+        .key(keys.edge(edge))
         .focusable(true)
         .size(1.0, 1.0)
-        .a11y_hidden()
+        .a11y_hidden();
+    crate::layer::polls_when_focus_moves(stop)
 }
 
 /// Whether `ev` is a plain Return, not a repeat. Rune presses a focused button on Space only

@@ -38,6 +38,12 @@
 //! reaches its own state through a [`Lens`]. `view` takes the view's `Cx<S>`, which pins `S` to
 //! the root at compile time.
 //!
+//! Rune runs `poll` before a frame's input, and draws no frame after one unless asked. So what
+//! the polls watch asks for the next frame when focus reaches or leaves it. Every library
+//! trigger, a popover's surface and edge stops, and a combobox's field take the adapter's
+//! focus-within callback, and a tree's host takes its focus callback. One the app set on them
+//! is replaced.
+//!
 //! Rune has no setters for `controls`, `haspopup`, `autocomplete`, `orientation`,
 //! `multiselectable`, `required` or `owns`, so this adapter emits none of them. A text field
 //! keeps the editor's role, so a combobox's `combobox` role is on the element around it. An open modal leaves only itself

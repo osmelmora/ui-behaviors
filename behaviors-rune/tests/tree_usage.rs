@@ -414,7 +414,7 @@ fn tab_reentry_is_the_first_selected_visible_row_even_rapidly_and_across_a_blur(
 }
 
 #[test]
-fn a_press_elsewhere_and_shift_tab_in_one_frame_keep_the_last_active_row() {
+fn a_press_elsewhere_and_shift_tab_in_one_frame_enter_on_the_selected_row() {
     let mut rt = single();
     tab_in(&mut rt);
     plain(&mut rt, Key::Down);
@@ -436,8 +436,8 @@ fn a_press_elsewhere_and_shift_tab_in_one_frame_keep_the_last_active_row() {
     assert_eq!(focused(&rt), "sidebar(ring)");
     assert_eq!(
         active_descendant(&rt),
-        "Bitter melon",
-        "no frame saw focus elsewhere, and the tree sees no key: Rune has no focus-change hook"
+        "Banana",
+        "no frame saw focus elsewhere, but the host heard it leave"
     );
 }
 

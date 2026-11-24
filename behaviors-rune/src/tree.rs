@@ -213,6 +213,7 @@ where
                 })
         };
         let wiring = self.wiring.clone();
+        let lens = self.wiring.lens;
         let mut host = host
             .key(keys.owner())
             .role("tree")
@@ -223,6 +224,14 @@ where
                 stick_bottom: false,
             })
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| wiring.key(s, ev, tx, dir))
+            // Rune reports every leave, even one a re-entry follows in the same frame, which
+            // the poll would never see. The poll after it settles the row focus came back to.
+            .on_focus_change(move |s: &mut S, focused, tx: &mut Tx| {
+                if !focused {
+                    (lens.split)(s).1.tree.focus_left();
+                }
+                tx.wake_at(tx.clock());
+            })
             .child(
                 col()
                     .w_full()
@@ -284,9 +293,9 @@ where
     /// enters on the first selected row; while it is inside, settles the active row
     /// ([`behaviors::Tree::settle`]): the first poll after focus comes in stores the row it
     /// entered on, and later ones keep a row the app's data hid or removed recovered.
-    /// O(depth), and one walk of the visible rows on entry. Rune tells it only where focus is
-    /// when the frame ends, so a re-entry in the same frame as the exit keeps the last active
-    /// row. Whether state changed.
+    /// O(depth), and one walk of the visible rows on entry. The host forgets the active row
+    /// itself when focus leaves, so a re-entry in the same frame as the exit enters on the
+    /// first selected row too. Whether state changed.
     pub fn poll(&self, s: &mut S, now: f64, tx: &mut Tx) -> bool {
         let owner = self.wiring.keys.owner();
         let (outline, state) = (self.wiring.lens.split)(s);

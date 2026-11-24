@@ -24,6 +24,29 @@ pub fn frames_for_a_resent_tab_and_the_poll_after_a_focus_move<S: 'static>(rt: &
     rt.frame(FRAME);
 }
 
+/// What a real window does with `input`: the frame that brings it, whose poll runs before the
+/// input, then only the frames a wake asks for by the time they'd draw. A rule `poll` runs
+/// after a focus move shows here only if something asked for that poll. [`key`] draws a second
+/// frame either way.
+pub fn resting<S: 'static>(rt: &mut Runtime<S>, input: impl FnOnce(&mut Runtime<S>)) {
+    input(rt);
+    rt.frame(FRAME);
+    for _ in 0..8 {
+        let mut now = 0.0;
+        rt.update(|_, tx| now = tx.clock());
+        match rt.wake_deadline() {
+            Some(due) if due <= now + FRAME => {
+                rt.frame(FRAME);
+            }
+            _ => break,
+        }
+    }
+}
+
+pub fn resting_key<S: 'static>(rt: &mut Runtime<S>, key: Key, mods: Mods) {
+    resting(rt, |rt| rt.key(KeyEvent { key, mods }));
+}
+
 pub fn plain<S: 'static>(rt: &mut Runtime<S>, k: Key) {
     key(rt, k, Mods::default());
 }

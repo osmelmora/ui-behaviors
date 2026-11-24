@@ -459,13 +459,33 @@ fn broken(broken: Break, tree: Pure<String>, p: impl FnOnce(&mut TreePattern)) -
     fails_at(check_pattern(&mut rt, Pattern::Tree(Box::new(pattern))))
 }
 
+/// The host forgets the active row itself when focus leaves, so re-entry no longer needs the
+/// tree's poll, and nothing in the check does. The poll still expires a typeahead query and
+/// keeps a row the app's data hid recovered, which the check doesn't reach yet.
 #[test]
-fn an_app_that_forgets_poll_fails_reentry_after_a_press_elsewhere() {
-    let step = broken(Break::NoPoll, Pure::single(false), |_| {});
-    assert!(
-        step.starts_with("tab_stop: after a press elsewhere"),
-        "{step}"
+fn an_app_that_forgets_poll_still_passes_the_check() {
+    let fx = Fx {
+        broken: Break::NoPoll,
+        ..FX
+    };
+    let mut rt = app(Pure::single(false), fx);
+    let pattern = pattern(
+        ExpectedTreeSelection::Single {
+            follows_focus: false,
+        },
+        false,
+        true,
     );
+    match check_pattern(&mut rt, Pattern::Tree(Box::new(pattern))) {
+        Err(PatternError::UnsupportedSemantics(report)) => assert!(
+            report
+                .unsupported
+                .iter()
+                .all(|u| u.semantics == MissingSemantics::SiblingPosition),
+            "{report:?}"
+        ),
+        other => panic!("expected only sibling position to be missing: {other:?}"),
+    }
 }
 
 #[test]

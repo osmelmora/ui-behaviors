@@ -193,6 +193,7 @@ impl<S: 'static> Popover<S> {
             .tab_index(-1)
             .anchored_fit(keys.owner(), side, align, gap)
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key(s, ev, tx));
+        let surface = crate::layer::polls_when_focus_moves(surface);
         let surface = match self.transition {
             Some(transition) => surface.transition(transition),
             None => surface,

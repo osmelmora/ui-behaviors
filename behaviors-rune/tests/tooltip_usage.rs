@@ -308,6 +308,20 @@ fn keyboard_focus_shows_it_at_once_and_focus_leaving_hides_it() {
 }
 
 #[test]
+fn keyboard_focus_shows_it_in_a_window_that_rests_after_the_key() {
+    let mut rt = runtime();
+    focus(&mut rt, "before");
+    resting_key(&mut rt, Key::Tab, rune::Mods::default());
+    assert_eq!(focused(&rt), "save(ring)");
+    assert!(
+        shows(&rt, "save"),
+        "the focus move asked for the poll that shows it"
+    );
+    resting_key(&mut rt, Key::Tab, rune::Mods::default());
+    assert!(!shows(&rt, "save") && shows(&rt, "open"));
+}
+
+#[test]
 fn a_key_press_on_a_focused_trigger_hides_its_tooltip() {
     let mut rt = runtime();
     focus(&mut rt, "save");

@@ -424,6 +424,43 @@ fn every_way_out_puts_the_text_back_or_keeps_it_as_the_value() {
 }
 
 #[test]
+fn in_a_resting_window_focus_leaving_the_field_closes_the_list() {
+    type Leave = fn(&mut Runtime<App>);
+    let ways: [(&str, Leave, &str); 3] = [
+        (
+            "Tab",
+            |rt| resting_key(rt, Key::Tab, rune::Mods::default()),
+            "after(ring)",
+        ),
+        (
+            "Shift+Tab",
+            |rt| resting_key(rt, Key::Tab, SHIFT),
+            "before(ring)",
+        ),
+        (
+            "a press on another control",
+            |rt| {
+                let (x, y) = center(rt, "after");
+                resting(rt, |rt| {
+                    rt.pointer_down(x, y);
+                    rt.pointer_up(x, y);
+                });
+            },
+            "after",
+        ),
+    ];
+    for (name, leave, lands) in ways {
+        let mut rt = focused_in(STRICT, Value::Option("Apple"));
+        type_text(&mut rt, "x");
+        assert!(is_open(&rt, "fruit"), "{name}");
+        leave(&mut rt);
+        assert!(!is_open(&rt, "fruit"), "{name}");
+        assert_eq!(shown(&rt, "fruit"), "Apple", "{name}");
+        assert_eq!(focused(&rt), lands, "{name}");
+    }
+}
+
+#[test]
 fn a_press_outside_reaches_what_it_lands_on() {
     let mut rt = focused_in(STRICT, Value::Empty);
     type_text(&mut rt, "b");

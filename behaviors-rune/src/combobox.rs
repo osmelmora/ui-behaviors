@@ -372,6 +372,7 @@ where
             .on_input_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
                 on_key.field_key(s, ev, tx, within, page, &level_key)
             });
+        let field = crate::layer::polls_when_focus_moves(field);
         let descendant = view.highlighted().map(|index| match self.rows {
             Mount::All => keys.row(view.key(index)),
             Mount::Virtual(_) => keys.pinned_option(view.key(index)),

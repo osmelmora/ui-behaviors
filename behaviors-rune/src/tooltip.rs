@@ -140,6 +140,7 @@ pub(crate) fn place_trigger<S: 'static>(
     tooltip: Option<&Tooltip<S>>,
 ) -> El {
     layer.site(keys.owner(), tooltip.is_some());
+    let trigger = crate::layer::polls_when_focus_moves(trigger);
     match tooltip {
         Some(tooltip) => tooltip.attach(s, layer, keys, trigger),
         None => trigger,
