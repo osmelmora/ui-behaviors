@@ -328,9 +328,6 @@ pub fn what(semantics: MissingSemantics) -> &'static str {
         MissingSemantics::ParentModalHidden => "the outer dialog while an inner one is open",
         MissingSemantics::UnseenOutsidePress => "a press outside that leaves the popup open",
         MissingSemantics::TooltipReadOnce => "whether a reader reads the tooltip once",
-        MissingSemantics::ContextMenuSwitch => {
-            "a right-click on another area moving the menu there"
-        }
         MissingSemantics::AutoComplete => "its autocomplete mode",
         MissingSemantics::FieldComboboxRole => "the combobox role on the field itself",
         MissingSemantics::PressToOpen => "a press on the text opening the list",

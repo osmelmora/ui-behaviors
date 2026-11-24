@@ -172,10 +172,6 @@ impl Keys {
         self.part("at")
     }
 
-    pub(crate) fn right_click_observer(self) -> String {
-        self.part("right-clicks")
-    }
-
     pub(crate) fn tick(self, n: u64) -> String {
         format!("{}/tick/{n}", self.scope)
     }

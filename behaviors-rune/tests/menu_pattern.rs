@@ -87,6 +87,13 @@ fn unsupported(result: Result<PatternReport, PatternError>) -> PatternReport {
     }
 }
 
+fn passes(result: Result<PatternReport, PatternError>) -> PatternReport {
+    match result {
+        Ok(report) => report,
+        other => panic!("expected a full pass: {other:?}"),
+    }
+}
+
 fn failed_at(result: Result<PatternReport, PatternError>) -> String {
     match result {
         Err(PatternError::Assertion { step, .. }) => step,
@@ -130,12 +137,7 @@ fn a_context_menu_passes_the_context_menu_pattern() {
         area: Some(AreaIn::Page),
         ..App::default()
     });
-    let report = unsupported(check_pattern(&mut rt, Pattern::ContextMenu(context_menu())));
-    assert_eq!(
-        missing(&report),
-        [(Some("files"), MissingSemantics::ContextMenuSwitch)],
-        "pinned: opening another area's menu in the same click is not built"
-    );
+    let report = passes(check_pattern(&mut rt, Pattern::ContextMenu(context_menu())));
     assert!(report.assertions > 50, "{} assertions", report.assertions);
 }
 
@@ -146,11 +148,7 @@ fn a_wide_context_menu_passes_the_context_menu_pattern() {
         context_menu_width: 240.0,
         ..App::default()
     });
-    let report = unsupported(check_pattern(&mut rt, Pattern::ContextMenu(context_menu())));
-    assert_eq!(
-        missing(&report),
-        [(Some("files"), MissingSemantics::ContextMenuSwitch)]
-    );
+    passes(check_pattern(&mut rt, Pattern::ContextMenu(context_menu())));
 }
 
 #[test]

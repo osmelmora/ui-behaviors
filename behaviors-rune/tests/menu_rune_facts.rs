@@ -304,63 +304,10 @@ fn a_surfaces_layout_report_and_pointer_points_share_window_coordinates() {
         )),
         "{log:?}"
     );
-    assert!(log.contains(&format!("observer ({}, {})", corner.0, corner.1)));
-}
-
-#[test]
-fn a_move_only_observer_after_the_submenu_sees_every_move_and_takes_no_press_or_hover() {
-    let mut rt = menus(Menus {
-        gap: 4.0,
-        observer: true,
-        ..Menus::default()
-    });
-    let sub = rect(&rt, "sub");
-    let spots = [
-        ("a row", inside(rect(&rt, "mi-0"))),
-        ("the gap", (sub[0] - 2.0, sub[1] + 6.0)),
-        ("the submenu", inside(rect(&rt, "si-1"))),
-        ("the page", inside(rect(&rt, "page"))),
-        ("nothing", (300.0, 250.0)),
-    ];
-    for (what, (x, y)) in spots {
-        let log = move_to(&mut rt, (x, y));
-        assert!(
-            log.contains(&format!("observer ({x}, {y})")),
-            "over {what}: {log:?}"
-        );
-    }
-
-    let log = hover(&mut rt, "mi-2");
-    assert!(log.contains(&"hover mi-2 true".to_string()), "{log:?}");
-    assert_eq!(focused(&rt), "mi-2");
-
-    click_on(&mut rt, "si-0");
-    assert!(rt.state.log.contains(&"press si-0".to_string()));
-
-    rt.state.log.clear();
-    click(&mut rt, (300.0, 250.0));
-    let log = &rt.state.log;
-    assert!(log.contains(&"dismiss".to_string()), "{log:?}");
-    assert!(!log.iter().any(|line| line.starts_with("press")), "{log:?}");
-}
-
-#[test]
-fn the_observer_hears_a_move_before_the_row_under_it_reports_its_hover() {
-    let mut rt = menus(Menus {
-        observer: true,
-        ..Menus::default()
-    });
-    hover(&mut rt, "mi-0");
-    let (x, y) = inside(rect(&rt, "mi-2"));
-    let log = move_to(&mut rt, (x, y));
-    let at = |line: &str| {
-        log.iter()
-            .position(|l| l == line)
-            .unwrap_or_else(|| panic!("no {line:?} in {log:?}"))
-    };
-    let moved = at(&format!("observer ({x}, {y})"));
-    assert!(moved < at("hover mi-0 false"), "{log:?}");
-    assert!(moved < at("hover mi-2 true"), "{log:?}");
+    assert!(
+        !log.iter().any(|line| line.starts_with("observer")),
+        "an element after the modal hears no move: {log:?}"
+    );
 }
 
 #[test]
@@ -698,23 +645,26 @@ fn physical_point_anchor_stays_at_pointer_in_rtl_and_menu_still_clamps() {
     }
 }
 
+/// Rune's rule for a secondary press outside an open menu modal follows Chrome's: on macOS,
+/// Linux and the web it dismisses the menu and goes no further.
+#[cfg(not(target_os = "windows"))]
 #[test]
-fn a_right_click_elsewhere_reaches_no_handler_while_the_modal_is_open() {
-    let mut rt = context(Context::default());
-    right_click(&mut rt, IN_AREA);
-    rt.state.log.clear();
-
-    right_click(&mut rt, (300.0, 250.0));
-    right_click(&mut rt, (AREA[0] + 5.0, AREA[1] + AREA[3] - 5.0));
-    assert!(rt.state.log.is_empty(), "{:?}", rt.state.log);
-    assert_eq!(rt.state.menu, Some(IN_AREA));
-
-    click(&mut rt, (300.0, 250.0));
-    assert_eq!(rt.state.log, ["dismiss"]);
+fn a_right_click_outside_the_open_menu_dismisses_it_and_reaches_nothing() {
+    for elsewhere in [(300.0, 250.0), (AREA[0] + 5.0, AREA[1] + AREA[3] - 5.0)] {
+        let mut rt = context(Context::default());
+        right_click(&mut rt, IN_AREA);
+        rt.state.log.clear();
+        right_click(&mut rt, elsewhere);
+        assert_eq!(rt.state.log, ["dismiss"], "{elsewhere:?}");
+        assert_eq!(rt.state.menu, None);
+    }
 }
 
+/// An element after the menu that isn't anchored inside it is inert (anomalyco/rune#1372), so
+/// nothing can hear a right-click outside the menu and move it there.
+#[cfg(not(target_os = "windows"))]
 #[test]
-fn a_secondary_only_observer_after_the_modal_sees_every_right_click_and_moves_the_menu() {
+fn an_observer_after_the_modal_hears_no_right_click() {
     let mut rt = context(Context {
         observer: Some(Observer::SecondaryOnly),
         ..Context::default()
@@ -723,36 +673,18 @@ fn a_secondary_only_observer_after_the_modal_sees_every_right_click_and_moves_th
     right_click(&mut rt, IN_AREA);
     rt.state.log.clear();
 
-    let elsewhere = (AREA[0] + 5.0, AREA[1] + AREA[3] - 5.0);
-    right_click(&mut rt, elsewhere);
-    assert_eq!(
-        rt.state.log,
-        [format!("observer ({}, {})", elsewhere.0, elsewhere.1)]
-    );
-    assert_eq!(
-        rect(&rt, "ctx")[..2],
-        [elsewhere.0, elsewhere.1],
-        "the menu moved in that frame"
-    );
-    assert_eq!(focused(&rt), "ctx", "the modal stayed mounted");
-
-    rt.state.log.clear();
     let over_menu = inside(rect(&rt, "item"));
     right_click(&mut rt, over_menu);
-    assert_eq!(
-        rt.state.log,
-        [format!("observer ({}, {})", over_menu.0, over_menu.1)],
-        "it covers the menu too, so its handler tells the menu's rect apart"
-    );
+    assert!(rt.state.log.is_empty(), "{:?}", rt.state.log);
 
-    rt.state.log.clear();
-    click(&mut rt, (20.0, 280.0));
-    assert_eq!(rt.state.log, ["dismiss"], "a left press reaches nothing");
+    let elsewhere = (AREA[0] + 5.0, AREA[1] + AREA[3] - 5.0);
+    right_click(&mut rt, elsewhere);
+    assert_eq!(rt.state.log, ["dismiss"]);
     assert_eq!(focused(&rt), "before");
 }
 
 #[test]
-fn an_observer_with_a_press_handler_swallows_the_outside_press() {
+fn an_observer_after_the_modal_with_a_press_handler_takes_no_press() {
     let mut rt = context(Context {
         observer: Some(Observer::WithPress),
         ..Context::default()
@@ -760,8 +692,8 @@ fn an_observer_with_a_press_handler_swallows_the_outside_press() {
     right_click(&mut rt, IN_AREA);
     rt.state.log.clear();
     click(&mut rt, (20.0, 280.0));
-    assert_eq!(rt.state.log, ["press observer"]);
-    assert!(rt.state.menu.is_some(), "nothing dismissed the menu");
+    assert_eq!(rt.state.log, ["dismiss"]);
+    assert!(rt.state.menu.is_none());
 }
 
 #[derive(Default)]
@@ -931,7 +863,6 @@ fn a_tick_element_that_moves_with_its_menu_answers_again_for_the_same_ring() {
 struct Wheel {
     menu: Option<(f32, f32)>,
     hears: RightClicks,
-    pointer_is_over: [bool; 2],
     log: Vec<String>,
 }
 
@@ -940,18 +871,16 @@ enum RightClicks {
     #[default]
     Unheard,
     HeardByAnElementMountedLast,
-    HeardOnlyWhileThePointerIsOffTheMenus,
-    HeardBelowRaisedMenus,
 }
 
-fn long_menu(key: &'static str, level: usize, hears: RightClicks) -> El {
+fn long_menu(key: &'static str) -> El {
     let rows = (0..40).map(move |i| {
         el().key(format!("{key}/{i}"))
             .focusable(true)
             .size(100.0, 20.0)
             .on_pointer_move_local(|_: &mut Wheel, _, tx| tx.live_only())
     });
-    let menu = col()
+    col()
         .key(key)
         .role("menu")
         .focus_group()
@@ -962,14 +891,7 @@ fn long_menu(key: &'static str, level: usize, hears: RightClicks) -> El {
         })
         .max_h(120.0)
         .transition(Transition::none())
-        .children(rows);
-    match hears {
-        RightClicks::HeardOnlyWhileThePointerIsOffTheMenus => {
-            menu.on_hover_change(move |s: &mut Wheel, inside, _| s.pointer_is_over[level] = inside)
-        }
-        RightClicks::HeardBelowRaisedMenus => menu.raise(),
-        RightClicks::Unheard | RightClicks::HeardByAnElementMountedLast => menu,
-    }
+        .children(rows)
 }
 
 fn wheel_view(s: &Wheel, _: &mut Cx<Wheel>) -> El {
@@ -990,13 +912,13 @@ fn wheel_view(s: &Wheel, _: &mut Cx<Wheel>) -> El {
         .absolute(x, y)
         .size(0.0, 0.0)
         .transition(Transition::none());
-    let menu = long_menu("ctx", 0, s.hears)
+    let menu = long_menu("ctx")
         .anchored_fit("point", Side::Bottom, Align::Start, 0.0)
         .modal(true, |s: &mut Wheel| {
             s.log.push("dismiss".into());
             s.menu = None;
         });
-    let sub = long_menu("sub", 1, s.hears).anchored_fit("ctx/1", Side::Right, Align::Start, 0.0);
+    let sub = long_menu("sub").anchored_fit("ctx/1", Side::Right, Align::Start, 0.0);
     let root = root.child(point).child(menu).child(sub);
     let observer = el()
         .key("observer")
@@ -1008,12 +930,7 @@ fn wheel_view(s: &Wheel, _: &mut Cx<Wheel>) -> El {
         });
     match s.hears {
         RightClicks::Unheard => root,
-        RightClicks::HeardOnlyWhileThePointerIsOffTheMenus if s.pointer_is_over.contains(&true) => {
-            root
-        }
-        RightClicks::HeardByAnElementMountedLast
-        | RightClicks::HeardOnlyWhileThePointerIsOffTheMenus
-        | RightClicks::HeardBelowRaisedMenus => root.child(observer),
+        RightClicks::HeardByAnElementMountedLast => root.child(observer),
     }
 }
 
@@ -1044,13 +961,13 @@ fn scrolled_by(rt: &Runtime<Wheel>, menu: &str) -> f32 {
     rect(rt, menu)[1] - rect(rt, &format!("{menu}/0"))[1]
 }
 
-const OFF_THE_MENUS: (f32, f32) = (300.0, 250.0);
-
+/// Inert under the modal (anomalyco/rune#1372), an element that covers the window after a
+/// menu takes neither the wheel nor a right-click over it.
 #[test]
-fn an_element_that_covers_the_window_and_is_mounted_after_a_menu_takes_the_wheel_over_it() {
+fn an_element_that_covers_the_window_after_a_menu_takes_no_wheel_from_it() {
     for (hears, scrolls) in [
         (RightClicks::Unheard, 60.0),
-        (RightClicks::HeardByAnElementMountedLast, 0.0),
+        (RightClicks::HeardByAnElementMountedLast, 60.0),
     ] {
         let mut rt = long_menu_opened_at(hears, (100.0, 50.0));
         let over_the_menu = inside(rect(&rt, "ctx"));
@@ -1059,88 +976,6 @@ fn an_element_that_covers_the_window_and_is_mounted_after_a_menu_takes_the_wheel
         wheel(&mut rt, over_the_menu);
         assert_eq!(scrolled_by(&rt, "ctx"), scrolls, "{hears:?}");
     }
-}
-
-#[test]
-fn an_observer_unmounted_while_the_pointer_is_over_a_menu_lets_the_wheel_through_after_a_move() {
-    let mut rt = long_menu_opened_at(
-        RightClicks::HeardOnlyWhileThePointerIsOffTheMenus,
-        (100.0, 50.0),
-    );
-    assert_eq!(
-        rt.state.pointer_is_over,
-        [true, false],
-        "a menu that opens under a resting pointer reports its hover with no move"
-    );
-    for menu in ["ctx", "sub"] {
-        let over = inside(rect(&rt, menu));
-        rt.pointer_move(over.0, over.1);
-        rt.frame(FRAME);
-        wheel(&mut rt, over);
-        assert_eq!(scrolled_by(&rt, menu), 60.0, "{menu}");
-        right_click(&mut rt, over);
-        assert!(rt.state.log.is_empty(), "over {menu}: {:?}", rt.state.log);
-    }
-    rt.pointer_move(OFF_THE_MENUS.0, OFF_THE_MENUS.1);
-    rt.frame(FRAME);
-    rt.frame(FRAME);
-    right_click(&mut rt, OFF_THE_MENUS);
-    assert_eq!(rt.state.log, ["observer (300, 250)"]);
-}
-
-#[test]
-fn that_observer_still_covers_a_menu_for_a_press_or_a_wheel_that_no_move_came_before() {
-    let below_the_window_room = (100.0, 280.0);
-    let mut rt = long_menu_opened_at(
-        RightClicks::HeardOnlyWhileThePointerIsOffTheMenus,
-        below_the_window_room,
-    );
-    let menu = rect(&rt, "ctx");
-    assert_eq!(menu[1] + menu[3], 280.0, "the menu flipped above the point");
-    assert_eq!(
-        rt.state.pointer_is_over,
-        [false, false],
-        "the pointer rests on the menu's bottom edge, which is outside it"
-    );
-
-    let over_the_menu = inside(menu);
-    right_click(&mut rt, over_the_menu);
-    assert_eq!(
-        rt.state.log,
-        [format!(
-            "observer ({}, {})",
-            over_the_menu.0, over_the_menu.1
-        )],
-        "hover follows moves only, so the observer is still mounted over the menu"
-    );
-    wheel(&mut rt, over_the_menu);
-    assert_eq!(scrolled_by(&rt, "ctx"), 0.0);
-}
-
-#[test]
-fn raised_menus_take_the_wheel_and_the_pointer_above_an_observer_mounted_after_them() {
-    let mut rt = long_menu_opened_at(RightClicks::HeardBelowRaisedMenus, (100.0, 50.0));
-    assert_eq!(rect(&rt, "ctx")[..2], [100.0, 50.0], "still at its anchor");
-    let (menu, sub) = (rect(&rt, "ctx"), rect(&rt, "sub"));
-    assert_eq!(
-        sub[0],
-        menu[0] + menu[2],
-        "the submenu still beside its row"
-    );
-
-    for menu in ["ctx", "sub"] {
-        let over = inside(rect(&rt, menu));
-        wheel(&mut rt, over);
-        assert_eq!(scrolled_by(&rt, menu), 60.0, "{menu}, with no move first");
-        right_click(&mut rt, over);
-        assert!(rt.state.log.is_empty(), "over {menu}: {:?}", rt.state.log);
-    }
-
-    right_click(&mut rt, OFF_THE_MENUS);
-    assert_eq!(rt.state.log, ["observer (300, 250)"]);
-    rt.state.log.clear();
-    click(&mut rt, OFF_THE_MENUS);
-    assert_eq!(rt.state.log, ["dismiss"], "a left press still dismisses");
 }
 
 /// Content 120 points tall inside a scroll view 48 points tall.

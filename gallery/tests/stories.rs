@@ -58,11 +58,7 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Lists/Tree", "Ten thousand rows", Pass),
     ("Menus/Menu button", "Left to right", Missing(SUBMENU)),
     ("Menus/Menu button", "Right to left", Missing(SUBMENU)),
-    (
-        "Menus/Context menu",
-        "Over an area",
-        Missing(&[ContextMenuSwitch]),
-    ),
+    ("Menus/Context menu", "Over an area", Pass),
     ("Overlays/Dialog", "Dialog", Missing(DIALOG)),
     ("Overlays/Dialog", "Alert dialog", Missing(DIALOG)),
     (

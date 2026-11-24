@@ -873,11 +873,6 @@ pub(super) fn check_context_menu<S: 'static>(
     check.right_click_while_open()?;
     check.outside_press()?;
     check.activation()?;
-    check.run.missing(
-        &p.area_key,
-        MissingSemantics::ContextMenuSwitch,
-        "a right-click on another area opens that area's menu",
-    );
     check.run.report.result()
 }
 
@@ -1039,17 +1034,28 @@ impl<S: 'static> ContextMenuCheck<'_, S> {
         self.run.right_click(first);
         let tree = self.run.settle("a right-click in the area")?;
 
-        let step = "a second right-click in the area, one frame on";
-        let second = self.elsewhere_in_area(step, &tree, first)?;
-        let tree = self.run.right_click(second);
-        self.expect_open_at(step, &tree, second)?;
-        let tree = self.run.settle(step)?;
-        self.run.expect_focus_on(step, &tree, &p.name, false)?;
-
         let step = "a right-click over the open menu";
         let over = middle(bounds(self.run.item(step, &tree, &self.first.name)?));
         let tree = self.run.right_click(over);
-        self.expect_open_at(step, &tree, second)?;
+        self.expect_open_at(step, &tree, first)?;
+
+        let step = "a second right-click in the area";
+        let second = self.elsewhere_in_area(step, &tree, first)?;
+        let tree = self.run.right_click(second);
+        if cfg!(target_os = "windows") {
+            // Rune closes the menu and passes the press on, as Chrome does on Windows.
+            self.expect_open_at(step, &tree, second)?;
+            let tree = self.run.settle(step)?;
+            self.run.expect_focus_on(step, &tree, &p.name, false)?;
+        } else {
+            // Rune closes the menu and the press goes no further, as Chrome does on macOS,
+            // Linux and the web.
+            let tree = self.run.settle(step)?;
+            self.run.open_menus(step, &tree, &[])?;
+            self.run.focused(step, &p.before_key, false)?;
+            self.run.right_click(first);
+            self.run.settle("a right-click in the area again")?;
+        }
 
         let step = "a right-click outside the area";
         let outside = self.run.point(step, &p.outside_key)?;

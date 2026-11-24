@@ -150,8 +150,11 @@ fn with_no_room_below_the_keyboard_opens_the_menu_above_the_focused_element_not_
     );
 }
 
+/// Rune's rule on macOS, Linux and the web, as Chrome's: a right-click outside an open menu
+/// closes it, and the press goes no further.
+#[cfg(not(target_os = "windows"))]
 #[test]
-fn a_right_click_inside_the_area_while_open_moves_the_menu_there_in_one_frame() {
+fn a_right_click_inside_the_area_while_open_closes_the_menu() {
     for animated in [false, true] {
         let mut rt = runtime(App {
             area: Some(AreaIn::Page),
@@ -171,22 +174,13 @@ fn a_right_click_inside_the_area_while_open_moves_the_menu_there_in_one_frame() 
         rt.secondary_down(second.0, second.1);
         rt.secondary_up(second.0, second.1);
         rt.frame(FRAME);
-        assert!(
-            close_to(menu_corner(&rt), second),
-            "animated {animated}: {:?}",
-            menu_corner(&rt)
-        );
-        rt.frame(FRAME);
         rt.frame(1.0);
-        assert!(!mounted(&rt, "files/sub/Share"), "it opened afresh");
-        assert_eq!(focused(&rt), "files-popup");
-        assert!(active(&rt).is_empty());
-
-        plain(&mut rt, Key::Escape);
+        assert!(!mounted(&rt, "files-popup"), "animated {animated}");
+        assert!(!mounted(&rt, "files/sub/Share"), "animated {animated}");
         assert_eq!(
             focused(&rt),
             "before",
-            "the first open's restore target holds"
+            "animated {animated}: focus went back"
         );
     }
 }
@@ -475,17 +469,12 @@ fn in_a_page_scrolled_by_100() -> Runtime<App> {
 }
 
 #[test]
-fn in_a_scrolled_page_a_right_click_inside_the_area_moves_the_open_menu_there() {
+fn in_a_scrolled_page_a_right_click_opens_the_menu_where_the_area_shows() {
     let mut rt = in_a_page_scrolled_by_100();
     let [x, y, _, _] = rect(&rt, "files");
     let first = (x + 40.0, y + 10.0);
     right_click(&mut rt, first);
     assert!(close_to(menu_corner(&rt), first), "{:?}", menu_corner(&rt));
-
-    let second = (x + 250.0, y + 30.0);
-    right_click(&mut rt, second);
-    assert!(mounted(&rt, "files-popup"), "inside the area as it shows");
-    assert!(close_to(menu_corner(&rt), second), "{:?}", menu_corner(&rt));
 }
 
 #[test]
@@ -509,27 +498,25 @@ fn in_a_scrolled_page_a_menu_opened_with_no_point_opens_at_the_corner_the_area_s
     assert!(close_to(menu_corner(&rt), (x, y)), "{:?}", menu_corner(&rt));
 }
 
+#[cfg(not(target_os = "windows"))]
 #[test]
-fn a_menu_that_opens_again_within_half_a_point_still_takes_no_right_click_over_itself() {
+fn a_right_click_on_the_menu_does_nothing_and_one_just_past_its_edge_closes_it() {
     let mut rt = runtime(App {
         area: Some(AreaIn::WholeWindow),
         ..App::default()
     });
     let y = 120.0;
     right_click(&mut rt, (470.0, y));
-    let [menu_x, _, menu_w, _] = rect(&rt, "files-popup");
-    let just_past_its_right_edge = (menu_x + menu_w + 0.4, y);
-    right_click(&mut rt, just_past_its_right_edge);
-    let reopened = rect(&rt, "files-popup");
-    assert!(
-        (reopened[0] - menu_x).abs() < 0.5,
-        "its right edge is at the point, under half a point from where it was: {reopened:?}"
-    );
+    let menu = rect(&rt, "files-popup");
 
-    let [x, y, w, h] = rect(&rt, "files/row/Export");
-    right_click(&mut rt, (x + w / 2.0, y + h / 2.0));
+    let [x, row_y, w, h] = rect(&rt, "files/row/Export");
+    right_click(&mut rt, (x + w / 2.0, row_y + h / 2.0));
     assert!(mounted(&rt, "files-popup"));
-    assert_eq!(rect(&rt, "files-popup"), reopened);
+    assert_eq!(rect(&rt, "files-popup"), menu);
+
+    let just_past_its_right_edge = (menu[0] + menu[2] + 0.4, y);
+    right_click(&mut rt, just_past_its_right_edge);
+    assert!(!mounted(&rt, "files-popup"));
 }
 
 #[test]
@@ -551,10 +538,9 @@ fn a_menu_that_opens_again_at_the_same_point_still_takes_no_right_click_over_its
     assert_eq!(rect(&rt, "files-popup"), menu);
 }
 
-/// A limitation. Rune reports where an element is drawn, not the part its scroll view
-/// shows, so the hidden part of an area still counts as the area while the menu is open.
+#[cfg(not(target_os = "windows"))]
 #[test]
-fn an_area_taller_than_its_scroll_view_counts_its_hidden_part_as_inside_while_the_menu_is_open() {
+fn the_hidden_part_of_an_area_taller_than_its_scroll_view_opens_no_menu() {
     let mut rt = runtime(App {
         area: Some(AreaIn::ScrollViewShorterThanTheArea),
         ..App::default()
@@ -573,9 +559,8 @@ fn an_area_taller_than_its_scroll_view_counts_its_hidden_part_as_inside_while_th
     assert!(mounted(&rt, "files-popup"));
     right_click(&mut rt, in_the_hidden_part);
     assert!(
-        close_to(menu_corner(&rt), in_the_hidden_part),
-        "open, the menu moves there: {:?}",
-        menu_corner(&rt)
+        !mounted(&rt, "files-popup"),
+        "open, a right-click off the menu closes it"
     );
 }
 

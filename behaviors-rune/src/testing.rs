@@ -119,8 +119,8 @@ pub enum Pattern {
     /// `UnsupportedSemantics` listing the trigger's `ExpandedWhileOpen`.
     Submenu(SubmenuPattern),
     /// A context menu over an area: a right-click and the keyboard open it, Escape gives
-    /// focus back, and a right-click moves or closes it. It ends in `UnsupportedSemantics`
-    /// listing `ContextMenuSwitch`.
+    /// focus back, a right-click over it does nothing, and one elsewhere follows Rune's rule
+    /// for the platform: it closes the menu, and on Windows reopens it at the new point.
     ContextMenu(ContextMenuPattern),
     /// An editable combobox: what opens it, filtering and its announcements, the highlight,
     /// commits by Enter, by a press and by label, every close settling the text, composition,
@@ -179,10 +179,6 @@ pub enum MissingSemantics {
     /// Unverified, not known to be missing: whether a screen reader reads a tooltip's words
     /// once. The tooltip is in the tree as an element and again as its trigger's description.
     TooltipReadOnce,
-    /// Not a property but a behavior Rune gives no way to build: a right-click on another
-    /// context menu's area while one is open should open that area's menu. A modal's page is
-    /// inert, so nothing tells which area the pointer is over, and the open menu only closes.
-    ContextMenuSwitch,
     /// `aria-autocomplete` on a combobox's field: `list`, or `both` with inline completion.
     AutoComplete,
     /// The `combobox` role on the field itself: Rune keeps a text field's own role, so the

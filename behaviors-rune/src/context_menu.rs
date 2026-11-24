@@ -23,10 +23,10 @@ use crate::popup::{Placement, ReturnTo};
 /// - **Closing.** Escape, a press outside, activating an action, Tab and a window blur close
 ///   it. Focus goes back to whatever held it before the open. A right-click doesn't focus the
 ///   area, so after one that is wherever focus was, or nowhere. Tab moves on from there.
-/// - **A right-click while open.** Inside the area the menu opens afresh at the new point in
-///   that frame: its submenus close and focus is on the menu itself. Over the menu it does
-///   nothing. Anywhere else it closes the menu, and opens no other: Rune leaves the page
-///   inert under a modal, so nothing tells which area the pointer is over.
+/// - **A right-click while open.** Over the menu it does nothing. Anywhere else Rune follows
+///   the platform, as Chrome does: on macOS, Linux and the web it closes the menu and goes no
+///   further, and on Windows it closes the menu and reaches what is under the pointer, so a
+///   right-click in an area opens that area's menu there.
 /// - **Placement.** Below the point and starting at it, flipped and kept in the window by
 ///   Rune. Under [`Layer::rtl`] it opens toward the point's left. A keyboard open is placed
 ///   the same way against the focused element itself: under it with their left edges
@@ -36,10 +36,8 @@ use crate::popup::{Placement, ReturnTo};
 /// **The area** keeps its own children and handlers, except three the menu sets: its key,
 /// which is the scope, its `on_secondary_press` and its `on_drawn_layout`. The menu follows
 /// where the area shows, so it works in a scrolled page. Make the area the element that
-/// shows: a scroll view, not content taller than the scroll view around it. Rune reports
-/// where an element is drawn, not which part its scroll view clips, so while the menu is open
-/// a right-click on the hidden part of such content still counts as inside the area. Long
-/// press on touch is not supported.
+/// shows: a scroll view, not content taller than the scroll view around it. Long press on
+/// touch is not supported.
 ///
 /// At most one menu is open in a window, so opening this one closes an open menu button's.
 pub struct ContextMenu<S, C: MenuCollection + ?Sized> {
