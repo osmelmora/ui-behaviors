@@ -60,7 +60,7 @@ type OnChange<S, K> = Rc<dyn Fn(&mut S, K, &mut Tx)>;
 /// Every tab is mounted and takes real focus; the selected one is the strip's one Tab stop.
 /// A key with a modifier, Shift+letter included, reaches the app untouched. A key move reveals
 /// the tab it lands on within a scrolling strip, and the strip within a scrolling page around
-/// it.
+/// it. In a strip that doesn't scroll, it reveals the tab within the page.
 ///
 /// A pointer press on a disabled tab leaves focus where it was and selects nothing; the arrows
 /// still focus it.
@@ -288,13 +288,16 @@ fn carry<K: Display>(tx: &mut Tx, keys: Keys, effects: Vec<Effect<K>>, clips_its
         match effect {
             Effect::Focus { target, visible } => tx.focus(keys.tab(&target), visible),
             Effect::Reveal { target } => {
+                // Scoped, Rune scrolls only the strip, if it scrolls, and the page stays put. A
+                // focus move also shows the tab in the page: a strip that clips its tabs is
+                // revealed there whole, and one that doesn't has the tab itself revealed, since
+                // revealing a strip taller than the page could scroll the tab off it.
                 tx.scroll_into_view_in(keys.owner(), keys.tab(&target));
-                // Rune scrolls only the nearest viewport around what it reveals. A strip that
-                // clips its tabs is the tab's, so a focus move also reveals the strip in the
-                // page around it. Revealing a strip that doesn't clip could scroll a page shorter
-                // than the strip off the tab.
-                if focus_moves && clips_its_tabs {
-                    tx.scroll_into_view(keys.owner());
+                if focus_moves {
+                    match clips_its_tabs {
+                        true => tx.scroll_into_view(keys.owner()),
+                        false => tx.scroll_into_view(keys.tab(&target)),
+                    }
                 }
             }
             _ => {}
