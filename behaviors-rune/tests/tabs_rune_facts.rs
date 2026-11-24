@@ -551,7 +551,7 @@ fn builder_order_decides_whether_a_disabled_tab_takes_focus() {
 }
 
 #[test]
-fn a_pointer_press_focuses_a_disabled_tab_unless_it_keeps_the_text_selection() {
+fn a_pointer_press_focuses_a_disabled_tab_unless_it_keeps_focus_either_way() {
     let pressed = |keeps| {
         let mut rt = runtime(Strip {
             disabled: Some(1),
@@ -576,8 +576,8 @@ fn a_pointer_press_focuses_a_disabled_tab_unless_it_keeps_the_text_selection() {
     );
     assert_eq!(
         pressed(Some(KeepFocus::PreserveFocusOnPress)),
-        "t-beta",
-        "preserve_focus_on_press keeps focus only off a focusable element"
+        "t-alpha",
+        "preserve_focus_on_press keeps focus where it was, on a focusable element too"
     );
     assert_eq!(
         pressed(Some(KeepFocus::KeepsTextSelection)),

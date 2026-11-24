@@ -403,40 +403,35 @@ fn at_set_value_rounds_half_a_step_away_from_zero_and_drops_a_target_float_noise
     );
 }
 
+/// Since anomalyco/rune#1306, set values before a frame don't stack: they make one step, to
+/// the last one's target.
 #[test]
-fn at_set_values_before_a_frame_each_count_from_the_value_the_last_frame_built() {
+fn at_set_values_before_a_frame_make_one_step_to_the_last_target() {
     let mut rt = run(Rig {
         value: 20.0,
         step: 1.0,
         step_moves_value: true,
         ..rig()
     });
-    for target in [50.0, 50.0] {
+    for target in [50.0, 60.0] {
         let data = Some(ActionData::NumericValue(target));
         assert!(rt.accessibility_action("lo", Ak::SetValue, data));
     }
     frame(&mut rt);
-    assert_eq!(
-        take(&mut rt),
-        ["lo step 30 keys=false", "lo step 30 keys=false"],
-        "the second request counts from 20 too"
-    );
-    assert_eq!(rt.state.value, 80.0, "two steps of 30 overshoot the target");
+    assert_eq!(take(&mut rt), ["lo step 40 keys=false"]);
+    assert_eq!(rt.state.value, 60.0);
 }
 
+/// Rune refuses an assistive step on a disabled thumb, so `on_step` never runs.
 #[test]
-fn at_increment_still_runs_on_step_on_a_disabled_thumb() {
+fn at_increment_on_a_disabled_thumb_is_refused() {
     let mut rt = run(Rig {
         disabled: Disabled::AfterOnStep,
         ..rig()
     });
-    assert!(rt.accessibility_action("lo", Ak::Increment, None));
+    assert!(!rt.accessibility_action("lo", Ak::Increment, None));
     frame(&mut rt);
-    assert_eq!(
-        take(&mut rt),
-        ["lo step 1 keys=false"],
-        "the adapter must check its own disabled flag"
-    );
+    assert_eq!(take(&mut rt), Vec::<String>::new());
 }
 
 #[test]
@@ -1001,8 +996,10 @@ fn phases(log: Vec<String>) -> Vec<String> {
         .collect()
 }
 
+/// Since anomalyco/rune#1101, the drag ends with one cancelled Up, and the release after it
+/// reaches nothing.
 #[test]
-fn a_modal_opening_mid_drag_drops_the_press_with_no_up_to_the_thumb_or_the_track() {
+fn a_modal_opening_mid_drag_ends_the_press_with_one_cancelled_up() {
     for (pressed, x) in [("lo", 150.0), ("track", 100.0)] {
         let mut rt = run(Rig {
             thumb_drag: true,
@@ -1019,16 +1016,24 @@ fn a_modal_opening_mid_drag_drops_the_press_with_no_up_to_the_thumb_or_the_track
         frame(&mut rt);
         rt.update(|s, _| s.modal = false);
         frame(&mut rt);
+        let log = take(&mut rt);
         assert_eq!(
-            phases(take(&mut rt)),
-            [format!("{pressed} Down"), format!("{pressed} Move")],
+            phases(log.clone()),
+            [
+                format!("{pressed} Down"),
+                format!("{pressed} Move"),
+                format!("{pressed} Up")
+            ],
             "a press on {pressed}"
         );
+        assert!(log[2].contains("Up cancelled"), "{log:?}");
     }
 }
 
+/// Since anomalyco/rune#528, the drag ends with one cancelled Up, and nothing reaches the
+/// element when it comes back.
 #[test]
-fn a_dragged_element_that_leaves_the_view_hears_no_up_when_it_comes_back() {
+fn a_dragged_element_that_leaves_the_view_hears_one_cancelled_up() {
     for (pressed, x) in [("lo", 150.0), ("track", 100.0)] {
         let mut rt = run(Rig {
             thumb_drag: true,
@@ -1045,10 +1050,16 @@ fn a_dragged_element_that_leaves_the_view_hears_no_up_when_it_comes_back() {
         rt.update(|s, _| s.hidden = false);
         frame(&mut rt);
         frame(&mut rt);
+        let log = take(&mut rt);
         assert_eq!(
-            phases(take(&mut rt)),
-            [format!("{pressed} Down"), format!("{pressed} Move")],
+            phases(log.clone()),
+            [
+                format!("{pressed} Down"),
+                format!("{pressed} Move"),
+                format!("{pressed} Up")
+            ],
             "a press on {pressed}"
         );
+        assert!(log[2].contains("Up cancelled"), "{log:?}");
     }
 }

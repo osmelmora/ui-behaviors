@@ -337,8 +337,8 @@ fn a_disabled_row_takes_a_press_as_focus_and_refuses_everything_else() {
     assert!(shown(&rt, "-!Locked"));
     click_chevron(&mut rt, "Locked", Mods::default());
     assert!(
-        assist(&mut rt, "Bitter melon", Ak::Click),
-        "Rune queues it anyway"
+        !assist(&mut rt, "Bitter melon", Ak::Click),
+        "Rune refuses an assistive press on a disabled row"
     );
     assert!(shown(&rt, "-!Locked") && shown(&rt, "  !Bitter melon"));
     assert_eq!(rt.state.actions, Vec::<String>::new());

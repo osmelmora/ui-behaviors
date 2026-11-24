@@ -1096,8 +1096,7 @@ mod wrapper {
     }
 
     #[test]
-    fn a_press_under_a_focusable_ancestor_with_a_key_handler_keeps_focus_only_by_keeping_the_selection()
-     {
+    fn a_press_under_a_focusable_ancestor_with_a_key_handler_keeps_focus_either_way() {
         struct InADialog {
             q: TextEdit,
             keeps_selection: bool,
@@ -1126,7 +1125,7 @@ mod wrapper {
                 .size(300.0, 200.0)
                 .child(row().child(field).child(clear))
         }
-        for (keeps_selection, during) in [(false, "surface"), (true, "cb")] {
+        for (keeps_selection, during) in [(false, "cb"), (true, "cb")] {
             let app = InADialog {
                 q: TextEdit::default(),
                 keeps_selection,

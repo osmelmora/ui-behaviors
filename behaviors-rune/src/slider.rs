@@ -92,17 +92,17 @@ type Callback<S> = Rc<dyn Fn(&mut S, Change, &mut Tx)>;
 ///
 /// Rune turns a set value into a whole number of steps from the value in the last frame's
 /// tree, rounding half a step away from zero, and drops a target that rounds to no step. So a
-/// target half a step from the value can land one step lower than a pointer there would, and
-/// a second set value before the next frame counts from the stale value.
+/// target half a step from the value can land one step lower than a pointer there would. Set
+/// values before the next frame make one step, to the last one's target.
 ///
 /// A press on the track moves the nearest thumb there and drags it; a press on a thumb drags
 /// it from where it was grabbed. Either focuses that thumb without the ring. Escape or a
 /// window blur cancels a drag back to the values from before the press. Touch drags at once.
 ///
-/// Rune ends some presses without a release: a modal opening mid-drag, or the slider leaving
-/// the view while the button is held. Such a drag stays open until the next press, key or
-/// assistive-technology step, which cancels it first, through [`Slider::on_change`], and then
-/// acts.
+/// A modal opening mid-drag, or the slider leaving the view while the button is held, ends the
+/// drag with Rune's cancelled release, which cancels it as Escape does. A drag still open at
+/// the next press, key or assistive-technology step is cancelled first, through
+/// [`Slider::on_change`], and then that input acts.
 ///
 /// [`Slider::on_change`] hears every change live. [`Slider::on_commit`] hears a released
 /// drag that changed the values, and every key or assistive-technology step that did: Rune

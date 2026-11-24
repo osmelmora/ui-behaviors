@@ -815,14 +815,15 @@ fn a_tree_that_selects_a_disabled_row_fails() {
     );
 }
 
+/// Since anomalyco/rune#533, each row keeps its own set size, so rows numbered among their
+/// siblings read right, and nothing is left unsupported.
 #[test]
-fn a_tree_whose_rows_read_the_wrong_set_size_fails() {
+fn a_tree_whose_rows_count_among_their_siblings_passes_in_full() {
     let (mut rt, p) = plain(&eager(), |s| s.sibling_numbers = true);
-    let step = fails_at(check_pattern(&mut rt, Pattern::Tree(Box::new(p))));
-    assert_eq!(
-        step, "start: Leafy: position and set size, among siblings or the flat rows",
-        "Leafy reads 1 of the last row's set size, not 1 of 2"
-    );
+    match check_pattern(&mut rt, Pattern::Tree(Box::new(p))) {
+        Ok(report) => assert_eq!(report.unsupported, vec![]),
+        other => panic!("expected a full pass: {other:?}"),
+    }
 }
 
 #[cfg(target_os = "macos")]

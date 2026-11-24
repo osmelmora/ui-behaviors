@@ -195,9 +195,9 @@ pub(crate) struct Parts {
 }
 
 /// One level of the window's overlays while the view builds it: the page, or the content of
-/// one open popup. Rune has no portals, so tree order is the only lever. An overlay is
-/// positioned only after its anchor, the last modal in tree order is the active one, and
-/// everything after it joins its trap. [`Layer::mount`] emits
+/// one open popup. Rune has no portals, so tree order is the only lever. The last modal in tree
+/// order is the active one. Its trap holds its own subtree and every overlay anchored inside it,
+/// and leaves everything else inert. [`Layer::mount`] emits
 ///
 /// ```text
 /// root ─┬─ page
@@ -360,7 +360,8 @@ impl<S: 'static> Layer<S> {
         (self.window.read)(s)
     }
 
-    /// A non-modal overlay the kit builds itself (a toast), at this level.
+    /// A non-modal overlay the kit builds itself (a toast), at this level. At a modal popup's
+    /// level, it stays live only while it is anchored inside that popup.
     pub fn overlay(&mut self, overlay: El) {
         self.nonmodal.push(overlay);
     }

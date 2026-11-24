@@ -36,8 +36,8 @@ pub struct ComboboxFixture {
     /// of presses it has taken. A press on it takes focus from the field.
     pub outside_key: String,
     /// A control the open list doesn't cover, a press on which moves no focus: one with
-    /// `keeps_text_selection`, or with `preserve_focus_on_press(true)` where nothing around
-    /// it is focusable. Its accessible name is the number of presses it has taken.
+    /// `keeps_text_selection` or `preserve_focus_on_press(true)`. Its accessible name is the
+    /// number of presses it has taken.
     pub keeps_focus_key: String,
     /// An element whose accessible name is every value the fixture's change callback
     /// brought, one line each: `empty`, `option:NAME`, `custom:TEXT`.

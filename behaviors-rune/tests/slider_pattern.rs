@@ -381,15 +381,23 @@ fn thumbs_that_cross_fail() {
     );
 }
 
+/// Rune refuses an assistive step on a disabled element, so a hand-built slider that doesn't
+/// check its own disabled flag still takes none, and passes the disabled check.
 #[test]
-fn a_disabled_slider_that_takes_at_steps_fails() {
+fn a_disabled_slider_without_its_own_guard_still_takes_no_at_steps() {
     let c = Config {
         disabled: true,
         ..config(0.0, 100.0, 1.0, &[50.0])
     };
-    fails_at(
-        &c,
-        NegativeControl::UnguardedDisabled,
-        "AT Increment on a disabled slider",
-    );
+    let mut rt = run(&c, Some(NegativeControl::UnguardedDisabled), true);
+    match check_pattern(&mut rt, pattern(&c)) {
+        Err(PatternError::UnsupportedSemantics(report)) => assert!(
+            report
+                .unsupported
+                .iter()
+                .all(|u| u.semantics == MissingSemantics::Orientation),
+            "{report:?}"
+        ),
+        other => panic!("expected only orientation to be missing: {other:?}"),
+    }
 }

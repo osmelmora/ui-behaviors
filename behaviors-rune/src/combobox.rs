@@ -380,9 +380,8 @@ where
             Some(key) => field.active_descendant(key),
             None => field,
         };
-        // `preserve_focus_on_press` is not enough for these. A dialog's surface is focusable
-        // and has a key handler, so Rune would focus it on a press on them, and the list
-        // would close before the press was released.
+        // A press on one of these leaves the field focused, with its text selection, so the
+        // list stays open through the press, in a dialog too.
         let pressed = |part: El, press: fn(&Wiring<S, C>, &mut S, &mut Tx, Within)| {
             let part = part.keeps_text_selection();
             if disabled {

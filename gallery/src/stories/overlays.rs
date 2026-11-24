@@ -183,7 +183,7 @@ fn dialog_view(s: &DialogStory, cx: &mut Cx<DialogStory>) -> El {
     let dialog = settings(p, s.kind).view(s, cx, s.kind.name(), &mut layer, move |s, cx, inner| {
         dialog_content(p, s, cx, inner)
     });
-    let page = look::page(p, "Dialog", "Return or Space opens it. Escape closes it and focus goes back to the button. On this stage Tab can leave it for the side column, a Playground limit.")
+    let page = look::page(p, "Dialog", "Return or Space opens it. Tab stays inside it. Escape closes it and focus goes back to the button.")
         .child(row().child(outside(p, s.outside, |s: &mut DialogStory| s.outside += 1)))
         .child(row().child(look::stop::<DialogStory>(p, "before", "Before")))
         .child(row().child(dialog))

@@ -836,6 +836,9 @@ mod edges {
     struct S {
         replay: bool,
         drop_ring: bool,
+        /// Sends the replayed Tab once per edge, as the library's `Flow::TabInFlight` does.
+        once: bool,
+        tabs_sent: usize,
     }
 
     fn edge(key: &str) -> El {
@@ -863,10 +866,13 @@ mod edges {
             return false;
         }
         match tx.focused() {
-            Some("pop/edge-start") => tx.send_key(KeyEvent {
-                key: Key::Tab,
-                mods: Mods::default(),
-            }),
+            Some("pop/edge-start") if !(s.once && s.tabs_sent > 0) => {
+                s.tabs_sent += 1;
+                tx.send_key(KeyEvent {
+                    key: Key::Tab,
+                    mods: Mods::default(),
+                })
+            }
             Some("pop/edge-end") => tx.focus("t", true),
             Some("pop/x") if s.drop_ring && tx.focus_visible() => tx.focus("pop/x", false),
             _ => {}
@@ -877,7 +883,8 @@ mod edges {
     fn runtime(replay: bool) -> Runtime<S> {
         let state = S {
             replay,
-            drop_ring: false,
+            once: true,
+            ..S::default()
         };
         let mut rt = Runtime::new(state, view, (400.0, 300.0), Env::default());
         rt.set_full_keyboard_access(true);
@@ -915,6 +922,25 @@ mod edges {
             frame(&mut rt);
         }
         assert_eq!(focused(&rt), "pop/x(ring)");
+    }
+
+    /// A key sent from `poll` moves focus only after the next `poll` has run, so that `poll`
+    /// still sees the edge stop. One that doesn't remember it sent the Tab sends a second,
+    /// which carries focus past the next stop.
+    #[test]
+    fn poll_still_sees_the_edge_stop_once_after_sending_its_tab() {
+        let mut rt = runtime(true);
+        rt.state.once = false;
+        rt.update(|_, tx| tx.focus("pop/edge-start", true));
+        for _ in 0..6 {
+            frame(&mut rt);
+        }
+        assert_eq!(rt.state.tabs_sent, 2);
+        assert_eq!(
+            focused(&rt),
+            "t(ring)",
+            "the second Tab reached the end stop"
+        );
     }
 
     #[test]
@@ -1311,19 +1337,22 @@ mod pointer_observer {
             )
     }
 
+    /// An element after the modal that isn't anchored inside it is inert
+    /// (anomalyco/rune#1372): a window-covering observer there hears no moves and no leave, and
+    /// doesn't block a press on the modal. It is still laid out and drawn.
     #[test]
-    fn a_transparent_member_after_the_modal_sees_moves_and_leaves_and_takes_no_press() {
+    fn an_observer_after_the_modal_hears_nothing_and_takes_no_press() {
         let mut rt = Runtime::new(S::default(), view, (400.0, 300.0), Env::default());
         rt.frame(0.0);
         frame(&mut rt);
         rt.pointer_move(180.0, 50.0);
         frame(&mut rt);
-        assert_eq!(rt.state.points.last(), Some(&(180.0, 50.0)));
+        assert_eq!(rt.state.points, vec![]);
         click(&mut rt, "button");
         assert_eq!(rt.state.presses, 1);
         rt.pointer_leave();
         frame(&mut rt);
-        assert!(rt.state.leaves >= 1);
+        assert_eq!(rt.state.leaves, 0);
         assert_eq!(rt.state.rects.last(), Some(&[220.0, 40.0, 80.0, 25.0]));
     }
 }
@@ -1916,37 +1945,39 @@ mod anchored_in_modal {
         assert_eq!(r.state.log, vec!["dlg:dismiss"]);
     }
 
+    /// Only the modal's subtree and overlays anchored inside it join its trap
+    /// (anomalyco/rune#1372). A later overlay anchored to the page is inert with the page.
     #[test]
-    fn overlay_after_modal_anchored_outside_still_escapes_trap() {
+    fn overlay_after_modal_anchored_outside_is_inert() {
         let mut r = rt(Ov::AfterAnchoredOutside);
         key(&mut r, Key::Text(" ".into()));
         frame(&mut r);
         assert!(r.state.pop);
         key(&mut r, Key::Tab);
         key(&mut r, Key::Tab);
-        assert_eq!(
-            focused(&r),
-            "pop-a(ring)",
-            "a later overlay anchored to the inert page is still reachable"
-        );
+        assert_eq!(focused(&r), "d-a(ring)", "Tab wraps inside the dialog");
+        let keys = ax_keys(&r);
+        assert!(!keys.contains(&"pop-a".to_owned()), "{keys:?}");
     }
 
     #[test]
-    fn overlay_before_modal_anchored_inside_is_member_but_unpositioned() {
-        let mut r = rt(Ov::BeforeAnchoredInside);
-        key(&mut r, Key::Text(" ".into()));
-        frame(&mut r);
-        assert!(r.state.pop);
-        let keys = ax_keys(&r);
-        assert!(
-            keys.contains(&"pop-a".to_owned()),
-            "member by anchor: {keys:?}"
-        );
-        let pr = rect(&r, "pop");
+    fn overlay_before_modal_anchored_inside_is_a_member_and_placed() {
+        let placed = |ov| {
+            let mut r = rt(ov);
+            key(&mut r, Key::Text(" ".into()));
+            frame(&mut r);
+            assert!(r.state.pop);
+            let keys = ax_keys(&r);
+            assert!(
+                keys.contains(&"pop-a".to_owned()),
+                "member by anchor: {keys:?}"
+            );
+            rect(&r, "pop")
+        };
         assert_eq!(
-            (pr[0], pr[1]),
-            (0.0, 0.0),
-            "anchor_index only looks back (runtime/anchor.rs:7)"
+            placed(Ov::BeforeAnchoredInside),
+            placed(Ov::AfterAnchoredInside),
+            "an overlay is placed beside its anchor wherever it comes in tree order"
         );
     }
 }

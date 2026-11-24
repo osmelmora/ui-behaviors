@@ -663,7 +663,7 @@ fn assistive_click_expand_and_collapse_reach_only_the_outer_rows_press() {
 }
 
 #[test]
-fn a_disabled_row_offers_no_actions_and_its_surface_still_takes_a_press() {
+fn a_disabled_row_offers_no_actions_refuses_an_assistive_press_and_its_surface_takes_a_press() {
     let mut rt = rig(8, |s| s.rows[4].disabled = true);
     let veg = node(&rt, "veg");
     assert!(states(&veg).contains(&"disabled"));
@@ -673,15 +673,11 @@ fn a_disabled_row_offers_no_actions_and_its_surface_still_takes_a_press() {
         "no click, expand or collapse"
     );
     assert!(
-        rt.accessibility_action("veg", Ak::Click, None),
-        "Rune still queues an assistive press the row doesn't advertise"
+        !rt.accessibility_action("veg", Ak::Click, None),
+        "Rune refuses an assistive press on a disabled row"
     );
     rt.frame(FRAME);
-    assert_eq!(
-        drain(&mut rt),
-        ["row veg focused=None"],
-        "so the tree must refuse it on a disabled row itself"
-    );
+    assert_eq!(drain(&mut rt), Vec::<String>::new());
     let r = rect(&rt, "veg/surface");
     press_at(&mut rt, (r[0] + r[2] - 10.0, r[1] + H / 2.0));
     assert_eq!(

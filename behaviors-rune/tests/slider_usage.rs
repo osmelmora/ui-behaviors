@@ -757,6 +757,12 @@ fn drag_volume_then(rt: &mut Runtime<App>, lose_the_release: impl FnOnce(&mut Ru
     for _ in 0..5 {
         frame(rt);
     }
+    assert_eq!(
+        take(rt),
+        ["change 0 [35.0]"],
+        "Rune's cancelled release puts the values back, as Escape does"
+    );
+    assert!(!rt.state.volume.model().dragging());
 }
 
 fn open_a_modal_and_release(rt: &mut Runtime<App>) {
@@ -793,7 +799,7 @@ fn key_at_step_and_thumb_drag(rt: &mut Runtime<App>) -> [Vec<String>; 3] {
 }
 
 #[test]
-fn a_drag_a_modal_ended_without_a_release_is_cancelled_by_the_next_key() {
+fn a_drag_a_modal_ends_is_cancelled_and_then_keys_at_and_drags_work() {
     let mut rt = run(app(Show::Volume));
     drag_volume_then(&mut rt, open_a_modal_and_release);
     assert_eq!(
@@ -808,7 +814,7 @@ fn a_drag_a_modal_ended_without_a_release_is_cancelled_by_the_next_key() {
 }
 
 #[test]
-fn a_drag_on_a_slider_that_left_the_view_is_cancelled_by_the_next_key() {
+fn a_drag_on_a_slider_that_leaves_the_view_is_cancelled_and_then_keys_at_and_drags_work() {
     let mut rt = run(app(Show::Volume));
     drag_volume_then(&mut rt, hide_the_slider_and_release);
     assert_eq!(
@@ -822,7 +828,7 @@ fn a_drag_on_a_slider_that_left_the_view_is_cancelled_by_the_next_key() {
 }
 
 #[test]
-fn a_track_press_cancels_a_drag_that_left_the_view_and_drags_from_the_values_before_it() {
+fn after_a_drag_that_left_the_view_a_track_press_drags_from_the_values_before_it() {
     let mut rt = run(app(Show::Volume));
     drag_volume_then(&mut rt, hide_the_slider_and_release);
     let p = at(&rt, "volume", 0.2, 0.5);
@@ -833,7 +839,7 @@ fn a_track_press_cancels_a_drag_that_left_the_view_and_drags_from_the_values_bef
 }
 
 #[test]
-fn a_thumb_press_cancels_a_drag_that_left_the_view_and_then_follows_the_pointer() {
+fn after_a_drag_that_left_the_view_a_thumb_press_drags_it_from_where_it_was_put_back() {
     let mut rt = run(app(Show::Volume));
     drag_volume_then(&mut rt, hide_the_slider_and_release);
     let (x, y) = center(&rt, "volume/thumb/0");
@@ -843,8 +849,8 @@ fn a_thumb_press_cancels_a_drag_that_left_the_view_and_then_follows_the_pointer(
     up(&mut rt, (x - 0.2 * w, y));
     assert_eq!(
         take(&mut rt),
-        ["change 0 [35.0]", "change 0 [50.0]", "commit 0 [50.0]"],
-        "the press restores 35, then the thumb grabbed at 70 follows the pointer to 50"
+        ["change 0 [15.0]", "commit 0 [15.0]"],
+        "the thumb, back at 35, follows the pointer to 15"
     );
 }
 
