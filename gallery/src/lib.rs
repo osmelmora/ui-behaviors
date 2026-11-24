@@ -7,7 +7,6 @@ pub mod reader;
 pub mod script;
 pub mod stories;
 pub mod story;
-pub mod ticker;
 
 use rune::{App, AppSpec, Cx, El, Playground, Tx, col, text};
 
@@ -33,13 +32,8 @@ fn view(_: &Root, cx: &mut Cx<Root>) -> El {
         .child(look::caption(p, "⌘⇧D opens the playground."))
 }
 
-/// Opens the playground on the first frame, so the app starts in it. It also hears every
-/// frame's input, which keeps the stage's timers running a while (`ticker`). The story's own
-/// poll can't tell input from a tick, and every tick draws a frame.
+/// Opens the playground on the first frame, so the app starts in it.
 fn poll(s: &mut Root, _: f64, tx: &mut Tx) -> bool {
-    if tx.input_waiting() {
-        ticker::keep_awake(ticker::AFTER_INPUT);
-    }
     if s.opened {
         return false;
     }
