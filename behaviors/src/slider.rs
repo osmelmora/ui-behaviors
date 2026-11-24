@@ -380,6 +380,7 @@ enum Step {
     ToLower,
     ToUpper,
     By(i64),
+    To(Tick),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -571,9 +572,9 @@ impl Slider {
     /// the thumb's own bounds. Alt is a plain step and a key with the primary modifier is the
     /// app's. A key at a bound is still the slider's, changing nothing.
     ///
-    /// A key the slider takes during a drag first cancels the drag, which missed its release,
-    /// putting the values from before its press back as a live change. The key then steps
-    /// from those values, and the outcome's change carries both.
+    /// A key the slider takes during a drag first cancels the drag, putting the values from
+    /// before its press back as a live change. The key then steps from those values, and the
+    /// outcome's change carries both.
     pub fn on_key(&mut self, thumb: ThumbId, key: &KeyPress<'_>, dir: LayoutDirection) -> Outcome {
         let Some(i) = self.enabled(thumb) else {
             return Outcome::default();
@@ -596,9 +597,9 @@ impl Slider {
         self.step(i, step)
     }
 
-    /// Assistive technology's adjustment by `delta` steps: Increment, Decrement, or a value it
-    /// set, as steps from the value it read. Clamped to the thumb's bounds. Refused while
-    /// disabled; it moves no focus. During a drag it first cancels the drag, as a key does.
+    /// Assistive technology's adjustment by `delta` steps: Increment or Decrement. Clamped to
+    /// the thumb's bounds. Refused while disabled; it moves no focus. During a drag it first
+    /// cancels the drag, as a key does.
     pub fn adjust(&mut self, thumb: ThumbId, delta: StepDelta) -> Outcome {
         let Some(i) = self.enabled(thumb) else {
             return Outcome::default();
@@ -606,15 +607,28 @@ impl Slider {
         self.step(i, Step::By(delta.0))
     }
 
+    /// Assistive technology set `thumb` to `value`. It lands where a pointer at `value` would:
+    /// on the grid's nearest step, the greater of two equally near, and within the thumb's
+    /// bounds. A value that isn't finite is refused, as it is while disabled. It moves no
+    /// focus, and during a drag it first cancels the drag, as a key does.
+    pub fn set_to(&mut self, thumb: ThumbId, value: f64) -> Outcome {
+        let Some(i) = self.enabled(thumb) else {
+            return Outcome::default();
+        };
+        if !value.is_finite() {
+            return Outcome::default();
+        }
+        self.step(i, Step::To(self.grid.snap(value)))
+    }
+
     /// A pointer pressed the track or a thumb at `pointer`. The values from before the press
     /// are kept for a cancel, then a track press moves the nearest thumb to the point. The
     /// chosen thumb takes focus. Refused while disabled.
     ///
-    /// A press during a drag first cancels the drag, which missed its release, putting the
-    /// values from before its press back as a live change. The new gesture starts from those
-    /// values, and its outcome's change carries both. A thumb pressed then keeps its offset
-    /// from where it was before the cancel, the place the user grabbed it, so it follows the
-    /// pointer from the first move.
+    /// A press during a drag first cancels the drag, putting the values from before its press
+    /// back as a live change. The new gesture starts from those values, and its outcome's
+    /// change carries both. A thumb pressed then keeps its offset from where it was before the
+    /// cancel, the place the user grabbed it, so it follows the pointer from the first move.
     pub fn begin_drag(&mut self, press: Press, pointer: PointerPosition) -> BeganDrag {
         let refused = BeganDrag {
             drag: None,
@@ -816,6 +830,7 @@ impl Slider {
             Step::ToLower => lower,
             Step::ToUpper => upper,
             Step::By(steps) => self.stepped(i, steps),
+            Step::To(tick) => tick,
         };
         let moved = self.move_to(i, target);
         Outcome {

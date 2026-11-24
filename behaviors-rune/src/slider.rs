@@ -88,12 +88,9 @@ type Callback<S> = Rc<dyn Fn(&mut S, Change, &mut Tx)>;
 /// `behaviors` owns every key through a handler on each thumb: all four arrows, Shift with an
 /// arrow and the Page keys by the large step, Home and End to the thumb's own bounds. A key
 /// with the primary modifier reaches the app. Rune's step handler carries only assistive
-/// technology's Increment, Decrement and set value.
-///
-/// Rune turns a set value into a whole number of steps from the value in the last frame's
-/// tree, rounding half a step away from zero, and drops a target that rounds to no step. So a
-/// target half a step from the value can land one step lower than a pointer there would. Set
-/// values before the next frame make one step, to the last one's target.
+/// technology's Increment and Decrement. A value assistive technology sets lands where a
+/// pointer at that value would: on the grid's nearest step, the greater of two equally near,
+/// and within the thumb's bounds.
 ///
 /// A press on the track moves the nearest thumb there and drags it; a press on a thumb drags
 /// it from where it was grabbed. Either focuses that thumb without the ring. Escape or a
@@ -363,6 +360,7 @@ impl<S: 'static> Slider<S> {
         let id = thumb.id;
         let key = self.wiring.clone();
         let step = self.wiring.clone();
+        let set = self.wiring.clone();
         let drag = self.wiring.clone();
         (self.render)(s, &view)
             .key(self.wiring.keys.thumb(view.index))
@@ -376,6 +374,7 @@ impl<S: 'static> Slider<S> {
             .a11y_value(text)
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| key.key(s, id, ev, tx, dir))
             .on_step(move |s: &mut S, delta, tx: &mut Tx| step.assistive_step(s, id, delta, tx))
+            .on_set_value(move |s: &mut S, value, tx: &mut Tx| set.assistive_set(s, id, value, tx))
             .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
                 drag.drag(s, Hit::Thumb(id), d, tx, dir)
             })
@@ -406,6 +405,11 @@ impl<S: 'static> Wiring<S> {
         }
         let delta = StepDelta::new(i64::from(delta));
         let out = (self.lens.split)(s).1.model.adjust(thumb, delta);
+        self.carry(s, out, tx);
+    }
+
+    fn assistive_set(&self, s: &mut S, thumb: ThumbId, value: f64, tx: &mut Tx) {
+        let out = (self.lens.split)(s).1.model.set_to(thumb, value);
         self.carry(s, out, tx);
     }
 

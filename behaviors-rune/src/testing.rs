@@ -135,15 +135,16 @@ pub enum Pattern {
     /// app-made selection. It ends in `UnsupportedSemantics` listing `Controls`, and
     /// `Orientation` for a vertical strip.
     Tabs(Box<TabsPattern>),
-    /// A slider of one or more thumbs, horizontal or vertical, left to right or right to
-    /// left: every arrow stepping by one (right to left reversing Left and Right only when
+    /// A slider of one or more thumbs, horizontal or vertical, left to right or right to left:
+    /// every arrow stepping by one (right to left reversing Left and Right only when
     /// horizontal), Shift with an arrow and the Page keys taking the large step, Home and End
     /// to the thumb's own bounds, assistive technology's Increment, Decrement and set value
-    /// moving no focus, a track press, a drag past the track and the window, Escape and a
-    /// window blur cancelling it, thumbs that never cross, disabled, each thumb a Tab stop, and
-    /// each thumb's role, name, own range, step and value text, with the callback counts after
-    /// every step. It ends in `UnsupportedSemantics` listing `Orientation` on every thumb, in
-    /// either orientation: Rune can say neither (#1159).
+    /// (halfway between two steps, the greater) moving no focus, a track press, a drag past the
+    /// track and the window, Escape and a window blur cancelling it, thumbs that never cross,
+    /// disabled, each thumb a Tab stop, and each thumb's role, name, own range, step and value
+    /// text, with the callback counts after every step. It ends in `UnsupportedSemantics`
+    /// listing `Orientation` on every thumb, in either orientation: Rune can say neither
+    /// (#1159).
     Slider(Box<SliderPattern>),
     /// A tree view in none, single (manual or automatic) or multiple selection, left to right or
     /// right to left: rows as the tree's direct children with their level, `expanded` on branches

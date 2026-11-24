@@ -43,6 +43,9 @@ enum NegativeControl {
     VerticalOnRunesKeys,
     Crossing,
     UnguardedDisabled,
+    /// Right in every way the check reaches first, but a set value reaches only `on_step`,
+    /// which Rune hands a count of steps rounded half away from zero.
+    SetValueAsSteps,
 }
 
 struct App {
@@ -170,7 +173,9 @@ fn hand_built(s: &App, broken: NegativeControl, track: El) -> El {
                 .on_step_limit(move |s: &mut App, end, tx: &mut Tx| {
                     hand_built_to(s, i, if end { f64::MAX } else { f64::MIN }, tx)
                 }),
-            NegativeControl::Crossing | NegativeControl::UnguardedDisabled => thumb
+            NegativeControl::Crossing
+            | NegativeControl::UnguardedDisabled
+            | NegativeControl::SetValueAsSteps => thumb
                 .on_key(move |s: &mut App, ev: &KeyEvent, tx: &mut Tx| hand_built_key(s, i, ev, tx))
                 .on_step(move |s: &mut App, d, tx: &mut Tx| {
                     if !tx.by_keys() {
@@ -378,6 +383,15 @@ fn thumbs_that_cross_fail() {
         &config(0.0, 100.0, 1.0, &[20.0, 80.0]),
         NegativeControl::Crossing,
         "End on level/thumb/0",
+    );
+}
+
+#[test]
+fn a_slider_that_takes_a_set_value_as_steps_fails() {
+    fails_at(
+        &config(0.0, 100.0, 1.0, &[50.0]),
+        NegativeControl::SetValueAsSteps,
+        "AT SetValue halfway between two steps on level/thumb/0",
     );
 }
 

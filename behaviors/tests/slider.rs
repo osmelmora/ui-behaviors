@@ -403,6 +403,35 @@ fn at_steps_move_by_any_count_clamped_and_commit_once() {
 }
 
 #[test]
+fn an_at_set_value_lands_where_a_pointer_would_and_commits_once() {
+    let mut s = slider(0.0, 100.0, 5.0, &[20.0, 60.0]);
+    let low = id(&s, 0);
+    for (value, expected) in [
+        (37.0, 35.0),
+        (37.5, 40.0),
+        (17.5, 20.0),
+        (12.4, 10.0),
+        (-50.0, 0.0),
+        (500.0, 60.0),
+    ] {
+        let before = s.values()[0];
+        let out = s.set_to(low, value);
+        assert_eq!(s.values()[0], expected, "{value}");
+        let change = (expected != before).then(|| vec![expected, 60.0]);
+        assert_eq!(
+            (moved(&out), committed(&out), out.focus),
+            (change.clone(), change, None),
+            "{value}"
+        );
+    }
+    let before = s.values();
+    for value in [f64::NAN, f64::INFINITY] {
+        assert_eq!(s.set_to(low, value), Outcome::default(), "{value}");
+    }
+    assert_eq!(s.values(), before);
+}
+
+#[test]
 fn a_disabled_slider_takes_no_key_no_at_step_and_no_press() {
     let mut s = slider(0.0, 100.0, 1.0, &[50.0]);
     let thumb = id(&s, 0);

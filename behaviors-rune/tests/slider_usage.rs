@@ -448,7 +448,12 @@ fn at_steps_and_any_set_value_move_the_thumb_and_commit_without_moving_focus() {
     assert_eq!(
         act(&mut rt, "price/thumb/0", Ak::SetValue, set(167.0)),
         ["change 0 [165.0, 295.0]", "commit 0 [165.0, 295.0]"],
-        "twelve steps at once, rounded to the grid"
+        "twelve steps at once, to the grid's nearest step"
+    );
+    assert_eq!(
+        act(&mut rt, "price/thumb/0", Ak::SetValue, set(157.5)),
+        ["change 0 [160.0, 295.0]", "commit 0 [160.0, 295.0]"],
+        "halfway between two steps, the greater, as a pointer there"
     );
     assert_eq!(
         act(&mut rt, "price/thumb/0", Ak::SetValue, set(1000.0)),

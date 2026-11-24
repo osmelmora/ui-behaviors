@@ -376,6 +376,18 @@ impl<'a, 'p, S: 'static> SliderCheck<'a, 'p, S> {
                 to,
             )?;
         }
+        let (lower, _) = self.bounds(0);
+        let t = self.expected_ticks[0];
+        if t - lower >= 2 {
+            let target = self.value(t) - 1.5 * self.p.step;
+            self.act(
+                0,
+                "SetValue halfway between two steps",
+                Ak::SetValue,
+                Some(target),
+                To::By(-1),
+            )?;
+        }
         let beyond = self.p.max + 10.0 * self.p.step;
         self.act(
             0,
