@@ -255,6 +255,7 @@ fn the_field_is_the_combobox_and_it_and_its_list_are_named_by_the_visible_label(
     assert_eq!(field["name"], "Fruit");
     assert_eq!(field["value"], "Banana");
     assert!(states(&field).contains(&"collapsed"));
+    assert_eq!(field["autoComplete"], "list", "typing filters the list");
     assert!(field.get("activeDescendant").is_none());
     assert!(has(&rt, "fruit/label"), "the visible label is in the tree");
     assert!(
@@ -284,6 +285,16 @@ fn the_field_is_the_combobox_and_it_and_its_list_are_named_by_the_visible_label(
         "the list is no modal: the page stays in the tree"
     );
     assert!(has(&rt, "before") && has(&rt, "after"));
+}
+
+#[test]
+fn a_field_that_completes_inline_says_so() {
+    let inline = Config {
+        inline: true,
+        ..STRICT
+    };
+    let rt = runtime(app(inline, Value::Empty));
+    assert_eq!(node(&rt, "fruit")["autoComplete"], "both");
 }
 
 #[test]

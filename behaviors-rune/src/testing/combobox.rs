@@ -1095,6 +1095,15 @@ impl<S: 'static> Checker<'_, S> {
             super::named(field, "controls"),
         );
         self.check(&format!("{step}: the field's hasPopup"), "listbox", &popup)?;
+        let completes = match self.p.inline {
+            Some(_) => "both",
+            None => "list",
+        };
+        self.check(
+            &format!("{step}: the field's autoComplete"),
+            Some(completes),
+            field["autoComplete"].as_str(),
+        )?;
         self.check(
             &format!("{step}: the field controls the open list"),
             vec![f.list_key.clone()],
@@ -1116,13 +1125,6 @@ impl<S: 'static> Checker<'_, S> {
             MissingSemantics::PressToOpen,
             "the list opens",
         );
-
-        let autocomplete = match self.p.inline {
-            Some(_) => "both",
-            None => "list",
-        };
-        self.run
-            .missing(&f.field_key, MissingSemantics::AutoComplete, autocomplete);
         Ok(())
     }
 

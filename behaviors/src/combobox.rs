@@ -674,6 +674,11 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         self.disabled
     }
 
+    /// Whether typing completes the text inline ([`Config::inline`]).
+    pub fn completes_inline(&self) -> bool {
+        self.inline
+    }
+
     /// The field's text as the user left it: what was typed, without a completion that was
     /// not accepted, else the committed value's text.
     pub fn query(&self) -> &str {

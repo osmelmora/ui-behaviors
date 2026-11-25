@@ -118,15 +118,16 @@ pub enum Pattern {
     /// submenu. Left to right or right to left.
     Submenu(SubmenuPattern),
     /// A context menu over an area: a right-click and the keyboard open it, hiding what's
-    /// outside it, Escape gives focus back, a right-click over it does nothing, and one elsewhere follows Rune's rule
-    /// for the platform: it closes the menu, and on Windows reopens it at the new point.
+    /// outside it, Escape gives focus back, a right-click over it does nothing, and one
+    /// elsewhere follows Rune's rule for the platform: it closes the menu, and on Windows
+    /// reopens it at the new point.
     ContextMenu(ContextMenuPattern),
     /// An editable combobox: what opens it, filtering and its announcements, the highlight,
     /// commits by Enter, by a press and by label, every close settling the text, composition,
     /// and, where the fixture has them, inline completion, a virtual list and a dialog around
-    /// it, and the field as the combobox, with its `hasPopup` and, while open, its `controls`.
-    /// It ends in `UnsupportedSemantics` listing `UnseenOutsidePress`, `PressToOpen` and
-    /// `AutoComplete`.
+    /// it, and the field as the combobox, with its `hasPopup`, its `autoComplete` (`list`, or
+    /// `both` with inline completion) and, while open, its `controls`. It ends in
+    /// `UnsupportedSemantics` listing `UnseenOutsidePress` and `PressToOpen`.
     Combobox(Box<ComboboxPattern>),
     /// A tab strip and its panel, automatic or manual, horizontal or vertical, left to right
     /// or right to left, wrapping or not: the arrows along the axis only, disabled tabs
@@ -174,8 +175,6 @@ pub enum MissingSemantics {
     /// Unverified, not known to be missing: whether a screen reader reads a tooltip's words
     /// once. The tooltip is in the tree as an element and again as its trigger's description.
     TooltipReadOnce,
-    /// `aria-autocomplete` on a combobox's field: `list`, or `both` with inline completion.
-    AutoComplete,
     /// Not a property but a behavior Rune gives no way to build: a press on a combobox's
     /// text should open its list. Rune hands that press to the editor and runs no handler.
     PressToOpen,

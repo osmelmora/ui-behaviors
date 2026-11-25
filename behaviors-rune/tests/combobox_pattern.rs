@@ -16,10 +16,9 @@ const STRICT: Config = Config {
     filter: Filter::Contains,
 };
 
-const COMBOBOX_GAPS: [MissingSemantics; 3] = [
+const COMBOBOX_GAPS: [MissingSemantics; 2] = [
     MissingSemantics::UnseenOutsidePress,
     MissingSemantics::PressToOpen,
-    MissingSemantics::AutoComplete,
 ];
 
 fn unsupported(result: Result<PatternReport, PatternError>) -> PatternReport {
@@ -186,13 +185,13 @@ fn a_combobox_passes_the_combobox_pattern() {
         .iter()
         .map(|u| u.node_key.as_deref())
         .collect();
-    assert_eq!(keys, [Some("keeps-focus"), Some("fruit"), Some("fruit")]);
+    assert_eq!(keys, [Some("keeps-focus"), Some("fruit")]);
     let expected: Vec<&str> = report
         .unsupported
         .iter()
         .map(|u| u.expected.as_str())
         .collect();
-    assert_eq!(expected, ["the list closes", "the list opens", "list"]);
+    assert_eq!(expected, ["the list closes", "the list opens"]);
 }
 
 #[test]
@@ -219,12 +218,7 @@ fn a_combobox_with_inline_completion_passes() {
         inline: true,
         ..STRICT
     };
-    let report = check_fruit(config, Place::Page);
-    pinned(&report);
-    assert_eq!(
-        report.unsupported[2].expected, "both",
-        "aria-autocomplete with completion"
-    );
+    pinned(&check_fruit(config, Place::Page));
 }
 
 #[test]

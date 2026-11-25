@@ -22,7 +22,7 @@ enum Expect {
 
 use Expect::*;
 
-const COMBOBOX: &[MissingSemantics] = &[UnseenOutsidePress, PressToOpen, AutoComplete];
+const COMBOBOX: &[MissingSemantics] = &[UnseenOutsidePress, PressToOpen];
 const DIALOG: &[MissingSemantics] = &[ExpandedWhileOpen];
 
 const VERDICTS: &[(&str, &str, Expect)] = &[

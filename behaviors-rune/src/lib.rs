@@ -47,9 +47,9 @@
 //! Every trigger says what kind of popup it opens and, while it shows, which element. A menu
 //! row that opens a submenu owns it, a selected tab controls its panel, a tab list and a slider
 //! thumb say their orientation, and a listbox or tree in multiple selection says it is
-//! multiselectable. A combobox's field is the `combobox`. Rune has no setter for `autocomplete`
-//! (anomalyco/rune#2045). An open menu or listbox modal keeps its trigger in the accessibility
-//! tree, readable but inert, and the dialog around it. An open dialog leaves only itself, so a
+//! multiselectable. A combobox's field is the `combobox`, and says it completes from the list,
+//! and inline too when it does. An open menu or listbox modal keeps its trigger in the
+//! accessibility tree, readable but inert, and the dialog around it. An open dialog leaves only itself, so a
 //! dialog's trigger and its state read only while the dialog is closed.
 
 mod combobox;

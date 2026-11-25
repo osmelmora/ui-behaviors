@@ -12,8 +12,8 @@ use behaviors::overlay::Within;
 use behaviors::popup::Session;
 use behaviors::{Announcement, Collection, Combobox as Machine, Effect, ListTarget};
 use rune::{
-    Cx, El, GrowthSpec, HasPopup, Key, KeyEvent, LiveRegion, ScrollSpec, TextEdit, TextStyle,
-    Transition, Tx, col, el, text, text_input,
+    AutoComplete, Cx, El, GrowthSpec, HasPopup, Key, KeyEvent, LiveRegion, ScrollSpec, TextEdit,
+    TextStyle, Transition, Tx, col, el, text, text_input,
 };
 
 use crate::keys::{self, Keys};
@@ -355,6 +355,11 @@ where
             }
         };
         let (open, disabled) = (view.is_open(), state.machine.disabled());
+        // Typing filters the list, and with inline completion also completes the text.
+        let completes = match state.machine.completes_inline() {
+            true => AutoComplete::Both,
+            false => AutoComplete::List,
+        };
         let named_by = keys.part("label");
         layer.site(keys.owner(), false);
 
@@ -367,6 +372,7 @@ where
             .expanded(open)
             .has_popup(HasPopup::Listbox)
             .controls(keys.popup())
+            .auto_complete(completes)
             .disabled(disabled)
             .on_edit(move |s: &mut S| (lens.split)(s).1.editor_as_rune_reaches_it())
             .on_input_change(move |s: &mut S, tx: &mut Tx| on_change.record_unseen_edit(s, tx))
