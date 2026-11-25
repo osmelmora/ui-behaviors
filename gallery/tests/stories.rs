@@ -23,8 +23,6 @@ enum Expect {
 use Expect::*;
 
 const COMBOBOX: &[MissingSemantics] = &[UnseenOutsidePress, PressToOpen, AutoComplete];
-const SELECT: &[MissingSemantics] = &[Controls, ExpandedWhileOpen];
-const SUBMENU: &[MissingSemantics] = &[ExpandedWhileOpen];
 const DIALOG: &[MissingSemantics] = &[ExpandedWhileOpen];
 
 const VERDICTS: &[(&str, &str, Expect)] = &[
@@ -37,8 +35,8 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Inputs/Slider", "Right to left", Pass),
     ("Inputs/Combobox", "Strict", Missing(COMBOBOX)),
     ("Inputs/Combobox", "Inline completion", Missing(COMBOBOX)),
-    ("Inputs/Select", "Coffee", Missing(SELECT)),
-    ("Inputs/Select", "Sold out value", Missing(SELECT)),
+    ("Inputs/Select", "Coffee", Pass),
+    ("Inputs/Select", "Sold out value", Pass),
     ("Lists/Native listbox", "Single", Pass),
     ("Lists/Native listbox", "Banana selected", Pass),
     ("Lists/Virtual listbox", "Single", Pass),
@@ -51,16 +49,12 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Lists/Tree", "Multiple", Pass),
     ("Lists/Tree", "Right to left", Pass),
     ("Lists/Tree", "Ten thousand rows", Pass),
-    ("Menus/Menu button", "Left to right", Missing(SUBMENU)),
-    ("Menus/Menu button", "Right to left", Missing(SUBMENU)),
+    ("Menus/Menu button", "Left to right", Pass),
+    ("Menus/Menu button", "Right to left", Pass),
     ("Menus/Context menu", "Over an area", Pass),
     ("Overlays/Dialog", "Dialog", Missing(DIALOG)),
     ("Overlays/Dialog", "Alert dialog", Missing(DIALOG)),
-    (
-        "Overlays/Dialog",
-        "Select inside",
-        Missing(&[ParentModalHidden, Controls, ExpandedWhileOpen]),
-    ),
+    ("Overlays/Dialog", "Select inside", Pass),
     ("Overlays/Popover", "Flow", Missing(&[UnseenOutsidePress])),
     (
         "Overlays/Tooltip",

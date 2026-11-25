@@ -177,8 +177,8 @@ where
         out.changed.is_some()
     }
 
-    /// One tab: the kit's look, then `disabled` before `focusable(true)`, in that order:
-    /// Rune's `disabled` clears focus and `focusable` sets it back, so a disabled tab is still
+    /// One tab: the kit's look, focusable, and `aria_disabled` when disabled. Rune's
+    /// `disabled` would take it out of focus, so a disabled tab reads as disabled and is still
     /// visited by the arrows. A disabled tab keeps focus where it was on a pointer press
     /// instead.
     fn tab_element(
@@ -201,8 +201,9 @@ where
             .key(self.wiring.keys.tab(&key))
             .role("tab")
             .label(view.label.to_string())
-            .disabled(view.disabled)
+            // A disabled tab still takes focus (APG), so it's only `aria_disabled`.
             .focusable(true)
+            .aria_disabled(view.disabled)
             .focus_selected(view.selected)
             .position_in_set(index + 1, rows.len())
             // Only the selected tab's panel is mounted, and Rune leaves out the others.

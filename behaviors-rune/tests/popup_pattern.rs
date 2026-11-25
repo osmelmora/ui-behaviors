@@ -2,9 +2,8 @@ mod common;
 
 use behaviors::select::Input;
 use behaviors_rune::testing::{
-    ExpectedMenuItem, ExpectedMenuKind, ExpectedOption, MenuButtonPattern, MissingSemantics,
-    Pattern, PatternError, PatternReport, PopupFixture, SelectPattern, TypeaheadStep,
-    check_pattern,
+    ExpectedMenuItem, ExpectedMenuKind, ExpectedOption, MenuButtonPattern, Pattern, PatternError,
+    PatternReport, PopupFixture, SelectPattern, TypeaheadStep, check_pattern,
 };
 use common::{FRAME, FRUIT, Show, app, fruit, runtime};
 
@@ -87,19 +86,11 @@ fn menu_pattern() -> MenuButtonPattern {
     }
 }
 
-fn unsupported(result: Result<PatternReport, PatternError>) -> PatternReport {
+fn passes(result: Result<PatternReport, PatternError>) -> PatternReport {
     match result {
-        Err(PatternError::UnsupportedSemantics(report)) => report,
-        other => panic!("expected every check to pass and semantics to be missing: {other:?}"),
+        Ok(report) => report,
+        other => panic!("expected a full pass: {other:?}"),
     }
-}
-
-fn missing(report: &PatternReport) -> Vec<(Option<&str>, MissingSemantics)> {
-    report
-        .unsupported
-        .iter()
-        .map(|p| (p.node_key.as_deref(), p.semantics))
-        .collect()
 }
 
 #[test]
@@ -115,26 +106,17 @@ fn select_passes_the_select_pattern() {
         ],
         ..select_pattern("Banana")
     };
-    let report = unsupported(check_pattern(&mut rt, Pattern::Select(pattern)));
-    assert_eq!(
-        missing(&report),
-        [
-            (Some("fruit"), MissingSemantics::Controls),
-            (Some("fruit"), MissingSemantics::ExpandedWhileOpen),
-        ],
-        "pinned: a Rune change here is a diff to review"
-    );
+    let report = passes(check_pattern(&mut rt, Pattern::Select(pattern)));
     assert!(report.assertions > 300, "{} assertions", report.assertions);
 }
 
 #[test]
 fn a_select_whose_value_is_disabled_passes_the_select_pattern() {
     let mut rt = runtime(app(Show::Select, Some("Apricot")));
-    let report = unsupported(check_pattern(
+    passes(check_pattern(
         &mut rt,
         Pattern::Select(select_pattern("Apricot")),
     ));
-    assert_eq!(report.unsupported.len(), 2);
 }
 
 #[test]
@@ -146,28 +128,18 @@ fn a_disabled_select_passes_as_one_that_cannot_open() {
         disabled: true,
         ..select_pattern("Banana")
     };
-    let report = unsupported(check_pattern(&mut rt, Pattern::Select(pattern)));
-    assert_eq!(
-        missing(&report),
-        [(Some("fruit"), MissingSemantics::Controls)],
-        "it never opens, so the open trigger is never looked for"
-    );
+    passes(check_pattern(&mut rt, Pattern::Select(pattern)));
 }
 
 #[test]
 fn menu_button_passes_the_menu_button_pattern() {
     let mut rt = runtime(app(Show::Menu, None));
-    let report = unsupported(check_pattern(&mut rt, Pattern::MenuButton(menu_pattern())));
-    assert_eq!(
-        missing(&report),
-        [(Some("edit"), MissingSemantics::ExpandedWhileOpen)],
-        "pinned: a Rune change here is a diff to review"
-    );
+    let report = passes(check_pattern(&mut rt, Pattern::MenuButton(menu_pattern())));
     assert!(report.assertions > 300, "{} assertions", report.assertions);
 }
 
 #[test]
-fn a_behavior_failure_comes_before_the_missing_semantics() {
+fn a_behavior_failure_names_its_step() {
     let step = |result: Result<PatternReport, PatternError>| match result {
         Err(PatternError::Assertion { step, .. }) => step,
         other => panic!("expected a failed assertion: {other:?}"),
@@ -194,7 +166,7 @@ fn a_behavior_failure_comes_before_the_missing_semantics() {
     let mut rt = runtime(app(Show::Menu, None));
     assert_eq!(
         step(check_pattern(&mut rt, Pattern::MenuButton(closes))),
-        "Enter on Hidden: one element keyed edit"
+        "Enter on Hidden: trigger is collapsed"
     );
 
     let mut focusable = menu_pattern();

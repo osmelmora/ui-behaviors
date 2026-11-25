@@ -1,8 +1,8 @@
 mod common;
 
 use behaviors_rune::testing::{
-    ContextMenuPattern, ExpectedMenuItem, ExpectedMenuKind, MenuButtonPattern, MissingSemantics,
-    Pattern, PatternError, PatternReport, PopupFixture, SubmenuPattern, check_pattern,
+    ContextMenuPattern, ExpectedMenuItem, ExpectedMenuKind, MenuButtonPattern, Pattern,
+    PatternError, PatternReport, PopupFixture, SubmenuPattern, check_pattern,
 };
 use common::menus::{App, AreaIn, SIZE, runtime};
 
@@ -80,13 +80,6 @@ fn context_menu() -> ContextMenuPattern {
     }
 }
 
-fn unsupported(result: Result<PatternReport, PatternError>) -> PatternReport {
-    match result {
-        Err(PatternError::UnsupportedSemantics(report)) => report,
-        other => panic!("expected every check to pass and semantics to be missing: {other:?}"),
-    }
-}
-
 fn passes(result: Result<PatternReport, PatternError>) -> PatternReport {
     match result {
         Ok(report) => report,
@@ -101,14 +94,6 @@ fn failed_at(result: Result<PatternReport, PatternError>) -> String {
     }
 }
 
-fn missing(report: &PatternReport) -> Vec<(Option<&str>, MissingSemantics)> {
-    report
-        .unsupported
-        .iter()
-        .map(|p| (p.node_key.as_deref(), p.semantics))
-        .collect()
-}
-
 #[test]
 fn a_menu_with_submenus_passes_the_submenu_pattern_in_both_directions() {
     for rtl in [false, true] {
@@ -117,12 +102,7 @@ fn a_menu_with_submenus_passes_the_submenu_pattern_in_both_directions() {
             indent: 240.0,
             ..App::default()
         });
-        let report = unsupported(check_pattern(&mut rt, Pattern::Submenu(submenus(rtl))));
-        assert_eq!(
-            missing(&report),
-            [(Some("edit"), MissingSemantics::ExpandedWhileOpen)],
-            "pinned: a Rune change here is a diff to review"
-        );
+        let report = passes(check_pattern(&mut rt, Pattern::Submenu(submenus(rtl))));
         assert!(
             report.assertions > 200,
             "rtl {rtl}: {} assertions",
@@ -152,7 +132,7 @@ fn a_wide_context_menu_passes_the_context_menu_pattern() {
 }
 
 #[test]
-fn a_submenu_behavior_failure_comes_before_the_missing_semantics() {
+fn a_submenu_behavior_failure_names_its_step() {
     let app = || App {
         indent: 240.0,
         ..App::default()

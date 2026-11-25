@@ -569,17 +569,10 @@ fn without_full_keyboard_access_tab_skips_an_on_step_thumb_but_visits_each_with_
 }
 
 #[test]
-fn disabled_after_on_step_takes_a_thumb_out_of_tab_and_disabled_before_it_does_not() {
-    for (disabled, visits) in [
-        (
-            Disabled::AfterOnStep,
-            vec!["before(ring)", "before(ring)", "before(ring)"],
-        ),
-        (
-            Disabled::BeforeOnStep,
-            vec!["before(ring)", "lo(ring)", "hi(ring)"],
-        ),
-    ] {
+fn disabled_takes_a_thumb_out_of_tab_before_or_after_on_step() {
+    // Order-independent since anomalyco/rune#2132.
+    let visits = vec!["before(ring)", "before(ring)", "before(ring)"];
+    for disabled in [Disabled::AfterOnStep, Disabled::BeforeOnStep] {
         let mut rt = run(Rig {
             thumbs: 2,
             on_key: OnKey::Pass,

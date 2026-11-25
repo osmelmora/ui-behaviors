@@ -5,6 +5,18 @@ use rune::{
 const FRAME: f64 = 1.0 / 60.0;
 const ITEMS: [&str; 4] = ["Copy", "Cut", "Paste", "Delete"];
 
+/// How the disabled item is disabled.
+#[derive(Clone, Copy, Default)]
+enum Disable {
+    /// `aria_disabled(true)` after `focusable(true)`.
+    #[default]
+    Aria,
+    /// `disabled(true)` before `focusable(true)`.
+    Before,
+    /// `disabled(true)` after `focusable(true)`.
+    After,
+}
+
 #[derive(Default)]
 struct S {
     open: bool,
@@ -12,7 +24,7 @@ struct S {
     selected: Option<usize>,
     autofocus: Option<usize>,
     disabled: Option<usize>,
-    disabled_before_focusable: bool,
+    disable: Disable,
     focus_after_on_pick: bool,
     focus_on_open: Option<&'static str>,
     empty: bool,
@@ -118,10 +130,10 @@ fn view(s: &S, _: &mut Cx<S>) -> El {
             .label(*name)
             .size(80.0, 20.0);
         let item = if s.disabled == Some(i) {
-            if s.disabled_before_focusable {
-                item.disabled(true).focusable(true)
-            } else {
-                item.focusable(true).disabled(true)
+            match s.disable {
+                Disable::Aria => item.focusable(true).aria_disabled(true),
+                Disable::Before => item.disabled(true).focusable(true),
+                Disable::After => item.focusable(true).disabled(true),
             }
         } else {
             item.focusable(true).on_press_tx(move |s: &mut S, tx| {
@@ -198,10 +210,10 @@ fn node<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value
 }
 
 #[test]
-fn disabled_then_focusable_keeps_a_menu_item_in_the_arrow_order() {
+fn aria_disabled_keeps_a_menu_item_in_the_arrow_order() {
     let mut rt = runtime(S {
         disabled: Some(1),
-        disabled_before_focusable: true,
+        disable: Disable::Aria,
         ..S::default()
     });
     space(&mut rt);
@@ -226,15 +238,18 @@ fn disabled_then_focusable_keeps_a_menu_item_in_the_arrow_order() {
 }
 
 #[test]
-fn focusable_then_disabled_drops_a_menu_item_from_the_arrow_order() {
-    let mut rt = runtime(S {
-        disabled: Some(1),
-        disabled_before_focusable: false,
-        ..S::default()
-    });
-    space(&mut rt);
-    plain(&mut rt, Key::Down);
-    assert_eq!(focused(&rt), "i2(ring)");
+fn disabled_drops_a_menu_item_from_the_arrow_order_before_or_after_focusable() {
+    // Order-independent since anomalyco/rune#2132.
+    for disable in [Disable::Before, Disable::After] {
+        let mut rt = runtime(S {
+            disabled: Some(1),
+            disable,
+            ..S::default()
+        });
+        space(&mut rt);
+        plain(&mut rt, Key::Down);
+        assert_eq!(focused(&rt), "i2(ring)");
+    }
 }
 
 #[test]
@@ -275,7 +290,8 @@ fn focus_asked_by_the_opening_change_beats_the_modals_initial_focus() {
 }
 
 #[test]
-fn an_open_modal_hides_its_trigger_from_the_tree() {
+fn an_open_listbox_modal_keeps_its_trigger_readable_and_inert() {
+    // Since anomalyco/rune#2076.
     let mut rt = runtime(S {
         listbox: true,
         ..S::default()
@@ -283,9 +299,14 @@ fn an_open_modal_hides_its_trigger_from_the_tree() {
     plain(&mut rt, Key::Down);
     let tree = rt.accessibility_json();
     assert!(node(&tree, "pop").is_some());
+    let trigger = node(&tree, "t").expect("the trigger stays in the tree");
     assert!(
-        node(&tree, "t").is_none(),
-        "so `expanded` can't be read while open"
+        trigger["states"].to_string().contains("expanded"),
+        "{trigger}"
+    );
+    assert!(
+        trigger.get("actions").is_none(),
+        "and takes no action: {trigger}"
     );
     plain(&mut rt, Key::Escape);
     let tree = rt.accessibility_json();
@@ -294,11 +315,11 @@ fn an_open_modal_hides_its_trigger_from_the_tree() {
 }
 
 #[test]
-fn labelled_by_names_the_popup_from_its_hidden_trigger() {
+fn labelled_by_names_the_popup_from_its_trigger() {
     let mut rt = runtime(S::default());
     space(&mut rt);
     let tree = rt.accessibility_json();
-    assert!(node(&tree, "t").is_none());
+    assert!(node(&tree, "t").is_some());
     assert_eq!(node(&tree, "pop").unwrap()["name"], "T", "{tree:#}");
 }
 

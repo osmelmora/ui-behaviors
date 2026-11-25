@@ -1730,9 +1730,17 @@ mod two_modals {
         r.state.log.clear();
         let keys = ax_keys(&r);
         assert!(keys.contains(&"o0".to_owned()));
+        // Since anomalyco/rune#2076 a listbox modal keeps the dialog around it and its anchor
+        // readable, but not the dialog's other controls.
         assert!(
-            !keys.contains(&"d-ok".to_owned()) && !keys.contains(&"dlg".to_owned()),
-            "outer dialog absent from the tree"
+            keys.contains(&"dlg".to_owned()) && keys.contains(&"d-sel".to_owned()),
+            "{keys:?}"
+        );
+        assert!(!keys.contains(&"d-ok".to_owned()), "{keys:?}");
+        assert_eq!(
+            ax_field(&r, "d-sel", "actions"),
+            None,
+            "the anchor takes no action"
         );
         key(&mut r, Key::Escape);
         frame(&mut r);

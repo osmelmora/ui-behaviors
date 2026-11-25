@@ -40,6 +40,18 @@ enum PanelKind {
     Interactive,
 }
 
+/// How the disabled tab is disabled.
+#[derive(Clone, Copy, Default)]
+enum Disable {
+    /// `aria_disabled(true)` after `focusable(true)`: still focusable.
+    #[default]
+    Aria,
+    /// `disabled(true)` before `focusable(true)`.
+    Before,
+    /// `disabled(true)` after `focusable(true)`.
+    After,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum KeepFocus {
     PreserveFocusOnPress,
@@ -51,7 +63,7 @@ struct Strip {
     names: Vec<String>,
     sel: usize,
     disabled: Option<usize>,
-    focusable_then_disabled: bool,
+    disable: Disable,
     disabled_keeps: Option<KeepFocus>,
     group: Group,
     vertical: bool,
@@ -155,9 +167,10 @@ fn tab(s: &Strip, i: usize) -> El {
         .role("tab")
         .label(name.clone())
         .size(60.0, 24.0);
-    let mut tab = match (disabled, s.focusable_then_disabled) {
-        (true, false) => tab.disabled(true).focusable(true),
-        (true, true) => tab.focusable(true).disabled(true),
+    let mut tab = match (disabled, s.disable) {
+        (true, Disable::Aria) => tab.focusable(true).aria_disabled(true),
+        (true, Disable::Before) => tab.disabled(true).focusable(true),
+        (true, Disable::After) => tab.focusable(true).disabled(true),
         (false, _) => tab.focusable(true),
     };
     tab = match (disabled, s.disabled_keeps) {
@@ -520,9 +533,10 @@ fn space_handled_on_a_tab_presses_nothing_more() {
 }
 
 #[test]
-fn builder_order_decides_whether_a_disabled_tab_takes_focus() {
+fn only_aria_disabled_lets_a_disabled_tab_take_focus() {
     let mut rt = runtime(Strip {
         disabled: Some(1),
+        disable: Disable::Aria,
         own_keys: true,
         ..tabs()
     });
@@ -531,23 +545,26 @@ fn builder_order_decides_whether_a_disabled_tab_takes_focus() {
     assert_eq!(
         focused(&rt),
         "t-beta(ring)",
-        "disabled(true).focusable(true) takes focus"
+        "aria_disabled(true) takes focus"
     );
     assert_eq!(rt.state.sel, 0);
 
-    let mut rt = runtime(Strip {
-        disabled: Some(1),
-        focusable_then_disabled: true,
-        own_keys: true,
-        ..tabs()
-    });
-    tab_from_before(&mut rt);
-    plain(&mut rt, Key::Right);
-    assert_eq!(
-        focused(&rt),
-        "t-alpha(ring)",
-        "focusable(true).disabled(true) refuses tx.focus"
-    );
+    // `disabled` refuses tx.focus whatever the builder order, since anomalyco/rune#2132.
+    for disable in [Disable::Before, Disable::After] {
+        let mut rt = runtime(Strip {
+            disabled: Some(1),
+            disable,
+            own_keys: true,
+            ..tabs()
+        });
+        tab_from_before(&mut rt);
+        plain(&mut rt, Key::Right);
+        assert_eq!(
+            focused(&rt),
+            "t-alpha(ring)",
+            "disabled(true) refuses tx.focus"
+        );
+    }
 }
 
 #[test]

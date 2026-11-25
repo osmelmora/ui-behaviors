@@ -2,8 +2,8 @@ use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::Value;
 
 use super::{
-    ExpectedOption, FRAME, LISTBOX, MissingSemantics, OPTION, PAUSE, PatternError, PatternReport,
-    SETTLE_FRAMES, TypeaheadStep, UnsupportedProperty, all, states, with_parents,
+    ExpectedOption, FRAME, LISTBOX, OPTION, PAUSE, PatternError, PatternReport, SETTLE_FRAMES,
+    TypeaheadStep, actions, all, named, states, with_parents,
 };
 
 const COMBOBOX: &str = "combo-box";
@@ -214,21 +214,6 @@ impl<'a, S: 'static> Driver<'a, S> {
         })
     }
 
-    fn missing(&mut self, semantics: MissingSemantics, expected: &str) {
-        if self
-            .report
-            .unsupported
-            .iter()
-            .all(|p| p.semantics != semantics)
-        {
-            self.report.unsupported.push(UnsupportedProperty {
-                node_key: Some(self.fixture.trigger_key.clone()),
-                semantics,
-                expected: expected.to_owned(),
-            });
-        }
-    }
-
     fn settle(&mut self, step: &str) -> Result<Value, PatternError> {
         let mut tree = self.rt.accessibility_json();
         for _ in 0..SETTLE_FRAMES {
@@ -326,19 +311,29 @@ impl<'a, S: 'static> Driver<'a, S> {
             1,
             popups.len(),
         )?;
+        let popup: Vec<String> = popups[0]["key"]
+            .as_str()
+            .map(str::to_owned)
+            .into_iter()
+            .collect();
+        let f = self.fixture;
+        let trigger = self.keyed(step, &tree, &f.trigger_key)?;
         self.check(
-            &format!("{step}: the popup is modal"),
+            &format!("{step}: trigger is expanded"),
             true,
-            states(popups[0]).contains(&"modal"),
+            states(trigger).contains(&"expanded"),
         )?;
-        match all(&tree, |n| n["key"] == self.fixture.trigger_key.as_str()).first() {
-            Some(trigger) => self.check(
-                &format!("{step}: trigger is expanded"),
-                true,
-                states(trigger).contains(&"expanded"),
-            )?,
-            None => self.missing(MissingSemantics::ExpandedWhileOpen, "expanded"),
-        }
+        self.check(
+            &format!("{step}: the trigger controls the popup"),
+            popup,
+            named(trigger, "controls"),
+        )?;
+        // The popup is modal. Rune keeps its trigger in the tree, readable but inert.
+        self.check(
+            &format!("{step}: the popup leaves the trigger inert"),
+            Vec::<&str>::new(),
+            actions(trigger),
+        )?;
         Ok(tree)
     }
 
@@ -520,10 +515,6 @@ impl<'a, S: 'static> SelectCheck<'a, S> {
             "listbox",
             trigger["hasPopup"].as_str().unwrap_or_default(),
         )?;
-        // The list shows only while open, and an open modal leaves the trigger out of the tree.
-        if trigger.get("controls").is_none() {
-            self.d.missing(MissingSemantics::Controls, "the list");
-        }
         if self.p.disabled {
             return self.cannot_open(&tree);
         }

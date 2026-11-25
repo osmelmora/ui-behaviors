@@ -129,10 +129,14 @@ fn select_opens_on_its_value_and_enter_chooses() {
     let list = node(&rt, "fruit-popup");
     assert_eq!(list["role"], "list-box");
     assert_eq!(list["name"], "Fruit", "named by its trigger");
-    assert!(states(&list).contains(&"modal"), "{list:#}");
+    // Since anomalyco/rune#2076 the list doesn't read as modal, and its trigger stays readable.
+    assert!(!states(&list).contains(&"modal"), "{list:#}");
+    let trigger = node(&rt, "fruit");
+    assert!(states(&trigger).contains(&"expanded"), "{trigger:#}");
+    assert_eq!(trigger["controls"][0], "fruit-popup");
     assert!(
-        !has(&rt, "fruit"),
-        "the open modal hides the trigger from the tree"
+        trigger.get("actions").is_none(),
+        "but takes no action: {trigger:#}"
     );
     assert!(states(&node(&rt, "fruit/row/Banana")).contains(&"selected"));
 

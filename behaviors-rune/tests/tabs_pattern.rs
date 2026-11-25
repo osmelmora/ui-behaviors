@@ -136,8 +136,8 @@ fn core_strip(s: &App) -> (El, Option<El>) {
             .role("tab")
             .label(tab.name.clone())
             .size(60.0, 24.0)
-            .disabled(!tab.enabled)
             .focusable(true)
+            .aria_disabled(!tab.enabled)
             .focus_selected(selected == Some(i))
             .position_in_set(i + 1, n);
         if !tab.enabled {

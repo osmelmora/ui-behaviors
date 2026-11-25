@@ -320,12 +320,10 @@ impl Heard {
 /// A missing kind of property, in plain words.
 pub fn what(semantics: MissingSemantics) -> &'static str {
     match semantics {
-        MissingSemantics::Controls => "which element it controls",
         MissingSemantics::Multiselectable => "that it takes more than one selection",
         MissingSemantics::ExpandedWhileOpen => {
-            "its trigger's expanded state while the popup is open"
+            "its trigger's expanded state while the dialog is open"
         }
-        MissingSemantics::ParentModalHidden => "the outer dialog while an inner one is open",
         MissingSemantics::UnseenOutsidePress => "a press outside that leaves the popup open",
         MissingSemantics::TooltipReadOnce => "whether a reader reads the tooltip once",
         MissingSemantics::AutoComplete => "its autocomplete mode",

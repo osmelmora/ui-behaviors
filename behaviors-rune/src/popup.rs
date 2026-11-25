@@ -112,7 +112,7 @@ pub(crate) fn trigger<S>(
         .has_popup(popup)
         .controls(keys.popup())
         .focusable(true)
-        // After `focusable`: `El::disabled` also takes the trigger out of the Tab order.
+        // `El::disabled` also takes the trigger out of the Tab order.
         .disabled(view.disabled)
 }
 

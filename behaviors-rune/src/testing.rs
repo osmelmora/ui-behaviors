@@ -86,11 +86,11 @@ pub enum Pattern {
     MultiListbox,
     /// A select-only combobox, with vercel's (native) choices where they differ from the APG:
     /// typing on the closed trigger selects without opening, Up opens on the value, Tab closes
-    /// and moves on, and the trigger's `hasPopup`. At this Rune revision it ends in
-    /// `UnsupportedSemantics` listing `Controls` and `ExpandedWhileOpen`.
+    /// and moves on, and the trigger's `hasPopup` and, while open, its `expanded` and
+    /// `controls`, inert under the list's modal.
     Select(SelectPattern),
-    /// A menu button with action, checkbox and radio items, and the trigger's `hasPopup`. At
-    /// this Rune revision it ends in `UnsupportedSemantics` listing `ExpandedWhileOpen`.
+    /// A menu button with action, checkbox and radio items, and the trigger's `hasPopup` and,
+    /// while open, its `expanded` and `controls`, inert under the menu's modal.
     MenuButton(MenuButtonPattern),
     /// A non-modal popover: toggle, flow Tab order, Escape, focus-out with the press going
     /// through, what counts as inside, and the trigger's `hasPopup` and, while open, its
@@ -108,18 +108,17 @@ pub enum Pattern {
     /// verify.
     Tooltip(TooltipPattern),
     /// A select inside a dialog: two modals, one level of Escape each, Tab moving on inside
-    /// the dialog, both closing in one commit, and the select's `hasPopup`. It ends in
-    /// `UnsupportedSemantics` listing `ParentModalHidden` and the select's own `Controls` and
-    /// `ExpandedWhileOpen`.
+    /// the dialog, both closing in one commit, the dialog staying in the tree under the open
+    /// list, and the select's `hasPopup` and, while open, its `expanded` and `controls`.
     SelectInDialog(SelectInDialogPattern),
     /// A menu button whose menu has submenus: the keys of each level, hover with its delay,
     /// a pointer crossing a sibling on its way to the open submenu, the sibling switch, and
-    /// every way the whole menu closes, with the trigger's and the submenu item's `hasPopup`
-    /// and the item owning its open submenu. Left to right or right to left. It ends in
-    /// `UnsupportedSemantics` listing the trigger's `ExpandedWhileOpen`.
+    /// every way the whole menu closes, with the trigger's and the submenu item's `hasPopup`,
+    /// the trigger's `expanded` and `controls` while open, and the item owning its open
+    /// submenu. Left to right or right to left.
     Submenu(SubmenuPattern),
-    /// A context menu over an area: a right-click and the keyboard open it, Escape gives
-    /// focus back, a right-click over it does nothing, and one elsewhere follows Rune's rule
+    /// A context menu over an area: a right-click and the keyboard open it, hiding what's
+    /// outside it, Escape gives focus back, a right-click over it does nothing, and one elsewhere follows Rune's rule
     /// for the platform: it closes the menu, and on Windows reopens it at the new point.
     ContextMenu(ContextMenuPattern),
     /// An editable combobox: what opens it, filtering and its announcements, the highlight,
@@ -162,17 +161,13 @@ pub enum Pattern {
 /// Semantics a pattern requires that this Rune revision can't expose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MissingSemantics {
-    /// A trigger's `controls` naming its modal popup: the popup shows only while open, and an
-    /// open Rune modal leaves the trigger out of the tree.
-    Controls,
     /// Multiple selection in a listbox: [`Pattern::MultiListbox`] checks nothing yet and
     /// reports this.
     Multiselectable,
-    /// A trigger's `expanded` while its popup is open: an open Rune modal leaves only itself in
-    /// the tree, so the trigger is absent until it closes.
+    /// A dialog trigger's `expanded` while its dialog is open: an open dialog leaves only
+    /// itself in the tree, so the trigger is absent until it closes. A menu's or a listbox's
+    /// modal keeps its trigger readable (anomalyco/rune#2076).
     ExpandedWhileOpen,
-    /// The outer dialog while an inner modal is open: Rune's tree keeps only the inner one.
-    ParentModalHidden,
     /// Not a property but a behavior Rune gives no way to see: a press outside a non-modal
     /// popup that moves no focus (on a `preserve_focus_on_press` control) leaves it open.
     UnseenOutsidePress,
@@ -637,6 +632,17 @@ impl<'a, S: 'static> Checker<'a, S> {
 
 fn states(v: &Value) -> Vec<&str> {
     v["states"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+/// The actions a node offers. What an open modal makes inert offers none, though Rune keeps an
+/// anchored popup's trigger readable.
+fn actions(v: &Value) -> Vec<&str> {
+    v["actions"]
         .as_array()
         .into_iter()
         .flatten()

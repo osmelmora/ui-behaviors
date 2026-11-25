@@ -469,8 +469,8 @@ fn filled_with<S, K, G>(highlight: Color) -> Render<S, K, G> {
 }
 
 ///
-/// The order is load-bearing: `El::disabled(true)` also clears focusability, and only a
-/// `focusable(true)` after it restores it, so a disabled item still takes focus and reads as
+/// A disabled item is `aria_disabled`, not `disabled`: Rune's `El::disabled` takes an element
+/// out of focus whatever comes after it, and a disabled item still takes focus and reads as
 /// disabled.
 fn item<S: 'static, C>(
     el: El,
@@ -506,8 +506,9 @@ where
     let (on_move, on_leave) = (wiring.clone(), wiring.clone());
     let (moved_over, left) = (view.key.clone(), view.key.clone());
     let el = el
-        .disabled(view.disabled)
+        // A disabled item still takes focus (APG), so it's only `aria_disabled`.
         .focusable(true)
+        .aria_disabled(view.disabled)
         .on_pointer_move_local(move |s: &mut S, ev, tx: &mut Tx| {
             let input = PointerInput::Over {
                 row: moved_over.clone(),

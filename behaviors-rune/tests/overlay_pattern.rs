@@ -321,15 +321,9 @@ fn a_select_in_a_dialog_passes_the_nesting_pattern() {
             ..Mods::default()
         },
     };
-    let report = unsupported(check_pattern(&mut rt, Pattern::SelectInDialog(pattern)));
-    assert_eq!(
-        missing(&report),
-        [
-            (Some("settings"), MissingSemantics::ParentModalHidden),
-            (Some("fruit"), MissingSemantics::Controls),
-            (Some("fruit"), MissingSemantics::ExpandedWhileOpen),
-        ],
-        "pinned: a Rune change here is a diff to review"
-    );
+    let report = match check_pattern(&mut rt, Pattern::SelectInDialog(pattern)) {
+        Ok(report) => report,
+        other => panic!("expected a full pass: {other:?}"),
+    };
     assert!(report.assertions > 30, "{} assertions", report.assertions);
 }

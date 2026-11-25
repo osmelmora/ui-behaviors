@@ -4,8 +4,8 @@ use behaviors::menu::Input;
 use behaviors::popup::Opener;
 use behaviors::safe_area::Point;
 use common::drive::{
-    FRAME, SHIFT, click, focus, focused, hover, key, mounted, node, plain, rect, settle, states,
-    wheel_scrolls,
+    FRAME, SHIFT, click, focus, focused, has, hover, key, mounted, node, plain, rect, settle,
+    states, wheel_scrolls,
 };
 use common::menus::{ACTIVE_MARK_PREFIX, App, AreaIn, SIZE, edit, files, forty_rows, runtime};
 use rune::{Key, Mods, Runtime};
@@ -61,7 +61,10 @@ fn a_right_click_opens_the_menu_at_the_pointer_with_focus_on_the_menu_itself() {
     let menu = node(&rt, "files-popup");
     assert_eq!(menu["role"], "menu");
     assert_eq!(menu["name"], "File actions");
-    assert!(states(&menu).contains(&"modal"), "{menu:#}");
+    // A menu modal hides what's outside it, though since anomalyco/rune#2076 the menu itself
+    // doesn't read as modal.
+    assert!(!states(&menu).contains(&"modal"), "{menu:#}");
+    assert!(!has(&rt, "before"), "the open menu hides what's outside it");
 
     plain(&mut rt, Key::Down);
     assert_eq!(focused(&rt), "files/row/New(ring)");

@@ -3,8 +3,8 @@ use serde_json::Value;
 
 use super::overlay::{PLAIN, PatternRun, SHIFT};
 use super::{
-    ExpectedMenuItem, ExpectedMenuKind, FRAME, MissingSemantics, PatternError, PatternReport,
-    PopupFixture, all, bounds, middle, states,
+    ExpectedMenuItem, ExpectedMenuKind, FRAME, PatternError, PatternReport, PopupFixture, actions,
+    all, bounds, middle, named, states,
 };
 
 const MENU: &str = "menu";
@@ -468,14 +468,30 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
             trigger["hasPopup"].as_str().unwrap_or_default(),
         )?;
 
-        let tree = self.open_by_key("Enter opens the menu")?;
-        if all(&tree, |n| n["key"] == f.trigger_key.as_str()).is_empty() {
-            self.run.missing(
-                &f.trigger_key,
-                MissingSemantics::ExpandedWhileOpen,
-                "expanded",
-            );
-        }
+        let step = "Enter opens the menu";
+        let tree = self.open_by_key(step)?;
+        let menu: Vec<String> = self.run.menu(step, &tree, &f.name)?["key"]
+            .as_str()
+            .map(str::to_owned)
+            .into_iter()
+            .collect();
+        let trigger = self.run.keyed(step, &tree, &f.trigger_key)?;
+        self.run.check(
+            &format!("{step}: the trigger is expanded"),
+            true,
+            states(trigger).contains(&"expanded"),
+        )?;
+        self.run.check(
+            &format!("{step}: the trigger controls the menu"),
+            menu,
+            named(trigger, "controls"),
+        )?;
+        // The menu is modal. Rune keeps its trigger in the tree, readable but inert.
+        self.run.check(
+            &format!("{step}: the menu leaves the trigger inert"),
+            Vec::<&str>::new(),
+            actions(trigger),
+        )?;
         let step = format!("Down to {}", parent.name);
         let tree = self.go_to(&step, &parent.name, self.p.items.len())?;
         let item = self.run.item(&step, &tree, &parent.name)?;
@@ -977,12 +993,13 @@ impl<S: 'static> ContextMenuCheck<'_, S> {
         let tree = self.run.right_click(at);
         self.expect_open_at(step, &tree, at)?;
         self.run.expect_focus_on(step, &tree, &p.name, false)?;
-        let menu = self.run.menu(step, &tree, &p.name)?;
+        // The menu is modal. With no trigger to keep readable, it leaves only itself in the tree.
         self.run.check(
-            &format!("{step}: the menu is modal"),
-            true,
-            states(menu).contains(&"modal"),
+            &format!("{step}: the menu hides the control outside it"),
+            0,
+            all(&tree, |n| n["key"] == p.before_key.as_str()).len(),
         )?;
+        let menu = self.run.menu(step, &tree, &p.name)?;
         let items = all(menu, |n| {
             ITEM_ROLES.contains(&n["role"].as_str().unwrap_or_default())
         });

@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use super::{
     ExpectedOption, FRAME, LISTBOX, MissingSemantics, PatternError, PatternReport, SETTLE_FRAMES,
-    UnsupportedProperty, all, states,
+    UnsupportedProperty, actions, all, named, states,
 };
 
 const BUTTON: &str = "button";
@@ -786,13 +786,32 @@ impl<S: 'static> NestingCheck<'_, S> {
     fn run(&mut self) -> Result<(), PatternError> {
         let (p, f) = (self.p, &self.p.dialog);
 
-        let tree = self.open_both("open both")?;
-        self.run.count("open both", &tree, DIALOG, &p.title, 0)?;
-        self.run.missing(
-            &f.trigger_key,
-            MissingSemantics::ParentModalHidden,
-            "the dialog around its open list",
-        );
+        let step = "open both";
+        let tree = self.open_both(step)?;
+        // The list is modal. Rune keeps the dialog around it, and the select, readable but inert.
+        self.run.count(step, &tree, DIALOG, &p.title, 1)?;
+        let list: Vec<String> = all(&tree, |n| {
+            n["role"] == LISTBOX && n["name"] == p.select_name.as_str()
+        })
+        .iter()
+        .filter_map(|n| n["key"].as_str().map(str::to_owned))
+        .collect();
+        let select = self.run.keyed(step, &tree, &p.select_key)?;
+        self.run.check(
+            &format!("{step}: the select is expanded"),
+            true,
+            states(select).contains(&"expanded"),
+        )?;
+        self.run.check(
+            &format!("{step}: the select controls its list"),
+            list,
+            named(select, "controls"),
+        )?;
+        self.run.check(
+            &format!("{step}: the list leaves the select inert"),
+            Vec::<&str>::new(),
+            actions(select),
+        )?;
 
         let tree = self.run.key("Tab in the list", Key::Tab, PLAIN)?;
         self.levels("Tab in the list", &tree, true, false)?;
@@ -847,15 +866,7 @@ impl<S: 'static> NestingCheck<'_, S> {
             "reopen the dialog: the select's hasPopup",
             "listbox",
             &popup,
-        )?;
-        // The list shows only while open, and its modal leaves the select out of the tree.
-        for (semantics, expected) in [
-            (MissingSemantics::Controls, "the list"),
-            (MissingSemantics::ExpandedWhileOpen, "expanded"),
-        ] {
-            self.run.missing(&p.select_key, semantics, expected);
-        }
-        Ok(())
+        )
     }
 
     fn open_both(&mut self, step: &str) -> Result<Value, PatternError> {
