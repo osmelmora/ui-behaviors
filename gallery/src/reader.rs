@@ -324,9 +324,7 @@ pub fn what(semantics: MissingSemantics) -> &'static str {
         MissingSemantics::ExpandedWhileOpen => {
             "its trigger's expanded state while the dialog is open"
         }
-        MissingSemantics::UnseenOutsidePress => "a press outside that leaves the popup open",
         MissingSemantics::TooltipReadOnce => "whether a reader reads the tooltip once",
-        MissingSemantics::PressToOpen => "a press on the text opening the list",
     }
 }
 

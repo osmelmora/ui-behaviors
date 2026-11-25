@@ -3,10 +3,7 @@ use rune::{Ime, Key, KeyEvent, Mods, Runtime};
 use serde_json::Value;
 
 use super::overlay::{PLAIN, PatternRun, SHIFT};
-use super::{
-    ExpectedOption, FRAME, LISTBOX, MissingSemantics, OPTION, PatternError, PatternReport, all,
-    states,
-};
+use super::{ExpectedOption, FRAME, LISTBOX, OPTION, PatternError, PatternReport, all, states};
 
 const COMBOBOX: &str = "editable-combo-box";
 const DIALOG: &str = "dialog";
@@ -122,7 +119,7 @@ pub(super) fn check<S: 'static>(
     checker.inline_completion()?;
     checker.a_distant_option()?;
     checker.parts()?;
-    checker.what_rune_cannot_say()?;
+    checker.presses_that_move_no_focus()?;
     checker.escape_on_the_closed_field()?;
     checker.run.report.result()
 }
@@ -1079,53 +1076,49 @@ impl<S: 'static> Checker<'_, S> {
         self.check(&format!("{step}: focus stays in the field"), true, on_field)
     }
 
-    fn what_rune_cannot_say(&mut self) -> Step {
+    fn presses_that_move_no_focus(&mut self) -> Step {
         let f = self.p.fixture.clone();
-        let step = "a press that moves no focus";
+        let step = "Alt+Down opens the list";
         self.focus_field(step)?;
         let tree = self.run.key(step, Key::Down, ALT)?;
-        let presses = self.run.presses(step, &tree, &f.keeps_focus_key)?;
-        let tree = self.run.click(step, &f.keeps_focus_key)?;
-        let now = self.run.presses(step, &tree, &f.keeps_focus_key)?;
-        self.check(&format!("{step}: the press went through"), presses + 1, now)?;
-        self.open_state(&format!("{step} leaves the list open"), &tree, true)?;
+        self.open_state(step, &tree, true)?;
         let field = self.run.keyed(step, &tree, &f.field_key)?;
         let (popup, controls) = (
             field["hasPopup"].as_str().unwrap_or_default().to_owned(),
             super::named(field, "controls"),
         );
+        let completes = field["autoComplete"].as_str().map(str::to_owned);
         self.check(&format!("{step}: the field's hasPopup"), "listbox", &popup)?;
-        let completes = match self.p.inline {
+        let expected = match self.p.inline {
             Some(_) => "both",
             None => "list",
         };
         self.check(
             &format!("{step}: the field's autoComplete"),
-            Some(completes),
-            field["autoComplete"].as_str(),
+            Some(expected.to_owned()),
+            completes,
         )?;
         self.check(
             &format!("{step}: the field controls the open list"),
             vec![f.list_key.clone()],
             controls,
         )?;
-        self.run.missing(
-            &f.keeps_focus_key,
-            MissingSemantics::UnseenOutsidePress,
-            "the list closes",
-        );
-        let tree = self.key("Escape after the unseen press", Key::Escape)?;
-        self.open_state("Escape after the unseen press", &tree, false)?;
+
+        let step = "a press that moves no focus";
+        let presses = self.run.presses(step, &tree, &f.keeps_focus_key)?;
+        let tree = self.run.click(step, &f.keeps_focus_key)?;
+        let now = self.run.presses(step, &tree, &f.keeps_focus_key)?;
+        self.check(&format!("{step}: the press went through"), presses + 1, now)?;
+        self.open_state(&format!("{step} closes the list"), &tree, false)?;
+        self.settled(step, &tree)?;
+        self.run.focused(step, &f.field_key, false)?;
 
         let step = "a press on the field's text";
         let tree = self.press_then_park_pointer(step, &f.field_key)?;
-        self.open_state(&format!("{step} opens nothing"), &tree, false)?;
-        self.run.missing(
-            &f.field_key,
-            MissingSemantics::PressToOpen,
-            "the list opens",
-        );
-        Ok(())
+        self.open_state(&format!("{step} opens the list"), &tree, true)?;
+        self.run.focused(step, &f.field_key, false)?;
+        let tree = self.key("Escape after the press on the text", Key::Escape)?;
+        self.open_state("Escape after the press on the text", &tree, false)
     }
 
     fn escape_on_the_closed_field(&mut self) -> Step {

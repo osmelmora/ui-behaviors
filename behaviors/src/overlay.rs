@@ -14,8 +14,8 @@ use std::collections::HashMap;
 
 use crate::Direction;
 use crate::popup::{
-    Change, CloseReason, Input, Opener, Phase, Popup, PopupPolicy, ReturnPlan, ReturnTarget,
-    Session, TabMode,
+    Change, CloseReason, Input, Opener, OutsidePress, OutsideTarget, Phase, Popup, PopupPolicy,
+    ReturnPlan, ReturnTarget, Session, TabMode,
 };
 use crate::tooltip::{TipChange, TipPart, TooltipGroup, TooltipPolicy};
 
@@ -294,6 +294,15 @@ struct Watch {
     /// was closed by its widget, which only an input it took does.
     saw_input: bool,
     observed: Option<String>,
+    /// Where the press its observers saw since the last poll landed, if one went down.
+    press: Option<PressAt>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PressAt {
+    /// On its surface or its trigger, by one observer at least.
+    Inside,
+    Outside,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -589,6 +598,25 @@ impl Overlays {
         }
     }
 
+    /// A mouse button went down somewhere in the window, and an observer on popup `id`'s
+    /// surface or trigger saw it: `inside` when it landed on that surface or trigger. The host
+    /// reports every observer's view of one press, in any order, and one inside is enough.
+    /// The next [`Overlays::poll`] judges it (rule 5).
+    pub fn press_seen(&mut self, id: PopupId, inside: bool, now: f64) {
+        self.health.input(now);
+        if let Some(open) = self.open.get_mut(id) {
+            let seen = if inside {
+                PressAt::Inside
+            } else {
+                PressAt::Outside
+            };
+            open.watch.press = match open.watch.press {
+                Some(PressAt::Inside) => Some(PressAt::Inside),
+                _ => Some(seen),
+            };
+        }
+    }
+
     /// Popup `id`'s surface heard a key, which it does only while focus is inside it. The
     /// popups it is open in saw that key too.
     pub fn heard_key(&mut self, id: PopupId, now: f64) {
@@ -769,6 +797,12 @@ impl Overlays {
     ///    in the same poll is no ring.
     /// 4. **Timers.** A tooltip's open delay and leave grace, and each open popup's own timer
     ///    ([`Overlays::tick_at`]), which rings once it is due.
+    /// 5. **Outside press.** A non-modal popup that dismisses on an outside press closes
+    ///    (`OutsidePress`) when its observers saw a press ([`Overlays::press_seen`]) that
+    ///    landed neither on it nor on a popup open inside it, and focus leaving it didn't
+    ///    close it first. That catches a press that moves no focus. When focus is still
+    ///    inside, the press took none (`NonFocusable`), and focus goes back by the popup's
+    ///    policy; otherwise it stays where it is (`Focusable`).
     ///
     /// Outermost popups are judged first, so a parent's close takes its children with it.
     pub fn poll(&mut self, now: f64, at: FocusAt<'_>, ring: bool) -> Polled {
@@ -831,6 +865,8 @@ impl Overlays {
             }
         }
 
+        self.outside_presses(at, now, inside, &mut out);
+
         for open in self.open.parents_first_mut() {
             if open.tick.due.is_some_and(|due| due <= now) {
                 open.tick = Tick {
@@ -861,6 +897,50 @@ impl Overlays {
         out.changed =
             !out.closed.is_empty() || out.shown.is_some() || out.ticked || out.poll_went_missing;
         out
+    }
+
+    fn outside_presses(
+        &mut self,
+        at: FocusAt<'_>,
+        now: f64,
+        judged: &Inside<'_>,
+        out: &mut Polled,
+    ) {
+        let pressed: Vec<PopupId> = self
+            .open
+            .parents_first()
+            .filter(|open| {
+                open.watch.press == Some(PressAt::Outside)
+                    && !open.policy.is_modal()
+                    && open.policy.outside_press() != OutsidePress::Ignore
+            })
+            .map(|open| open.id)
+            .collect();
+        for id in pressed {
+            let level = Within::popup(id);
+            let claimed = self.open.parents_first().any(|open| {
+                open.id != id
+                    && open.watch.press == Some(PressAt::Inside)
+                    && self.in_subtree(Within(open.parent), level)
+            });
+            if claimed || !self.is_open(id) {
+                continue;
+            }
+            let target = match self.focus_is_inside(id, at, judged) {
+                true => OutsideTarget::NonFocusable,
+                false => OutsideTarget::Focusable,
+            };
+            let reason = CloseReason::OutsidePress(target);
+            let policy = self.open.get(id).map(|open| open.policy);
+            let from = out.closed.len();
+            self.close_subtree(id, reason, now, &mut out.closed);
+            if let (Some(policy), Some(own)) = (policy, out.closed[from..].last_mut()) {
+                own.plan = policy.return_plan(own.opened_by, reason, false);
+            }
+        }
+        for open in self.open.parents_first_mut() {
+            open.watch.press = None;
+        }
     }
 
     fn watch(

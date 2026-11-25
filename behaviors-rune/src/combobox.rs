@@ -12,8 +12,8 @@ use behaviors::overlay::Within;
 use behaviors::popup::Session;
 use behaviors::{Announcement, Collection, Combobox as Machine, Effect, ListTarget};
 use rune::{
-    AutoComplete, Cx, El, GrowthSpec, HasPopup, Key, KeyEvent, LiveRegion, ScrollSpec, TextEdit,
-    TextStyle, Transition, Tx, col, el, text, text_input,
+    AutoComplete, Cx, El, GrowthSpec, HasPopup, Key, KeyEvent, LiveRegion, PointerButton,
+    PointerEvent, ScrollSpec, TextEdit, TextStyle, Transition, Tx, col, el, text, text_input,
 };
 
 use crate::keys::{self, Keys};
@@ -39,6 +39,8 @@ pub struct ComboboxState<K> {
     editor: TextEdit,
     unseen_edit: Option<UnseenEdit>,
     before_next_change: FieldBefore,
+    /// A primary button went down within the field's bounds since the last poll.
+    pressed_on_field: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -66,6 +68,7 @@ impl<K: Clone + Eq + Hash + Debug> ComboboxState<K> {
             editor,
             unseen_edit: None,
             before_next_change,
+            pressed_on_field: false,
         }
     }
 
@@ -149,9 +152,11 @@ pub struct ComboboxParts {
 /// Enter with nothing highlighted commits the option the field's text spells, a shown
 /// completion included, and nothing when nothing was typed. Every close that is no commit
 /// puts the text back to the value's, or, with `allow_custom_value`, makes the text the
-/// value: the text as shown, except that Escape drops a completion. Closes this widget
-/// never sees (focus leaving, window blur, a dialog around it closing) are settled by
-/// [`Combobox::poll`], which also opens the list for typed text. The app runs it from its
+/// value: the text as shown, except that Escape drops a completion. A press on neither the
+/// box nor the list closes it too, even one that moves no focus, and focus stays in the
+/// field. Closes this widget never sees (focus leaving, window blur, a dialog around it
+/// closing) are settled by [`Combobox::poll`], which also opens the list for typed text and
+/// for a press on the field's text. The app runs it from its
 /// one `poll`, every frame, whether or not the combobox is in the view:
 /// `WINDOW.poll_with(s, now, tx, &[&|s, now, tx| fruit().poll(s, now, tx)])`. An app that
 /// forgets is told by [`Layer::mount`] ([`LayerError::ComboboxPollMissing`]).
@@ -160,10 +165,10 @@ pub struct ComboboxParts {
 /// whenever it changes while the list is open. An open by a key, a press or an expand shows
 /// its count without saying it.
 ///
-/// A press on the field's text can't open the list: Rune hands it to the editor and runs no
-/// handler. A press on the label or on the combobox element's own padding opens it and
-/// leaves an open list alone. The trigger toggles it, and assistive technology expands and
-/// collapses the combobox element.
+/// A press on the field's text opens the list on the next frame, once the editor has placed
+/// the caret and the field has focus. So does a press on the label or on the box's own
+/// padding, and each leaves an open list alone. The trigger toggles it, and assistive
+/// technology expands and collapses the field.
 ///
 /// [`LayerError::ComboboxPollMissing`]: crate::LayerError::ComboboxPollMissing
 pub struct Combobox<S, C: Collection + ?Sized> {
@@ -365,6 +370,7 @@ where
 
         let lens = wiring.lens;
         let (on_change, on_key, on_assistive) = (wiring.clone(), wiring.clone(), wiring.clone());
+        let field_size = cx.layout_size(keys.owner());
         let field = (self.field)(s, text_input(&state.editor, self.style).single_line())
             .key(keys.owner())
             .role("combobox")
@@ -383,6 +389,16 @@ where
             // assistive technology's Expand, Collapse and Click come here.
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
                 on_assistive.run(s, tx, within, Input::Action(Action::Toggle));
+            })
+            // The observer sees that press, before the editor places the caret, and the poll
+            // opens the list if it focused the field. A press on something over the field, a
+            // list or a popover, lands within its bounds too, but leaves focus elsewhere.
+            .on_any_press(move |s: &mut S, button, p: PointerEvent, tx: &mut Tx| {
+                let within_field = field_size.is_some() && crate::layer::lands_on(field_size, &p);
+                if button == PointerButton::Primary && within_field && !disabled {
+                    (lens.split)(s).1.pressed_on_field = true;
+                    tx.wake_at(tx.clock());
+                }
             });
         let field = crate::layer::polls_when_focus_moves(field);
         let descendant = view.highlighted().map(|index| match self.rows {
@@ -413,8 +429,16 @@ where
             .key(keys.part("clear"))
             .role("button")
             .label(self.clear.0.clone());
+        // A press on neither the box nor the list closes it, even one that moves no focus.
+        let sees_presses = |element: El, key: &str| match open {
+            true => {
+                crate::layer::sees_presses(element, wiring.window, keys.id(), cx.layout_size(key))
+            }
+            false => element,
+        };
         if open {
-            layer.overlay(self.list(s, &view, &named_by, within));
+            let list = self.list(s, &view, &named_by, within);
+            layer.overlay(sees_presses(list, &keys.popup()));
         }
         let parts = ComboboxParts {
             label: pressed(label.key(named_by.clone()), Wiring::press_that_only_opens),
@@ -427,7 +451,10 @@ where
         // The field is the combobox. The box only takes a pointer's press on its padding, and
         // leaves the accessibility tree, its children staying, rather than read as a button.
         let frame = layout(parts).key(keys.part("box")).role("presentation");
-        pressed(frame, Wiring::press_that_only_opens)
+        sees_presses(
+            pressed(frame, Wiring::press_that_only_opens),
+            &keys.part("box"),
+        )
     }
 
     /// Call from the app's one `poll` (Rune allows one), every frame, through
@@ -439,12 +466,20 @@ where
         let wiring = &self.wiring;
         let within = wiring.level_the_field_was_last_laid_out_in(s);
         (wiring.window.write)(s).polled(wiring.keys.id());
+        // A press within the field's bounds that left focus on it was a press on the text.
+        let pressed = std::mem::take(&mut (wiring.lens.split)(s).1.pressed_on_field);
+        let is_open = |s: &S| (wiring.window.read)(s).is_open(wiring.keys.id());
+        let opened = pressed && tx.focused() == Some(wiring.keys.owner()) && !is_open(s) && {
+            wiring.press_that_only_opens(s, tx, within);
+            is_open(s)
+        };
         let seen = wiring.act_on_unseen_edit(s, tx, within);
-        seen.acted_on_one || {
+        let synchronized = seen.acted_on_one || {
             let field = wiring.field_now(s, tx);
             let told = wiring.hand_to_machine(s, tx, within, &seen, Input::Synchronize(field));
             told.changed
-        }
+        };
+        opened || synchronized
     }
 
     /// For a Rune handler of the app's: open, close, choose, clear, disable. An open nests

@@ -20,24 +20,27 @@ use crate::tooltip::{self, Tooltip};
 ///   closes it and moves to what comes before the trigger.
 /// - Escape closes it and returns focus to the trigger.
 /// - Focus leaving it closes it on the next frame: Tab out, or a press elsewhere, which goes
-///   through to what was pressed.
+///   through to what was pressed. A press elsewhere that moves no focus (on a
+///   `preserve_focus_on_press` control) closes it too, and focus goes back to the trigger.
 /// - Window blur leaves it open.
 ///
 /// **What counts as inside.** Rune tells the library when focus is anywhere in the popover's
 /// surface, keyed or not. That is inside, and so are its trigger and any popup open inside it
 /// (a Select's list). Focus anywhere else is outside, however the element is keyed. These cases
-/// still read wrong:
-/// - A text field should be wrapped with [`Layer::field`]. A raw field's Escape goes past the
-///   popover. At the page level it only blurs the field, and the popover then closes without
-///   taking focus back. Inside a modal it reaches the modal's own dismissal, which closes the
-///   topmost popup open above the modal first: this popover, with focus back on its trigger.
-/// - A press outside that moves no focus (on a `preserve_focus_on_press` control) is not seen
-///   at all, and the popover stays open.
+/// still reads wrong: a text field should be wrapped with [`Layer::field`]. A raw field's
+/// Escape goes past the popover. At the page level it only blurs the field, and the popover
+/// then closes without taking focus back. Inside a modal it reaches the modal's own dismissal,
+/// which closes the topmost popup open above the modal first: this popover, with focus back on
+/// its trigger.
+///
+/// A press counts as inside when it lands on the surface or the trigger as they were last laid
+/// out, or on a popup open inside it.
 ///
 /// [`Popover::modal`] makes it Rune's modal instead: Tab is trapped, the page is inert, and an
 /// outside press closes it and reaches nothing.
 ///
-/// The library sets the surface's `on_key`, `on_hover_change` and focus-within callback.
+/// The library sets the surface's `on_key`, `on_hover_change`, focus-within callback and
+/// `on_any_press`, and the trigger's `on_any_press` while open.
 pub struct Popover<S> {
     keys: Keys,
     window: Window<S>,
@@ -113,7 +116,7 @@ impl<S: 'static> Popover<S> {
         let trigger =
             popup::button_trigger(&self.trigger, s, self.keys, name, open, HasPopup::Dialog);
         let tooltip = self.tooltip.as_ref();
-        let trigger = tooltip::place_trigger(trigger, s, layer, self.keys, tooltip);
+        let mut trigger = tooltip::place_trigger(trigger, s, layer, self.keys, tooltip);
         let wiring = self.wiring(within);
         if open {
             let on_key = wiring.clone().on_key();
@@ -123,6 +126,13 @@ impl<S: 'static> Popover<S> {
             if self.modal {
                 layer.push_modal(surface, inner);
             } else {
+                // A press on neither the surface nor the trigger closes it, even one that
+                // moves no focus.
+                let (window, id) = (self.window, self.keys.id());
+                let size = cx.layout_size(&self.keys.popup());
+                let surface = layer::sees_presses(surface, window, id, size);
+                let size = cx.layout_size(self.keys.owner());
+                trigger = layer::sees_presses(trigger, window, id, size);
                 layer.push_nonmodal(surface, inner);
             }
         }

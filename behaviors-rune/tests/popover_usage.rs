@@ -371,12 +371,25 @@ fn keyboard_focus_moving_inside_after_a_press_keeps_it_open() {
 }
 
 #[test]
-fn a_press_that_moves_no_focus_is_not_seen() {
+fn a_press_that_moves_no_focus_closes_it_and_focus_goes_back_to_the_trigger() {
     let mut rt = opened(Content::Full);
     click(&mut rt, "kept");
     settle(&mut rt);
-    assert_eq!(node(&rt, "kept")["name"], "1");
-    assert!(open(&rt), "the documented miss");
+    assert_eq!(node(&rt, "kept")["name"], "1", "the press went through");
+    assert!(!open(&rt));
+    assert_eq!(focused(&rt), "filters");
+}
+
+#[test]
+fn in_a_resting_window_a_press_that_moves_no_focus_closes_it() {
+    let mut rt = opened(Content::Full);
+    let (x, y) = center(&rt, "kept");
+    resting(&mut rt, |rt| {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    });
+    assert!(!open(&rt), "the observer asked for the poll that closes it");
+    assert_eq!(focused(&rt), "filters");
 }
 
 #[test]

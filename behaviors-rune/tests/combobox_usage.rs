@@ -603,12 +603,58 @@ fn a_press_on_the_label_opens_the_list_and_leaves_an_open_one_alone() {
 }
 
 #[test]
-fn a_press_on_the_fields_text_opens_nothing() {
+fn a_press_on_the_fields_text_opens_the_list_and_the_editor_still_places_the_caret() {
     let mut rt = focused_in(STRICT, Value::Option("Apple"));
+    assert!(caret_at_end(&rt, "fruit"));
     press_at(&mut rt, "fruit", 4.0, 8.0);
     frames(&mut rt, 3);
-    assert!(!is_open(&rt, "fruit"), "Rune hands the press to the editor");
+    assert!(
+        is_open(&rt, "fruit"),
+        "the observer saw the press the editor took"
+    );
     assert_eq!(focused(&rt), "fruit");
+    assert!(
+        !caret_at_end(&rt, "fruit"),
+        "the caret went where the press landed"
+    );
+    press_at(&mut rt, "fruit", 4.0, 8.0);
+    frames(&mut rt, 3);
+    assert!(
+        is_open(&rt, "fruit"),
+        "a press on the text leaves an open list open"
+    );
+}
+
+#[test]
+fn in_a_resting_window_a_press_on_the_text_opens_the_list() {
+    let mut rt = focused_in(STRICT, Value::Option("Apple"));
+    let r = rect(&rt, "fruit");
+    let (x, y) = (r[0] + 4.0, r[1] + 8.0);
+    resting(&mut rt, |rt| {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    });
+    assert!(
+        is_open(&rt, "fruit"),
+        "the observer asked for the poll that opens it"
+    );
+}
+
+#[test]
+fn in_a_resting_window_a_press_that_moves_no_focus_closes_the_list() {
+    let mut rt = focused_in(STRICT, Value::Empty);
+    key(&mut rt, Key::Down, ALT);
+    assert!(is_open(&rt, "fruit"));
+    let (x, y) = center(&rt, "keeps-focus");
+    resting(&mut rt, |rt| {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    });
+    assert!(
+        !is_open(&rt, "fruit"),
+        "the observer asked for the poll that closes it"
+    );
+    assert_eq!(focused(&rt), "fruit", "focus stays in the field");
 }
 
 #[test]

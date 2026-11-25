@@ -22,7 +22,6 @@ enum Expect {
 
 use Expect::*;
 
-const COMBOBOX: &[MissingSemantics] = &[UnseenOutsidePress, PressToOpen];
 const DIALOG: &[MissingSemantics] = &[ExpandedWhileOpen];
 
 const VERDICTS: &[(&str, &str, Expect)] = &[
@@ -33,8 +32,8 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Inputs/Slider", "Volume", Pass),
     ("Inputs/Slider", "Price range", Pass),
     ("Inputs/Slider", "Right to left", Pass),
-    ("Inputs/Combobox", "Strict", Missing(COMBOBOX)),
-    ("Inputs/Combobox", "Inline completion", Missing(COMBOBOX)),
+    ("Inputs/Combobox", "Strict", Pass),
+    ("Inputs/Combobox", "Inline completion", Pass),
     ("Inputs/Select", "Coffee", Pass),
     ("Inputs/Select", "Sold out value", Pass),
     ("Lists/Native listbox", "Single", Pass),
@@ -55,7 +54,7 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Overlays/Dialog", "Dialog", Missing(DIALOG)),
     ("Overlays/Dialog", "Alert dialog", Missing(DIALOG)),
     ("Overlays/Dialog", "Select inside", Pass),
-    ("Overlays/Popover", "Flow", Missing(&[UnseenOutsidePress])),
+    ("Overlays/Popover", "Flow", Pass),
     (
         "Overlays/Tooltip",
         "Two triggers",

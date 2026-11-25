@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use behaviors::LayoutDirection;
 use behaviors::overlay::{Escaped, Overlays, PopupId, Site, Within};
-use rune::{Direction, El, Key, KeyEvent, Transition, Tx, el};
+use rune::{Direction, El, Key, KeyEvent, PointerButton, PointerEvent, Transition, Tx, el};
 
 use crate::keys::{self, Keys};
 use crate::popup;
@@ -191,6 +191,31 @@ pub(crate) const WINDOW_FILLING_ROOT: &str = "behaviors/root";
 /// combobox's field.
 pub(crate) fn polls_when_focus_moves(element: El) -> El {
     element.on_focus_within_change_any(|_, tx: &mut Tx| tx.wake_at(tx.clock()))
+}
+
+/// Tells the window's [`Overlays`] about every mouse button that goes down in the window,
+/// as Rune's passive observer on `element` sees it ([`Overlays::press_seen`]): whether it
+/// landed on `element`, which the view last laid out at `size` (`Cx::layout_size`). The press
+/// still reaches what it landed on. The window's next poll judges it, and asks for that frame.
+/// Rune skips the observer while a modal above it is open.
+pub(crate) fn sees_presses<S: 'static>(
+    element: El,
+    window: Window<S>,
+    id: PopupId,
+    size: Option<[f32; 2]>,
+) -> El {
+    element.on_any_press(
+        move |s: &mut S, _: PointerButton, p: PointerEvent, tx: &mut Tx| {
+            (window.write)(s).press_seen(id, lands_on(size, &p), tx.clock());
+            tx.wake_at(tx.clock());
+        },
+    )
+}
+
+/// Whether a press at `p`, in an element's own points, lands on it at `size`. An element not
+/// laid out yet takes every press, so nothing closes on a guess.
+pub(crate) fn lands_on(size: Option<[f32; 2]>, p: &PointerEvent) -> bool {
+    size.is_none_or(|[w, h]| (0.0..=w).contains(&p.x) && (0.0..=h).contains(&p.y))
 }
 
 type OnWindowFocus<S> = Rc<dyn Fn(&mut S, bool, &mut Tx)>;

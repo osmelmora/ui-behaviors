@@ -220,12 +220,10 @@ fn popover_passes_the_popover_pattern() {
         unkeyed_outside_box: "unkeyed-box".into(),
         keeps_focus_key: "kept".into(),
     };
-    let report = unsupported(check_pattern(&mut rt, Pattern::Popover(pattern)));
-    assert_eq!(
-        missing(&report),
-        [(Some("filters"), MissingSemantics::UnseenOutsidePress)],
-        "pinned: a Rune change here is a diff to review"
-    );
+    let report = match check_pattern(&mut rt, Pattern::Popover(pattern)) {
+        Ok(report) => report,
+        other => panic!("expected a full pass: {other:?}"),
+    };
     assert!(report.assertions > 100, "{} assertions", report.assertions);
 }
 

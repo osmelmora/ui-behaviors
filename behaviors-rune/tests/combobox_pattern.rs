@@ -4,7 +4,7 @@ use behaviors::combobox::{Combobox as Machine, Config, Filter, Value};
 use behaviors_rune::ComboboxState;
 use behaviors_rune::testing::{
     ComboboxDialog, ComboboxFixture, ComboboxPattern, ExpectedOption, FilterCase, InlineCase,
-    MissingSemantics, Pattern, PatternError, PatternReport, check_pattern,
+    Pattern, PatternError, PatternReport, check_pattern,
 };
 use common::FRUIT;
 use common::combobox::*;
@@ -16,20 +16,11 @@ const STRICT: Config = Config {
     filter: Filter::Contains,
 };
 
-const COMBOBOX_GAPS: [MissingSemantics; 2] = [
-    MissingSemantics::UnseenOutsidePress,
-    MissingSemantics::PressToOpen,
-];
-
-fn unsupported(result: Result<PatternReport, PatternError>) -> PatternReport {
+fn passes(result: Result<PatternReport, PatternError>) -> PatternReport {
     match result {
-        Err(PatternError::UnsupportedSemantics(report)) => report,
-        other => panic!("expected the pinned gaps, got {other:?}"),
+        Ok(report) => report,
+        other => panic!("expected a full pass, got {other:?}"),
     }
-}
-
-fn missing(report: &PatternReport) -> Vec<MissingSemantics> {
-    report.unsupported.iter().map(|u| u.semantics).collect()
 }
 
 fn case(text: &str, listed: &[&str], announcement: Option<&str>) -> FilterCase {
@@ -100,7 +91,7 @@ fn check_fruit(config: Config, place: Place) -> PatternReport {
     app.place = place;
     let mut rt = runtime(app);
     let pattern = fruit_pattern(config, place == Place::Dialog);
-    unsupported(check_pattern(&mut rt, Pattern::Combobox(Box::new(pattern))))
+    passes(check_pattern(&mut rt, Pattern::Combobox(Box::new(pattern))))
 }
 
 fn towns_containing(text: &str) -> Vec<String> {
@@ -168,30 +159,16 @@ fn check_towns(config: Config) -> PatternReport {
         16,
         "the expected rows are the test's own"
     );
-    unsupported(check_pattern(&mut rt, Pattern::Combobox(Box::new(pattern))))
+    passes(check_pattern(&mut rt, Pattern::Combobox(Box::new(pattern))))
 }
 
 fn pinned(report: &PatternReport) {
-    assert_eq!(missing(report), COMBOBOX_GAPS, "pinned");
     assert!(report.assertions > 300, "{} assertions", report.assertions);
 }
 
 #[test]
 fn a_combobox_passes_the_combobox_pattern() {
-    let report = check_fruit(STRICT, Place::Page);
-    pinned(&report);
-    let keys: Vec<Option<&str>> = report
-        .unsupported
-        .iter()
-        .map(|u| u.node_key.as_deref())
-        .collect();
-    assert_eq!(keys, [Some("keeps-focus"), Some("fruit")]);
-    let expected: Vec<&str> = report
-        .unsupported
-        .iter()
-        .map(|u| u.expected.as_str())
-        .collect();
-    assert_eq!(expected, ["the list closes", "the list opens"]);
+    pinned(&check_fruit(STRICT, Place::Page));
 }
 
 #[test]

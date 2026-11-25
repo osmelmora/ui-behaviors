@@ -427,20 +427,9 @@ impl<S: 'static> PopoverCheck<'_, S> {
             .presses("a press that moves no focus", &tree, &p.keeps_focus_key)?;
         self.run
             .check("a press that moves no focus is taken", kept + 1, now)?;
-        if all(&tree, |n| {
-            n["role"] == DIALOG && n["name"] == f.name.as_str()
-        })
-        .len()
-            == 1
-        {
-            self.run.missing(
-                &f.trigger_key,
-                MissingSemantics::UnseenOutsidePress,
-                "closed",
-            );
-        }
-
-        Ok(())
+        let step = "a press that moves no focus";
+        self.expect_open_with_expanded_trigger(step, false)?;
+        self.run.focused(step, &f.trigger_key, false)
     }
 
     fn expect_open_with_expanded_trigger(
