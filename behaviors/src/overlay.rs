@@ -330,35 +330,26 @@ struct FocusAtLastPoll {
 }
 
 /// Whether every frame that brought an input ran the window's poll. A frame is one value of the
-/// host's clock, and its inputs carry the clock its poll got. One frame is let off: the one a
-/// timer's poll stands for. When a resting window's timer comes due, Rune runs `poll` alone,
-/// and the frame that poll asks for doesn't poll again, though its inputs carry its own later
-/// clock. So after each poll, inputs at one other clock are that frame's, and inputs at a second
-/// came in a frame without a poll.
+/// host's clock, and its inputs carry the clock its poll got. That holds for the frame a resting
+/// window's timer asks for too, which runs no poll of its own: its inputs carry the clock of
+/// the timer's poll (anomalyco/rune#2072). So an input at any other clock came in a frame
+/// without a poll.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Health {
     polled: Option<f64>,
-    /// The clock of the one frame since the last poll whose inputs carried another.
-    after: Option<f64>,
     missed: bool,
 }
 
 impl Health {
     fn input(&mut self, now: f64) {
-        if self.polled == Some(now) {
-            return;
-        }
-        match (self.polled, self.after) {
-            (Some(_), None) => self.after = Some(now),
-            (Some(_), Some(after)) if after == now => {}
-            _ => self.missed = true,
+        if self.polled != Some(now) {
+            self.missed = true;
         }
     }
 
     fn poll(&mut self, now: f64) {
         *self = Health {
             polled: Some(now),
-            after: None,
             missed: false,
         };
     }
@@ -446,10 +437,9 @@ impl Overlays {
     /// call the window's, so focus-out and timers don't run. Cleared by the next `poll`.
     ///
     /// A frame is one value of the host's clock. The host runs `poll` first in a frame and hands
-    /// that frame's inputs the `now` it gave `poll`. The one exception is the frame a timer's
-    /// poll stands for, which polls no more and gives its inputs a later `now`. So inputs at a
-    /// second `now` other than the last poll's arrived in a frame without one, as does any input
-    /// before the first poll.
+    /// that frame's inputs the `now` it gave `poll`. The frame a timer's poll asks for polls no
+    /// more, and its inputs get that poll's `now`. So an input at any other `now` than the last
+    /// poll's arrived in a frame without one, as does any input before the first poll.
     pub fn poll_missing(&self) -> bool {
         self.health.missed
     }
