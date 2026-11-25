@@ -321,9 +321,6 @@ impl Heard {
 pub fn what(semantics: MissingSemantics) -> &'static str {
     match semantics {
         MissingSemantics::Multiselectable => "that it takes more than one selection",
-        MissingSemantics::ExpandedWhileOpen => {
-            "its trigger's expanded state while the dialog is open"
-        }
         MissingSemantics::TooltipReadOnce => "whether a reader reads the tooltip once",
     }
 }

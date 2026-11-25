@@ -22,8 +22,6 @@ enum Expect {
 
 use Expect::*;
 
-const DIALOG: &[MissingSemantics] = &[ExpandedWhileOpen];
-
 const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Navigation/Tabs", "Automatic", Pass),
     ("Navigation/Tabs", "Manual", Pass),
@@ -51,8 +49,8 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Menus/Menu button", "Left to right", Pass),
     ("Menus/Menu button", "Right to left", Pass),
     ("Menus/Context menu", "Over an area", Pass),
-    ("Overlays/Dialog", "Dialog", Missing(DIALOG)),
-    ("Overlays/Dialog", "Alert dialog", Missing(DIALOG)),
+    ("Overlays/Dialog", "Dialog", Pass),
+    ("Overlays/Dialog", "Alert dialog", Pass),
     ("Overlays/Dialog", "Select inside", Pass),
     ("Overlays/Popover", "Flow", Pass),
     (

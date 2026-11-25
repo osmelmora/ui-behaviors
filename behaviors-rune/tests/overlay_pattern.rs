@@ -239,15 +239,18 @@ fn dialog_pattern(initial_focus: &str, stops: [&str; 3], close_key: &str) -> Dia
     }
 }
 
-const DIALOG_GAPS: [(Option<&str>, MissingSemantics); 1] =
-    [(Some("settings"), MissingSemantics::ExpandedWhileOpen)];
+fn passes(result: Result<PatternReport, PatternError>) -> PatternReport {
+    match result {
+        Ok(report) => report,
+        other => panic!("expected a full pass: {other:?}"),
+    }
+}
 
 #[test]
 fn dialog_passes_the_dialog_pattern() {
     let mut rt = runtime(Shows::Dialog);
     let pattern = dialog_pattern("first", ["first", "lock", "done"], "done");
-    let report = unsupported(check_pattern(&mut rt, Pattern::Dialog(pattern)));
-    assert_eq!(missing(&report), DIALOG_GAPS, "pinned");
+    let report = passes(check_pattern(&mut rt, Pattern::Dialog(pattern)));
     assert!(report.assertions > 50, "{} assertions", report.assertions);
 }
 
@@ -259,8 +262,7 @@ fn alert_dialog_passes_the_alert_dialog_pattern() {
         ["delete", "lock", "settings/keep"],
         "settings/keep",
     );
-    let report = unsupported(check_pattern(&mut rt, Pattern::AlertDialog(pattern)));
-    assert_eq!(missing(&report), DIALOG_GAPS, "pinned");
+    let report = passes(check_pattern(&mut rt, Pattern::AlertDialog(pattern)));
     assert!(report.assertions > 50, "{} assertions", report.assertions);
 }
 

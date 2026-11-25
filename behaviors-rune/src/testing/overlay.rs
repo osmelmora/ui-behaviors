@@ -531,13 +531,14 @@ impl<S: 'static> DialogCheck<'_, S> {
             p.description.as_deref(),
             dialog["description"].as_str(),
         )?;
-        if all(&tree, |t| t["key"] == f.trigger_key.as_str()).is_empty() {
-            self.run.missing(
-                &f.trigger_key,
-                MissingSemantics::ExpandedWhileOpen,
-                "expanded",
-            );
-        }
+        // A reader stays inside a modal dialog, and the page leaves the tree, the trigger with
+        // it. The dialog pattern asks no `expanded` of the trigger: it reads collapsed on every
+        // close below.
+        self.run.check(
+            "open: the modal hides its trigger",
+            0,
+            all(&tree, |t| t["key"] == f.trigger_key.as_str()).len(),
+        )?;
 
         for step in 1..=n {
             let stop = &p.stops[(at + step) % n];

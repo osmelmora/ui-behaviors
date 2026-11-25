@@ -96,8 +96,8 @@ pub enum Pattern {
     /// through, a press that moves no focus closing it too, what counts as inside, and the
     /// trigger's `hasPopup` and, while open, its `controls`.
     Popover(PopoverPattern),
-    /// A modal dialog, and its trigger's `hasPopup`. At this Rune revision it ends in
-    /// `UnsupportedSemantics` listing `ExpandedWhileOpen`.
+    /// A modal dialog hiding the page, its trigger included, while open, and its trigger's
+    /// `hasPopup` and collapsed state once closed.
     Dialog(DialogPattern),
     /// An alert dialog: a dialog that no outside press closes and that opens on its cancel
     /// action. It ends as `Dialog` does.
@@ -164,10 +164,6 @@ pub enum MissingSemantics {
     /// Multiple selection in a listbox: [`Pattern::MultiListbox`] checks nothing yet and
     /// reports this.
     Multiselectable,
-    /// A dialog trigger's `expanded` while its dialog is open: an open dialog leaves only
-    /// itself in the tree, so the trigger is absent until it closes. A menu's or a listbox's
-    /// modal keeps its trigger readable (anomalyco/rune#2076).
-    ExpandedWhileOpen,
     /// Unverified, not known to be missing: whether a screen reader reads a tooltip's words
     /// once. The tooltip is in the tree as an element and again as its trigger's description.
     TooltipReadOnce,
