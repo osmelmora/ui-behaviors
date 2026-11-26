@@ -1,6 +1,6 @@
 mod common;
 
-use behaviors::{KeyName, Listbox};
+use behaviors::{Input, KeyName, Listbox};
 use common::*;
 
 #[test]
@@ -72,6 +72,26 @@ fn after_focus_leaves_keys_act_on_the_first_selected_row_else_the_first_enabled(
     assert!(lb.focus_left());
     assert_eq!(active(&lb, &rows), Some("Blueberry"));
     assert!(!lb.focus_left(), "a second call changes nothing");
+}
+
+#[test]
+fn the_row_focus_enters_on_stays_active_when_the_selection_changes() {
+    let rows = rows(FRUIT);
+    let mut lb = Listbox::multi(false);
+    go(&mut lb, &rows, "Cherry");
+    let _ = key(&mut lb, &rows, KeyName::Space, PLAIN);
+    let _ = key(&mut lb, &rows, KeyName::Up, PLAIN);
+    let _ = lb.focus_left();
+    assert_eq!(lb.focus_entered(&rows), Some("Cherry"));
+    assert_eq!(
+        lb.focus_entered(&rows),
+        None,
+        "a second call stores nothing"
+    );
+    let _ = key(&mut lb, &rows, KeyName::Shortcut('a'), PRIMARY);
+    assert_eq!(active(&lb, &rows), Some("Cherry"), "select-all");
+    let _ = lb.apply(&rows, Input::Clear);
+    assert_eq!(active(&lb, &rows), Some("Cherry"), "clear");
 }
 
 #[test]

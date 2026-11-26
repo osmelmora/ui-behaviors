@@ -52,18 +52,18 @@ pub struct ExpectedOption {
 pub enum Pattern {
     /// A listbox of one selected option at most: roles and names, option positions, set size,
     /// disabled and explicit selected states, not `multiselectable`, one Tab stop in both
-    /// directions, entered on the selected option, else the first enabled one, even after focus
-    /// moved off it, arrows at both edges, Home/End, PageDown, the fixture's typeahead script,
-    /// Space and Enter, and that the active option exists exactly once under the listbox after
-    /// every step.
+    /// directions, entered on the selected option, else the first enabled one, from either side
+    /// and after focus moved off it, arrows at both edges, Home/End, PageDown, the fixture's
+    /// typeahead script, Space and Enter, and after every step the active option exactly once
+    /// under the listbox and showing in its view.
     SingleListbox(ListboxPattern),
     /// A listbox of any number of selected options, by the tree's rules. It is
     /// `multiselectable`, every single-selection check above but Space and Enter runs, and
     /// then: Space, Enter and a press toggle an option, Shift with a move, Space, Enter or a
     /// press adds the range from the anchor to what was selected when the range began, ⌘ with a
     /// move moves without selecting, ⌘A (and Control+A on macOS) selects every enabled option and
-    /// again none, each change says the new count, and focus comes back on the first selected
-    /// option.
+    /// again none, a held key acts once, each change says the new count, and focus comes back on
+    /// the first selected option, else the first enabled one, and stays there through a ⌘A.
     MultiListbox(ListboxPattern),
     /// A select-only combobox, with vercel's (native) choices where they differ from the APG:
     /// typing on the closed trigger selects without opening, Up opens on the value, Tab closes

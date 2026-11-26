@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use rune::{Key, KeyEvent, Mods, PhysicalInput, Runtime};
+use rune::{Key, KeyEvent, Mods, PhysicalInput, PhysicalKeyCode, Runtime};
 use serde_json::Value;
 
 use super::overlay::{PLAIN, SHIFT};
@@ -41,8 +41,10 @@ pub struct ListboxPattern {
     pub name: String,
     pub focus: FocusModel,
     pub edge: ExpectedEdge,
-    /// Names must be unique. In multiple selection at least three are enabled, and the first two
-    /// enabled ones show at the top of the listbox's view, where the check presses them.
+    /// Names must be unique, and few enough that the listbox mounts every one at once: the
+    /// check reads them all from one accessibility snapshot. In multiple selection at least three
+    /// are enabled, and the first two enabled ones show at the top of the listbox's view, where
+    /// the check presses them.
     pub options: Vec<ExpectedOption>,
     /// A move without a modifier selects the option it lands on, and only that one.
     pub follows_focus: bool,
@@ -125,6 +127,9 @@ struct Seen {
     focused: Option<String>,
     in_listbox: bool,
     active: Option<String>,
+    /// The active option's bounds, and the listbox's: its scroll view.
+    active_bounds: Option<[f32; 4]>,
+    view: [f32; 4],
     selected: Vec<String>,
     said: String,
 }
@@ -214,10 +219,8 @@ impl<'a, S: 'static> Checker<'a, S> {
         )?;
         let focused = focused_nodes.first().copied();
         let in_listbox = focused.is_some_and(|f| all(listbox, |n| std::ptr::eq(n, f)).len() == 1);
-        let active = match (self.p.focus, focused) {
-            (FocusModel::RovingItems, Some(f)) if in_listbox && f["role"] == OPTION => {
-                f["name"].as_str().map(String::from)
-            }
+        let active_node = match (self.p.focus, focused) {
+            (FocusModel::RovingItems, Some(f)) if in_listbox && f["role"] == OPTION => Some(f),
             (FocusModel::ActiveDescendant, Some(f)) if std::ptr::eq(f, listbox) => {
                 match listbox["activeDescendant"].as_str() {
                     Some(target) => {
@@ -227,13 +230,14 @@ impl<'a, S: 'static> Checker<'a, S> {
                             1,
                             found.len(),
                         )?;
-                        found[0]["name"].as_str().map(String::from)
+                        Some(*found[0])
                     }
                     None => None,
                 }
             }
             _ => None,
         };
+        let active = active_node.and_then(|n| n["name"].as_str().map(String::from));
         let selected = options
             .iter()
             .filter(|o| states(o).contains(&"selected"))
@@ -243,6 +247,8 @@ impl<'a, S: 'static> Checker<'a, S> {
             focused: focused_keys.into_iter().next(),
             in_listbox,
             active,
+            active_bounds: active_node.map(bounds),
+            view: bounds(listbox),
             selected,
             said: said(&tree),
         })
@@ -262,6 +268,12 @@ impl<'a, S: 'static> Checker<'a, S> {
             &format!("{step}: active option"),
             Some(self.name(active)),
             seen.active.as_deref(),
+        )?;
+        let shows = seen.active_bounds.is_some_and(|at| shows_in(at, seen.view));
+        self.check(
+            &format!("{step}: the active option shows in the listbox's view"),
+            true,
+            shows,
         )?;
         let selected: Vec<&str> = self.selected.iter().map(|&i| self.name(i)).collect();
         self.check(
@@ -532,16 +544,48 @@ impl<'a, S: 'static> Checker<'a, S> {
         Ok(())
     }
 
-    /// Re-entry lands on the first selected option, wherever the active option was.
+    /// Moves the active option off where Tab enters, without selecting, so re-entry can tell.
+    fn move_off_entry(&mut self, step: &str) -> Step {
+        let (at, entry) = (self.active.expect("an active option"), self.entry());
+        let (mods, moved) = if self.p.follows_focus {
+            (PRIMARY, Moved::Preserving)
+        } else {
+            (PLAIN, Moved::Plainly)
+        };
+        for (key, forward) in [(Key::Down, true), (Key::Up, false)] {
+            let to = self.beside(at, forward);
+            if to != entry && to != at {
+                return self.go_with(&format!("{step}: move off the entry"), key, mods, to, moved);
+            }
+        }
+        assert_ne!(at, entry, "the fixture has an option besides the entry");
+        Ok(())
+    }
+
+    /// Re-entry from either side lands on the first selected option, else the first enabled
+    /// one, wherever the active option was.
     fn reentry(&mut self, step: &str) -> Step {
+        let (before, after) = (self.p.before_key.clone(), self.p.after_key.clone());
+        let what = if self.selected.is_empty() {
+            "the first enabled option"
+        } else {
+            "the first selected option"
+        };
+        self.move_off_entry(step)?;
         self.press(Key::Tab, PLAIN);
-        self.focused_on(&format!("{step}: Tab leaves"), &self.p.after_key.clone())?;
+        self.focused_on(&format!("{step}: Tab leaves"), &after)?;
         self.press(Key::Tab, SHIFT);
         let entry = self.entry();
         self.expect_active_with_selection(
-            &format!(
-                "{step}: Shift+Tab comes back on the first selected option, not the last one active"
-            ),
+            &format!("{step}: Shift+Tab comes back on {what}, not the last one active"),
+            entry,
+        )?;
+        self.move_off_entry(step)?;
+        self.press(Key::Tab, SHIFT);
+        self.focused_on(&format!("{step}: Shift+Tab leaves"), &before)?;
+        self.press(Key::Tab, PLAIN);
+        self.expect_active_with_selection(
+            &format!("{step}: Tab comes back on {what}, not the last one active"),
             entry,
         )
     }
@@ -560,7 +604,6 @@ impl<'a, S: 'static> Checker<'a, S> {
             "Enter selects the active option, replacing the selection",
             next,
         )?;
-        self.go("Down", Key::Down, self.beside(next, true))?;
         self.reentry("selection")
     }
 
@@ -568,6 +611,39 @@ impl<'a, S: 'static> Checker<'a, S> {
         let at = self.active.expect("an active option");
         self.press(key, mods);
         self.toggle(at);
+        self.expect_active_with_selection(step, at)
+    }
+
+    /// Holds a key that already acted: its repeats and its release change nothing and say
+    /// nothing.
+    fn hold(&mut self, step: &str, key: Key, code: PhysicalKeyCode, mods: Mods) -> Step {
+        let at = self.active.expect("an active option");
+        self.before_input();
+        // One repeat: two that each acted would cancel out.
+        for (pressed, repeat) in [(true, true), (false, false)] {
+            let event = PhysicalInput::Key {
+                key: code,
+                mods,
+                pressed,
+                repeat,
+                text: None,
+                consumed_mods: Mods::default(),
+            };
+            let base = match &key {
+                Key::Text(t) => t.chars().next(),
+                Key::Command(c) => Some(*c),
+                _ => None,
+            };
+            self.rt.physical_key_input(
+                event,
+                KeyEvent {
+                    key: key.clone(),
+                    mods,
+                },
+                base,
+            );
+            self.rt.frame(FRAME);
+        }
         self.expect_active_with_selection(step, at)
     }
 
@@ -587,7 +663,7 @@ impl<'a, S: 'static> Checker<'a, S> {
         let found = all(listbox, |n| n["role"] == OPTION && n["name"] == name);
         self.check(&format!("{step}: one option named {name}"), 1, found.len())?;
         let at = bounds(found[0]);
-        let shows = at[1] >= view[1] - EDGE && at[1] + at[3] <= view[1] + view[3] + EDGE;
+        let shows = shows_in(at, view);
         self.check(
             &format!("{step}: {name} shows in the listbox's view"),
             true,
@@ -628,7 +704,19 @@ impl<'a, S: 'static> Checker<'a, S> {
         let space = || Key::Text(" ".into());
         self.go("Home", Key::Home, first)?;
         self.toggle_key("Space toggles the active option", space(), PLAIN)?;
+        self.hold(
+            "holding Space toggles it once",
+            space(),
+            PhysicalKeyCode::Space,
+            PLAIN,
+        )?;
         self.toggle_key("Enter toggles it back as Space does", Key::Enter, PLAIN)?;
+        self.hold(
+            "holding Enter toggles it once",
+            Key::Enter,
+            PhysicalKeyCode::Enter,
+            PLAIN,
+        )?;
         self.toggle_key("Space toggles it again", space(), PLAIN)?;
         self.go("Down", Key::Down, second)?;
         for (step, key, to) in [
@@ -684,8 +772,15 @@ impl<'a, S: 'static> Checker<'a, S> {
                 self.press(key.clone(), mods);
                 self.toggle_all();
                 self.expect_active_with_selection(&format!("{chord} {what}"), at)?;
+                self.hold(
+                    &format!("holding {chord} acts once"),
+                    key.clone(),
+                    PhysicalKeyCode::KeyA,
+                    mods,
+                )?;
             }
         }
+        self.reentry("nothing selected")?;
         self.go("End", Key::End, last)?;
         self.toggle_key("Space toggles the last option", space(), PLAIN)?;
         self.go("Home", Key::Home, first)?;
@@ -701,6 +796,21 @@ impl<'a, S: 'static> Checker<'a, S> {
         ] {
             self.press_option(step, i, held)?;
         }
-        self.reentry("multiple")
+        self.reentry("multiple")?;
+        let at = self.active.expect("an active option");
+        for what in ["selects every enabled option", "again selects none"] {
+            self.press(Key::Command('a'), PRIMARY);
+            self.toggle_all();
+            self.expect_active_with_selection(
+                &format!("right after re-entry, ⌘A {what} and the active option stays"),
+                at,
+            )?;
+        }
+        Ok(())
     }
+}
+
+/// Whether `at` lies within `view` from top to bottom, give or take [`EDGE`].
+fn shows_in(at: [f32; 4], view: [f32; 4]) -> bool {
+    at[1] >= view[1] - EDGE && at[1] + at[3] <= view[1] + view[3] + EDGE
 }

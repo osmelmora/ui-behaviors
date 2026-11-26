@@ -203,9 +203,16 @@ where
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .on_focus_change(move |s: &mut S, focused, _: &mut Tx| {
+            // Focus comes back on the first selected row, else the first enabled one. The keyboard
+            // brought it, so it scrolls into view; a press activates the row it lands on itself.
+            .on_focus_change(move |s: &mut S, focused, tx: &mut Tx| {
+                let (rows, state) = (lens.split)(s);
                 if !focused {
-                    (lens.split)(s).1.list.focus_left();
+                    state.list.focus_left();
+                } else if let Some(key) = state.list.focus_entered(rows)
+                    && tx.focus_visible()
+                {
+                    tx.scroll_into_view_in(keys.owner(), keys.row(&key));
                 }
             })
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {

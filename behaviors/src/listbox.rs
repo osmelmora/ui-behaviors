@@ -158,6 +158,18 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
         self.active.take().is_some()
     }
 
+    /// Focus came into the listbox: store the row keys act on, so a change to the selection,
+    /// such as select-all, can't move it. Returns that row's key when it stored one, for the
+    /// host to reveal: `None` when a row was already active or no row is enabled.
+    pub fn focus_entered<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C) -> Option<K> {
+        if self.active.is_some() {
+            return None;
+        }
+        let at = self.active(rows)?;
+        self.set_active(rows, at);
+        Some(rows.key(at))
+    }
+
     /// Whether row `index` reads as selected. A disabled row never does.
     pub fn is_selected<C: Collection<Key = K> + ?Sized>(&self, rows: &C, index: usize) -> bool {
         self.selection.is_selected(rows, index)
