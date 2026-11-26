@@ -5,7 +5,7 @@ use rune::{Key, Mods, PhysicalInput, Runtime};
 use serde_json::Value;
 
 use super::overlay::PatternRun;
-use super::{PatternError, PatternReport, all, bounds, middle, states};
+use super::{PatternError, PatternReport, bounds, middle, new_words, states};
 
 /// A tree view between two focusable sentinels, checked through the keyboard, the pointer,
 /// assistive-technology actions and the accessibility tree. Expected values come from the
@@ -93,7 +93,7 @@ pub enum ExpectedTreeSelection {
         /// Automatic: every key move selects the enabled row it lands on.
         follows_focus: bool,
     },
-    /// At this Rune revision it adds `Multiselectable` to the unsupported list.
+    /// Any number of rows, and the tree says `multiselectable`.
     Multiple,
 }
 
@@ -513,19 +513,6 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
         self.run.presses(step, tree, key)
     }
 
-    fn said(tree: &Value) -> String {
-        all(tree, |n| n["role"] == "status" && n.get("key").is_none())
-            .first()
-            .and_then(|n| n["name"].as_str())
-            .unwrap_or("")
-            .to_owned()
-    }
-
-    /// What was said since the announcer read `before`, without Rune's repeat marker.
-    fn new_words(now: String, before: &str) -> Option<String> {
-        (now != before).then(|| now.trim_end_matches('\u{200B}').to_owned())
-    }
-
     fn expect(&mut self, step: &str, said: Option<&str>, before: &str) -> Step<Seen> {
         let seen = self.observe(step)?;
         self.run.check(
@@ -553,7 +540,7 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
             self.run
                 .check(&format!("{step}: {key}"), expected, observed)?;
         }
-        let new = Self::new_words(Self::said(&seen.tree), before);
+        let new = new_words(super::said(&seen.tree), before);
         self.run.check(
             &format!("{step}: what was said"),
             said.map(str::to_owned),
@@ -748,7 +735,7 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
     }
 
     fn key(&mut self, step: &str, key: Key, mods: Mods) -> Step<String> {
-        let before = Self::said(&self.run.settle(step)?);
+        let before = super::said(&self.run.settle(step)?);
         self.run.key(step, key, mods)?;
         Ok(before)
     }
@@ -1122,7 +1109,7 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
     fn press_row(&mut self, step: &str, name: &str, held: Mods) -> Step<String> {
         let seen = self.reveal(step, name)?;
         let at = middle(bounds(self.row(step, &seen, name)?));
-        let before = Self::said(&seen.tree);
+        let before = super::said(&seen.tree);
         self.click_at(held, at);
         Ok(before)
     }
@@ -1141,7 +1128,7 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
     }
 
     fn press_indicator(&mut self, step: &str, name: &str, held: Mods) -> Step<String> {
-        let before = Self::said(&self.reveal(step, name)?.tree);
+        let before = super::said(&self.reveal(step, name)?.tree);
         let at = self
             .run
             .point(step, &format!("{}{name}", self.p.indicator_prefix))?;
@@ -1155,7 +1142,7 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
             .as_str()
             .unwrap_or_default()
             .to_owned();
-        let before = Self::said(&seen.tree);
+        let before = super::said(&seen.tree);
         self.run.rt.accessibility_action(&key, action, None);
         self.run.rt.frame(FRAME);
         Ok(before)
@@ -1510,7 +1497,7 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
         let observed = self.count(step, &seen.tree, &self.p.actions_key.clone())?;
         self.run
             .check(&format!("{step}: actions"), self.actions, observed)?;
-        let new = Self::new_words(Self::said(&seen.tree), before);
+        let new = new_words(super::said(&seen.tree), before);
         self.run.check(
             &format!("{step}: what was said"),
             said.map(str::to_owned),
@@ -1573,7 +1560,7 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
         let deepest = self.model.children(&inner)[0].clone();
         self.goto(step, &deepest)?;
         let tree = self.run.settle(step)?;
-        let before = Self::said(&tree);
+        let before = super::said(&tree);
         self.run
             .rt
             .accessibility_action(&app.button_key, Ak::Click, None);
@@ -1617,7 +1604,7 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
 
     fn lazy_end(&mut self, step: &str, button: &str) -> Step<String> {
         let tree = self.run.settle(step)?;
-        let before = Self::said(&tree);
+        let before = super::said(&tree);
         self.run.rt.accessibility_action(button, Ak::Click, None);
         self.run.rt.frame(FRAME);
         Ok(before)

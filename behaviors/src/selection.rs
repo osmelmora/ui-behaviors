@@ -26,14 +26,14 @@ pub enum ActivationSelection {
 }
 
 impl ActivationSelection {
-    /// A pointer press's gesture: Shift extends (adding to the selection with ⌘), ⌘ toggles,
-    /// a plain press replaces.
+    /// A pointer press's gesture: Shift, with ⌘ or without, extends from the anchor and adds the
+    /// range to the selection; any other press toggles the row. In single selection both select
+    /// the row.
     pub fn from_pointer(mods: Mods) -> Self {
-        match (mods.shift, mods.primary) {
-            (true, true) => ActivationSelection::Extend(RangeMode::Add),
-            (true, false) => ActivationSelection::Extend(RangeMode::Replace),
-            (false, true) => ActivationSelection::Toggle,
-            (false, false) => ActivationSelection::Replace,
+        if mods.shift {
+            ActivationSelection::Extend(RangeMode::Add)
+        } else {
+            ActivationSelection::Toggle
         }
     }
 }
@@ -41,9 +41,10 @@ impl ActivationSelection {
 /// What a range gesture keeps from the selection it started on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RangeMode {
-    /// The range alone: Shift.
+    /// The range alone. No key or press asks for it; an app's own input can.
     Replace,
-    /// The selection at the gesture's start plus the range: ⌘/Ctrl+Shift.
+    /// The selection at the gesture's start plus the range: Shift, with ⌘ or without, in a
+    /// listbox and a tree.
     Add,
 }
 

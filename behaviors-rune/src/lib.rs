@@ -41,8 +41,8 @@
 //! Rune runs `poll` before a frame's input, and draws no frame after one unless asked. So what
 //! the polls watch asks for the next frame when focus reaches or leaves it. Every library
 //! trigger, a popover's surface and edge stops, and a combobox's field take the adapter's
-//! focus-within callback, and a tree's host takes its focus callback. One the app set on them
-//! is replaced.
+//! focus-within callback, and a virtual listbox's and a tree's host take their focus callback.
+//! One the app set on them is replaced.
 //!
 //! Every trigger says what kind of popup it opens and, while it shows, which element. A menu
 //! row that opens a submenu owns it, a selected tab controls its panel, a tab list and a slider

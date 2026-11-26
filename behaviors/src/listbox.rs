@@ -33,6 +33,8 @@ pub enum Input<K> {
     Type(String, f64),
     /// Select every enabled row. Multi only.
     SelectAll,
+    /// Select every enabled row, or none when every one already is: ⌘A. Multi only.
+    ToggleAll,
     Clear,
     /// The clock reached a time: clears an expired typeahead query. Idempotent.
     Tick(f64),
@@ -120,7 +122,9 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
         })
     }
 
-    /// Any number of selected rows, with Shift ranges and select-all.
+    /// Any number of selected rows. Space, Enter and a press toggle a row, Shift adds the range
+    /// from the anchor to what was selected, and ⌘A selects every enabled row, then none: the
+    /// tree's rules. With `follows_focus`, a move without a modifier selects only the row moved to.
     pub fn multi(follows_focus: bool) -> Self {
         Listbox::new(Selection::Multi {
             selected: Default::default(),
@@ -146,6 +150,12 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
         self.resolve(rows)
             .or_else(|| self.selection.first(rows))
             .or_else(|| (0..rows.len()).find(|&i| !rows.disabled(i)))
+    }
+
+    /// Focus left the listbox: forget the active row, so focus comes back on the first selected
+    /// row, else the first enabled one. Idempotent. Whether anything changed.
+    pub fn focus_left(&mut self) -> bool {
+        self.active.take().is_some()
     }
 
     /// Whether row `index` reads as selected. A disabled row never does.
@@ -195,7 +205,6 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
         input: Input<K>,
     ) -> Outcome<K> {
         let active_before = self.active(rows).map(|i| rows.key(i));
-        let count_before = self.selection.is_multi().then(|| self.selected(rows).len());
         let mut changes = Changes::default();
         let from = self.active(rows);
         let handled = match input {
@@ -234,7 +243,11 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
                 changes.selection = self.selection.select_all(rows);
                 true
             }
-            Input::SelectAll => false,
+            Input::ToggleAll if self.selection.is_multi() => {
+                changes.selection = self.selection.toggle_all(rows);
+                true
+            }
+            Input::SelectAll | Input::ToggleAll => false,
             Input::Clear => {
                 changes.selection = self.selection.clear();
                 true
@@ -254,11 +267,9 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
                 });
             }
         }
-        if let Some(before) = count_before {
-            let after = self.selected(rows).len();
-            if after != before {
-                effects.push(Effect::Announce(Announcement::SelectedCount(after)));
-            }
+        if changes.selection && self.selection.is_multi() {
+            let count = self.selected(rows).len();
+            effects.push(Effect::Announce(Announcement::SelectedCount(count)));
         }
         Outcome {
             handled,
@@ -402,11 +413,8 @@ fn keymap<K>(
     if alt {
         return None;
     }
-    let range = if primary {
-        RangeMode::Add
-    } else {
-        RangeMode::Replace
-    };
+    // In multiple selection a range adds to what was selected when it began, with ⌘ or without.
+    let range = RangeMode::Add;
     let navigate = |to| {
         let selection = match (shift, primary) {
             (true, _) if !multi => return None,
@@ -438,8 +446,12 @@ fn keymap<K>(
             (false, false, false) => activate(ActivationSelection::Replace),
             _ => None,
         },
+        KeyName::Enter if multi && !primary && shift => {
+            activate(ActivationSelection::Extend(range))
+        }
+        KeyName::Enter if multi && !primary => activate(ActivationSelection::Toggle),
         KeyName::Enter if !shift && !primary => activate(ActivationSelection::Replace),
-        KeyName::Shortcut('a') if primary && !shift && multi => once(Some(Input::SelectAll)),
+        KeyName::Shortcut('a') if primary && !shift && multi => once(Some(Input::ToggleAll)),
         KeyName::Text(text) if !primary && !text.trim().is_empty() => {
             Some(Keyed::Input(Input::Type(text.to_owned(), press.now)))
         }

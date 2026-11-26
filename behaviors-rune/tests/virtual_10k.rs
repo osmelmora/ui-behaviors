@@ -292,7 +292,7 @@ fn wheel_scrolling_the_active_row_away_keeps_its_active_descendant() {
 }
 
 #[test]
-fn clicking_a_row_activates_the_row_under_the_pointer() {
+fn clicking_a_row_activates_and_toggles_the_row_under_the_pointer() {
     let mut rt = app();
     press(&mut rt, Key::Tab, PLAIN);
     for _ in 0..3 {
@@ -302,12 +302,14 @@ fn clicking_a_row_activates_the_row_under_the_pointer() {
     click_row(&mut rt, 0);
     check(&mut rt, "clicking row 0 after keyboard moves", 0, &[0]);
     click_row(&mut rt, 1);
-    check(&mut rt, "clicking row 1", 1, &[1]);
+    check(&mut rt, "clicking row 1 keeps row 0", 1, &[0, 1]);
     press(&mut rt, Key::Down, PLAIN);
     press(&mut rt, Key::Down, PLAIN);
-    check(&mut rt, "two more Downs", 3, &[1]);
+    check(&mut rt, "two more Downs", 3, &[0, 1]);
     click_row(&mut rt, 3);
-    check(&mut rt, "clicking the active row", 3, &[3]);
+    check(&mut rt, "clicking the active row", 3, &[0, 1, 3]);
+    click_row(&mut rt, 0);
+    check(&mut rt, "clicking row 0 again", 0, &[1, 3]);
 }
 
 #[test]

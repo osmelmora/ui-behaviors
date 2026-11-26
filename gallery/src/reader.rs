@@ -320,7 +320,6 @@ impl Heard {
 /// A missing kind of property, in plain words.
 pub fn what(semantics: MissingSemantics) -> &'static str {
     match semantics {
-        MissingSemantics::Multiselectable => "that it takes more than one selection",
         MissingSemantics::TooltipReadOnce => "whether a reader reads the tooltip once",
     }
 }

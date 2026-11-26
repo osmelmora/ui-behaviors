@@ -9,6 +9,7 @@
 //! a Rune that gains one shows up as a test diff.
 
 mod combobox;
+mod listbox;
 mod menus;
 mod overlay;
 mod popup;
@@ -17,6 +18,7 @@ mod tabs;
 mod tree;
 
 pub use combobox::{ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase};
+pub use listbox::{FocusModel, ListboxPattern, TypeaheadStep};
 pub use menus::{ContextMenuPattern, SubmenuPattern};
 pub use overlay::{
     DialogPattern, OverlayFixture, PopoverPattern, SelectInDialogPattern, TooltipPattern,
@@ -30,16 +32,8 @@ pub use tabs::{
 };
 pub use tree::{AppCollapse, ExpectedTreeItem, ExpectedTreeSelection, LazyBranch, TreePattern};
 
-use rune::{Key, KeyEvent, Mods, Runtime};
+use rune::Runtime;
 use serde_json::Value;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FocusModel {
-    /// Focus moves onto the options (Rune core's focus group).
-    RovingItems,
-    /// Focus stays on the listbox; `activeDescendant` names the active option.
-    ActiveDescendant,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExpectedEdge {
@@ -54,36 +48,23 @@ pub struct ExpectedOption {
     pub enabled: bool,
 }
 
-/// Text typed into the listbox, and the option it must make active.
-#[derive(Clone, Debug)]
-pub struct TypeaheadStep {
-    pub text: String,
-    /// Wait out the one-second typeahead pause first, so the text starts a new query.
-    pub after_pause: bool,
-    pub expect: String,
-}
-
-/// A single-selection listbox. It sits between two focusable sentinels so Tab traversal can prove it is one Tab stop.
-#[derive(Clone, Debug)]
-pub struct SingleListboxPattern {
-    pub listbox_key: String,
-    pub before_key: String,
-    pub after_key: String,
-    pub name: String,
-    pub focus: FocusModel,
-    pub edge: ExpectedEdge,
-    pub options: Vec<ExpectedOption>,
-    pub follows_focus: bool,
-    /// The option PageDown reaches from the first one: the host's geometry decides it.
-    pub page_down_from_first_name: Option<String>,
-    pub typeahead: Vec<TypeaheadStep>,
-}
-
 #[derive(Clone, Debug)]
 pub enum Pattern {
-    SingleListbox(SingleListboxPattern),
-    /// Not checked yet: always `UnsupportedSemantics` (`Multiselectable`), never success.
-    MultiListbox,
+    /// A listbox of one selected option at most: roles and names, option positions, set size,
+    /// disabled and explicit selected states, not `multiselectable`, one Tab stop in both
+    /// directions, entered on the selected option, else the first enabled one, even after focus
+    /// moved off it, arrows at both edges, Home/End, PageDown, the fixture's typeahead script,
+    /// Space and Enter, and that the active option exists exactly once under the listbox after
+    /// every step.
+    SingleListbox(ListboxPattern),
+    /// A listbox of any number of selected options, by the tree's rules. It is
+    /// `multiselectable`, every single-selection check above but Space and Enter runs, and
+    /// then: Space, Enter and a press toggle an option, Shift with a move, Space, Enter or a
+    /// press adds the range from the anchor to what was selected when the range began, ⌘ with a
+    /// move moves without selecting, ⌘A (and Control+A on macOS) selects every enabled option and
+    /// again none, each change says the new count, and focus comes back on the first selected
+    /// option.
+    MultiListbox(ListboxPattern),
     /// A select-only combobox, with vercel's (native) choices where they differ from the APG:
     /// typing on the closed trigger selects without opening, Up opens on the value, Tab closes
     /// and moves on, and the trigger's `hasPopup` and, while open, its `expanded` and
@@ -161,9 +142,6 @@ pub enum Pattern {
 /// Semantics a pattern requires that this Rune revision can't expose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MissingSemantics {
-    /// Multiple selection in a listbox: [`Pattern::MultiListbox`] checks nothing yet and
-    /// reports this.
-    Multiselectable,
     /// Unverified, not known to be missing: whether a screen reader reads a tooltip's words
     /// once. The tooltip is in the tree as an element and again as its trigger's description.
     TooltipReadOnce,
@@ -172,8 +150,7 @@ pub enum MissingSemantics {
 /// One property a pattern requires and the tree doesn't have.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnsupportedProperty {
-    /// The element that should carry it, `None` when the pattern as a whole can't be told
-    /// apart (a multi-select listbox reads as a single-select one).
+    /// The element that should carry it, `None` when no one element should.
     pub node_key: Option<String>,
     pub semantics: MissingSemantics,
     pub expected: String,
@@ -209,24 +186,14 @@ impl PatternReport {
     }
 }
 
-/// Runs `pattern` against the app in `rt`: roles and names, option positions, set size,
-/// disabled and explicit selected states, one Tab stop in both directions, arrows at both
-/// edges, Home/End, PageDown, the fixture's typeahead script, Space and Enter, and that the
-/// active option exists exactly once under the listbox after every step.
+/// Runs `pattern` against the app in `rt`: what each [`Pattern`] variant says it checks.
 pub fn check_pattern<S: 'static>(
     rt: &mut Runtime<S>,
     pattern: Pattern,
 ) -> Result<PatternReport, PatternError> {
     match pattern {
-        Pattern::MultiListbox => PatternReport {
-            assertions: 0,
-            unsupported: vec![UnsupportedProperty {
-                node_key: None,
-                semantics: MissingSemantics::Multiselectable,
-                expected: "true".into(),
-            }],
-        }
-        .result(),
+        Pattern::SingleListbox(p) => listbox::check(rt, &p, false),
+        Pattern::MultiListbox(p) => listbox::check(rt, &p, true),
         Pattern::Select(p) => popup::check_select(rt, &p),
         Pattern::MenuButton(p) => popup::check_menu(rt, &p),
         Pattern::Popover(p) => overlay::check_popover(rt, &p),
@@ -240,24 +207,6 @@ pub fn check_pattern<S: 'static>(
         Pattern::Tabs(p) => tabs::check(rt, &p),
         Pattern::Slider(p) => slider::check(rt, &p),
         Pattern::Tree(p) => tree::check(rt, &p),
-        Pattern::SingleListbox(p) => {
-            let mut checker = Checker {
-                rt,
-                p: &p,
-                assertions: 0,
-                expected_selected: None,
-            };
-            checker.structure()?;
-            checker.tab_stop()?;
-            checker.navigation()?;
-            checker.paging()?;
-            checker.typeahead()?;
-            checker.selection()?;
-            Ok(PatternReport {
-                assertions: checker.assertions,
-                unsupported: Vec::new(),
-            })
-        }
     }
 }
 
@@ -269,353 +218,18 @@ const PAUSE: f64 = 1.5;
 const LISTBOX: &str = "list-box";
 const OPTION: &str = "list-box-option";
 
-struct Checker<'a, S: 'static> {
-    rt: &'a mut Runtime<S>,
-    p: &'a SingleListboxPattern,
-    assertions: usize,
-    expected_selected: Option<usize>,
+/// What the announcer last said: the text of Rune's own status node, which has no key.
+fn said(tree: &Value) -> String {
+    all(tree, |n| n["role"] == "status" && n.get("key").is_none())
+        .first()
+        .and_then(|n| n["name"].as_str())
+        .unwrap_or("")
+        .to_owned()
 }
 
-struct Seen {
-    focused: Option<String>,
-    in_listbox: bool,
-    active: Option<String>,
-    selected: Vec<String>,
-}
-
-impl<'a, S: 'static> Checker<'a, S> {
-    fn check<T: PartialEq + std::fmt::Debug>(
-        &mut self,
-        step: &str,
-        expected: T,
-        observed: T,
-    ) -> Result<(), PatternError> {
-        self.assertions += 1;
-        if expected == observed {
-            return Ok(());
-        }
-        Err(PatternError::Assertion {
-            step: step.to_owned(),
-            expected: format!("{expected:?}"),
-            observed: format!("{observed:?}"),
-        })
-    }
-
-    fn settle(&mut self, step: &str) -> Result<Value, PatternError> {
-        let mut tree = self.rt.accessibility_json();
-        for _ in 0..SETTLE_FRAMES {
-            self.rt.frame(FRAME);
-            let next = self.rt.accessibility_json();
-            if next == tree {
-                return Ok(next);
-            }
-            tree = next;
-        }
-        Err(PatternError::DidNotSettle {
-            step: step.to_owned(),
-        })
-    }
-
-    fn press(&mut self, key: Key, shift: bool) {
-        self.rt.key(KeyEvent {
-            key,
-            mods: Mods {
-                shift,
-                ..Mods::default()
-            },
-        });
-        self.rt.frame(FRAME);
-    }
-
-    fn listbox<'t>(&mut self, step: &str, tree: &'t Value) -> Result<&'t Value, PatternError> {
-        let found = all(tree, |n| n["key"] == self.p.listbox_key.as_str());
-        self.check(step, 1, found.len())?;
-        Ok(found[0])
-    }
-
-    fn observe(&mut self, step: &str) -> Result<Seen, PatternError> {
-        let tree = self.settle(step)?;
-        let listbox = self.listbox(step, &tree)?;
-        let options = all(listbox, |n| n["role"] == OPTION);
-        let focused_nodes = all(&tree, |n| states(n).contains(&"focused"));
-        let focused_elements: Vec<String> = self
-            .rt
-            .elements()
-            .into_iter()
-            .filter(|e| e.focused)
-            .filter_map(|e| e.key)
-            .collect();
-        let focused_keys: Vec<String> = focused_nodes
-            .iter()
-            .filter_map(|n| n["key"].as_str())
-            .map(String::from)
-            .collect();
-        self.check(
-            &format!("{step}: elements() and the tree agree on focus"),
-            &focused_elements,
-            &focused_keys,
-        )?;
-        let focused = focused_nodes.first().copied();
-        let in_listbox = focused.is_some_and(|f| all(listbox, |n| std::ptr::eq(n, f)).len() == 1);
-        let active = match (self.p.focus, focused) {
-            (FocusModel::RovingItems, Some(f)) if in_listbox && f["role"] == OPTION => {
-                f["name"].as_str().map(String::from)
-            }
-            (FocusModel::ActiveDescendant, Some(f)) if std::ptr::eq(f, listbox) => {
-                match listbox["activeDescendant"].as_str() {
-                    Some(target) => {
-                        let found: Vec<_> = options.iter().filter(|o| o["key"] == target).collect();
-                        self.check(
-                            &format!("{step}: the active descendant exists once under the listbox"),
-                            1,
-                            found.len(),
-                        )?;
-                        found[0]["name"].as_str().map(String::from)
-                    }
-                    None => None,
-                }
-            }
-            _ => None,
-        };
-        let selected = options
-            .iter()
-            .filter(|o| states(o).contains(&"selected"))
-            .filter_map(|o| o["name"].as_str().map(String::from))
-            .collect();
-        Ok(Seen {
-            focused: focused_keys.into_iter().next(),
-            in_listbox,
-            active,
-            selected,
-        })
-    }
-
-    fn expect_active_with_selection(
-        &mut self,
-        step: &str,
-        active: usize,
-    ) -> Result<(), PatternError> {
-        let seen = self.observe(step)?;
-        self.check(
-            &format!("{step}: focus is in the listbox"),
-            true,
-            seen.in_listbox,
-        )?;
-        self.check(
-            &format!("{step}: active option"),
-            Some(self.name(active)),
-            seen.active.as_deref(),
-        )?;
-        let selected: Vec<&str> = self
-            .expected_selected
-            .iter()
-            .map(|&i| self.name(i))
-            .collect();
-        self.check(
-            &format!("{step}: selected options"),
-            selected,
-            seen.selected.iter().map(String::as_str).collect(),
-        )
-    }
-
-    fn focused_on(&mut self, step: &str, key: &str) -> Result<(), PatternError> {
-        let seen = self.observe(step)?;
-        self.check(step, Some(key), seen.focused.as_deref())
-    }
-
-    fn go(&mut self, step: &str, key: Key, to: usize) -> Result<(), PatternError> {
-        self.press(key, false);
-        if self.p.follows_focus {
-            self.expected_selected = Some(to);
-        }
-        self.expect_active_with_selection(step, to)
-    }
-
-    fn name(&self, i: usize) -> &'a str {
-        let p: &'a SingleListboxPattern = self.p;
-        &p.options[i].name
-    }
-
-    fn index(&self, name: &str) -> usize {
-        self.p
-            .options
-            .iter()
-            .position(|o| o.name == name)
-            .unwrap_or_else(|| panic!("fixture has no option named {name}"))
-    }
-
-    fn enabled(&self) -> Vec<usize> {
-        (0..self.p.options.len())
-            .filter(|&i| self.p.options[i].enabled)
-            .collect()
-    }
-
-    fn beside(&self, from: usize, forward: bool) -> usize {
-        let enabled = self.enabled();
-        let at = enabled
-            .iter()
-            .position(|&i| i == from)
-            .expect("from is enabled");
-        let n = enabled.len();
-        let next = match (forward, self.p.edge) {
-            (true, ExpectedEdge::Wrap) => (at + 1) % n,
-            (false, ExpectedEdge::Wrap) => (at + n - 1) % n,
-            (true, ExpectedEdge::Clamp) => (at + 1).min(n - 1),
-            (false, ExpectedEdge::Clamp) => at.saturating_sub(1),
-        };
-        enabled[next]
-    }
-
-    fn structure(&mut self) -> Result<(), PatternError> {
-        let step = "structure";
-        let tree = self.settle(step)?;
-        let listbox = self.listbox(step, &tree)?;
-        self.check(
-            "listbox role",
-            LISTBOX,
-            listbox["role"].as_str().unwrap_or_default(),
-        )?;
-        self.check(
-            "listbox name",
-            self.p.name.as_str(),
-            listbox["name"].as_str().unwrap_or_default(),
-        )?;
-        let options = with_parents(listbox, |n| n["role"] == OPTION);
-        let names: Vec<&str> = options
-            .iter()
-            .map(|(o, _)| o["name"].as_str().unwrap_or_default())
-            .collect();
-        let expected: Vec<&str> = self.p.options.iter().map(|o| o.name.as_str()).collect();
-        self.check("option names, in order", expected, names)?;
-        let n = self.p.options.len();
-        for (i, (option, parent)) in options.iter().enumerate() {
-            let name = self.name(i);
-            let states = states(option);
-            self.check(
-                &format!("{name}: position"),
-                Some(i as u64 + 1),
-                option["position"].as_u64(),
-            )?;
-            // Rune puts the set size on the options' semantic parent, not on each option.
-            self.check(
-                &format!("{name}: set size on its parent"),
-                Some(n as u64),
-                parent.and_then(|p| p["setSize"].as_u64()),
-            )?;
-            self.check(
-                &format!("{name}: disabled"),
-                !self.p.options[i].enabled,
-                states.contains(&"disabled"),
-            )?;
-            let explicit = states.contains(&"selected") || states.contains(&"unselected");
-            self.check(&format!("{name}: explicit selected state"), true, explicit)?;
-        }
-        self.expected_selected = options
-            .iter()
-            .position(|(o, _)| states(o).contains(&"selected"));
-        Ok(())
-    }
-
-    fn tab_stop(&mut self) -> Result<(), PatternError> {
-        let (before, after) = (self.p.before_key.clone(), self.p.after_key.clone());
-        let entry = self.expected_selected.unwrap_or(self.enabled()[0]);
-        let focus = before.clone();
-        self.rt.update(move |_, tx| tx.focus(focus, true));
-        self.rt.frame(FRAME);
-        self.focused_on("focus starts on the sentinel before", &before)?;
-        self.press(Key::Tab, false);
-        self.expect_active_with_selection(
-            "Tab enters on the selected option, else the first enabled one",
-            entry,
-        )?;
-        self.press(Key::Tab, false);
-        self.focused_on("a second Tab leaves the listbox: one Tab stop", &after)?;
-        self.press(Key::Tab, true);
-        self.expect_active_with_selection("Shift+Tab re-enters on the same option", entry)?;
-        self.press(Key::Tab, true);
-        self.focused_on(
-            "a second Shift+Tab leaves the listbox: one Tab stop",
-            &before,
-        )?;
-        self.press(Key::Tab, false);
-        self.expect_active_with_selection("Tab enters again", entry)
-    }
-
-    fn navigation(&mut self) -> Result<(), PatternError> {
-        let enabled = self.enabled();
-        let (first, last) = (enabled[0], enabled[enabled.len() - 1]);
-        self.go("Home", Key::Home, first)?;
-        self.go(
-            "Down skips disabled options",
-            Key::Down,
-            self.beside(first, true),
-        )?;
-        self.go("Up", Key::Up, first)?;
-        self.go("Up at the first option", Key::Up, self.beside(first, false))?;
-        self.go("End", Key::End, last)?;
-        self.go(
-            "Down at the last option",
-            Key::Down,
-            self.beside(last, true),
-        )?;
-        self.go("Home", Key::Home, first)
-    }
-
-    fn paging(&mut self) -> Result<(), PatternError> {
-        let Some(name) = self.p.page_down_from_first_name.clone() else {
-            return Ok(());
-        };
-        let first = self.enabled()[0];
-        self.go("Home", Key::Home, first)?;
-        self.go(
-            "PageDown from the first option",
-            Key::PageDown,
-            self.index(&name),
-        )?;
-        self.go("Home", Key::Home, first)
-    }
-
-    fn typeahead(&mut self) -> Result<(), PatternError> {
-        self.go("Home", Key::Home, self.enabled()[0])?;
-        let p = self.p;
-        for step in &p.typeahead {
-            if step.after_pause {
-                self.rt.frame(PAUSE);
-            }
-            let to = self.index(&step.expect);
-            let pause = if step.after_pause {
-                "after a pause, "
-            } else {
-                ""
-            };
-            self.go(
-                &format!("{pause}typing {:?}", step.text),
-                Key::Text(step.text.clone()),
-                to,
-            )?;
-        }
-        Ok(())
-    }
-
-    fn selection(&mut self) -> Result<(), PatternError> {
-        let first = self.enabled()[0];
-        let next = self.beside(first, true);
-        self.go("Home", Key::Home, first)?;
-        self.press(Key::Text(" ".into()), false);
-        self.expected_selected = Some(first);
-        self.expect_active_with_selection("Space selects the active option", first)?;
-        self.go("Down", Key::Down, next)?;
-        self.press(Key::Enter, false);
-        self.expected_selected = Some(next);
-        self.expect_active_with_selection(
-            "Enter selects the active option, replacing the selection",
-            next,
-        )?;
-        self.press(Key::Tab, false);
-        self.focused_on("Tab leaves", &self.p.after_key.clone())?;
-        self.press(Key::Tab, true);
-        self.expect_active_with_selection("Shift+Tab returns to the selected option", next)
-    }
+/// What was said since the announcer read `before`, without Rune's repeat marker.
+fn new_words(now: String, before: &str) -> Option<String> {
+    (now != before).then(|| now.trim_end_matches('\u{200B}').to_owned())
 }
 
 fn states(v: &Value) -> Vec<&str> {

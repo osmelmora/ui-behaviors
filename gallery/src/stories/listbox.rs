@@ -3,7 +3,7 @@
 
 use behaviors::{Item, Listbox};
 use behaviors_rune::testing::{
-    ExpectedEdge, ExpectedOption, FocusModel, Pattern, SingleListboxPattern, TypeaheadStep,
+    ExpectedEdge, ExpectedOption, FocusModel, ListboxPattern, Pattern, TypeaheadStep,
 };
 use behaviors_rune::{
     NativeListbox, NativeState, RowHeight, RowView, VirtualListbox, VirtualState, lens,
@@ -77,8 +77,8 @@ fn typed(text: &str, after_pause: bool, expect: &str) -> TypeaheadStep {
     }
 }
 
-fn pattern(rows: &[Fruit], focus: FocusModel) -> Pattern {
-    Pattern::SingleListbox(SingleListboxPattern {
+fn listbox(rows: &[Fruit], focus: FocusModel) -> ListboxPattern {
+    ListboxPattern {
         listbox_key: "fruit".into(),
         before_key: "before".into(),
         after_key: "after".into(),
@@ -104,7 +104,11 @@ fn pattern(rows: &[Fruit], focus: FocusModel) -> Pattern {
             typed("l", false, "Blueberry"),
             typed("a", true, "Apple"),
         ],
-    })
+    }
+}
+
+fn pattern(rows: &[Fruit], focus: FocusModel) -> Pattern {
+    Pattern::SingleListbox(listbox(rows, focus))
 }
 
 const SCRIPT: &[Step] = &[
@@ -256,7 +260,7 @@ pub static VIRTUAL: Def<VirtualStory> = Def {
             apply: |s| s.state = Listbox::multi(false).into(),
             start: "before",
             script: MULTIPLE,
-            pattern: |_| Pattern::MultiListbox,
+            pattern: |s| Pattern::MultiListbox(listbox(&s.rows, FocusModel::ActiveDescendant)),
         },
     ],
 };

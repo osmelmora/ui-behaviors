@@ -37,11 +37,7 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Lists/Native listbox", "Single", Pass),
     ("Lists/Native listbox", "Banana selected", Pass),
     ("Lists/Virtual listbox", "Single", Pass),
-    (
-        "Lists/Virtual listbox",
-        "Multiple",
-        Missing(&[Multiselectable]),
-    ),
+    ("Lists/Virtual listbox", "Multiple", Pass),
     ("Lists/Tree", "Single", Pass),
     ("Lists/Tree", "Multiple", Pass),
     ("Lists/Tree", "Right to left", Pass),

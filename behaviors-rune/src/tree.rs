@@ -424,7 +424,7 @@ where
     }
 
     fn key(&self, s: &mut S, ev: &KeyEvent, tx: &mut Tx, dir: LayoutDirection) -> bool {
-        let Some(press) = keys::tree_press(ev, tx) else {
+        let Some(press) = keys::press_with_control(ev, tx) else {
             return false;
         };
         let (outline, state) = (self.lens.split)(s);

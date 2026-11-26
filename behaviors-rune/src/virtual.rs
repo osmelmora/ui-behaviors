@@ -203,8 +203,13 @@ where
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
+            .on_focus_change(move |s: &mut S, focused, _: &mut Tx| {
+                if !focused {
+                    (lens.split)(s).1.list.focus_left();
+                }
+            })
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                let Some(press) = keys::press(ev, tx) else {
+                let Some(press) = keys::press_with_control(ev, tx) else {
                     return false;
                 };
                 let (rows, state) = (lens.split)(s);

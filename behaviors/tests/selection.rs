@@ -86,15 +86,28 @@ const SCRIPTS: &[Script] = &[
         ],
     },
     Script {
-        rule: "multi: a Shift range replaces the selection; ⌘Shift adds to it",
+        rule: "multi: a Shift range adds to the selection it began on, with ⌘ or without",
         listbox: || Listbox::multi(false),
         steps: &[
             step(Space, PLAIN, &["Apple"], "Apple"),
             step(Down, PRIMARY, &["Apple"], "Banana"),
             step(Down, PRIMARY, &["Apple"], "Blueberry"),
             step(Space, PLAIN, &["Apple", "Blueberry"], "Blueberry"),
+            step(Down, SHIFT, &["Apple", "Blueberry", "Cherry"], "Cherry"),
+            step(Up, SHIFT, &["Apple", "Blueberry"], "Blueberry"),
             step(Down, PRIMARY_SHIFT, &["Apple", "Blueberry", "Cherry"], "Cherry"),
-            step(Up, SHIFT, &["Blueberry"], "Blueberry"),
+        ],
+    },
+    Script {
+        rule: "multi: Enter toggles as Space does, and Shift+Enter extends",
+        listbox: || Listbox::multi(false),
+        steps: &[
+            step(Enter, PLAIN, &["Apple"], "Apple"),
+            step(Enter, PLAIN, &[], "Apple"),
+            step(Enter, PLAIN, &["Apple"], "Apple"),
+            step(Down, PLAIN, &["Apple"], "Banana"),
+            step(Down, PLAIN, &["Apple"], "Blueberry"),
+            step(Enter, SHIFT, &["Apple", "Banana", "Blueberry"], "Blueberry"),
         ],
     },
     Script {
@@ -172,12 +185,14 @@ fn single_mode_leaves_range_keys_and_select_all_alone() {
         );
     }
     assert!(!lb.apply(&rows, Input::SelectAll).handled);
+    assert!(!lb.apply(&rows, Input::ToggleAll).handled);
 }
 
 #[test]
-fn select_all_selects_the_enabled_rows_and_announces_the_count() {
+fn command_a_selects_the_enabled_rows_then_none_and_announces_the_count() {
     let rows = rows(FRUIT);
     let mut lb = Listbox::multi(false);
+    let _ = key(&mut lb, &rows, Space, PLAIN);
     let out = key(&mut lb, &rows, KeyName::Shortcut('a'), PRIMARY);
     assert!(out.handled && out.changes.selection);
     assert_eq!(
@@ -189,11 +204,29 @@ fn select_all_selects_the_enabled_rows_and_announces_the_count() {
         [Effect::Announce(Announcement::SelectedCount(4))]
     );
     let again = key(&mut lb, &rows, KeyName::Shortcut('a'), PRIMARY);
-    assert!(again.handled && !again.changes.selection && again.effects.is_empty());
+    assert!(again.handled && again.changes.selection);
+    assert!(selected(&lb, &rows).is_empty());
+    assert_eq!(
+        again.effects,
+        [Effect::Announce(Announcement::SelectedCount(0))]
+    );
 }
 
 #[test]
-fn the_selected_count_is_announced_only_when_it_changes() {
+fn the_apps_select_all_selects_every_enabled_row_and_never_none() {
+    let rows = rows(FRUIT);
+    let mut lb = Listbox::multi(false);
+    assert!(lb.apply(&rows, Input::SelectAll).changes.selection);
+    let again = lb.apply(&rows, Input::SelectAll);
+    assert!(again.handled && !again.changes.selection && again.effects.is_empty());
+    assert_eq!(
+        selected(&lb, &rows),
+        ["Apple", "Banana", "Blueberry", "Cherry"]
+    );
+}
+
+#[test]
+fn the_selected_count_is_announced_only_when_the_selection_changes() {
     let rows = rows(FRUIT);
     let mut lb = Listbox::multi(false);
     let out = key(&mut lb, &rows, Space, PLAIN);
@@ -201,10 +234,21 @@ fn the_selected_count_is_announced_only_when_it_changes() {
         out.effects,
         [Effect::Announce(Announcement::SelectedCount(1))]
     );
-    let out = key(&mut lb, &rows, Enter, PLAIN);
+    let out = key(&mut lb, &rows, Down, PLAIN);
+    assert!(
+        !out.effects
+            .contains(&Effect::Announce(Announcement::SelectedCount(1))),
+        "a move selects nothing"
+    );
+    let out = key(&mut lb, &rows, Space, SHIFT);
+    assert!(
+        out.effects
+            .contains(&Effect::Announce(Announcement::SelectedCount(2)))
+    );
+    let out = key(&mut lb, &rows, Space, SHIFT);
     assert!(
         out.effects.is_empty(),
-        "Enter on the one selected row changes no count"
+        "the same range again changes nothing"
     );
     let out = lb.apply(&rows, Input::Clear);
     assert_eq!(
@@ -278,7 +322,7 @@ fn a_none_listbox_moves_but_never_selects() {
 }
 
 #[test]
-fn pointer_presses_replace_toggle_and_extend() {
+fn pointer_presses_toggle_and_extend() {
     let rows = rows(FRUIT);
     let mut lb = Listbox::multi(false);
     let mut click = |label, mods| {
@@ -295,10 +339,30 @@ fn pointer_presses_replace_toggle_and_extend() {
     };
     assert_eq!(click("Apple", PLAIN), ["Apple"]);
     assert_eq!(click("Banana", PRIMARY), ["Apple", "Banana"]);
-    assert_eq!(click("Cherry", SHIFT), ["Banana", "Blueberry", "Cherry"]);
+    assert_eq!(click("Apple", PLAIN), ["Banana"]);
+    assert_eq!(click("Apple", PLAIN), ["Apple", "Banana"]);
+    // The anchor is Apple, the row pressed last; the range adds to what was selected.
+    assert_eq!(click("Blueberry", SHIFT), ["Apple", "Banana", "Blueberry"]);
     assert_eq!(
-        click("Apple", PRIMARY_SHIFT),
+        click("Cherry", PRIMARY_SHIFT),
         ["Apple", "Banana", "Blueberry", "Cherry"]
     );
-    assert_eq!(click("Blueberry", PLAIN), ["Blueberry"]);
+    assert_eq!(click("Blueberry", PLAIN), ["Apple", "Banana", "Cherry"]);
+}
+
+#[test]
+fn in_single_selection_any_press_selects_the_row() {
+    let rows = rows(FRUIT);
+    let mut lb = Listbox::single(false);
+    for (label, mods) in [("Banana", PLAIN), ("Banana", PRIMARY), ("Cherry", SHIFT)] {
+        let gesture = ActivationSelection::from_pointer(mods);
+        let _ = lb.apply(
+            &rows,
+            Input::Activate {
+                key: label,
+                gesture,
+            },
+        );
+        assert_eq!(selected(&lb, &rows), [label], "{label} {mods:?}");
+    }
 }

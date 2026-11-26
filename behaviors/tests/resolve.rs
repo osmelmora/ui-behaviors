@@ -59,6 +59,22 @@ fn a_now_disabled_active_row_moves_to_the_next_enabled_row() {
 }
 
 #[test]
+fn after_focus_leaves_keys_act_on_the_first_selected_row_else_the_first_enabled() {
+    let rows = rows(FRUIT);
+    let mut lb = Listbox::multi(false);
+    assert!(!lb.focus_left(), "nothing active yet");
+    let _ = key(&mut lb, &rows, KeyName::End, PLAIN);
+    assert!(lb.focus_left());
+    assert_eq!(active(&lb, &rows), Some("Apple"));
+    go(&mut lb, &rows, "Blueberry");
+    let _ = key(&mut lb, &rows, KeyName::Space, PLAIN);
+    let _ = key(&mut lb, &rows, KeyName::Down, PLAIN);
+    assert!(lb.focus_left());
+    assert_eq!(active(&lb, &rows), Some("Blueberry"));
+    assert!(!lb.focus_left(), "a second call changes nothing");
+}
+
+#[test]
 fn a_deleted_selected_key_disappears_from_the_selection() {
     let mut rows = rows(FRUIT);
     let mut lb = Listbox::multi(false);

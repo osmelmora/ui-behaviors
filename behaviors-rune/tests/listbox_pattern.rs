@@ -1,7 +1,7 @@
 use behaviors::{Item, Listbox};
 use behaviors_rune::testing::{
-    ExpectedEdge, ExpectedOption, FocusModel, MissingSemantics, Pattern, PatternError,
-    SingleListboxPattern, TypeaheadStep, check_pattern,
+    ExpectedEdge, ExpectedOption, FocusModel, ListboxPattern, Pattern, PatternError, TypeaheadStep,
+    check_pattern,
 };
 use behaviors_rune::{NativeListbox, NativeState, RowHeight, VirtualListbox, VirtualState, lens};
 use rune::{Cx, El, Env, Runtime, Tx, col, el, text};
@@ -38,6 +38,7 @@ impl Item for Fruit {
 enum Mode {
     Native,
     Virtual,
+    VirtualMulti,
 }
 
 struct App {
@@ -76,7 +77,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let host = col().size(220.0, 3.0 * ROW_HEIGHT);
     let list = match s.mode {
         Mode::Native => native().view(s, cx, host, "Fruit"),
-        Mode::Virtual => virtualized().view(s, cx, host, "Fruit"),
+        Mode::Virtual | Mode::VirtualMulti => virtualized().view(s, cx, host, "Fruit"),
     };
     col()
         .size(240.0, 180.0)
@@ -94,7 +95,10 @@ fn fixture(mode: Mode) -> Runtime<App> {
     let app = App {
         rows,
         mounted: NativeState::single(None, false),
-        windowed: Listbox::single(false).into(),
+        windowed: match mode {
+            Mode::VirtualMulti => Listbox::multi(false).into(),
+            _ => Listbox::single(false).into(),
+        },
         mode,
     };
     let mut rt = Runtime::new(app, view, (240.0, 180.0), Env::default());
@@ -113,8 +117,8 @@ fn typed(text: &str, after_pause: bool, expect: &str) -> TypeaheadStep {
     }
 }
 
-fn pattern(focus: FocusModel) -> SingleListboxPattern {
-    SingleListboxPattern {
+fn pattern(focus: FocusModel) -> ListboxPattern {
+    ListboxPattern {
         listbox_key: "fruit".into(),
         before_key: "before".into(),
         after_key: "after".into(),
@@ -177,13 +181,40 @@ fn the_pattern_fails_a_listbox_that_breaks_it() {
 }
 
 #[test]
-fn multi_listbox_conformance_is_a_capability_error() {
+fn multi_select_virtual_listbox_passes_the_multi_listbox_pattern() {
+    let mut rt = fixture(Mode::VirtualMulti);
+    let report = check_pattern(
+        &mut rt,
+        Pattern::MultiListbox(pattern(FocusModel::ActiveDescendant)),
+    )
+    .unwrap();
+    assert!(report.assertions > 200, "{} assertions", report.assertions);
+}
+
+#[test]
+fn the_multi_pattern_fails_a_single_select_listbox() {
     let mut rt = fixture(Mode::Virtual);
-    let Err(PatternError::UnsupportedSemantics(report)) =
-        check_pattern(&mut rt, Pattern::MultiListbox)
-    else {
-        panic!("a multi-select listbox can't conform at this Rune revision");
-    };
-    let missing: Vec<_> = report.unsupported.iter().map(|p| p.semantics).collect();
-    assert_eq!(missing, [MissingSemantics::Multiselectable]);
+    let err = check_pattern(
+        &mut rt,
+        Pattern::MultiListbox(pattern(FocusModel::ActiveDescendant)),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&err, PatternError::Assertion { step, .. } if step == "listbox: multiselectable"),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn the_single_pattern_fails_a_multi_select_listbox() {
+    let mut rt = fixture(Mode::VirtualMulti);
+    let err = check_pattern(
+        &mut rt,
+        Pattern::SingleListbox(pattern(FocusModel::ActiveDescendant)),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&err, PatternError::Assertion { step, .. } if step == "listbox: multiselectable"),
+        "{err:?}"
+    );
 }

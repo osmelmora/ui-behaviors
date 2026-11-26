@@ -36,10 +36,10 @@ pub(crate) fn press<'a>(ev: &'a KeyEvent, tx: &Tx) -> Option<KeyPress<'a>> {
     })
 }
 
-/// [`press`], plus Control on text without ⌘ as the primary modifier: macOS sends a tree's
-/// Ctrl+A and Ctrl+Space as `Text` with only `ctrl`, which [`press`] leaves to the app. Off
-/// macOS Control already arrives with `cmd`, so this changes nothing there.
-pub(crate) fn tree_press<'a>(ev: &'a KeyEvent, tx: &Tx) -> Option<KeyPress<'a>> {
+/// [`press`], plus Control on text without ⌘ as the primary modifier, for what selects several
+/// rows: macOS sends Ctrl+A and Ctrl+Space as `Text` with only `ctrl`, which [`press`] leaves
+/// to the app. Off macOS Control already arrives with `cmd`, so this changes nothing there.
+pub(crate) fn press_with_control<'a>(ev: &'a KeyEvent, tx: &Tx) -> Option<KeyPress<'a>> {
     if !(ev.mods.ctrl && !ev.mods.cmd && !ev.mods.logo) {
         return press(ev, tx);
     }
