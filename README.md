@@ -1,0 +1,170 @@
+# ui-behaviors
+
+How UI widgets behave, without how they look: keyboard, focus, selection, typeahead, popups and
+accessibility for the widgets of the [WAI-ARIA Authoring Practices], in Rust.
+
+- **`ui-behaviors`** holds the state machines. It draws nothing and depends on nothing. A host,
+  such as an adapter for a UI toolkit, feeds it inputs and carries out what it returns.
+- **`rune-ui-behaviors`** binds them to [Rune] core. It builds each widget's element tree, wires
+  its keys, focus and accessibility, and leaves every pixel to the app. Its `testing` module
+  checks an app's widgets against the WAI-ARIA patterns.
+
+<p>
+  <img src="gallery/media/menus-menu-button.png" width="49%" alt="A menu button open on a menu with two open submenus">
+  <img src="gallery/media/lists-tree.png" width="49%" alt="A tree with expanded folders and a loaded shared drive">
+</p>
+
+The pictures are from the gallery, which draws every widget plainly (`cargo gallery`, below).
+
+## Widgets
+
+| Widget | What it is |
+| --- | --- |
+| `NativeListbox` | A listbox with every row mounted, on Rune core's own listbox keys. None or one selected. |
+| `VirtualListbox` | A listbox of any length over virtual rows, with one Tab stop and an active descendant. None, one or many selected. |
+| `Select` | A trigger that opens a listbox of options. |
+| `MenuButton` | A trigger that opens a menu, with submenus to any depth. |
+| `ContextMenu` | The same menu, opened from an area by a right-click, the Menu key or Shift+F10. |
+| `Dialog` | A modal dialog, or its alert form. |
+| `Popover` | A popup of the app's own content, non-modal unless made modal. |
+| `Combobox` | A text field with a list of options that typing filters, with or without inline completion. |
+| `Tooltip` | A hint beside a trigger, on hover and keyboard focus. |
+| `Tabs` | A strip of tabs and the selected tab's panel, with automatic or manual activation. |
+| `Slider` | A track with one or more thumbs. |
+| `Tree` | An outline of rows that expand and collapse, of any size, whose branches can load their children. |
+
+Popups nest and close in the right order, focus returns where it should, and every popup's state
+lives in one `Overlays` per window.
+
+## Status
+
+- **0.1, the first release.** The API can change between minor versions while it is 0.x, and
+  [cargo-semver-checks] decides each version's bump.
+- **Rune.** `rune-ui-behaviors` pins Rune's `dev` branch at a revision, which moves only with a
+  release of this crate.
+- **Where it runs.** All the tests run on macOS on Apple Silicon, and CI runs them on Linux arm64.
+  Windows is untested.
+- **What Rune can't say yet.** The pattern check reports the properties a pattern requires that
+  this Rune revision can't expose. Today there is one: whether a screen reader reads a tooltip
+  once.
+- **Oldest Rust.** `ui-behaviors` builds on Rust 1.88, and `rune-ui-behaviors` on 1.95, as Rune
+  does.
+
+## Using rune-ui-behaviors in your app
+
+Releases are git tags, not crates.io releases, because Rune itself is on GitHub only. Depend on a
+tag, and on Rune at the revision that tag pins, with the features your app needs:
+
+```toml
+[dependencies]
+rune-ui-behaviors = { git = "https://github.com/osmelmora/ui-behaviors", tag = "v0.1.0" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
+
+# Rune's own patches, from the same revision. Cargo doesn't take patches from a dependency, so an
+# app copies them into its workspace root's Cargo.toml.
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
+```
+
+`rune_ui_behaviors::ui_behaviors` re-exports the state machines, so the app needs no second
+dependency for them. On Linux, Rune needs the development packages its README lists under "Linux",
+such as `libxkbcommon-dev` and `libwayland-dev` on Debian and Ubuntu.
+
+[`examples/consumer`](examples/consumer) is an app set up this way, in a workspace of its own. Its
+test holds this section's revision and patches to the ones this repository builds with.
+
+## An example
+
+Tabs over an app's sections. The app owns its rows and the widget's state, and a lens tells the
+widget where they are. The widget draws each tab with the app's own closure.
+
+```rust
+use rune_ui_behaviors::rune::{Cx, El, col, text};
+use rune_ui_behaviors::ui_behaviors::{self, Item, LayoutDirection};
+use rune_ui_behaviors::{Panel, Tabs, lens};
+
+struct Section(&'static str);
+
+impl Item for Section {
+    type Key = &'static str;
+    fn key(&self) -> &'static str {
+        self.0
+    }
+    fn label(&self) -> &str {
+        self.0
+    }
+}
+
+struct App {
+    sections: Vec<Section>,
+    tabs: ui_behaviors::Tabs<&'static str>,
+}
+
+fn tabs() -> Tabs<App, Vec<Section>> {
+    Tabs::new("sections", lens!(App => sections, tabs))
+        .tab(|_, tab| text(tab.label.to_string()))
+}
+
+fn view(s: &App, cx: &mut Cx<App>) -> El {
+    let parts = tabs().view(s, cx, "Settings", LayoutDirection::LeftToRight, |section| {
+        Panel::Static(text(format!("{section} settings")))
+    });
+    col().child(parts.list).children(parts.panel)
+}
+```
+
+This is the example `rune-ui-behaviors`' docs open with, where it runs as a test: Tab focuses the
+first tab, and Right selects the next. Each widget's docs say what the app gives it and what it
+gets back. Popups also need a `Layer` as the view's root and a `Window` polled from the app's
+`poll`, as the crate docs explain.
+
+## Checking your widgets
+
+`rune_ui_behaviors::testing::check_pattern` runs a widget's WAI-ARIA pattern against a headless
+runtime of your app. It presses keys and clicks as a user and assistive technology would,
+and reads only Rune's accessibility tree, the way a screen reader does. The expected values come from your description
+of the widget and from the pattern's rules, never from `ui-behaviors`, so the check doesn't share
+the library's mistakes. It returns how many checks passed, or the step that failed with what it
+expected and what it saw.
+
+There is a check for each widget above. [`examples/consumer/tests/app.rs`](examples/consumer/tests/app.rs)
+checks a settings screen's tabs this way.
+
+## The gallery
+
+```sh
+cargo gallery
+```
+
+It opens Rune's Playground with a story for each widget and its variants, on macOS. A column
+beside each story shows the pattern check's result and what a screen reader gets at each step of
+the story's script. [`gallery/README.md`](gallery/README.md) has the stories and keys.
+
+## Without Rune
+
+`ui-behaviors` has no dependencies, so another toolkit can host it. The host turns its key events
+into a `KeyPress`, hands it over with the rows as they are now, and carries out what comes back.
+Its docs open with a listbox driven this way.
+
+## Credits
+
+The behavior follows the [WAI-ARIA Authoring Practices]. Where they leave a choice open, it mostly
+follows the choices of [vercel-labs/ui], and its docs say where it differs. It is built on [Rune].
+
+## Contributing and license
+
+[`CONTRIBUTING.md`](CONTRIBUTING.md) explains the setup, the checks and how a change lands, and
+[`SECURITY.md`](SECURITY.md) how to report a vulnerability. ui-behaviors is under the
+[MIT license](LICENSE).
+
+[WAI-ARIA Authoring Practices]: https://www.w3.org/WAI/ARIA/apg/patterns/
+[Rune]: https://github.com/anomalyco/rune
+[vercel-labs/ui]: https://github.com/vercel-labs/ui
+[cargo-semver-checks]: https://github.com/obi1kenobi/cargo-semver-checks
