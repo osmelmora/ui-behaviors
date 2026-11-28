@@ -37,7 +37,8 @@ fn big() -> Runtime<App> {
         rows_in_view: 10,
         ..Config::default()
     };
-    let mut rt = common::tree::app("", Pure::multiple(), cfg);
+    let open = (0..FOLDERS).map(folder);
+    let mut rt = common::tree::app("", Pure::multiple().with_expanded(open), cfg);
     rt.update(|s, _| {
         for f in 0..FOLDERS {
             s.files.add(None, &folder(f), Kind::Branch);
@@ -45,8 +46,6 @@ fn big() -> Runtime<App> {
                 s.files.add(Some(&folder(f)), &file(f, i), Kind::Leaf);
             }
         }
-        let open = (0..FOLDERS).map(folder);
-        s.sidebar.tree = std::mem::take(&mut s.sidebar.tree).with_expanded(open);
     });
     rt.frame(FRAME);
     rt.frame(FRAME);
@@ -63,7 +62,7 @@ fn tree_items(v: &Value, out: &mut usize) {
 }
 
 fn selected(rt: &Runtime<App>) -> usize {
-    rt.state.sidebar.tree.selected(&rt.state.files).len()
+    rt.state.sidebar.tree().selected(&rt.state.files).len()
 }
 
 fn assert_focused_and_mounted(rt: &mut Runtime<App>, step: &str, expect: &str) {
@@ -178,18 +177,19 @@ fn reads(rt: &mut Runtime<App>, input: impl FnOnce(&mut Runtime<App>)) -> Reads 
     }
 }
 
-fn on_key(rt: &mut Runtime<App>, key: KeyName<'static>, mods: ui_behaviors::Mods) {
-    let s = &mut rt.state;
+fn on_key(
+    tree: &mut Pure<String>,
+    files: &common::tree::Files,
+    key: KeyName<'static>,
+    mods: ui_behaviors::Mods,
+) {
     let press = KeyPress {
         key,
         mods,
         repeat: false,
         now: 50.0,
     };
-    let _ = s
-        .sidebar
-        .tree
-        .on_key(&s.files, &press, LayoutDirection::LeftToRight);
+    let _ = tree.on_key(files, &press, LayoutDirection::LeftToRight);
 }
 
 #[test]
@@ -226,6 +226,7 @@ fn the_work_per_call_stays_linear_in_the_visible_rows() {
         primary: true,
         ..plain_mods
     };
+    let mut pure = rt.state.sidebar.tree().clone();
     for (name, key, mods) in [
         ("Down", KeyName::Down, plain_mods),
         ("Left to the folder", KeyName::Left, plain_mods),
@@ -242,7 +243,7 @@ fn the_work_per_call_stays_linear_in_the_visible_rows() {
             listed,
             other,
             took,
-        } = reads(&mut rt, |rt| on_key(rt, key, mods));
+        } = reads(&mut rt, |rt| on_key(&mut pure, &rt.state.files, key, mods));
         report.push(format!(
             "{name}: {listed} children, {other} other reads, {took:?}"
         ));
@@ -259,11 +260,10 @@ fn the_work_per_call_stays_linear_in_the_visible_rows() {
         "Down through Rune, with its frames: {listed} children, {other} other reads, {took:?}"
     ));
     assert!(listed <= 4 * v && other <= 12 * v);
-    on_key(&mut rt, KeyName::Home, plain_mods);
-    on_key(&mut rt, KeyName::Shortcut('a'), primary);
+    on_key(&mut pure, &rt.state.files, KeyName::Home, plain_mods);
+    on_key(&mut pure, &rt.state.files, KeyName::Shortcut('a'), primary);
     for f in 1..FOLDERS {
-        let s = &mut rt.state;
-        let _ = s.sidebar.tree.apply(&s.files, Input::Collapse(folder(f)));
+        let _ = pure.apply(&rt.state.files, Input::Collapse(folder(f)));
     }
     let hidden = (FOLDERS - 1) * FILES;
     let shown = FOLDERS + FILES + 1;
@@ -271,7 +271,9 @@ fn the_work_per_call_stays_linear_in_the_visible_rows() {
         listed,
         other,
         took,
-    } = reads(&mut rt, |rt| on_key(rt, KeyName::Space, plain_mods));
+    } = reads(&mut rt, |rt| {
+        on_key(&mut pure, &rt.state.files, KeyName::Space, plain_mods)
+    });
     report.push(format!(
         "Space with {hidden} hidden selected rows: {listed} children, {other} other reads, \
          {took:?}"
@@ -281,6 +283,8 @@ fn the_work_per_call_stays_linear_in_the_visible_rows() {
         other <= 6 * shown + 3 * hidden,
         "counting hidden rows is O(depth) each: {other}"
     );
+    rt.update(|s, _| s.sidebar.replace(pure));
+    rt.frame(FRAME);
     let Reads {
         listed,
         other,

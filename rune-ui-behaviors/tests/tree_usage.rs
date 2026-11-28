@@ -652,3 +652,129 @@ fn poll_reads_the_outline_in_depth_calls_and_never_walks_it() {
         rt.state.files.other_calls.get()
     );
 }
+
+#[test]
+fn set_selection_updates_selection_without_stealing_focus_or_acting() {
+    let mut rt = single();
+    rt.update(|_, tx| tx.focus("before", true));
+    rt.frame(FRAME);
+    let mut changed = false;
+    rt.update(|s, tx| {
+        changed = sidebar(s.cfg).apply(s, Input::SetSelection(vec!["Banana".into()]), tx);
+    });
+    rt.frame(FRAME);
+    assert!(changed);
+    assert_eq!(focused(&rt), "before(ring)", "focus stays on before");
+    assert!(rt.state.actions.is_empty(), "no action ran");
+    assert!(shown(&rt, "  Banana*"));
+
+    plain(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), "sidebar(ring)");
+    assert_eq!(
+        active_descendant(&rt),
+        "Banana",
+        "Tab enters on the selected row"
+    );
+
+    // Selecting a hidden row leaves its branch collapsed and keeps focus where it is.
+    plain(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), "after(ring)");
+    rt.update(|s, tx| {
+        changed = sidebar(s.cfg).apply(s, Input::SetSelection(vec!["Beet".into()]), tx);
+    });
+    rt.frame(FRAME);
+    assert!(changed);
+    assert_eq!(focused(&rt), "after(ring)");
+    assert!(shown(&rt, "  -Roots"), "collapsed branch stays closed");
+    assert_eq!(rt.state.sidebar.tree().selected(&rt.state.files), ["Beet"]);
+
+    // Clearing selection.
+    rt.update(|s, tx| {
+        changed = sidebar(s.cfg).apply(s, Input::SetSelection(Vec::new()), tx);
+    });
+    rt.frame(FRAME);
+    assert!(changed);
+    assert!(rt.state.sidebar.tree().selected(&rt.state.files).is_empty());
+}
+
+#[test]
+fn updating_mounted_tree_state_in_place_keeps_row_order_and_web_a11y() {
+    let mut rt = single();
+    tab_in(&mut rt);
+    plain(&mut rt, Key::Down);
+    assert_eq!(
+        tree_node(&rt)["activeDescendant"],
+        "sidebar/row/Apple",
+        "visible active row is in the virtual stack"
+    );
+    let web: serde_json::Value = serde_json::from_str(&rt.a11y_json()).unwrap();
+    let web_items = web
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["o"] == "treeitem")
+        .count();
+    assert_eq!(
+        web_items, 12,
+        "Rune's web accessibility mirror exposes every visible treeitem: {web}"
+    );
+
+    rt.update(|s, _| {
+        s.sidebar.set_expand_on_press(false);
+        s.sidebar.set_typeahead(ui_behaviors::TypeaheadPolicy::Off);
+    });
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    assert_eq!(
+        tree_node(&rt)["activeDescendant"],
+        "sidebar/row/Apple",
+        "in-place setters keep in_view instead of pinning the visible active row"
+    );
+
+    rt.update(|s, _| {
+        let next = s.sidebar.tree().clone().with_expand_on_press(true);
+        s.sidebar.replace(next);
+    });
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    assert_eq!(
+        tree_node(&rt)["activeDescendant"],
+        "sidebar/row/Apple",
+        "replace keeps in_view instead of pinning the visible active row"
+    );
+}
+
+#[test]
+fn replacing_a_tree_state_refuses_in_flight_loads_from_the_previous_tree() {
+    let mut rt = app("Old?\nNew?\n", Pure::single(false), Config::default());
+    rt.update(|s, tx| {
+        sidebar(s.cfg).apply(s, Input::Expand("Old".into()), tx);
+    });
+    rt.frame(FRAME);
+    assert_eq!(rt.state.loads.len(), 1);
+    let old_id = rt.state.loads[0].id;
+
+    rt.update(|s, tx| {
+        s.sidebar.replace(Pure::single(false));
+        sidebar(s.cfg).apply(s, Input::Expand("New".into()), tx);
+    });
+    rt.frame(FRAME);
+    assert_eq!(rt.state.loads.len(), 2);
+    assert_ne!(old_id, rt.state.loads[1].id);
+
+    let mut took = true;
+    rt.update(|s, tx| {
+        took = sidebar(s.cfg).complete_load(
+            s,
+            old_id,
+            Ok::<_, ()>(vec!["Stale child".to_owned()]),
+            |s, key, children| {
+                s.installs += 1;
+                s.files.list(key, &children);
+            },
+            tx,
+        );
+    });
+    assert!(!took, "stale load from before replace is refused");
+    assert_eq!(rt.state.installs, 0, "stale children are never installed");
+}

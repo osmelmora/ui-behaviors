@@ -1,7 +1,12 @@
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col, text};
+use std::num::NonZeroUsize;
+
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col, el, text};
 use rune_ui_behaviors::{RowHeight, VirtualListbox, VirtualState, lens};
 use serde_json::Value;
-use ui_behaviors::{Item, Listbox};
+use ui_behaviors::listbox::Input;
+use ui_behaviors::{
+    ActivationSelection, Direction, Edge, Item, Listbox, Navigation, NavigationSelection,
+};
 
 const ROWS: u32 = 10_000;
 const ROW_HEIGHT: f32 = 28.0;
@@ -207,13 +212,13 @@ fn poll_clears_the_typeahead_query_after_the_timeout() {
     let mut rt = app();
     press(&mut rt, Key::Tab, PLAIN);
     press(&mut rt, Key::Text("r".into()), PLAIN);
-    assert_eq!(rt.state.files.list.query(rt.clock), "r");
+    assert_eq!(rt.state.files.list().query(rt.clock), "r");
     let typed_at = rt.clock;
     while rt.clock - typed_at <= 1.0 {
         rt.frame(0.25);
     }
     assert_eq!(
-        rt.state.files.list.next_wake(),
+        rt.state.files.list().next_wake(),
         None,
         "poll ticked the query away"
     );
@@ -470,4 +475,625 @@ fn the_active_row_scrolled_away_reads_the_same_place_in_the_set() {
         in_view,
         "the pinned copy reads the same position and set size"
     );
+}
+
+fn announced(tree: &Value) -> String {
+    nodes(tree)
+        .into_iter()
+        .find(|n| n["role"] == "status" && n.get("key").is_none())
+        .and_then(|n| n["name"].as_str())
+        .unwrap_or("")
+        .trim_end_matches('\u{200B}')
+        .to_owned()
+}
+
+#[test]
+fn apply_scrolls_announces_and_arms_typeahead_wake() {
+    let mut rt = app();
+    let mut changed = false;
+    rt.update(|s, tx| {
+        changed = files().apply(
+            s,
+            Input::Activate {
+                key: RHUBARB,
+                gesture: ActivationSelection::Replace,
+            },
+            tx,
+        );
+    });
+    assert!(changed);
+    let tree = settle(&mut rt);
+    assert_eq!(
+        rt.state.files.list().selected(&rt.state.rows),
+        vec![RHUBARB as usize]
+    );
+    assert_eq!(announced(&tree), "1 selected");
+    let listbox = nodes(&tree)
+        .into_iter()
+        .find(|n| n["name"] == "Files")
+        .unwrap();
+    let [_, top, _, height] = bounds(listbox);
+    let [_, y, _, h] = bounds(option(&tree, RHUBARB));
+    assert!(
+        y >= top && y + h <= top + height,
+        "apply scrolls the activated row into view: row at {y}, listbox {top}..{}",
+        top + height
+    );
+
+    // Wheel away while unfocused; prove RHUBARB actually left the viewport, then Tab reveals it.
+    for _ in 0..20 {
+        rt.wheel(150.0, 140.0, 2_000.0);
+        rt.frame(1.0 / 60.0);
+    }
+    let away = settle(&mut rt);
+    let listbox = nodes(&away)
+        .into_iter()
+        .find(|n| n["name"] == "Files")
+        .unwrap();
+    assert_eq!(
+        listbox["activeDescendant"],
+        format!("files/active/{RHUBARB}"),
+        "wheel actually scrolled RHUBARB out of view"
+    );
+    press(&mut rt, Key::Tab, PLAIN);
+    let tree = settle(&mut rt);
+    let listbox = nodes(&tree)
+        .into_iter()
+        .find(|n| n["name"] == "Files")
+        .unwrap();
+    assert_eq!(
+        listbox["activeDescendant"],
+        format!("files/row/{RHUBARB}"),
+        "Tab restored RHUBARB in the virtual stack"
+    );
+    let [_, top, _, height] = bounds(listbox);
+    let [_, y, _, h] = bounds(option(&tree, RHUBARB));
+    assert!(
+        y >= top && y + h <= top + height,
+        "Tab scrolls the active row back into view: row at {y}, listbox {top}..{}",
+        top + height
+    );
+
+    // SelectAll, Clear, and a no-op Clear / missing key.
+    rt.update(|s, tx| changed = files().apply(s, Input::SelectAll, tx));
+    assert!(changed);
+    let tree = settle(&mut rt);
+    assert_eq!(
+        rt.state.files.list().selected(&rt.state.rows).len(),
+        ROWS as usize
+    );
+    assert_eq!(announced(&tree), format!("{ROWS} selected"));
+
+    rt.update(|s, tx| changed = files().apply(s, Input::Clear, tx));
+    assert!(changed);
+    let tree = settle(&mut rt);
+    assert!(rt.state.files.list().selected(&rt.state.rows).is_empty());
+    assert_eq!(announced(&tree), "0 selected");
+
+    rt.update(|s, tx| changed = files().apply(s, Input::Clear, tx));
+    assert!(!changed, "clearing an empty selection changes nothing");
+
+    rt.update(|s, tx| {
+        changed = files().apply(
+            s,
+            Input::Activate {
+                key: ROWS + 1,
+                gesture: ActivationSelection::Replace,
+            },
+            tx,
+        );
+    });
+    assert!(!changed, "an absent key changes nothing");
+
+    // Input::Type arms the wake itself (verified with poll disabled) and poll later clears it.
+    rt.poll = None;
+    let now = rt.clock;
+    rt.update(|s, tx| changed = files().apply(s, Input::Type("r".into(), now), tx));
+    rt.frame(0.0);
+    assert!(changed);
+    assert_eq!(rt.state.files.list().query(rt.clock), "r");
+    let due = rt.state.files.list().next_wake().expect("typeahead wake");
+    assert_eq!(
+        rt.wake_deadline(),
+        Some(due),
+        "apply itself scheduled the typeahead wake"
+    );
+    rt.poll = Some(poll);
+    while rt.clock - now <= 1.0 {
+        rt.frame(0.25);
+    }
+    assert_eq!(rt.state.files.list().next_wake(), None);
+}
+
+#[test]
+fn tab_entry_recomputes_cursor_after_unfocused_apply_while_focused_keeps_it() {
+    struct Page {
+        rows: Vec<Row>,
+        files: VirtualState<u32>,
+    }
+    fn list() -> VirtualListbox<Page, Vec<Row>> {
+        VirtualListbox::new(
+            "files",
+            lens!(Page => rows, files),
+            RowHeight::fixed(ROW_HEIGHT).unwrap(),
+        )
+        .row(|_, row| text(row.label.to_string()).h(ROW_HEIGHT))
+        .revision(|_| 0)
+    }
+    fn page_view(s: &Page, cx: &mut Cx<Page>) -> El {
+        col()
+            .child(
+                el().key("before")
+                    .role("button")
+                    .label("Before")
+                    .focusable(true)
+                    .size(60.0, 20.0),
+            )
+            .child(list().view(s, cx, col().size(300.0, 10.0 * ROW_HEIGHT), "Files"))
+            .child(
+                el().key("after")
+                    .role("button")
+                    .label("After")
+                    .focusable(true)
+                    .size(60.0, 20.0),
+            )
+    }
+    fn make() -> Runtime<Page> {
+        let rows = (0..ROWS)
+            .map(|id| Row {
+                id,
+                label: label(id),
+            })
+            .collect();
+        let mut rt = Runtime::new(
+            Page {
+                rows,
+                files: Listbox::multi(false).into(),
+            },
+            page_view,
+            (320.0, 360.0),
+            Env::default(),
+        );
+        rt.set_full_keyboard_access(true);
+        rt.poll = Some(|s, now, tx| list().poll(s, now, tx));
+        rt.frame(0.0);
+        rt
+    }
+    fn active_id(rt: &mut Runtime<Page>) -> u32 {
+        let mut tree = rt.accessibility_json();
+        for _ in 0..12 {
+            rt.frame(1.0 / 60.0);
+            let next = rt.accessibility_json();
+            if next == tree {
+                break;
+            }
+            tree = next;
+        }
+        let all = nodes(&tree);
+        let listbox = all.iter().find(|n| n["name"] == "Files").unwrap();
+        let key = listbox["activeDescendant"].as_str().unwrap();
+        let opt = all.iter().find(|n| n["key"] == key).unwrap();
+        opt["name"]
+            .as_str()
+            .unwrap()
+            .rsplit(' ')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+    fn focus_before(rt: &mut Runtime<Page>) {
+        rt.update(|_, tx| tx.focus("before", true));
+        rt.frame(1.0 / 60.0);
+    }
+
+    // Activate(RHUBARB) -> Clear -> Tab must land on row 0, not RHUBARB.
+    let mut rt = make();
+    focus_before(&mut rt);
+    rt.update(|s, tx| {
+        list().apply(
+            s,
+            Input::Activate {
+                key: RHUBARB,
+                gesture: ActivationSelection::Replace,
+            },
+            tx,
+        );
+        list().apply(s, Input::Clear, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    rt.key(KeyEvent {
+        key: Key::Tab,
+        mods: PLAIN,
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(active_id(&mut rt), 0, "empty selection enters on first row");
+
+    // Toggle 3 on, toggle RHUBARB on then off -> Tab must land on selected row 3.
+    focus_before(&mut rt);
+    rt.update(|s, tx| {
+        for key in [3, RHUBARB, RHUBARB] {
+            list().apply(
+                s,
+                Input::Activate {
+                    key,
+                    gesture: ActivationSelection::Toggle,
+                },
+                tx,
+            );
+        }
+    });
+    rt.frame(1.0 / 60.0);
+    rt.key(KeyEvent {
+        key: Key::Tab,
+        mods: PLAIN,
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(active_id(&mut rt), 3, "enters on first selected row");
+
+    // Navigate(Preserve) while unfocused -> Tab still lands on first selected row 3.
+    focus_before(&mut rt);
+    rt.update(|s, tx| {
+        list().apply(
+            s,
+            Input::Navigate {
+                to: Navigation::To(RHUBARB),
+                selection: NavigationSelection::Preserve,
+            },
+            tx,
+        );
+    });
+    rt.frame(1.0 / 60.0);
+    rt.key(KeyEvent {
+        key: Key::Tab,
+        mods: PLAIN,
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(active_id(&mut rt), 3);
+
+    // While focused, SelectAll and Clear keep the active cursor stable on row 5.
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: PLAIN,
+    });
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: PLAIN,
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(active_id(&mut rt), 5);
+    rt.update(|s, tx| {
+        list().apply(s, Input::SelectAll, tx);
+        list().apply(s, Input::Clear, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        active_id(&mut rt),
+        5,
+        "selection changes while focused keep the cursor put"
+    );
+
+    // Pointer click on row 2 while unfocused activates and selects row 2.
+    let mut rt = make();
+    focus_before(&mut rt);
+    let tree = rt.accessibility_json();
+    let [x, y, w, h] = bounds(option(&tree, 2));
+    let (px, py) = (x + CLICK_NEAR_RIGHT_EDGE * w, y + 0.5 * h);
+    rt.pointer_move(px, py);
+    rt.pointer_down(px, py);
+    rt.pointer_up(px, py);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(active_id(&mut rt), 2);
+    assert_eq!(rt.state.files.list().selected(&rt.state.rows), vec![2]);
+}
+
+#[test]
+fn updating_mounted_state_in_place_keeps_order_scroll_anchor_and_oversized_stride() {
+    let mut rt = app();
+    press(&mut rt, Key::Tab, PLAIN);
+    press(&mut rt, Key::Down, PLAIN);
+    settle(&mut rt);
+
+    // Policy update while row 1 is visible: reading order must stay sorted (not pinned to end).
+    rt.update(|s, _| {
+        s.files.set_edge(Edge::Clamp);
+    });
+    settle(&mut rt);
+    let order = reading_order(&rt);
+    assert_eq!(order.active_descendant, Some(1));
+    assert!(
+        in_order(&order.ids),
+        "set_edge kept row 1 in reading order: {:?}",
+        order.ids
+    );
+
+    // Wheel row 1 out of view, replace model in place: row 1 stays mounted as active descendant.
+    for _ in 0..20 {
+        rt.wheel(150.0, 140.0, -2_000.0);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    rt.update(|s, _| {
+        let next = s.files.list().clone().with_edge(Edge::Wrap);
+        s.files.replace(next);
+    });
+    check(&mut rt, "replace while active row is scrolled away", 1, &[]);
+
+    // Oversized programmatic page stride lands on the last row without panicking.
+    let mut changed = false;
+    rt.update(|s, tx| {
+        changed = files().apply(
+            s,
+            Input::Navigate {
+                to: Navigation::Page {
+                    direction: Direction::Forward,
+                    stride: NonZeroUsize::MAX,
+                },
+                selection: NavigationSelection::Preserve,
+            },
+            tx,
+        );
+    });
+    assert!(changed);
+    check(&mut rt, "oversized page stride", ROWS - 1, &[]);
+}
+
+#[test]
+fn clearing_selection_keeps_cursor_when_focused_while_empty_and_in_place_update_keeps_anchor() {
+    struct Dynamic {
+        rows: Vec<Row>,
+        version: u64,
+        files: VirtualState<u32>,
+    }
+    fn dyn_list() -> VirtualListbox<Dynamic, Vec<Row>> {
+        VirtualListbox::new(
+            "files",
+            lens!(Dynamic => rows, files),
+            RowHeight::fixed(ROW_HEIGHT).unwrap(),
+        )
+        .row(|_, row| text(row.label.to_string()).h(ROW_HEIGHT))
+        .revision(|s| s.version)
+    }
+    fn dyn_view(s: &Dynamic, cx: &mut Cx<Dynamic>) -> El {
+        col().child(dyn_list().view(s, cx, col().size(300.0, 10.0 * ROW_HEIGHT), "Files"))
+    }
+    let mut rt = Runtime::new(
+        Dynamic {
+            rows: Vec::new(),
+            version: 0,
+            files: Listbox::multi(false).into(),
+        },
+        dyn_view,
+        (320.0, 300.0),
+        Env::default(),
+    );
+    rt.poll = Some(|s, now, tx| dyn_list().poll(s, now, tx));
+    rt.frame(0.0);
+
+    // Focus while empty, then load rows 1 and 2, SelectAll, prepend row 0, and Clear.
+    rt.update(|_, tx| tx.focus("files", true));
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, _| {
+        s.rows = vec![
+            Row {
+                id: 1,
+                label: label(1),
+            },
+            Row {
+                id: 2,
+                label: label(2),
+            },
+        ];
+        s.version += 1;
+    });
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, tx| {
+        dyn_list().apply(s, Input::SelectAll, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, _| {
+        s.rows.insert(
+            0,
+            Row {
+                id: 0,
+                label: label(0),
+            },
+        );
+        s.version += 1;
+    });
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, tx| {
+        dyn_list().apply(s, Input::Clear, tx);
+    });
+    rt.frame(1.0 / 60.0);
+
+    let tree = rt.accessibility_json();
+    let listbox = nodes(&tree)
+        .into_iter()
+        .find(|n| n["name"] == "Files")
+        .unwrap();
+    assert_eq!(
+        listbox["activeDescendant"], "files/row/1",
+        "clearing selection while focused kept the cursor on row 1"
+    );
+
+    // Activate row 2, empty while focused, reload [3, 4], SelectAll, prepend 0, Clear:
+    // cursor settles onto the reloaded row and stays on it across prepend and Clear.
+    rt.update(|s, tx| {
+        s.rows = vec![
+            Row {
+                id: 1,
+                label: label(1),
+            },
+            Row {
+                id: 2,
+                label: label(2),
+            },
+        ];
+        s.version += 1;
+        dyn_list().apply(
+            s,
+            Input::Activate {
+                key: 2,
+                gesture: ActivationSelection::Replace,
+            },
+            tx,
+        );
+    });
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, _| {
+        s.rows.clear();
+        s.version += 1;
+    });
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, _| {
+        s.rows = vec![
+            Row {
+                id: 3,
+                label: label(3),
+            },
+            Row {
+                id: 4,
+                label: label(4),
+            },
+        ];
+        s.version += 1;
+    });
+    rt.frame(1.0 / 60.0);
+    let tree = rt.accessibility_json();
+    let listbox = nodes(&tree)
+        .into_iter()
+        .find(|n| n["name"] == "Files")
+        .unwrap();
+    let before_clear = listbox["activeDescendant"].as_str().unwrap().to_owned();
+    rt.update(|s, tx| {
+        dyn_list().apply(s, Input::SelectAll, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, _| {
+        s.rows.insert(
+            0,
+            Row {
+                id: 0,
+                label: label(0),
+            },
+        );
+        s.version += 1;
+    });
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, tx| {
+        dyn_list().apply(s, Input::Clear, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    let tree = rt.accessibility_json();
+    let listbox = nodes(&tree)
+        .into_iter()
+        .find(|n| n["name"] == "Files")
+        .unwrap();
+    assert_eq!(
+        listbox["activeDescendant"], before_clear,
+        "empty reload + SelectAll + prepend + Clear kept the settled cursor"
+    );
+
+    // Prepending rows alongside an in-place policy update preserves Rune's scroll anchoring.
+    rt.update(|s, _| {
+        s.rows = (10..200)
+            .map(|id| Row {
+                id,
+                label: label(id),
+            })
+            .collect();
+        s.version += 1;
+    });
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, tx| {
+        dyn_list().apply(
+            s,
+            Input::Navigate {
+                to: Navigation::To(60),
+                selection: NavigationSelection::Preserve,
+            },
+            tx,
+        );
+    });
+    for _ in 0..8 {
+        rt.frame(1.0 / 60.0);
+    }
+    let before = bounds(option(&rt.accessibility_json(), 60))[1];
+    rt.update(|s, _| {
+        let prepend = (0..10).map(|id| Row {
+            id,
+            label: label(id),
+        });
+        s.rows.splice(0..0, prepend);
+        s.version += 1;
+        s.files.set_edge(Edge::Clamp);
+    });
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    let after = bounds(option(&rt.accessibility_json(), 60))[1];
+    assert!(
+        (after - before).abs() < 1.0,
+        "set_edge + prepend preserved scroll anchoring: before={before}, after={after}"
+    );
+
+    // Focusing while empty then loading row 7: both apply(Clear) and poll report true when
+    // settling stores the cursor, and false on an immediate repeat.
+    for via_poll in [false, true] {
+        let mut rt = Runtime::new(
+            Dynamic {
+                rows: Vec::new(),
+                version: 0,
+                files: Listbox::multi(false).into(),
+            },
+            dyn_view,
+            (320.0, 300.0),
+            Env::default(),
+        );
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.focus("files", true));
+        rt.frame(1.0 / 60.0);
+        rt.update(|s, _| {
+            s.rows = vec![Row {
+                id: 7,
+                label: label(7),
+            }];
+            s.version += 1;
+        });
+        rt.frame(1.0 / 60.0);
+        let mut first = false;
+        let mut second = true;
+        rt.update(|s, tx| {
+            if via_poll {
+                first = dyn_list().poll(s, tx.clock(), tx);
+                second = dyn_list().poll(s, tx.clock(), tx);
+            } else {
+                first = dyn_list().apply(s, Input::Clear, tx);
+                second = dyn_list().apply(s, Input::Clear, tx);
+            }
+        });
+        assert!(
+            first,
+            "via_poll={via_poll}: settling the cursor reports true"
+        );
+        assert!(!second, "via_poll={via_poll}: repeat is idempotent");
+        rt.update(|s, _| {
+            s.rows.insert(
+                0,
+                Row {
+                    id: 6,
+                    label: label(6),
+                },
+            );
+            s.version += 1;
+        });
+        rt.frame(1.0 / 60.0);
+        let tree = rt.accessibility_json();
+        let listbox = nodes(&tree)
+            .into_iter()
+            .find(|n| n["name"] == "Files")
+            .unwrap();
+        assert_eq!(listbox["activeDescendant"], "files/row/7");
+    }
 }

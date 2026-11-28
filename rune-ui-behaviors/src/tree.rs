@@ -1,34 +1,62 @@
 use std::borrow::Cow;
-use std::fmt::Display;
+use std::fmt::{Debug, Display};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use rune::{Cx, El, GrowthSpec, KeyEvent, LiveRegion, ScrollSpec, Tx, col, el};
-use ui_behaviors::LayoutDirection;
 use ui_behaviors::tree::{
     Announce, Disclosure, Input, LoadId, LoadRequest, Loaded, Outcome, Outline, PressedBy, Refused,
     Rows, Tree as State,
 };
+use ui_behaviors::{LayoutDirection, TypeaheadPolicy};
 
 use crate::keys::{self, Keys, rune_dir};
 use crate::lens::Lens;
 use crate::r#virtual::{InView, RowHeight};
 
-/// A tree's state, stored by the app.
+/// A tree's state, stored by the app: the pure [`ui_behaviors::Tree`] and what the adapter tracks
+/// for virtual rows. Drive changes through [`Tree::apply`](crate::Tree::apply) and
+/// [`Tree::complete_load`](crate::Tree::complete_load), so the tree is read-only from here.
 #[derive(Clone, Debug)]
 pub struct TreeState<K> {
-    /// The pure [`ui_behaviors::Tree`]: selection, expanded branches and loads.
-    pub tree: State<K>,
+    tree: State<K>,
     in_view: InView,
 }
 
 impl<K> TreeState<K> {
-    /// Wraps `tree` for a [`Tree`](crate::Tree).
+    /// Wraps `tree` for a fresh [`Tree`](crate::Tree). On a mounted tree, use
+    /// [`TreeState::set_expand_on_press`], [`TreeState::set_typeahead`] or [`TreeState::replace`]
+    /// so the adapter keeps what it knows is in view.
     pub fn new(tree: State<K>) -> Self {
         TreeState {
             tree,
             in_view: InView::default(),
         }
+    }
+
+    /// The pure [`ui_behaviors::Tree`], read-only: selection, expanded branches, rows and
+    /// typeahead. Drive changes through [`Tree::apply`](crate::Tree::apply) and
+    /// [`Tree::complete_load`](crate::Tree::complete_load).
+    pub fn tree(&self) -> &State<K> {
+        &self.tree
+    }
+
+    /// Replaces the pure [`ui_behaviors::Tree`] while keeping what the adapter knows is in view,
+    /// for switching selection mode or resetting a mounted tree in place.
+    pub fn replace(&mut self, tree: State<K>) {
+        self.tree = tree;
+    }
+}
+
+impl<K: Clone + Eq + Hash + Debug> TreeState<K> {
+    /// Changes whether Enter and a press toggle a branch, after selecting it.
+    pub fn set_expand_on_press(&mut self, on: bool) {
+        self.tree.set_expand_on_press(on);
+    }
+
+    /// Changes how printable text searches the visible rows, clearing any live query.
+    pub fn set_typeahead(&mut self, policy: TypeaheadPolicy) {
+        self.tree.set_typeahead(policy);
     }
 }
 
@@ -261,9 +289,11 @@ where
         }
     }
 
-    /// The app's input: [`Input::Reveal`], [`Input::Expand`] or [`Input::Collapse`]. Carries
-    /// out focus, scrolling, announcements, new loads and an action, as a key would. Whether
-    /// the tree changed.
+    /// The app's input: [`Input::SetSelection`], [`Input::Reveal`], [`Input::Expand`] or
+    /// [`Input::Collapse`] (and [`Input::Press`] or [`Input::Disclose`], which also move focus
+    /// and may toggle a branch or call [`Tree::on_action`]). For finished loads, use
+    /// [`Tree::complete_load`] instead of [`Input::Finish`]. Carries out focus, scrolling,
+    /// announcements, new loads and any action, as a key would. Whether the tree changed.
     pub fn apply(&self, s: &mut S, input: Input<O::Key>, tx: &mut Tx) -> bool {
         self.wiring.apply(s, input, tx)
     }

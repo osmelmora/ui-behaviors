@@ -1,11 +1,15 @@
 use std::borrow::Cow;
-use std::fmt::Display;
+use std::fmt::{Debug, Display};
+use std::hash::Hash;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
 use rune::{Cx, El, GrowthSpec, KeyEvent, LiveRegion, ScrollSpec, Tx, col, el};
 use ui_behaviors::listbox::Input;
-use ui_behaviors::{ActivationSelection, Announcement, Collection, Effect, ListTarget, Listbox};
+use ui_behaviors::{
+    ActivationSelection, Announcement, Collection, Edge, Effect, ListTarget, Listbox,
+    TypeaheadPolicy,
+};
 
 use crate::keys::{self, Keys};
 use crate::lens::Lens;
@@ -43,21 +47,36 @@ impl RowHeight {
     }
 }
 
-/// A virtual listbox's state, stored by the app.
+/// A virtual listbox's state, stored by the app: the pure [`ui_behaviors::Listbox`] and what the
+/// adapter tracks for virtual rows. Drive changes through [`VirtualListbox::apply`], so the
+/// listbox is read-only from here.
 #[derive(Clone, Debug)]
 pub struct VirtualState<K> {
-    /// The pure [`ui_behaviors::Listbox`]: the active row and the selection.
-    pub list: Listbox<K>,
+    list: Listbox<K>,
     in_view: InView,
 }
 
 impl<K> VirtualState<K> {
-    /// Wraps `list` for a [`VirtualListbox`].
+    /// Wraps `list` for a fresh [`VirtualListbox`]. On a mounted listbox, use
+    /// [`VirtualState::set_edge`], [`VirtualState::set_typeahead`] or [`VirtualState::replace`]
+    /// so the adapter keeps what it knows is in view.
     pub fn new(list: Listbox<K>) -> Self {
         VirtualState {
             list,
             in_view: InView::default(),
         }
+    }
+
+    /// The pure [`ui_behaviors::Listbox`], read-only: the active row, selection and typeahead.
+    /// Drive changes through [`VirtualListbox::apply`].
+    pub fn list(&self) -> &Listbox<K> {
+        &self.list
+    }
+
+    /// Replaces the pure [`ui_behaviors::Listbox`] while keeping what the adapter knows is in
+    /// view, for switching selection mode or resetting a mounted listbox in place.
+    pub fn replace(&mut self, list: Listbox<K>) {
+        self.list = list;
     }
 
     fn out_of_view(&self, index: usize) -> bool {
@@ -66,6 +85,18 @@ impl<K> VirtualState<K> {
 
     fn active_crosses_view(&mut self, visible: Range<usize>, active: Option<usize>) -> bool {
         self.in_view.record_and_report_crossing(visible, active)
+    }
+}
+
+impl<K: Clone + Eq + Hash + Debug> VirtualState<K> {
+    /// Changes what a move to the next or previous row does at the ends.
+    pub fn set_edge(&mut self, edge: Edge) {
+        self.list.set_edge(edge);
+    }
+
+    /// Changes how typed text finds a row, clearing any live query.
+    pub fn set_typeahead(&mut self, policy: TypeaheadPolicy) {
+        self.list.set_typeahead(policy);
     }
 }
 
@@ -95,8 +126,8 @@ impl<K> From<Listbox<K>> for VirtualState<K> {
 }
 
 /// A listbox over the rows `C` in the app's root state `S`, with its state a [`VirtualState`]
-/// the app stores. A cheap descriptor: build it where needed, in `view` and in the app's
-/// `poll`.
+/// the app stores. A cheap descriptor: build it where needed, in `view`, in `poll`, and in a
+/// handler that applies an input.
 ///
 /// The listbox element is the one Tab stop and its own scroll viewport; rows are not
 /// focusable. Its `focus_group` exists only so Rune reports unselected rows as unselected:
@@ -211,9 +242,9 @@ where
             // brought it, so it scrolls into view; a press activates the row it lands on itself.
             .on_focus_change(move |s: &mut S, focused, tx: &mut Tx| {
                 let (rows, state) = (lens.split)(s);
-                if !focused {
-                    state.list.focus_left();
-                } else if let Some(key) = state.list.focus_entered(rows)
+                state.list.focus_left();
+                if focused
+                    && let Some(key) = state.list.focus_entered(rows)
                     && tx.focus_visible()
                 {
                     tx.scroll_into_view_in(keys.owner(), keys.row(&key));
@@ -225,6 +256,7 @@ where
                 };
                 let (rows, state) = (lens.split)(s);
                 let list = &mut state.list;
+                let _ = list.settle(rows);
                 let out = list.on_key(rows, &press, stride);
                 let wake = list.next_wake();
                 carry_out(tx, keys, out.effects);
@@ -246,18 +278,42 @@ where
         }
     }
 
-    /// Call from the app's one `poll` (Rune allows one): clears an expired typeahead query and
-    /// re-arms the wake. Returns whether state changed. An app that also has a
-    /// [`Window`](crate::Window) passes this to [`Window::poll_with`](crate::Window::poll_with),
-    /// so that neither poll can skip the other.
+    /// The app's input: [`Input::Activate`], [`Input::Navigate`], [`Input::SelectAll`],
+    /// [`Input::ToggleAll`], [`Input::Clear`], [`Input::Type`] or [`Input::Tick`]. Carries out
+    /// announcements, any typeahead wake, and scrolling when the active row changes; it leaves
+    /// focus where it is, and when focus later enters, the active row resets to the first
+    /// selected row, else the first enabled one. Whether the listbox changed.
+    pub fn apply(&self, s: &mut S, input: Input<C::Key>, tx: &mut Tx) -> bool {
+        let (rows, state) = (self.lens.split)(s);
+        let mut changed = false;
+        if tx.focused() == Some(self.keys.owner()) {
+            changed |= state.list.settle(rows);
+        }
+        let out = state.list.apply(rows, input);
+        let wake = state.list.next_wake();
+        carry_out(tx, self.keys, out.effects);
+        if let Some(due) = wake {
+            tx.wake_at(due);
+        }
+        changed || out.changes.any()
+    }
+
+    /// Call from the app's one `poll` (Rune allows one): clears an expired typeahead query,
+    /// settles the active row while focused, and re-arms the wake. Returns whether state changed.
+    /// An app that also has a [`Window`](crate::Window) passes this to
+    /// [`Window::poll_with`](crate::Window::poll_with), so that neither poll can skip the other.
     pub fn poll(&self, s: &mut S, now: f64, tx: &mut Tx) -> bool {
         let (rows, state) = (self.lens.split)(s);
         let list = &mut state.list;
+        let mut changed = false;
+        if tx.focused() == Some(self.keys.owner()) {
+            changed |= list.settle(rows);
+        }
         let out = list.apply(rows, Input::Tick(now));
         if let Some(due) = list.next_wake() {
             tx.wake_at(due);
         }
-        out.changes.any()
+        changed || out.changes.any()
     }
 }
 
