@@ -45,6 +45,7 @@ pub struct SafeArea {
 
 /// What a pointer position means for the crossing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Verdict {
     /// Inside the triangle and closing in: rows under the pointer change nothing.
     Holds,

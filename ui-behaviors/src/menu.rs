@@ -43,6 +43,7 @@ pub enum ItemKind<G> {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CloseOnSelect {
     /// An action closes it; a checkbox or radio item keeps it open.
     #[default]
@@ -164,6 +165,7 @@ pub enum Anchor {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Input<K> {
     Open(Opener),
     /// Open at a point, in window points: a context menu. While open it opens there afresh,
@@ -204,6 +206,7 @@ pub enum Input<K> {
 /// as [`PointerInput::Moved`] too, in either order. It reports a row the pointer left after
 /// the move that took the pointer off it.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum PointerInput<K> {
     /// The pointer moved to `at`, which is over the row keyed `row`, at any open level.
     Over { row: K, at: Point },
@@ -243,6 +246,7 @@ pub enum Target<K> {
 }
 
 /// One open level, for the view: its rows and what shows on them.
+#[non_exhaustive]
 pub struct OpenLevel<'a, C: MenuCollection + ?Sized> {
     pub level: Level<C::Key>,
     pub rows: &'a C,

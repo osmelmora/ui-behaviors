@@ -14,6 +14,7 @@ use crate::{
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Input<K> {
     Open(Opener),
     Close(CloseReason),
@@ -27,6 +28,7 @@ pub enum Input<K> {
 /// Whether an input changed the value, and who did it. An app's change callback is for
 /// `User` only, so setting the value from that callback can't echo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ValueChange {
     None,
     Programmatic,

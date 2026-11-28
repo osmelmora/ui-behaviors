@@ -64,6 +64,7 @@ pub enum Kind {
 
 /// A broken [`Outline`] law.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum OutlineError<K> {
     /// `key` is listed under two parents, twice under one, or under its own descendant.
     DuplicateKey { key: K },

@@ -120,6 +120,7 @@ impl Axis {
 
 /// A configuration the boundary refused. Nothing changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ConfigError {
     /// A bound, the step, the span between the bounds or a value isn't finite.
     NonFinite,
@@ -456,6 +457,7 @@ pub struct BeganDrag {
 
 /// One thumb as a view draws it and assistive technology reads it.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Thumb {
     pub id: ThumbId,
     pub value: f64,

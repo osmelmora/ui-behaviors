@@ -7,6 +7,7 @@ use std::time::Duration;
 use crate::Collection;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TypeaheadPolicy {
     /// Typed text is not the widget's.
     Off,

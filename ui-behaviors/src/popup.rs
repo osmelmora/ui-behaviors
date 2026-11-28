@@ -10,6 +10,7 @@ use crate::Direction;
 use crate::overlay::PopupId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PopupKind {
     Menu,
     Select,
@@ -23,12 +24,14 @@ pub enum PopupKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Escape {
     Ignore,
     Dismiss,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum OutsidePress {
     Ignore,
     /// Dismiss and stop the press, so layers beneath stay as they are.
@@ -38,12 +41,14 @@ pub enum OutsidePress {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ModalOutsidePress {
     Ignore,
     Dismiss,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TabMode {
     /// Tab closes the popup and focus moves on from the trigger.
     Close,
@@ -56,12 +61,14 @@ pub enum TabMode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ModalTab {
     Close,
     Trap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NonModalTab {
     Close,
     Flow,
@@ -69,6 +76,7 @@ pub enum NonModalTab {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum OpeningKey {
     Enter,
     Space,
@@ -82,6 +90,7 @@ pub enum OpeningKey {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Opener {
     /// The user changed a combobox's text: typing, a paste, an input method's commit, an
     /// assistive technology's set value.
@@ -96,6 +105,7 @@ pub enum Opener {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum InitialFocus {
     /// Focus stays where it is (a combobox's input, a tooltip's trigger).
     Keep,
@@ -110,6 +120,7 @@ pub enum InitialFocus {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FocusOnOpen {
     /// A press focuses the popup itself, Up the last item, anything else the first.
     Menu,
@@ -119,6 +130,7 @@ pub enum FocusOnOpen {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FocusReturn {
     Never,
     Always,
@@ -159,6 +171,7 @@ pub enum PopupPolicy {
 
 /// What an outside press landed on. A renderer that blocks the press reports `Blocked`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum OutsideTarget {
     Blocked,
     Focusable,
@@ -166,6 +179,7 @@ pub enum OutsideTarget {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CloseReason {
     Escape,
     Tab(Direction),
@@ -278,6 +292,7 @@ impl<T> Scoped<T> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Input {
     Open(Opener),
     /// The widget or the app closes it, whenever the policy allows `reason`.
@@ -294,6 +309,7 @@ pub enum Input {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Change {
     Opened {
         by: Opener,

@@ -52,6 +52,7 @@ pub struct Landing {
 
 /// Something open in the window: a popup widget, or the one tooltip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Overlay {
     Popup(PopupId),
     /// The tooltip of the trigger with this key.
@@ -68,6 +69,7 @@ pub enum Edge {
 /// key. The scope is checked against the open popups here, so a key that only looks like a
 /// part belongs to nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Part<'a> {
     /// One of the two stops a flow popup mounts first and last in its surface. Focus lands on
     /// one only by Tab, so it tells which way Tab left.
@@ -81,6 +83,7 @@ pub enum Part<'a> {
 
 /// What holds keyboard focus as `poll` runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FocusAt<'a> {
     Nothing,
     /// An element the host has no name for, or names by position only. Nothing tells it from

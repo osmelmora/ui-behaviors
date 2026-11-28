@@ -49,6 +49,7 @@ pub struct ExpectedOption {
 }
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum Pattern {
     /// A listbox of one selected option at most: roles and names, option positions, set size,
     /// disabled and explicit selected states, not `multiselectable`, one Tab stop in both
@@ -141,6 +142,7 @@ pub enum Pattern {
 
 /// Semantics a pattern requires that this Rune revision can't expose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MissingSemantics {
     /// Unverified, not known to be missing: whether a screen reader reads a tooltip's words
     /// once. The tooltip is in the tree as an element and again as its trigger's description.
@@ -149,6 +151,7 @@ pub enum MissingSemantics {
 
 /// One property a pattern requires and the tree doesn't have.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct UnsupportedProperty {
     /// The element that should carry it, `None` when no one element should.
     pub node_key: Option<String>,
@@ -157,6 +160,7 @@ pub struct UnsupportedProperty {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PatternError {
     Assertion {
         step: String,
@@ -170,6 +174,7 @@ pub enum PatternError {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PatternReport {
     pub assertions: usize,
     /// Required properties found absent, each once, in the order first met. Empty in an `Ok`.

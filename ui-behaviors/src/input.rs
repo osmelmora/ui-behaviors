@@ -72,6 +72,7 @@ pub enum Direction {
 
 /// Where a move goes. Relative moves skip disabled rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Navigation<K> {
     Previous,
     Next,

@@ -303,6 +303,7 @@ pub struct Layer<S> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LayerError {
     /// A popup or tooltip input arrived in a frame whose [`Window::poll`] never ran: the app's
     /// `poll` doesn't call it, so popovers never close on focus-out and tooltips never open.

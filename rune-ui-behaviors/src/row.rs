@@ -9,6 +9,7 @@ use crate::keys::Keys;
 /// One row, for the kit's row renderer. The kit returns the row's `El` with its visuals; the
 /// adapter then adds key, role, label, selected state, position and handlers to that element,
 /// so the kit sets none of those.
+#[non_exhaustive]
 pub struct RowView<'a, K> {
     pub index: usize,
     pub key: &'a K,

@@ -12,6 +12,7 @@ use crate::lens::Lens;
 /// One tab, for the kit's tab renderer. The kit returns the tab's `El` with its visuals; the
 /// adapter then adds key, role, label, selected and disabled state, position, focus and
 /// handlers to it, so the kit sets none of those. Rune paints the focus ring.
+#[non_exhaustive]
 pub struct TabView<'a, K> {
     pub index: usize,
     pub key: &'a K,
@@ -42,6 +43,7 @@ pub enum Panel {
 /// `list` itself, the element selections scroll within. The tabs sit in a group of the
 /// adapter's inside `list`, so spacing between tabs belongs to the tab's own look (a margin),
 /// not to `list.gap(..)`. Don't re-key either part.
+#[non_exhaustive]
 pub struct TabsParts {
     /// The `tablist`: a `row` (horizontal) or `col` (vertical) laid out in the `dir` the view
     /// was given, around the tabs.

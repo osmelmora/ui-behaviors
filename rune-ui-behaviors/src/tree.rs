@@ -40,6 +40,7 @@ impl<K> From<State<K>> for TreeState<K> {
 /// a chevron, an icon, the label); the adapter puts them on the row's pointer surface inside
 /// the accessible row, which carries key, role, name, level, expanded, selected, disabled and
 /// busy, so the kit sets none of those.
+#[non_exhaustive]
 pub struct TreeRowView<'a, K> {
     pub index: usize,
     pub key: &'a K,

@@ -323,6 +323,8 @@ impl Heard {
 pub fn what(semantics: MissingSemantics) -> &'static str {
     match semantics {
         MissingSemantics::TooltipReadOnce => "whether a reader reads the tooltip once",
+        // A kind a newer ui-behaviors reports, which this gallery has no words for yet.
+        _ => "a property this Rune revision can't express",
     }
 }
 
@@ -401,6 +403,7 @@ fn verdict(p: Pal, verdict: &Verdict) -> El {
         Verdict::Checked(Err(PatternError::DidNotSettle { step })) => {
             col().child(small(format!("The tree kept changing after: {step}"), bad))
         }
+        Verdict::Checked(Err(error)) => col().child(small(format!("Failed: {error:?}"), bad)),
         Verdict::Stopped(words) => col().child(small(format!("The check stopped: {words}"), bad)),
     }
 }

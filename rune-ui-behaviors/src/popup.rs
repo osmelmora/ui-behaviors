@@ -37,6 +37,7 @@ impl Default for Placement {
 
 /// The trigger, for the kit's trigger renderer. The kit returns its visuals; the adapter adds
 /// key, role, name, value, `expanded`, focus and handlers to that element.
+#[non_exhaustive]
 pub struct TriggerView<'a> {
     pub name: &'a str,
     /// A select's value label, a disabled option's too. `None` for a menu button, or a select

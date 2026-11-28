@@ -94,6 +94,7 @@ impl<T: Item> Collection for Vec<T> {
 
 /// A broken [`Collection`] law.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CollectionError<K> {
     DuplicateKey {
         key: K,

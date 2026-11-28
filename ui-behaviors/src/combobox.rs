@@ -74,6 +74,7 @@ impl<K: Clone> ValueRef<'_, K> {
 /// whatever the filter, and a close, a choice, a clear and a value the app sets each start
 /// that over.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub enum Filter {
     /// The label contains the trimmed text, ignoring case by `char::to_lowercase`. Accents
     /// are not folded.
@@ -111,6 +112,7 @@ impl Default for Config {
 
 /// A value the app offered that the combobox can't hold.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum InvalidValue<K> {
     /// No row holds this key.
     MissingOption(K),
@@ -132,6 +134,7 @@ impl<K: Debug> fmt::Display for InvalidValue<K> {
 impl<K: Debug> std::error::Error for InvalidValue<K> {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Action<K> {
     /// Opens the list with nothing highlighted and asks for focus in the field.
     Open,
@@ -217,6 +220,7 @@ pub struct Field {
     pub composing: bool,
 }
 
+#[non_exhaustive]
 pub enum Input<'a, K> {
     Action(Action<K>),
     Key {

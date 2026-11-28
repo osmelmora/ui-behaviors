@@ -5,6 +5,7 @@ use crate::{Collection, Mods};
 
 /// What a move does to the selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NavigationSelection {
     /// Replace the selection with the new row when selection follows focus; else nothing.
     Policy,
@@ -16,6 +17,7 @@ pub enum NavigationSelection {
 
 /// What picking a row does to the selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ActivationSelection {
     /// Select only this row.
     Replace,
@@ -40,6 +42,7 @@ impl ActivationSelection {
 
 /// What a range gesture keeps from the selection it started on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RangeMode {
     /// The range alone. No key or press asks for it; an app's own input can.
     Replace,

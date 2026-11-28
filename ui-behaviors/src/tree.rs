@@ -46,6 +46,7 @@ const CYCLE_STOP_DEPTH: usize = u16::MAX as usize;
 
 /// Who pressed a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PressedBy {
     /// With the modifiers held. Multiple: Shift extends from the anchor, anything else
     /// toggles. Otherwise the primary modifier toggles (single: deselects the selected row),
@@ -59,6 +60,7 @@ pub enum PressedBy {
 
 /// An input that isn't a key: a press, or the app.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Input<K> {
     /// A press on a row. A pointer press makes it active and focuses the tree, a disabled row
     /// too, then selects an enabled one by its gesture, toggles a branch when expand-on-press is

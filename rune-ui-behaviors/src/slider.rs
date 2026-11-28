@@ -42,6 +42,7 @@ pub struct ThumbSize {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct InvalidThumbSize {
     pub width: f32,
     pub height: f32,
@@ -62,6 +63,7 @@ impl ThumbSize {
 /// One thumb, for the kit's renderer and the app's words. The kit returns the thumb's look;
 /// the adapter then adds key, size, place, role, name, range, value text and every handler.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ThumbView {
     /// Its place in value order, which never changes.
     pub index: usize,

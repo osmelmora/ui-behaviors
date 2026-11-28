@@ -19,6 +19,7 @@ pub enum Edge {
 
 /// A listbox input, from a key ([`Listbox::on_key`]) or from the app ([`Listbox::apply`]).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Input<K> {
     Navigate {
         to: Navigation<K>,

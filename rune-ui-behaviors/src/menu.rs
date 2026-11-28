@@ -34,6 +34,7 @@ const BESIDE_ITS_ROW: Placement = Placement {
 ///
 /// The renderer paints `active`. The default renderer fills the active item with Rune's focus
 /// color.
+#[non_exhaustive]
 pub struct MenuItemView<'a, K, G> {
     pub index: usize,
     pub key: &'a K,

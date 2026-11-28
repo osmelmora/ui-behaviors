@@ -125,6 +125,7 @@ impl<K: Clone + Eq + Hash + Debug> ComboboxState<K> {
 
 /// The combobox's parts, each already wired, for the kit to lay out. A part the kit leaves
 /// out is not mounted: a combobox needs no trigger and no clear button.
+#[non_exhaustive]
 pub struct ComboboxParts {
     /// The visible label. The combobox, its field and its list are named by it, so it has to
     /// be placed. A press on it opens the list.
