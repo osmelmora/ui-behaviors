@@ -103,7 +103,7 @@ pub struct Listbox<K> {
     edge: Edge,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct Active<K> {
     key: K,
     at: usize,
@@ -161,11 +161,21 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
         self
     }
 
+    /// Changes what a move to the next or previous row does at the ends.
+    pub fn set_edge(&mut self, edge: Edge) {
+        self.edge = edge;
+    }
+
     /// How typed text finds a row: prefix matching with a one-second pause by default.
     /// [`TypeaheadPolicy::Off`] leaves typed text unhandled, for the host.
     pub fn with_typeahead(mut self, policy: TypeaheadPolicy) -> Self {
         self.typeahead = Typeahead::new(policy);
         self
+    }
+
+    /// Changes how typed text finds a row, clearing any live query.
+    pub fn set_typeahead(&mut self, policy: TypeaheadPolicy) {
+        self.typeahead = Typeahead::new(policy);
     }
 
     /// The row keys act on: the active row, else the first selected row, else the first enabled
@@ -192,6 +202,27 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
         let at = self.active(rows)?;
         self.set_active(rows, at);
         Some(rows.key(at))
+    }
+
+    /// Focus is in the listbox: store the row keys act on now, recovering a removed or disabled
+    /// active row onto the row it resolves to so later inserts, removals or selection changes
+    /// can't move it again. Idempotent. Whether the stored active row changed.
+    pub fn settle<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C) -> bool {
+        match self.active(rows) {
+            Some(at) => {
+                let key = rows.key(at);
+                if self
+                    .active
+                    .as_ref()
+                    .is_some_and(|a| a.key == key && a.at == at)
+                {
+                    return false;
+                }
+                self.active = Some(Active { key, at });
+                true
+            }
+            None => self.active.take().is_some(),
+        }
     }
 
     /// Whether row `index` reads as selected. A disabled row never does.
@@ -240,6 +271,7 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
         rows: &C,
         input: Input<K>,
     ) -> Outcome<K> {
+        let stored_before = self.active.clone();
         let active_before = self.active(rows).map(|i| rows.key(i));
         let mut changes = Changes::default();
         let from = self.active(rows);
@@ -295,13 +327,13 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
         };
         let mut effects = Vec::new();
         let active_after = self.active(rows).map(|i| rows.key(i));
-        if active_after != active_before {
-            changes.active = true;
-            if let Some(key) = active_after {
-                effects.push(Effect::Reveal {
-                    target: ListTarget::Item(key),
-                });
-            }
+        changes.active = self.active != stored_before || active_after != active_before;
+        if active_after != active_before
+            && let Some(key) = active_after
+        {
+            effects.push(Effect::Reveal {
+                target: ListTarget::Item(key),
+            });
         }
         if changes.selection && self.selection.is_multi() {
             let count = self.selected(rows).len();
@@ -414,7 +446,7 @@ pub(crate) fn resolve_move<C: Collection + ?Sized>(
             direction: Direction::Forward,
             stride,
         } => {
-            let t = (i + stride.get()).min(n - 1);
+            let t = i.saturating_add(stride.get()).min(n - 1);
             (i + 1..=t)
                 .rev()
                 .find(enabled)

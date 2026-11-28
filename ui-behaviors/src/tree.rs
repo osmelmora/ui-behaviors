@@ -28,7 +28,7 @@ pub use loads::{Accepted, LoadId, LoadRequest, Loaded};
 pub use outline::{Kind, Outline, OutlineError, audit};
 pub use rows::{Disclosure, Row, Rows};
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::hash::Hash;
 
@@ -87,6 +87,11 @@ pub enum Input<K> {
     /// scrolls to it. Refused, with nothing changed, when a collapsed ancestor is disabled.
     /// Running it twice converges.
     Reveal(K),
+    /// The app replaces the selection with these keys: none, one, or (in multiple mode) any
+    /// number. Unreachable or disabled keys are ignored; single mode keeps at most the first
+    /// reachable enabled key; none mode changes nothing. Moves no focus, changes no expansion
+    /// and runs no action.
+    SetSelection(Vec<K>),
     /// A load [`Tree::accepts`] took ended, its children installed (or not).
     Finish {
         /// The load [`Tree::accepts`] took.
@@ -278,6 +283,11 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         self
     }
 
+    /// Changes whether Enter and a press toggle a branch, after selecting it.
+    pub fn set_expand_on_press(&mut self, on: bool) {
+        self.expand_on_press = on;
+    }
+
     /// The branches expanded at first. Keys the outline doesn't hold are kept and open their
     /// branch if the app adds it.
     pub fn with_expanded(mut self, keys: impl IntoIterator<Item = K>) -> Self {
@@ -290,6 +300,11 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
     pub fn with_typeahead(mut self, policy: TypeaheadPolicy) -> Self {
         self.typeahead = Typeahead::new(policy);
         self
+    }
+
+    /// Changes how printable text searches the visible rows, clearing any live query.
+    pub fn set_typeahead(&mut self, policy: TypeaheadPolicy) {
+        self.typeahead = Typeahead::new(policy);
     }
 
     /// Whether rows read as selected or unselected; `false` for [`Tree::none`].
@@ -632,16 +647,43 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
             return None;
         }
         let rows = &view.rows;
-        let counted = |key: &K| match rows.index_of(key) {
-            Some(i) => rows.get(i).is_some_and(|row| !row.disabled()),
-            None => {
-                !view.outline.disabled(key)
-                    && ancestors(view.outline, key)
-                        .iter()
-                        .any(|a| rows.index_of(a).is_some())
+        let outline = view.outline;
+        let mut under_visible: HashMap<K, bool> = HashMap::new();
+        let mut total = 0;
+        for key in self.selection.keys() {
+            if let Some(i) = rows.index_of(key) {
+                if rows.get(i).is_some_and(|row| !row.disabled()) {
+                    total += 1;
+                }
+                continue;
             }
-        };
-        Some(self.selection.keys().filter(|k| counted(k)).count())
+            let mut path = Vec::new();
+            let mut visiting = HashSet::new();
+            let mut cur = outline.parent(key);
+            let reachable = loop {
+                let Some(p) = cur else {
+                    break false;
+                };
+                if rows.index_of(&p).is_some() {
+                    break true;
+                }
+                if let Some(&known) = under_visible.get(&p) {
+                    break known;
+                }
+                if !visiting.insert(p.clone()) {
+                    break false;
+                }
+                cur = outline.parent(&p);
+                path.push(p);
+            };
+            for p in path {
+                under_visible.insert(p, reachable);
+            }
+            if reachable && !outline.disabled(key) {
+                total += 1;
+            }
+        }
+        Some(total)
     }
 
     fn make_active<O: Outline<Key = K> + ?Sized>(&mut self, view: &Visible<'_, O>, at: usize) {
@@ -851,6 +893,50 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
                 acted.focus = true;
                 acted.reveal = true;
             }
+            Input::SetSelection(keys) => match &mut self.selection {
+                Selection::None => {}
+                Selection::Single { selected, .. } => {
+                    let next = if keys.is_empty() {
+                        None
+                    } else {
+                        let top: HashSet<&K> = outline.children(None).iter().collect();
+                        let mut by_parent = HashMap::new();
+                        let mut verified = HashMap::new();
+                        keys.into_iter().find(|k| {
+                            listed_from_top(outline, &top, &mut by_parent, &mut verified, k)
+                        })
+                    };
+                    if *selected != next {
+                        *selected = next;
+                        acted.selection = true;
+                    }
+                }
+                Selection::Multi {
+                    selected,
+                    anchor,
+                    range,
+                    ..
+                } => {
+                    let next: HashSet<K> = if keys.is_empty() {
+                        HashSet::new()
+                    } else {
+                        let top: HashSet<&K> = outline.children(None).iter().collect();
+                        let mut by_parent = HashMap::new();
+                        let mut verified = HashMap::new();
+                        keys.into_iter()
+                            .filter(|k| {
+                                listed_from_top(outline, &top, &mut by_parent, &mut verified, k)
+                            })
+                            .collect()
+                    };
+                    if *selected != next {
+                        *selected = next;
+                        *anchor = None;
+                        *range = None;
+                        acted.selection = true;
+                    }
+                }
+            },
             Input::Finish { load, result } => {
                 let gone = !reachable_from_top(outline, &load.key) || outline.disabled(&load.key);
                 let listed = outline.kind(&load.key) == Kind::Branch;
@@ -1081,6 +1167,56 @@ fn reachable_from_top<O: Outline + ?Sized>(outline: &O, key: &O::Key) -> bool {
     let chain = ancestors(outline, key);
     let top = chain.first().unwrap_or(key);
     chain.len() < CYCLE_STOP_DEPTH && outline.children(None).contains(top)
+}
+
+/// Whether `key` is genuinely listed by every ancestor from the top level down and enabled.
+/// Memoizes verified ancestors in `verified` so bulk checks stay linear in deep trees and
+/// detects cycles without a fixed depth cutoff.
+fn listed_from_top<'o, O: Outline + ?Sized>(
+    outline: &'o O,
+    top: &HashSet<&'o O::Key>,
+    by_parent: &mut HashMap<O::Key, HashSet<&'o O::Key>>,
+    verified: &mut HashMap<O::Key, bool>,
+    key: &O::Key,
+) -> bool {
+    let ok = if let Some(&known) = verified.get(key) {
+        known
+    } else {
+        let mut path = Vec::new();
+        let mut visiting = HashSet::new();
+        let mut cur = key.clone();
+        let ok = loop {
+            if let Some(&known) = verified.get(&cur) {
+                break known;
+            }
+            if !visiting.insert(cur.clone()) {
+                break false;
+            }
+            match outline.parent(&cur) {
+                None => {
+                    let at_top = top.contains(&cur);
+                    path.push(cur);
+                    break at_top;
+                }
+                Some(parent) => {
+                    let listed = by_parent
+                        .entry(parent.clone())
+                        .or_insert_with(|| outline.children(Some(&parent)).iter().collect())
+                        .contains(&cur);
+                    path.push(cur);
+                    if !listed {
+                        break false;
+                    }
+                    cur = parent;
+                }
+            }
+        };
+        for node in path {
+            verified.insert(node, ok);
+        }
+        ok
+    };
+    ok && !outline.disabled(key)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

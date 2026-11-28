@@ -93,3 +93,66 @@ fn a_move_reveals_the_new_active_row_and_reports_it() {
         "no move, no reveal"
     );
 }
+
+#[test]
+fn an_oversized_page_stride_clamps_without_overflow() {
+    use std::num::NonZeroUsize;
+    use ui_behaviors::listbox::Input;
+    use ui_behaviors::{Direction, Navigation, NavigationSelection};
+
+    let rows = rows("a, b, c, !d");
+    let mut lb = Listbox::single(false);
+    go(&mut lb, &rows, "b");
+    let out = lb.apply(
+        &rows,
+        Input::Navigate {
+            to: Navigation::Page {
+                direction: Direction::Forward,
+                stride: NonZeroUsize::MAX,
+            },
+            selection: NavigationSelection::Preserve,
+        },
+    );
+    assert!(out.handled && out.changes.active);
+    assert_eq!(active(&lb, &rows), Some("c"));
+
+    let out = lb.apply(
+        &rows,
+        Input::Navigate {
+            to: Navigation::Page {
+                direction: Direction::Backward,
+                stride: NonZeroUsize::MAX,
+            },
+            selection: NavigationSelection::Preserve,
+        },
+    );
+    assert!(out.handled && out.changes.active);
+    assert_eq!(active(&lb, &rows), Some("a"));
+}
+
+#[test]
+fn navigating_to_the_fallback_row_reports_that_the_cursor_was_stored() {
+    use ui_behaviors::listbox::Input;
+    use ui_behaviors::{Navigation, NavigationSelection};
+
+    let rows = rows("a, b");
+    let mut lb = Listbox::none();
+    let first = lb.apply(
+        &rows,
+        Input::Navigate {
+            to: Navigation::To("a"),
+            selection: NavigationSelection::Preserve,
+        },
+    );
+    assert!(first.handled && first.changes.active);
+    assert!(first.effects.is_empty(), "resolved row did not change");
+
+    let second = lb.apply(
+        &rows,
+        Input::Navigate {
+            to: Navigation::To("a"),
+            selection: NavigationSelection::Preserve,
+        },
+    );
+    assert!(second.handled && !second.changes.active);
+}

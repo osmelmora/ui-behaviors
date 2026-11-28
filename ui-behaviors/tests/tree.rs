@@ -1437,3 +1437,210 @@ fn the_rows_are_walked_again_only_when_what_shows_changed() {
         "a reshaping key walks twice: {one} then {two}"
     );
 }
+
+#[test]
+fn set_selection_replaces_selection_without_focus_action_or_expansion() {
+    let mut single = T::single();
+    let out = single.apply(Input::SetSelection(vec![
+        "Missing".into(),
+        "Bitter melon".into(),
+        "Beet".into(),
+        "Apple".into(),
+    ]));
+    assert!(out.handled && out.changes.selection);
+    assert!(!out.focus && out.action.is_none() && out.reveal.is_none() && !out.changes.expanded);
+    assert_eq!(single.selected(), ["Beet"], "first reachable enabled key");
+    assert!(
+        !single.tree.is_expanded(&"Roots".to_owned()),
+        "still collapsed"
+    );
+
+    let repeat = single.apply(Input::SetSelection(vec!["Beet".into()]));
+    assert!(!repeat.changes.any(), "idempotent");
+
+    let cleared = single.apply(Input::SetSelection(Vec::new()));
+    assert!(cleared.changes.selection);
+    assert!(single.selected().is_empty());
+
+    let mut multi = T::multiple();
+    let out = multi.apply(Input::SetSelection(vec![
+        "Apple".into(),
+        "Locked".into(),
+        "Beet".into(),
+        "Gone".into(),
+    ]));
+    assert!(out.changes.selection && !out.focus && out.action.is_none() && out.reveal.is_none());
+    assert_eq!(multi.selected(), ["Apple", "Beet"]);
+    assert_eq!(out.announce, [Announce::SelectedCount(2)]);
+
+    let mut none = T::new(SIDEBAR, Tree::none());
+    let out = none.apply(Input::SetSelection(vec!["Apple".into()]));
+    assert!(!out.changes.any());
+    assert!(none.selected().is_empty());
+}
+
+#[test]
+fn set_selection_rejects_a_detached_key_whose_parent_does_not_list_it() {
+    use std::borrow::Cow;
+    use ui_behaviors::tree::{Kind, Outline, audit};
+
+    struct Detached;
+    impl Outline for Detached {
+        type Key = &'static str;
+        fn children(&self, parent: Option<&&'static str>) -> &[&'static str] {
+            match parent {
+                None => &["Root", "Valid"],
+                Some(_) => &[],
+            }
+        }
+        fn parent(&self, key: &&'static str) -> Option<&'static str> {
+            match *key {
+                "Detached" => Some("Root"),
+                _ => None,
+            }
+        }
+        fn label(&self, key: &&'static str) -> Cow<'_, str> {
+            Cow::Borrowed(key)
+        }
+        fn kind(&self, key: &&'static str) -> Kind {
+            match *key {
+                "Root" => Kind::Branch,
+                _ => Kind::Leaf,
+            }
+        }
+    }
+
+    assert_eq!(audit(&Detached), Ok(()));
+
+    let mut single = Tree::single(false);
+    let out = single.apply(&Detached, Input::SetSelection(vec!["Detached", "Valid"]));
+    assert!(out.changes.selection);
+    assert_eq!(single.selected(&Detached), ["Valid"]);
+
+    let mut multi = Tree::multiple();
+    let out = multi.apply(&Detached, Input::SetSelection(vec!["Detached", "Valid"]));
+    assert!(out.changes.selection);
+    assert_eq!(multi.selected(&Detached), ["Valid"]);
+    assert_eq!(out.announce, [Announce::SelectedCount(1)]);
+}
+
+#[test]
+fn set_selection_checks_membership_before_calling_disabled() {
+    use std::borrow::Cow;
+    use ui_behaviors::tree::{Kind, Outline, audit};
+
+    struct Strict;
+    impl Outline for Strict {
+        type Key = &'static str;
+        fn children(&self, parent: Option<&&'static str>) -> &[&'static str] {
+            match parent {
+                None => &["Ready"],
+                Some(_) => &[],
+            }
+        }
+        fn parent(&self, _: &&'static str) -> Option<&'static str> {
+            None
+        }
+        fn label(&self, key: &&'static str) -> Cow<'_, str> {
+            Cow::Borrowed(key)
+        }
+        fn disabled(&self, key: &&'static str) -> bool {
+            assert_eq!(*key, "Ready", "disabled called on unknown key {key:?}");
+            false
+        }
+        fn kind(&self, _: &&'static str) -> Kind {
+            Kind::Leaf
+        }
+    }
+
+    assert_eq!(audit(&Strict), Ok(()));
+    let mut tree = Tree::single(false);
+    let out = tree.apply(&Strict, Input::SetSelection(vec!["Missing", "Ready"]));
+    assert!(out.changes.selection);
+    assert_eq!(tree.selected(&Strict), ["Ready"]);
+}
+
+#[test]
+fn distinct_trees_mint_distinct_load_ids() {
+    let mut first = T::new("Old?\nNew?\n", Tree::single(false));
+    let old = first.apply(Input::Expand("Old".into())).loads.clone();
+    assert_eq!(old.len(), 1);
+
+    let mut second = T::new("Old?\nNew?\n", Tree::single(false));
+    let new = second.apply(Input::Expand("New".into())).loads.clone();
+    assert_eq!(new.len(), 1);
+    assert_ne!(old[0].id, new[0].id);
+    assert_eq!(
+        second.tree.accepts(&second.files, old[0].id),
+        Err(Refused::Stale)
+    );
+}
+
+#[test]
+fn set_selection_stays_linear_on_a_deep_collapsed_chain_and_handles_depth_past_u16_max() {
+    use std::borrow::Cow;
+    use std::cell::Cell;
+    use ui_behaviors::tree::{Kind, Outline};
+
+    struct Chain {
+        len: usize,
+        root: [usize; 1],
+        children: Vec<[usize; 1]>,
+        parent_calls: Cell<usize>,
+    }
+    impl Chain {
+        fn new(len: usize) -> Self {
+            Chain {
+                len,
+                root: [0],
+                children: (1..len).map(|i| [i]).collect(),
+                parent_calls: Cell::new(0),
+            }
+        }
+    }
+    impl Outline for Chain {
+        type Key = usize;
+        fn children(&self, parent: Option<&usize>) -> &[usize] {
+            match parent {
+                None => &self.root,
+                Some(&i) if i + 1 < self.len => &self.children[i],
+                Some(_) => &[],
+            }
+        }
+        fn parent(&self, key: &usize) -> Option<usize> {
+            self.parent_calls.set(self.parent_calls.get() + 1);
+            (*key > 0 && *key < self.len).then(|| *key - 1)
+        }
+        fn label(&self, key: &usize) -> Cow<'_, str> {
+            Cow::Owned(key.to_string())
+        }
+        fn kind(&self, key: &usize) -> Kind {
+            if *key + 1 < self.len {
+                Kind::Branch
+            } else {
+                Kind::Leaf
+            }
+        }
+    }
+
+    // 10,000-node collapsed chain: selecting all keys must stay linear in `Outline::parent`.
+    let chain = Chain::new(10_000);
+    let mut multi = Tree::multiple();
+    let out = multi.apply(&chain, Input::SetSelection((0..10_000).collect()));
+    assert!(out.changes.selection);
+    assert_eq!(out.announce, [Announce::SelectedCount(10_000)]);
+    let calls = chain.parent_calls.get();
+    assert!(
+        calls <= 40_000,
+        "bulk SetSelection on 10k-deep chain must be linear, got {calls} parent calls"
+    );
+
+    // Reachable leaf at depth 65,536 (past u16::MAX) is still selectable.
+    let deep_len = (u16::MAX as usize) + 2;
+    let deep = Chain::new(deep_len);
+    let mut single = Tree::single(false);
+    let leaf = deep_len - 1;
+    let out = single.apply(&deep, Input::SetSelection(vec![leaf]));
+    assert!(out.changes.selection);
+    assert_eq!(single.selected(&deep), [leaf]);
+}

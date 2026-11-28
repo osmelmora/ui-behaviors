@@ -1,5 +1,8 @@
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_LOAD_ID: AtomicU64 = AtomicU64::new(1);
 
 /// One load of a branch's children, minted when an expand finds the branch
 /// [`Kind::Unloaded`](super::Kind::Unloaded). Only the tree mints one, and only the newest load
@@ -98,7 +101,6 @@ pub(crate) struct Landed<K> {
 /// `step_into` names an in-flight load or nothing.
 #[derive(Clone, Debug)]
 pub(crate) struct Loads<K> {
-    minted: u64,
     branches: HashMap<K, Branch>,
     step_into: Option<LoadId>,
 }
@@ -106,7 +108,6 @@ pub(crate) struct Loads<K> {
 impl<K> Default for Loads<K> {
     fn default() -> Self {
         Loads {
-            minted: 0,
             branches: HashMap::new(),
             step_into: None,
         }
@@ -131,8 +132,7 @@ impl<K: Clone + Eq + Hash> Loads<K> {
             load.open = load.open.join(open);
             return None;
         }
-        let id = LoadId(self.minted);
-        self.minted += 1;
+        let id = LoadId(NEXT_LOAD_ID.fetch_add(1, Ordering::Relaxed));
         self.branches
             .insert(key.clone(), Branch::InFlight(InFlight { id, open }));
         Some(LoadRequest {
