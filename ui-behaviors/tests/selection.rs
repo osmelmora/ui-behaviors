@@ -1,9 +1,8 @@
 mod common;
 
 use common::*;
-use ui_behaviors::{
-    ActivationSelection, Announcement, Effect, Input, KeyName, KeyPress, Listbox, Mods,
-};
+use ui_behaviors::listbox::Input;
+use ui_behaviors::{ActivationSelection, Announcement, Effect, KeyName, KeyPress, Listbox, Mods};
 
 const PRIMARY_SHIFT: Mods = Mods {
     shift: true,

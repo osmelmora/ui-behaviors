@@ -1,7 +1,8 @@
 mod common;
 
 use common::*;
-use ui_behaviors::{Input, KeyName, Listbox};
+use ui_behaviors::listbox::Input;
+use ui_behaviors::{KeyName, Listbox};
 
 #[test]
 fn a_deleted_active_row_falls_to_the_row_that_took_its_place() {

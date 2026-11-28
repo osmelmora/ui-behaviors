@@ -4,9 +4,8 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 
 use rune::{Cx, El, GrowthSpec, KeyEvent, LiveRegion, ScrollSpec, Tx, col, el};
-use ui_behaviors::{
-    ActivationSelection, Announcement, Collection, Effect, Input, ListTarget, Listbox,
-};
+use ui_behaviors::listbox::Input;
+use ui_behaviors::{ActivationSelection, Announcement, Collection, Effect, ListTarget, Listbox};
 
 use crate::keys::{self, Keys};
 use crate::lens::Lens;

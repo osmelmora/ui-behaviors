@@ -1,7 +1,8 @@
 mod common;
 
 use common::*;
-use ui_behaviors::{Input, KeyName, Listbox, TypeaheadPolicy};
+use ui_behaviors::listbox::Input;
+use ui_behaviors::{KeyName, Listbox, TypeaheadPolicy};
 
 struct Case {
     rule: &'static str,

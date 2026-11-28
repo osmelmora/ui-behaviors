@@ -364,7 +364,7 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
         };
         let _ = list.apply(
             rows,
-            crate::Input::Navigate {
+            crate::listbox::Input::Navigate {
                 to,
                 selection: NavigationSelection::Preserve,
             },

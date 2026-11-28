@@ -4,9 +4,8 @@ pub mod outline;
 
 use std::num::NonZeroUsize;
 
-use ui_behaviors::{
-    Input, Item, KeyName, KeyPress, Listbox, Mods, Navigation, NavigationSelection, Outcome,
-};
+use ui_behaviors::listbox::{Input, Outcome};
+use ui_behaviors::{Item, KeyName, KeyPress, Listbox, Mods, Navigation, NavigationSelection};
 
 pub const FRUIT: &str = "Apple, !Apricot, Banana, Blueberry, Cherry";
 

@@ -1,3 +1,6 @@
+//! Listbox: a list of options, none, one or many selected, that the keys move through and
+//! typeahead searches.
+
 use std::fmt::Debug;
 use std::hash::Hash;
 use std::num::NonZeroUsize;
