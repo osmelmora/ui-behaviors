@@ -4,6 +4,8 @@ description = "Binds `ui-behaviors` state machines to Rune core `El`, in native 
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 ui-behaviors.workspace = true
