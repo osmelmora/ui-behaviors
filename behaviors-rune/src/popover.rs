@@ -33,14 +33,16 @@ use crate::tooltip::{self, Tooltip};
 /// which closes the topmost popup open above the modal first: this popover, with focus back on
 /// its trigger.
 ///
-/// A press counts as inside when it lands on the surface or the trigger as they were last laid
-/// out, or on a popup open inside it.
+/// A press counts as inside when it goes to the surface or the trigger, or to a popup open
+/// inside it, as Rune's hit test finds it on the frame the user saw. So a control drawn over
+/// the trigger takes the press, and it is outside. Rune sees only a button that goes down
+/// while none is held: a second button pressed during a press or a drag closes nothing.
 ///
 /// [`Popover::modal`] makes it Rune's modal instead: Tab is trapped, the page is inert, and an
 /// outside press closes it and reaches nothing.
 ///
 /// The library sets the surface's `on_key`, `on_hover_change`, focus-within callback and
-/// `on_any_press`, and the trigger's `on_any_press` while open.
+/// `on_any_press`, and a data value on the surface and the trigger that its hit test reads.
 pub struct Popover<S> {
     keys: Keys,
     window: Window<S>,
@@ -116,23 +118,21 @@ impl<S: 'static> Popover<S> {
         let trigger =
             popup::button_trigger(&self.trigger, s, self.keys, name, open, HasPopup::Dialog);
         let tooltip = self.tooltip.as_ref();
-        let mut trigger = tooltip::place_trigger(trigger, s, layer, self.keys, tooltip);
+        let trigger = tooltip::place_trigger(trigger, s, layer, self.keys, tooltip);
+        let trigger = layer::press_zone(trigger, self.keys.id(), within);
         let wiring = self.wiring(within);
         if open {
             let on_key = wiring.clone().on_key();
             let mut inner = layer.nest(self.keys.id(), on_key.clone());
             let body = content(s, cx, &mut inner);
             let surface = self.popover(s, body, on_key, &wiring);
+            let surface = layer::press_zone(surface, self.keys.id(), within);
             if self.modal {
                 layer.push_modal(surface, inner);
             } else {
                 // A press on neither the surface nor the trigger closes it, even one that
                 // moves no focus.
-                let (window, id) = (self.window, self.keys.id());
-                let size = cx.layout_size(&self.keys.popup());
-                let surface = layer::sees_presses(surface, window, id, size);
-                let size = cx.layout_size(self.keys.owner());
-                trigger = layer::sees_presses(trigger, window, id, size);
+                let surface = layer::sees_presses(surface, self.window, self.keys.id());
                 layer.push_nonmodal(surface, inner);
             }
         }

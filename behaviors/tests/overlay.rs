@@ -1,7 +1,7 @@
 use behaviors::Direction;
 use behaviors::overlay::{
-    Cascaded, Closed, Edge, Escaped, FocusAt, FocusMove, Overlay, Overlays, Part, Polled, PopupId,
-    Site, Within,
+    Cascaded, Closed, Edge, Escaped, FocusAt, FocusMove, Landing, Overlay, Overlays, Part, Polled,
+    PopupId, Site, Within,
 };
 use behaviors::popup::{
     CloseReason, Input, Opener, OpeningKey, OutsideTarget, PopupKind, PopupPolicy, ReturnPlan,
@@ -885,7 +885,7 @@ fn every_library_input_checks_for_the_poll() {
         }),
         ("heard key", |o, now| o.heard_key(PopupId("pop"), now)),
         ("press seen", |o, now| {
-            o.press_seen(PopupId("pop"), false, now)
+            o.press_seen(PopupId("pop"), None, now)
         }),
         ("entering", |o, now| o.entering(PopupId("pop"), now)),
         ("tick at", |o, now| o.tick_at(PopupId("pop"), None, now)),
@@ -1421,6 +1421,14 @@ fn only_a_popup_settled_by_its_own_poll_owes_one_and_a_repeated_edit_does_not_re
     );
 }
 
+/// A press on popup `id`'s trigger or surface, `id` opening from `within`.
+fn on(id: &'static str, within: Within) -> Option<Landing> {
+    Some(Landing {
+        popup: PopupId(id),
+        within,
+    })
+}
+
 fn outside(id: &'static str, opened_by: Opener, target: OutsideTarget, back: bool) -> Closed {
     Closed {
         overlay: Overlay::Popup(PopupId(id)),
@@ -1441,7 +1449,7 @@ fn outside(id: &'static str, opened_by: Opener, target: OutsideTarget, back: boo
 fn a_press_outside_that_moves_no_focus_closes_a_popover_and_focus_goes_back() {
     let mut overlays = focused_popover();
     let _ = overlays.poll(1.0, FIRST, true);
-    overlays.press_seen(PopupId("pop"), false, 1.0);
+    overlays.press_seen(PopupId("pop"), None, 1.0);
     let polled = overlays.poll(1.016, FIRST, false);
     assert_eq!(
         polled.closed,
@@ -1453,20 +1461,60 @@ fn a_press_outside_that_moves_no_focus_closes_a_popover_and_focus_goes_back() {
 }
 
 #[test]
-fn one_observer_inside_is_enough_and_a_press_is_judged_once() {
+fn a_press_on_its_trigger_or_surface_keeps_it_open_and_is_judged_once() {
     let mut overlays = focused_popover();
     let _ = overlays.poll(1.0, FIRST, true);
-    overlays.press_seen(PopupId("pop"), false, 1.0);
-    overlays.press_seen(PopupId("pop"), true, 1.0);
-    overlays.press_seen(PopupId("pop"), false, 1.0);
+    overlays.press_seen(PopupId("pop"), on("pop", PAGE), 1.0);
+    overlays.press_seen(PopupId("pop"), on("pop", PAGE), 1.0);
     let polled = overlays.poll(1.016, FIRST, false);
-    assert!(
-        polled.closed.is_empty(),
-        "the trigger or surface claimed it"
-    );
+    assert!(polled.closed.is_empty(), "both landed on it");
     let polled = overlays.poll(1.032, FIRST, false);
     assert!(polled.closed.is_empty(), "no press since the last poll");
     assert!(overlays.is_open(PopupId("pop")));
+}
+
+#[test]
+fn a_press_outside_closes_it_after_one_inside_in_the_same_frame() {
+    let mut overlays = focused_popover();
+    let _ = overlays.poll(1.0, FIRST, true);
+    overlays.press_seen(PopupId("pop"), on("pop", PAGE), 1.0);
+    overlays.press_seen(PopupId("pop"), None, 1.0);
+    let polled = overlays.poll(1.016, FIRST, false);
+    assert_eq!(
+        polled.closed,
+        [outside("pop", ENTER, OutsideTarget::NonFocusable, true)],
+        "the second press landed outside"
+    );
+
+    let mut overlays = focused_popover();
+    let _ = overlays.poll(1.0, FIRST, true);
+    overlays.press_seen(PopupId("pop"), None, 1.0);
+    overlays.press_seen(PopupId("pop"), on("pop", PAGE), 1.0);
+    let polled = overlays.poll(1.016, FIRST, false);
+    assert_eq!(
+        polled.closed,
+        [outside("pop", ENTER, OutsideTarget::NonFocusable, true)],
+        "a press inside after it takes nothing back"
+    );
+}
+
+#[test]
+fn a_press_on_a_trigger_in_its_content_is_inside_whether_or_not_that_popup_is_open() {
+    let mut overlays = focused_popover();
+    let _ = overlays.poll(1.0, FIRST, true);
+    overlays.press_seen(PopupId("pop"), on("menu", within("pop")), 1.0);
+    let polled = overlays.poll(1.016, FIRST, false);
+    assert!(
+        polled.closed.is_empty(),
+        "the closed menu's trigger is in its content"
+    );
+    overlays.press_seen(PopupId("pop"), on("menu", PAGE), 1.016);
+    let polled = overlays.poll(1.032, FIRST, false);
+    assert_eq!(
+        polled.closed,
+        [outside("pop", ENTER, OutsideTarget::NonFocusable, true)],
+        "a trigger on the page is outside"
+    );
 }
 
 #[test]
@@ -1480,8 +1528,8 @@ fn a_press_in_a_popover_open_inside_keeps_its_parent_and_one_on_the_parent_close
         Opener::Press,
     );
     let _ = overlays.poll(1.0, FIRST, false);
-    overlays.press_seen(PopupId("pop"), false, 1.0);
-    overlays.press_seen(PopupId("sub"), true, 1.0);
+    overlays.press_seen(PopupId("pop"), on("sub", within("pop")), 1.0);
+    overlays.press_seen(PopupId("sub"), on("sub", within("pop")), 1.0);
     let polled = overlays.poll(1.016, FIRST, false);
     assert!(
         polled.closed.is_empty(),
@@ -1489,8 +1537,8 @@ fn a_press_in_a_popover_open_inside_keeps_its_parent_and_one_on_the_parent_close
     );
     assert_eq!(tree(&overlays), [("pop", None), ("sub", Some("pop"))]);
 
-    overlays.press_seen(PopupId("sub"), false, 1.016);
-    overlays.press_seen(PopupId("pop"), true, 1.016);
+    overlays.press_seen(PopupId("sub"), on("pop", PAGE), 1.016);
+    overlays.press_seen(PopupId("pop"), on("pop", PAGE), 1.016);
     let polled = overlays.poll(1.032, FIRST, false);
     assert_eq!(
         polled.closed,
@@ -1509,7 +1557,7 @@ fn a_press_in_a_popover_open_inside_keeps_its_parent_and_one_on_the_parent_close
 fn focus_leaving_closes_first_and_moves_no_focus() {
     let mut overlays = focused_popover();
     let _ = overlays.poll(1.0, FIRST, true);
-    overlays.press_seen(PopupId("pop"), false, 1.0);
+    overlays.press_seen(PopupId("pop"), None, 1.0);
     let polled = overlays.poll(1.016, el("page"), false);
     assert_eq!(
         polled.closed,
@@ -1523,7 +1571,7 @@ fn a_modal_or_a_popup_without_focus_inside_takes_an_outside_press_its_own_way() 
     let mut overlays = Overlays::new();
     open(&mut overlays, "settings", PAGE, dialog(), ENTER);
     let _ = overlays.poll(1.0, el("settings/ok"), true);
-    overlays.press_seen(PopupId("settings"), false, 1.0);
+    overlays.press_seen(PopupId("settings"), None, 1.0);
     let polled = overlays.poll(1.016, el("settings/ok"), true);
     assert!(
         polled.closed.is_empty(),
@@ -1533,7 +1581,7 @@ fn a_modal_or_a_popup_without_focus_inside_takes_an_outside_press_its_own_way() 
     let mut overlays = Overlays::new();
     open(&mut overlays, "pop", PAGE, popover(), Opener::Press);
     let _ = overlays.poll(1.0, el("page"), false);
-    overlays.press_seen(PopupId("pop"), false, 1.0);
+    overlays.press_seen(PopupId("pop"), None, 1.0);
     let polled = overlays.poll(1.016, el("page"), false);
     assert_eq!(
         polled.closed,

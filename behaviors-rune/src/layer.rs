@@ -3,8 +3,10 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use behaviors::LayoutDirection;
-use behaviors::overlay::{Escaped, Overlays, PopupId, Site, Within};
-use rune::{Direction, El, Key, KeyEvent, PointerButton, PointerEvent, Transition, Tx, el};
+use behaviors::overlay::{Escaped, Landing, Overlays, PopupId, Site, Within};
+use rune::{
+    Direction, El, Key, KeyEvent, Pick, Picked, PointerButton, PointerEvent, Transition, Tx, el,
+};
 
 use crate::keys::{self, Keys};
 use crate::popup;
@@ -193,29 +195,58 @@ pub(crate) fn polls_when_focus_moves(element: El) -> El {
     element.on_focus_within_change_any(|_, tx: &mut Tx| tx.wake_at(tx.clock()))
 }
 
-/// Tells the window's [`Overlays`] about every mouse button that goes down in the window,
-/// as Rune's passive observer on `element` sees it ([`Overlays::press_seen`]): whether it
-/// landed on `element`, which the view last laid out at `size` (`Cx::layout_size`). The press
-/// still reaches what it landed on. The window's next poll judges it, and asks for that frame.
-/// Rune skips the observer while a modal above it is open.
-pub(crate) fn sees_presses<S: 'static>(
-    element: El,
-    window: Window<S>,
-    id: PopupId,
-    size: Option<[f32; 2]>,
-) -> El {
+/// Marks `element` as popup `popup`'s trigger or surface, the popup opening from `within`. A
+/// press that goes to it, or to anything inside it, landed there ([`sees_presses`]).
+pub(crate) fn press_zone(element: El, popup: PopupId, within: Within) -> El {
+    element.data(PressZone(Landing { popup, within }))
+}
+
+struct PressZone(Landing);
+
+/// Tells the window's [`Overlays`] where every mouse button that goes down in the window
+/// lands, as Rune's passive observer on popup `id`'s `element` sees it
+/// ([`Overlays::press_seen`]). Rune's hit test finds the element the press goes to, on the
+/// frame the user saw, and the nearest [`press_zone`] holding it is where it landed. So a
+/// control drawn over a trigger takes the press, and so does the page through a clipped part
+/// of a surface. The press still reaches what it landed on. The window's next poll judges it,
+/// and asks for that frame.
+///
+/// Rune skips the observer while a modal above it is open. It also runs it only for a button
+/// that goes down while none is held, so a second button pressed during a press or a drag
+/// goes unseen.
+pub(crate) fn sees_presses<S: 'static>(element: El, window: Window<S>, id: PopupId) -> El {
     element.on_any_press(
-        move |s: &mut S, _: PointerButton, p: PointerEvent, tx: &mut Tx| {
-            (window.write)(s).press_seen(id, lands_on(size, &p), tx.clock());
-            tx.wake_at(tx.clock());
+        move |_: &mut S, _: PointerButton, p: PointerEvent, tx: &mut Tx| {
+            hit_test(tx, &p, move |s: &mut S, hit, now| {
+                (window.write)(s).press_seen(id, landing(hit), now);
+            });
         },
     )
 }
 
-/// Whether a press at `p`, in an element's own points, lands on it at `size`. An element not
-/// laid out yet takes every press, so nothing closes on a guess.
-pub(crate) fn lands_on(size: Option<[f32; 2]>, p: &PointerEvent) -> bool {
-    size.is_none_or(|[w, h]| (0.0..=w).contains(&p.x) && (0.0..=h).contains(&p.y))
+/// Runs `f` with what a press at `p` goes to, as Rune dispatches it: the topmost element that
+/// takes input there, on the frame the user saw. `f` runs after this handler, in the same
+/// frame, with the handler's clock, and the handler asks for the next frame, where a poll
+/// judges what `f` noted. The `Tx` Rune hands `f` itself reads 0 and asks for no frame.
+pub(crate) fn hit_test<S: 'static>(
+    tx: &mut Tx,
+    p: &PointerEvent,
+    f: impl FnOnce(&mut S, Option<&Picked>, f64) + 'static,
+) {
+    let (pick, now) = (Pick::new().interactive(true), tx.clock());
+    tx.element_at_with(
+        p.window_x,
+        p.window_y,
+        pick,
+        move |s: &mut S, hit, _: &mut Tx| f(s, hit.as_ref(), now),
+    );
+    tx.wake_at(now);
+}
+
+/// Where a press that went to `hit` landed: the nearest [`press_zone`] holding it.
+fn landing(hit: Option<&Picked>) -> Option<Landing> {
+    hit.and_then(|hit| hit.data::<PressZone>())
+        .map(|zone| zone.0)
 }
 
 type OnWindowFocus<S> = Rc<dyn Fn(&mut S, bool, &mut Tx)>;

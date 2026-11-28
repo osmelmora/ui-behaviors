@@ -40,6 +40,16 @@ impl Within {
     }
 }
 
+/// Where a mouse button went down, for [`Overlays::press_seen`]: on popup `popup`'s trigger or
+/// surface, the nearest one when they nest. The host's hit test finds the element the press
+/// goes to, and the nearest trigger or surface holding it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Landing {
+    pub popup: PopupId,
+    /// Where `popup` opens from, which is where its trigger is laid out.
+    pub within: Within,
+}
+
 /// Something open in the window: a popup widget, or the one tooltip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Overlay {
@@ -294,15 +304,8 @@ struct Watch {
     /// was closed by its widget, which only an input it took does.
     saw_input: bool,
     observed: Option<String>,
-    /// Where the press its observers saw since the last poll landed, if one went down.
-    press: Option<PressAt>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PressAt {
-    /// On its surface or its trigger, by one observer at least.
-    Inside,
-    Outside,
+    /// Its observer saw a press land outside it since the last poll.
+    pressed_outside: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -598,22 +601,19 @@ impl Overlays {
         }
     }
 
-    /// A mouse button went down somewhere in the window, and an observer on popup `id`'s
-    /// surface or trigger saw it: `inside` when it landed on that surface or trigger. The host
-    /// reports every observer's view of one press, in any order, and one inside is enough.
-    /// The next [`Overlays::poll`] judges it (rule 5).
-    pub fn press_seen(&mut self, id: PopupId, inside: bool, now: f64) {
+    /// A mouse button went down somewhere in the window, and popup `id`'s observer saw it.
+    /// `landed` is where it went ([`Landing`]), and `None` is anywhere off every trigger and
+    /// surface. It is inside `id` on `id`'s own trigger or surface, or on one laid out within
+    /// `id`: a popup open inside it, or a trigger in its content. That is judged now, against
+    /// what is open as the button goes down. Each press counts, however many go down before
+    /// the next [`Overlays::poll`], which closes `id` for one outside (rule 3). An observer
+    /// that reports one press twice changes nothing.
+    pub fn press_seen(&mut self, id: PopupId, landed: Option<Landing>, now: f64) {
         self.health.input(now);
+        let inside = landed
+            .is_some_and(|at| at.popup == id || self.in_subtree(at.within, Within::popup(id)));
         if let Some(open) = self.open.get_mut(id) {
-            let seen = if inside {
-                PressAt::Inside
-            } else {
-                PressAt::Outside
-            };
-            open.watch.press = match open.watch.press {
-                Some(PressAt::Inside) => Some(PressAt::Inside),
-                _ => Some(seen),
-            };
+            open.watch.pressed_outside |= !inside;
         }
     }
 
@@ -788,21 +788,22 @@ impl Overlays {
     ///    Anything else is outside, no focus at all included. So is an element the host
     ///    can't name ([`FocusAt::Unkeyed`]), wherever it is: nothing tells it from the same
     ///    name elsewhere, and a verdict kept for it would hold on the page too.
-    /// 3. **Tooltip focus.** Keyboard focus resting on a tooltip trigger shows its tooltip at
+    /// 3. **Outside press.** A non-modal popup that dismisses on an outside press closes
+    ///    (`OutsidePress`) when its observer saw a press land outside it since the last poll
+    ///    ([`Overlays::press_seen`]), and focus leaving it didn't close it first. That
+    ///    catches a press that moves no focus. When focus is still inside, the press took
+    ///    none (`NonFocusable`), and focus goes back by the popup's policy; otherwise it stays
+    ///    where it is (`Focusable`).
+    /// 4. **Tooltip focus.** Keyboard focus resting on a tooltip trigger shows its tooltip at
     ///    once, whenever the trigger's site is known. Once that tooltip hides for any reason
     ///    (Escape, a press, a takeover), it stays hidden until focus moves. Focus arriving
     ///    there without the ring, or the ring dropping, is a press: the tooltip hides. A
     ///    tooltip hides when focus leaves its trigger, unless the pointer holds it. The ring
     ///    is judged as this poll leaves it: a ring that [`FocusMove::HideRing`] takes away
     ///    in the same poll is no ring.
-    /// 4. **Timers.** A tooltip's open delay and leave grace, and each open popup's own timer
-    ///    ([`Overlays::tick_at`]), which rings once it is due.
-    /// 5. **Outside press.** A non-modal popup that dismisses on an outside press closes
-    ///    (`OutsidePress`) when its observers saw a press ([`Overlays::press_seen`]) that
-    ///    landed neither on it nor on a popup open inside it, and focus leaving it didn't
-    ///    close it first. That catches a press that moves no focus. When focus is still
-    ///    inside, the press took none (`NonFocusable`), and focus goes back by the popup's
-    ///    policy; otherwise it stays where it is (`Focusable`).
+    /// 5. **Timers.** A tooltip's open delay and leave grace, and each open popup's own timer
+    ///    ([`Overlays::tick_at`]), which rings once it is due. A popup that rule 2 or 3 closed
+    ///    rings none.
     ///
     /// Outermost popups are judged first, so a parent's close takes its children with it.
     pub fn poll(&mut self, now: f64, at: FocusAt<'_>, ring: bool) -> Polled {
@@ -910,20 +911,14 @@ impl Overlays {
             .open
             .parents_first()
             .filter(|open| {
-                open.watch.press == Some(PressAt::Outside)
+                open.watch.pressed_outside
                     && !open.policy.is_modal()
                     && open.policy.outside_press() != OutsidePress::Ignore
             })
             .map(|open| open.id)
             .collect();
         for id in pressed {
-            let level = Within::popup(id);
-            let claimed = self.open.parents_first().any(|open| {
-                open.id != id
-                    && open.watch.press == Some(PressAt::Inside)
-                    && self.in_subtree(Within(open.parent), level)
-            });
-            if claimed || !self.is_open(id) {
+            if !self.is_open(id) {
                 continue;
             }
             let target = match self.focus_is_inside(id, at, judged) {
@@ -939,7 +934,7 @@ impl Overlays {
             }
         }
         for open in self.open.parents_first_mut() {
-            open.watch.press = None;
+            open.watch.pressed_outside = false;
         }
     }
 

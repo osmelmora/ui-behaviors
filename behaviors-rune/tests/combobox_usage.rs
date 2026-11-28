@@ -626,6 +626,35 @@ fn a_press_on_the_fields_text_opens_the_list_and_the_editor_still_places_the_car
 }
 
 #[test]
+fn a_press_on_a_control_drawn_over_the_field_neither_opens_nor_keeps_the_list() {
+    let mut rt = focused_in(STRICT, Value::Option("Apple"));
+    rt.update(|s, _| s.covered = true);
+    frames(&mut rt, 3);
+    let (x, y) = center(&rt, "fruit");
+    press_at_window(&mut rt, x, y);
+    frames(&mut rt, 3);
+    assert_eq!(node(&rt, "cover")["name"], "1", "the cover took the press");
+    assert_eq!(focused(&rt), "fruit");
+    assert!(
+        !is_open(&rt, "fruit"),
+        "it landed on the cover, not the text"
+    );
+
+    key(&mut rt, Key::Down, ALT);
+    assert!(is_open(&rt, "fruit"));
+    press_at_window(&mut rt, x, y);
+    frames(&mut rt, 3);
+    assert_eq!(node(&rt, "cover")["name"], "2");
+    assert!(!is_open(&rt, "fruit"), "nor on the box");
+    assert_eq!(focused(&rt), "fruit", "focus stays in the field");
+}
+
+fn press_at_window(rt: &mut Runtime<App>, x: f32, y: f32) {
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+}
+
+#[test]
 fn in_a_resting_window_a_press_on_the_text_opens_the_list() {
     let mut rt = focused_in(STRICT, Value::Option("Apple"));
     let r = rect(&rt, "fruit");

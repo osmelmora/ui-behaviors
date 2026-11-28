@@ -8,7 +8,7 @@ use behaviors::combobox::{
     Action, EditKind, EditorWrite, Field, Input, InvalidValue, ObservedEdit, Outcome, Presentation,
     Value, ValueChange, ValueRef,
 };
-use behaviors::overlay::Within;
+use behaviors::overlay::{PopupId, Within};
 use behaviors::popup::Session;
 use behaviors::{Announcement, Collection, Combobox as Machine, Effect, ListTarget};
 use rune::{
@@ -39,9 +39,12 @@ pub struct ComboboxState<K> {
     editor: TextEdit,
     unseen_edit: Option<UnseenEdit>,
     before_next_change: FieldBefore,
-    /// A primary button went down within the field's bounds since the last poll.
+    /// A primary button went down on the field since the last poll.
     pressed_on_field: bool,
 }
+
+/// Marks combobox `.0`'s field, for its hit test.
+struct TheField(PopupId);
 
 #[derive(Clone, Copy, Debug)]
 struct UnseenEdit {
@@ -370,9 +373,10 @@ where
 
         let lens = wiring.lens;
         let (on_change, on_key, on_assistive) = (wiring.clone(), wiring.clone(), wiring.clone());
-        let field_size = cx.layout_size(keys.owner());
+        let id = keys.id();
         let field = (self.field)(s, text_input(&state.editor, self.style).single_line())
             .key(keys.owner())
+            .data(TheField(id))
             .role("combobox")
             .labelled_by(named_by.clone())
             .expanded(open)
@@ -390,15 +394,19 @@ where
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
                 on_assistive.run(s, tx, within, Input::Action(Action::Toggle));
             })
-            // The observer sees that press, before the editor places the caret, and the poll
-            // opens the list if it focused the field. A press on something over the field, a
-            // list or a popover, lands within its bounds too, but leaves focus elsewhere.
-            .on_any_press(move |s: &mut S, button, p: PointerEvent, tx: &mut Tx| {
-                let within_field = field_size.is_some() && crate::layer::lands_on(field_size, &p);
-                if button == PointerButton::Primary && within_field && !disabled {
-                    (lens.split)(s).1.pressed_on_field = true;
-                    tx.wake_at(tx.clock());
+            // The observer sees that press, before the editor places the caret, and Rune's hit
+            // test says whether it goes to the field, not to something drawn over it. The poll
+            // opens the list if it left focus in the field.
+            .on_any_press(move |_: &mut S, button, p: PointerEvent, tx: &mut Tx| {
+                if button != PointerButton::Primary || disabled {
+                    return;
                 }
+                crate::layer::hit_test(tx, &p, move |s: &mut S, hit, _| {
+                    let on_field = hit.and_then(|hit| hit.data::<TheField>());
+                    if on_field.is_some_and(|field| field.0 == id) {
+                        (lens.split)(s).1.pressed_on_field = true;
+                    }
+                });
             });
         let field = crate::layer::polls_when_focus_moves(field);
         let descendant = view.highlighted().map(|index| match self.rows {
@@ -429,16 +437,11 @@ where
             .key(keys.part("clear"))
             .role("button")
             .label(self.clear.0.clone());
-        // A press on neither the box nor the list closes it, even one that moves no focus.
-        let sees_presses = |element: El, key: &str| match open {
-            true => {
-                crate::layer::sees_presses(element, wiring.window, keys.id(), cx.layout_size(key))
-            }
-            false => element,
-        };
         if open {
+            // A press on neither the box nor the list closes it, even one that moves no focus.
             let list = self.list(s, &view, &named_by, within);
-            layer.overlay(sees_presses(list, &keys.popup()));
+            let list = crate::layer::press_zone(list, id, within);
+            layer.overlay(crate::layer::sees_presses(list, wiring.window, id));
         }
         let parts = ComboboxParts {
             label: pressed(label.key(named_by.clone()), Wiring::press_that_only_opens),
@@ -451,10 +454,7 @@ where
         // The field is the combobox. The box only takes a pointer's press on its padding, and
         // leaves the accessibility tree, its children staying, rather than read as a button.
         let frame = layout(parts).key(keys.part("box")).role("presentation");
-        sees_presses(
-            pressed(frame, Wiring::press_that_only_opens),
-            &keys.part("box"),
-        )
+        crate::layer::press_zone(pressed(frame, Wiring::press_that_only_opens), id, within)
     }
 
     /// Call from the app's one `poll` (Rune allows one), every frame, through

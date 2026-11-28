@@ -18,6 +18,8 @@ enum Content {
     Full,
     Empty,
     RawField,
+    /// A popover open inside it.
+    Nested,
 }
 
 struct App {
@@ -31,6 +33,8 @@ struct App {
     in_dialog: bool,
     outside: usize,
     kept: usize,
+    /// A control that keeps focus where it is, drawn over the trigger.
+    cover: bool,
 }
 
 impl Default for App {
@@ -46,6 +50,7 @@ impl Default for App {
             in_dialog: false,
             outside: 0,
             kept: 0,
+            cover: false,
         }
     }
 }
@@ -55,6 +60,12 @@ fn filters(modal: bool) -> Popover<App> {
         .modal(modal)
         .transition(Transition::none())
         .surface(|_| col().size(200.0, 200.0))
+}
+
+fn sub() -> Popover<App> {
+    Popover::new("sub", WINDOW)
+        .transition(Transition::none())
+        .surface(|_| col().size(160.0, 80.0))
 }
 
 fn settings() -> Dialog<App> {
@@ -74,6 +85,16 @@ fn field(key: &str, edit: &TextEdit) -> El {
         .single_line()
 }
 
+/// A control in a popover's content that keeps focus where it is.
+fn kept(key: String, s: &App) -> El {
+    el().key(key)
+        .role("button")
+        .label(s.kept.to_string())
+        .size(120.0, 24.0)
+        .preserve_focus_on_press(true)
+        .on_press(|s: &mut App| s.kept += 1)
+}
+
 fn unkeyed(label: &str) -> El {
     el().role("button")
         .label(label)
@@ -84,6 +105,13 @@ fn unkeyed(label: &str) -> El {
 fn filters_content(s: &App, cx: &mut Cx<App>, inner: &mut Layer<App>) -> El {
     match s.content {
         Content::Empty => col(),
+        Content::Nested => col().child(kept(inner.key("held"), s)).child(sub().view(
+            s,
+            cx,
+            "More",
+            inner,
+            |s, _, inner| col().child(kept(inner.key("held"), s)),
+        )),
         Content::RawField => col()
             .child(button(&inner.key("ripe")))
             .child(field("mail", &s.mail).on_edit(|s: &mut App| &mut s.mail))
@@ -110,6 +138,17 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         })
     } else {
         popover.view(s, cx, "Filters", &mut layer, filters_content)
+    };
+    let widget = match s.cover {
+        true => el().child(widget).child(
+            el().key("cover")
+                .role("button")
+                .label(s.kept.to_string())
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .preserve_focus_on_press(true)
+                .on_press(|s: &mut App| s.kept += 1),
+        ),
+        false => widget,
     };
     let outside = el()
         .key("outside")
@@ -378,6 +417,57 @@ fn a_press_that_moves_no_focus_closes_it_and_focus_goes_back_to_the_trigger() {
     assert_eq!(node(&rt, "kept")["name"], "1", "the press went through");
     assert!(!open(&rt));
     assert_eq!(focused(&rt), "filters");
+}
+
+#[test]
+fn a_press_that_moves_no_focus_closes_it_after_one_inside_in_the_same_frame() {
+    let mut rt = opened(Content::Full);
+    let (inside, kept) = (center(&rt, "apply"), center(&rt, "kept"));
+    for (x, y) in [inside, kept] {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    }
+    settle(&mut rt);
+    assert_eq!(node(&rt, "kept")["name"], "1", "both presses went through");
+    assert!(!open(&rt), "the second press landed outside");
+    assert_eq!(focused(&rt), "filters");
+}
+
+#[test]
+fn a_press_on_a_control_drawn_over_the_trigger_is_outside() {
+    let mut rt = opened(Content::Full);
+    rt.update(|s, _| s.cover = true);
+    settle(&mut rt);
+    assert!(open(&rt));
+    let (x, y) = center(&rt, "filters");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert_eq!(node(&rt, "cover")["name"], "1", "the cover took the press");
+    assert!(!open(&rt), "it landed on the cover, not the trigger");
+    assert_eq!(focused(&rt), "filters");
+}
+
+#[test]
+fn a_press_in_a_popover_open_inside_keeps_it_and_one_in_it_closes_only_that_one() {
+    let mut rt = opened(Content::Nested);
+    click(&mut rt, "sub");
+    settle(&mut rt);
+    assert!(mounted(&rt, "sub-popup"));
+    click(&mut rt, "sub/held");
+    settle(&mut rt);
+    assert_eq!(node(&rt, "sub/held")["name"], "1");
+    assert!(mounted(&rt, "sub-popup"), "the press was inside the child");
+    assert!(open(&rt), "so it was inside the parent");
+
+    click(&mut rt, "filters/held");
+    settle(&mut rt);
+    assert_eq!(node(&rt, "filters/held")["name"], "2");
+    assert!(
+        !mounted(&rt, "sub-popup"),
+        "a press on the parent is outside the child"
+    );
+    assert!(open(&rt), "and inside the parent");
 }
 
 #[test]

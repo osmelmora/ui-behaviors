@@ -70,6 +70,8 @@ pub struct App {
     pub dialog_refuses_to_close: bool,
     pub outside: usize,
     pub kept_focus: usize,
+    /// A control that keeps focus where it is, drawn over the page's combobox.
+    pub covered: bool,
 }
 
 pub fn fruits() -> Vec<Fruit> {
@@ -177,6 +179,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .transition(Transition::none())
         .view_without_press(s, &mut layer, "hint", button("hint"));
     let control = match s.place {
+        Place::Page if s.covered => el()
+            .child(fruit_control(s, cx, &mut layer))
+            .child(keeps_focus("cover".to_owned()).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))),
         Place::Page => fruit_control(s, cx, &mut layer),
         Place::Dialog => settings().view(s, cx, "Settings", &mut layer, |s, cx, inner| {
             let done = button(&inner.key("done")).on_press_tx(|s: &mut App, tx: &mut Tx| {
@@ -257,6 +262,7 @@ pub fn app(config: Config, value: Value<&'static str>) -> App {
         dialog_refuses_to_close: false,
         outside: 0,
         kept_focus: 0,
+        covered: false,
     }
 }
 
