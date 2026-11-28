@@ -1,14 +1,14 @@
 //! Lists/Native listbox and Lists/Virtual listbox: the same fruit, every row mounted with real
 //! focus on it, or one Tab stop over virtual rows with an active descendant.
 
-use behaviors::{Item, Listbox};
-use behaviors_rune::testing::{
+use rune::{Cx, El, Tx, col, row};
+use rune_ui_behaviors::testing::{
     ExpectedEdge, ExpectedOption, FocusModel, ListboxPattern, Pattern, TypeaheadStep,
 };
-use behaviors_rune::{
+use rune_ui_behaviors::{
     NativeListbox, NativeState, RowHeight, RowView, VirtualListbox, VirtualState, lens,
 };
-use rune::{Cx, El, Tx, col, row};
+use ui_behaviors::{Item, Listbox};
 
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};

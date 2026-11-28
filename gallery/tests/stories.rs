@@ -3,10 +3,10 @@
 
 use std::time::Duration;
 
-use behaviors_rune::testing::{MissingSemantics, PatternError, PatternReport};
 use gallery::reader::{self, Verdict};
 use gallery::script;
 use rune::{App, Env};
+use rune_ui_behaviors::testing::{MissingSemantics, PatternError, PatternReport};
 
 use MissingSemantics::*;
 

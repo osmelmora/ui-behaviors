@@ -1,6 +1,6 @@
 # Behaviors gallery
 
-A gallery of the `behaviors` kit on Rune's Playground. Each widget family has a live story, drawn plainly, with its variants. A column beside the stage shows what a screen reader gets from it.
+A gallery of the `ui-behaviors` kit on Rune's Playground. Each widget family has a live story, drawn plainly, with its variants. A column beside the stage shows what a screen reader gets from it.
 
 The kit draws nothing itself. The gallery's look lives in `src/look.rs`, with one neutral palette and one accent. It shows every state a widget can be in. Those are the focus ring, the active row, selected, disabled, expanded and pressed.
 

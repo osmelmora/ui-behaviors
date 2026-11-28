@@ -1,6 +1,6 @@
 [package]
 name = "gallery"
-description = "A Rune Playground of every behaviors-rune widget, with what a screen reader gets beside each."
+description = "A Rune Playground of every rune-ui-behaviors widget, with what a screen reader gets beside each."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,8 +12,8 @@ publish = false
 window = ["rune/metal-backend", "rune/keys-overlay"]
 
 [dependencies]
-behaviors.workspace = true
-behaviors-rune.workspace = true
+ui-behaviors.workspace = true
+rune-ui-behaviors.workspace = true
 rune.workspace = true
 serde_json.workspace = true
 

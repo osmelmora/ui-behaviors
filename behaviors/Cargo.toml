@@ -1,6 +1,0 @@
-[package]
-name = "behaviors"
-description = "Renderer-neutral UI behavior state machines: navigation, selection, typeahead."
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true

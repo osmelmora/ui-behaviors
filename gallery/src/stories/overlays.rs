@@ -1,14 +1,14 @@
 //! Overlays/Dialog, Overlays/Popover and Overlays/Tooltip: popups that build their content
 //! with their own layer level, and a hint beside a trigger.
 
-use behaviors::Overlays;
-use behaviors::popup::{CloseReason, Input};
-use behaviors_rune::testing::{
+use rune::{Cx, El, Key, KeyEvent, Mods, TextEdit, Transition, Tx, col, el, row, text, text_input};
+use rune_ui_behaviors::testing::{
     DialogPattern, ExpectedOption, OverlayFixture, Pattern, PopoverPattern, SelectInDialogPattern,
     TooltipPattern,
 };
-use behaviors_rune::{Dialog, Layer, PartKey, Popover, Select, Tooltip, Window, lens, window};
-use rune::{Cx, El, Key, KeyEvent, Mods, TextEdit, Transition, Tx, col, el, row, text, text_input};
+use rune_ui_behaviors::{Dialog, Layer, PartKey, Popover, Select, Tooltip, Window, lens, window};
+use ui_behaviors::Overlays;
+use ui_behaviors::popup::{CloseReason, Input};
 
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
@@ -59,7 +59,7 @@ pub struct DialogStory {
     locked: bool,
     outside: usize,
     drinks: Vec<Drink>,
-    coffee: behaviors::Select<&'static str>,
+    coffee: ui_behaviors::Select<&'static str>,
     slot: Slot,
 }
 
@@ -280,7 +280,7 @@ fn with_kind(kind: DialogKind) -> DialogStory {
         locked: false,
         outside: 0,
         drinks: drinks(),
-        coffee: behaviors::Select::new(Some("Latte")),
+        coffee: ui_behaviors::Select::new(Some("Latte")),
         slot: Slot::default(),
     }
 }

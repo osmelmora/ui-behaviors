@@ -1,11 +1,11 @@
 //! Inputs/Select: a select-only combobox whose list opens as a modal popup, through the layer.
 
-use behaviors::{Item, Overlays};
-use behaviors_rune::testing::{
+use rune::{Cx, El, Transition, Tx, row, text};
+use rune_ui_behaviors::testing::{
     ExpectedOption, Pattern, PopupFixture, SelectPattern, TypeaheadStep,
 };
-use behaviors_rune::{Layer, Select, Window, lens, window};
-use rune::{Cx, El, Transition, Tx, row, text};
+use rune_ui_behaviors::{Layer, Select, Window, lens, window};
+use ui_behaviors::{Item, Overlays};
 
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
@@ -38,7 +38,7 @@ impl Item for Drink {
 pub struct SelectStory {
     overlays: Overlays,
     drinks: Vec<Drink>,
-    coffee: behaviors::Select<&'static str>,
+    coffee: ui_behaviors::Select<&'static str>,
     /// The value at the start.
     value: Option<&'static str>,
     log: Vec<&'static str>,
@@ -68,7 +68,7 @@ fn starting_on(value: Option<&'static str>) -> SelectStory {
     SelectStory {
         overlays: Overlays::new(),
         drinks: drinks(),
-        coffee: behaviors::Select::new(value),
+        coffee: ui_behaviors::Select::new(value),
         value,
         log: Vec::new(),
         outside: 0,

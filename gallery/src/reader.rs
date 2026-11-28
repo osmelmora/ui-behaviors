@@ -7,8 +7,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use behaviors_rune::testing::{MissingSemantics, PatternError, PatternReport, UnsupportedProperty};
 use rune::{Color, Cx, El, Runtime, col, row, text};
+use rune_ui_behaviors::testing::{
+    MissingSemantics, PatternError, PatternReport, UnsupportedProperty,
+};
 use serde_json::Value;
 
 use crate::look::{self, Pal, SMALL, SMALL_STRONG};

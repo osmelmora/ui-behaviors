@@ -375,19 +375,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
-name = "behaviors"
-version = "0.1.0"
-
-[[package]]
-name = "behaviors-rune"
-version = "0.1.0"
-dependencies = [
- "behaviors",
- "rune",
- "serde_json",
-]
-
-[[package]]
 name = "bit-set"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -982,10 +969,10 @@ dependencies = [
 name = "gallery"
 version = "0.1.0"
 dependencies = [
- "behaviors",
- "behaviors-rune",
  "rune",
+ "rune-ui-behaviors",
  "serde_json",
+ "ui-behaviors",
 ]
 
 [[package]]
@@ -2695,6 +2682,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-ui-behaviors"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "serde_json",
+ "ui-behaviors",
+]
+
+[[package]]
 name = "rustc-demangle"
 version = "0.1.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3261,6 +3257,10 @@ dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "ui-behaviors"
+version = "0.1.0"
 
 [[package]]
 name = "unicode-ident"

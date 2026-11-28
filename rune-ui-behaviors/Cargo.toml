@@ -1,0 +1,11 @@
+[package]
+name = "rune-ui-behaviors"
+description = "Binds `ui-behaviors` state machines to Rune core `El`, in native and virtual modes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ui-behaviors.workspace = true
+rune.workspace = true
+serde_json.workspace = true

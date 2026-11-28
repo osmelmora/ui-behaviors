@@ -1,13 +1,13 @@
 //! Inputs/Combobox: a text field and, while open, a non-modal list beside it that typing filters.
 //! Focus stays in the field.
 
-use behaviors::Overlays;
-use behaviors::combobox::{Combobox as Machine, Config, Filter, Value};
-use behaviors_rune::testing::{
+use rune::{Cx, El, Transition, Tx, row, text};
+use rune_ui_behaviors::testing::{
     ComboboxFixture, ComboboxPattern, ExpectedOption, FilterCase, InlineCase, Pattern,
 };
-use behaviors_rune::{Combobox, ComboboxState, Layer, Window, lens, window};
-use rune::{Cx, El, Transition, Tx, row, text};
+use rune_ui_behaviors::{Combobox, ComboboxState, Layer, Window, lens, window};
+use ui_behaviors::Overlays;
+use ui_behaviors::combobox::{Combobox as Machine, Config, Filter, Value};
 
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
@@ -19,7 +19,7 @@ pub struct Fruit {
     enabled: bool,
 }
 
-impl behaviors::Item for Fruit {
+impl ui_behaviors::Item for Fruit {
     type Key = &'static str;
     fn key(&self) -> &'static str {
         self.name

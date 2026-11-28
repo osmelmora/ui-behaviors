@@ -1,0 +1,261 @@
+mod common;
+
+use common::menus::{App, AreaIn, SIZE, runtime};
+use rune_ui_behaviors::testing::{
+    ContextMenuPattern, ExpectedMenuItem, ExpectedMenuKind, MenuButtonPattern, Pattern,
+    PatternError, PatternReport, PopupFixture, SubmenuPattern, check_pattern,
+};
+
+fn item(name: &str, kind: ExpectedMenuKind) -> ExpectedMenuItem {
+    let (name, enabled) = match name.strip_prefix('!') {
+        Some(name) => (name, false),
+        None => (name, true),
+    };
+    ExpectedMenuItem {
+        name: name.into(),
+        enabled,
+        closes: kind == ExpectedMenuKind::Action,
+        kind,
+    }
+}
+
+fn action(name: &str) -> ExpectedMenuItem {
+    item(name, ExpectedMenuKind::Action)
+}
+
+fn submenu(name: &str, items: Vec<ExpectedMenuItem>) -> ExpectedMenuItem {
+    item(name, ExpectedMenuKind::Submenu(items))
+}
+
+fn items() -> Vec<ExpectedMenuItem> {
+    let sort = |name, checked| {
+        let group = "sort".into();
+        item(name, ExpectedMenuKind::Radio { group, checked })
+    };
+    let more = vec![
+        item("Wrap", ExpectedMenuKind::Checkbox { checked: false }),
+        sort("Name", false),
+        sort("Size", false),
+        submenu("Deep", vec![action("Leaf")]),
+    ];
+    vec![
+        action("New"),
+        submenu(
+            "Share",
+            vec![action("!Chat"), action("Mail"), submenu("More", more)],
+        ),
+        submenu("Export", vec![action("PDF"), action("PNG")]),
+        submenu("!Locked", vec![action("Never")]),
+        submenu("Empty", vec![action("!Gone"), action("!Lost")]),
+        action("Quit"),
+    ]
+}
+
+fn submenus(rtl: bool) -> SubmenuPattern {
+    SubmenuPattern {
+        fixture: PopupFixture {
+            trigger_key: "edit".into(),
+            before_key: "before".into(),
+            after_key: "after".into(),
+            name: "Edit".into(),
+            outside_key: "outside".into(),
+            log_key: "log".into(),
+        },
+        items: items(),
+        rtl,
+        open_delay: 0.1,
+        rest: 0.3,
+    }
+}
+
+fn context_menu() -> ContextMenuPattern {
+    ContextMenuPattern {
+        area_key: "files".into(),
+        name: "File actions".into(),
+        before_key: "before".into(),
+        inner_key: "second".into(),
+        outside_key: "outside".into(),
+        log_key: "log".into(),
+        items: items(),
+    }
+}
+
+fn passes(result: Result<PatternReport, PatternError>) -> PatternReport {
+    match result {
+        Ok(report) => report,
+        other => panic!("expected a full pass: {other:?}"),
+    }
+}
+
+fn failed_at(result: Result<PatternReport, PatternError>) -> String {
+    match result {
+        Err(PatternError::Assertion { step, .. }) => step,
+        other => panic!("expected a failed assertion: {other:?}"),
+    }
+}
+
+#[test]
+fn a_menu_with_submenus_passes_the_submenu_pattern_in_both_directions() {
+    for rtl in [false, true] {
+        let mut rt = runtime(App {
+            rtl,
+            indent: 240.0,
+            ..App::default()
+        });
+        let report = passes(check_pattern(&mut rt, Pattern::Submenu(submenus(rtl))));
+        assert!(
+            report.assertions > 200,
+            "rtl {rtl}: {} assertions",
+            report.assertions
+        );
+    }
+}
+
+#[test]
+fn a_context_menu_passes_the_context_menu_pattern() {
+    let mut rt = runtime(App {
+        area: Some(AreaIn::Page),
+        ..App::default()
+    });
+    let report = passes(check_pattern(&mut rt, Pattern::ContextMenu(context_menu())));
+    assert!(report.assertions > 50, "{} assertions", report.assertions);
+}
+
+#[test]
+fn a_wide_context_menu_passes_the_context_menu_pattern() {
+    let mut rt = runtime(App {
+        area: Some(AreaIn::Page),
+        context_menu_width: 240.0,
+        ..App::default()
+    });
+    passes(check_pattern(&mut rt, Pattern::ContextMenu(context_menu())));
+}
+
+#[test]
+fn a_submenu_behavior_failure_names_its_step() {
+    let app = || App {
+        indent: 240.0,
+        ..App::default()
+    };
+
+    let mut rt = runtime(app());
+    assert_eq!(
+        failed_at(check_pattern(&mut rt, Pattern::Submenu(submenus(true)))),
+        "the forward arrow on Share: the open menus, by name",
+        "a left to right menu checked as right to left"
+    );
+
+    let mut slow = submenus(false);
+    slow.open_delay = 0.2;
+    let mut rt = runtime(app());
+    assert_eq!(
+        failed_at(check_pattern(&mut rt, Pattern::Submenu(slow))),
+        "the pointer keeps moving over Share: the open menus, by name",
+        "the menu opens its submenu sooner than the pattern says"
+    );
+
+    let mut patient = submenus(false);
+    patient.rest = 0.5;
+    let mut rt = runtime(app());
+    assert_eq!(
+        failed_at(check_pattern(&mut rt, Pattern::Submenu(patient))),
+        "just short of the rest time over Export: the open menus, by name",
+        "the crossing gives up sooner than the pattern says"
+    );
+
+    let mut enabled = submenus(false);
+    enabled.items[1] = submenu(
+        "Share",
+        vec![action("Chat"), action("Mail"), action("More")],
+    );
+    let mut rt = runtime(app());
+    assert_eq!(
+        failed_at(check_pattern(&mut rt, Pattern::Submenu(enabled))),
+        "the forward arrow on Share: what has focus",
+        "Chat is disabled, so the submenu opens on Mail"
+    );
+}
+
+#[test]
+fn a_submenu_with_no_room_on_its_side_fails_the_placement_check() {
+    let mut rt = runtime(App {
+        indent: SIZE.0 - 160.0,
+        ..App::default()
+    });
+    assert_eq!(
+        failed_at(check_pattern(&mut rt, Pattern::Submenu(submenus(false)))),
+        "the forward arrow on Share: the submenu starts at its item's right edge"
+    );
+}
+
+#[test]
+fn a_fixture_the_pattern_cannot_use_fails_as_a_fixture() {
+    let mut one_submenu = submenus(false);
+    one_submenu
+        .items
+        .retain(|item| item.name == "Share" || item.name == "Quit");
+    let mut rt = runtime(App::default());
+    assert_eq!(
+        failed_at(check_pattern(&mut rt, Pattern::Submenu(one_submenu))),
+        "fixture"
+    );
+
+    let mut no_action = submenus(false);
+    no_action.items = vec![
+        submenu("Empty", vec![action("!Gone"), action("!Lost")]),
+        action("Quit"),
+        submenu("Other", vec![action("!Never")]),
+    ];
+    let mut rt = runtime(App::default());
+    assert_eq!(
+        failed_at(check_pattern(&mut rt, Pattern::Submenu(no_action))),
+        "fixture"
+    );
+
+    let flat = MenuButtonPattern {
+        fixture: submenus(false).fixture,
+        items: items(),
+        typeahead: Vec::new(),
+    };
+    let mut rt = runtime(App::default());
+    assert_eq!(
+        failed_at(check_pattern(&mut rt, Pattern::MenuButton(flat))),
+        "fixture: the menu button pattern covers no submenu item"
+    );
+
+    let mut disabled_first = context_menu();
+    disabled_first.items[0].enabled = false;
+    let mut rt = runtime(App {
+        area: Some(AreaIn::Page),
+        ..App::default()
+    });
+    assert_eq!(
+        failed_at(check_pattern(&mut rt, Pattern::ContextMenu(disabled_first))),
+        "fixture"
+    );
+}
+
+#[test]
+fn a_context_menu_behavior_failure_comes_before_the_missing_semantics() {
+    let app = || App {
+        area: Some(AreaIn::Page),
+        ..App::default()
+    };
+
+    let mut renamed = context_menu();
+    renamed.name = "Files".into();
+    let mut rt = runtime(app());
+    assert_eq!(
+        failed_at(check_pattern(&mut rt, Pattern::ContextMenu(renamed))),
+        "a right-click in the area: the open menus, by name"
+    );
+
+    let mut from_outside = context_menu();
+    from_outside.inner_key = "before".into();
+    let mut rt = runtime(app());
+    assert_eq!(
+        failed_at(check_pattern(&mut rt, Pattern::ContextMenu(from_outside))),
+        "Shift+F10 inside the area: the open menus, by name",
+        "the keyboard opens the menu only from inside its area"
+    );
+}

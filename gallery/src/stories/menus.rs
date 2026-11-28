@@ -1,13 +1,13 @@
 //! Menus/Menu button and Menus/Context menu: one menu with submenus, opened from a button or
 //! from an area by a right-click, the Menu key or Shift+F10.
 
-use behaviors::menu::{Invocation, ItemKind};
-use behaviors::{Item, Menu, MenuItem, Overlays};
-use behaviors_rune::testing::{
+use rune::{Cx, Direction, El, Transition, Tx, col, row, text};
+use rune_ui_behaviors::testing::{
     ContextMenuPattern, ExpectedMenuItem, ExpectedMenuKind, Pattern, PopupFixture, SubmenuPattern,
 };
-use behaviors_rune::{ContextMenu, Layer, MenuButton, MenuItemView, Window, lens, window};
-use rune::{Cx, Direction, El, Transition, Tx, col, row, text};
+use rune_ui_behaviors::{ContextMenu, Layer, MenuButton, MenuItemView, Window, lens, window};
+use ui_behaviors::menu::{Invocation, ItemKind};
+use ui_behaviors::{Item, Menu, MenuItem, Overlays};
 
 use crate::look::{self, Mark, Pal};
 use crate::script::{Press, Step};

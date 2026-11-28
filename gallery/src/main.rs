@@ -1,4 +1,4 @@
-//! `cargo gallery`: the behaviors kit's gallery in a window, opened on the playground.
+//! `cargo gallery`: the ui-behaviors kit's gallery in a window, opened on the playground.
 
 use std::time::Duration;
 

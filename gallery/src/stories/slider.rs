@@ -2,11 +2,11 @@
 
 use std::num::NonZeroU32;
 
-use behaviors::slider::{Grid, Steps};
-use behaviors::{LayoutDirection, Orientation, Slider as Model};
-use behaviors_rune::testing::{ExpectedOrientation, ExpectedThumb, Pattern, SliderPattern};
-use behaviors_rune::{Slider, SliderState, ThumbSize, ThumbView, lens};
 use rune::{Cx, Direction, El, Tx, el, row};
+use rune_ui_behaviors::testing::{ExpectedOrientation, ExpectedThumb, Pattern, SliderPattern};
+use rune_ui_behaviors::{Slider, SliderState, ThumbSize, ThumbView, lens};
+use ui_behaviors::slider::{Grid, Steps};
+use ui_behaviors::{LayoutDirection, Orientation, Slider as Model};
 
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};

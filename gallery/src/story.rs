@@ -5,8 +5,8 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;
 
-use behaviors_rune::testing::{Pattern, check_pattern};
 use rune::{Cx, El, Env, Play, Playground, Runtime, Story, Tx};
+use rune_ui_behaviors::testing::{Pattern, check_pattern};
 
 use crate::Root;
 use crate::reader::{self, Report, Verdict};

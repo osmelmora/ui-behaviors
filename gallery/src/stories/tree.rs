@@ -6,13 +6,13 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::time::Duration;
 
-use behaviors::tree::{Disclosure, Input, Kind, LoadRequest, Outline};
-use behaviors::{LayoutDirection, Tree as Pure};
-use behaviors_rune::testing::{
+use rune::{Color, Cx, Direction, El, KeyEvent, Tx, col, el, row, text};
+use rune_ui_behaviors::testing::{
     AppCollapse, ExpectedTreeItem, ExpectedTreeSelection, LazyBranch, Pattern, TreePattern,
 };
-use behaviors_rune::{RowHeight, Tree, TreeRowView, TreeState, lens};
-use rune::{Color, Cx, Direction, El, KeyEvent, Tx, col, el, row, text};
+use rune_ui_behaviors::{RowHeight, Tree, TreeRowView, TreeState, lens};
+use ui_behaviors::tree::{Disclosure, Input, Kind, LoadRequest, Outline};
+use ui_behaviors::{LayoutDirection, Tree as Pure};
 
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};

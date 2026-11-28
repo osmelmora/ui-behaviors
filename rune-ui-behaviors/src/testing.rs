@@ -1,0 +1,307 @@
+//! `check_pattern`: checks a rendered widget against its WAI-ARIA pattern through what
+//! assistive technology and the keyboard see. It drives keys and reads `accessibility_json()`
+//! and `elements()`; it never reads the app's state. Expected values come from the fixture
+//! and the pattern's rules, never from `ui-behaviors`.
+//!
+//! A pattern can need semantics this Rune revision can't expose. The checker still runs every
+//! behavioral check first, then fails with [`PatternError::UnsupportedSemantics`] carrying the
+//! report: how many assertions passed, and each missing property. A caller pins that list, so
+//! a Rune that gains one shows up as a test diff.
+
+mod combobox;
+mod listbox;
+mod menus;
+mod overlay;
+mod popup;
+mod slider;
+mod tabs;
+mod tree;
+
+pub use combobox::{ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase};
+pub use listbox::{FocusModel, ListboxPattern, TypeaheadStep};
+pub use menus::{ContextMenuPattern, SubmenuPattern};
+pub use overlay::{
+    DialogPattern, OverlayFixture, PopoverPattern, SelectInDialogPattern, TooltipPattern,
+};
+pub use popup::{
+    ExpectedMenuItem, ExpectedMenuKind, MenuButtonPattern, PopupFixture, SelectPattern,
+};
+pub use slider::{ExpectedThumb, SliderPattern};
+pub use tabs::{
+    AppSelect, ExpectedActivation, ExpectedOrientation, ExpectedPanel, ExpectedTab, TabsPattern,
+};
+pub use tree::{AppCollapse, ExpectedTreeItem, ExpectedTreeSelection, LazyBranch, TreePattern};
+
+use rune::Runtime;
+use serde_json::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExpectedEdge {
+    Wrap,
+    Clamp,
+}
+
+/// One option as the user should meet it. Names must be unique in a fixture.
+#[derive(Clone, Debug)]
+pub struct ExpectedOption {
+    pub name: String,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug)]
+pub enum Pattern {
+    /// A listbox of one selected option at most: roles and names, option positions, set size,
+    /// disabled and explicit selected states, not `multiselectable`, one Tab stop in both
+    /// directions, entered on the selected option, else the first enabled one, from either side
+    /// and after focus moved off it, arrows at both edges, Home/End, PageDown, the fixture's
+    /// typeahead script, Space and Enter, and after every step the active option exactly once
+    /// under the listbox and showing in its view.
+    SingleListbox(ListboxPattern),
+    /// A listbox of any number of selected options, by the tree's rules. It is
+    /// `multiselectable`, every single-selection check above but Space and Enter runs, and
+    /// then: Space, Enter and a press toggle an option, Shift with a move, Space, Enter or a
+    /// press adds the range from the anchor to what was selected when the range began, ⌘ with a
+    /// move moves without selecting, ⌘A (and Control+A on macOS) selects every enabled option and
+    /// again none, a held key acts once, each change says the new count, and focus comes back on
+    /// the first selected option, else the first enabled one, and stays there through a ⌘A.
+    MultiListbox(ListboxPattern),
+    /// A select-only combobox, with vercel's (native) choices where they differ from the APG:
+    /// typing on the closed trigger selects without opening, Up opens on the value, Tab closes
+    /// and moves on, and the trigger's `hasPopup` and, while open, its `expanded` and
+    /// `controls`, inert under the list's modal.
+    Select(SelectPattern),
+    /// A menu button with action, checkbox and radio items, and the trigger's `hasPopup` and,
+    /// while open, its `expanded` and `controls`, inert under the menu's modal.
+    MenuButton(MenuButtonPattern),
+    /// A non-modal popover: toggle, flow Tab order, Escape, focus-out with the press going
+    /// through, a press that moves no focus closing it too, what counts as inside, and the
+    /// trigger's `hasPopup` and, while open, its `controls`.
+    Popover(PopoverPattern),
+    /// A modal dialog hiding the page, its trigger included, while open, and its trigger's
+    /// `hasPopup` and collapsed state once closed.
+    Dialog(DialogPattern),
+    /// An alert dialog: a dialog that no outside press closes and that opens on its cancel
+    /// action. It ends as `Dialog` does.
+    AlertDialog(DialogPattern),
+    /// A tooltip on hover and keyboard focus, with the warm group and a second trigger. It
+    /// ends in `UnsupportedSemantics` listing `TooltipReadOnce`, which no headless run can
+    /// verify.
+    Tooltip(TooltipPattern),
+    /// A select inside a dialog: two modals, one level of Escape each, Tab moving on inside
+    /// the dialog, both closing in one commit, the dialog staying in the tree under the open
+    /// list, and the select's `hasPopup` and, while open, its `expanded` and `controls`.
+    SelectInDialog(SelectInDialogPattern),
+    /// A menu button whose menu has submenus: the keys of each level, hover with its delay,
+    /// a pointer crossing a sibling on its way to the open submenu, the sibling switch, and
+    /// every way the whole menu closes, with the trigger's and the submenu item's `hasPopup`,
+    /// the trigger's `expanded` and `controls` while open, and the item owning its open
+    /// submenu. Left to right or right to left.
+    Submenu(SubmenuPattern),
+    /// A context menu over an area: a right-click and the keyboard open it, hiding what's
+    /// outside it, Escape gives focus back, a right-click over it does nothing, and one
+    /// elsewhere follows Rune's rule for the platform: it closes the menu, and on Windows
+    /// reopens it at the new point.
+    ContextMenu(ContextMenuPattern),
+    /// An editable combobox: what opens it, filtering and its announcements, the highlight,
+    /// commits by Enter, by a press and by label, every close settling the text, a press that
+    /// moves no focus closing the list, a press on the text opening it, composition, and,
+    /// where the fixture has them, inline completion, a virtual list and a dialog around it,
+    /// and the field as the combobox, with its `hasPopup`, its `autoComplete` (`list`, or
+    /// `both` with inline completion) and, while open, its `controls`.
+    Combobox(Box<ComboboxPattern>),
+    /// A tab strip and its panel, automatic or manual, horizontal or vertical, left to right
+    /// or right to left, wrapping or not: the arrows along the axis only, disabled tabs
+    /// focused and never selected, no typeahead, keys with a modifier left to the app, Enter
+    /// and Space selecting once and never pressing the default button, the selected tab as the
+    /// one Tab stop, Tab into and out of the panel, the panel's name, the pointer, an app-made
+    /// selection, the selected tab controlling its panel, and the list's orientation.
+    Tabs(Box<TabsPattern>),
+    /// A slider of one or more thumbs, horizontal or vertical, left to right or right to left:
+    /// every arrow stepping by one (right to left reversing Left and Right only when
+    /// horizontal), Shift with an arrow and the Page keys taking the large step, Home and End
+    /// to the thumb's own bounds, assistive technology's Increment, Decrement and set value
+    /// (halfway between two steps, the greater) moving no focus, a track press, a drag past the
+    /// track and the window, Escape and a window blur cancelling it, thumbs that never cross,
+    /// disabled, each thumb a Tab stop, and each thumb's role, name, own range, step and value
+    /// text and orientation, with the callback counts after every step.
+    Slider(Box<SliderPattern>),
+    /// A tree view in none, single (manual or automatic) or multiple selection, left to right or
+    /// right to left: rows as the tree's direct children with their level, `expanded` on branches
+    /// only and selected state, one Tab stop entering on the first selected row, Up and Down
+    /// clamped over visible rows, Right and Left into and out of branches, Alt deeply, `*`
+    /// consumed, typeahead over visible rows only, disabled rows focused and never selected,
+    /// expanded or activated, selection by key (⌘A, and Control+A on macOS) and by pointer, the
+    /// indicator, assistive technology's Expand, Collapse and Click, focus recovery when the app
+    /// collapses around the active row, a lazy branch busy, failing then loading, a load that lands
+    /// while focus is elsewhere taking none, and the keys it passes on. Each row reads its position
+    /// and set size among its siblings, its own set size else its container's, and the tree
+    /// says `multiselectable` exactly in multiple mode.
+    Tree(Box<TreePattern>),
+}
+
+/// Semantics a pattern requires that this Rune revision can't expose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MissingSemantics {
+    /// Unverified, not known to be missing: whether a screen reader reads a tooltip's words
+    /// once. The tooltip is in the tree as an element and again as its trigger's description.
+    TooltipReadOnce,
+}
+
+/// One property a pattern requires and the tree doesn't have.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnsupportedProperty {
+    /// The element that should carry it, `None` when no one element should.
+    pub node_key: Option<String>,
+    pub semantics: MissingSemantics,
+    pub expected: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PatternError {
+    Assertion {
+        step: String,
+        expected: String,
+        observed: String,
+    },
+    /// Every behavioral check passed; `unsupported` lists what the tree can't say.
+    UnsupportedSemantics(PatternReport),
+    /// The accessibility tree kept changing for 12 frames after `step`.
+    DidNotSettle { step: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PatternReport {
+    pub assertions: usize,
+    /// Required properties found absent, each once, in the order first met. Empty in an `Ok`.
+    pub unsupported: Vec<UnsupportedProperty>,
+}
+
+impl PatternReport {
+    fn result(self) -> Result<PatternReport, PatternError> {
+        if self.unsupported.is_empty() {
+            Ok(self)
+        } else {
+            Err(PatternError::UnsupportedSemantics(self))
+        }
+    }
+}
+
+/// Runs `pattern` against the app in `rt`: what each [`Pattern`] variant says it checks.
+pub fn check_pattern<S: 'static>(
+    rt: &mut Runtime<S>,
+    pattern: Pattern,
+) -> Result<PatternReport, PatternError> {
+    match pattern {
+        Pattern::SingleListbox(p) => listbox::check(rt, &p, false),
+        Pattern::MultiListbox(p) => listbox::check(rt, &p, true),
+        Pattern::Select(p) => popup::check_select(rt, &p),
+        Pattern::MenuButton(p) => popup::check_menu(rt, &p),
+        Pattern::Popover(p) => overlay::check_popover(rt, &p),
+        Pattern::Dialog(p) => overlay::check_dialog(rt, &p, false),
+        Pattern::AlertDialog(p) => overlay::check_dialog(rt, &p, true),
+        Pattern::Tooltip(p) => overlay::check_tooltip(rt, &p),
+        Pattern::SelectInDialog(p) => overlay::check_select_in_dialog(rt, &p),
+        Pattern::Submenu(p) => menus::check_submenu(rt, &p),
+        Pattern::ContextMenu(p) => menus::check_context_menu(rt, &p),
+        Pattern::Combobox(p) => combobox::check(rt, &p),
+        Pattern::Tabs(p) => tabs::check(rt, &p),
+        Pattern::Slider(p) => slider::check(rt, &p),
+        Pattern::Tree(p) => tree::check(rt, &p),
+    }
+}
+
+const FRAME: f64 = 1.0 / 60.0;
+const SETTLE_FRAMES: usize = 12;
+/// Longer than the one-second pause after which Rune core and `ui-behaviors` start a new query.
+const PAUSE: f64 = 1.5;
+
+const LISTBOX: &str = "list-box";
+const OPTION: &str = "list-box-option";
+
+/// What the announcer last said: the text of Rune's own status node, which has no key.
+fn said(tree: &Value) -> String {
+    all(tree, |n| n["role"] == "status" && n.get("key").is_none())
+        .first()
+        .and_then(|n| n["name"].as_str())
+        .unwrap_or("")
+        .to_owned()
+}
+
+/// What was said since the announcer read `before`, without Rune's repeat marker.
+fn new_words(now: String, before: &str) -> Option<String> {
+    (now != before).then(|| now.trim_end_matches('\u{200B}').to_owned())
+}
+
+fn states(v: &Value) -> Vec<&str> {
+    v["states"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+/// The actions a node offers. What an open modal makes inert offers none, though Rune keeps an
+/// anchored popup's trigger readable.
+fn actions(v: &Value) -> Vec<&str> {
+    v["actions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+/// A node's bounds, `[x, y, width, height]` in window points: zeros for what it doesn't give.
+fn bounds(node: &Value) -> [f32; 4] {
+    let mut bounds = [0.0; 4];
+    let reported = node["bounds"].as_array().into_iter().flatten();
+    for (side, value) in bounds.iter_mut().zip(reported) {
+        *side = value.as_f64().unwrap_or_default() as f32;
+    }
+    bounds
+}
+
+fn middle([x, y, w, h]: [f32; 4]) -> (f32, f32) {
+    (x + w / 2.0, y + h / 2.0)
+}
+
+/// The keys a node's `controls` or `owns` names. Rune leaves out a key whose element isn't
+/// there.
+fn named(node: &Value, relation: &str) -> Vec<String> {
+    node[relation]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|key| key.as_str().map(str::to_owned))
+        .collect()
+}
+
+fn all(root: &Value, pred: impl Fn(&Value) -> bool + Copy) -> Vec<&Value> {
+    with_parents(root, pred)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect()
+}
+
+fn with_parents(
+    root: &Value,
+    pred: impl Fn(&Value) -> bool + Copy,
+) -> Vec<(&Value, Option<&Value>)> {
+    fn walk<'t>(
+        n: &'t Value,
+        parent: Option<&'t Value>,
+        pred: impl Fn(&Value) -> bool + Copy,
+        out: &mut Vec<(&'t Value, Option<&'t Value>)>,
+    ) {
+        if pred(n) {
+            out.push((n, parent));
+        }
+        for child in n["children"].as_array().into_iter().flatten() {
+            walk(child, Some(n), pred, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, None, pred, &mut out);
+    out
+}

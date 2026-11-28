@@ -1,13 +1,13 @@
 //! Navigation/Tabs: a strip of four tabs, one disabled, and the selected tab's panel.
 
-use behaviors::tabs::Activation;
-use behaviors::{Edge, Item, LayoutDirection, Orientation};
-use behaviors_rune::testing::{
+use rune::{Cx, Direction, El, KeyEvent, Tx, col, row, text};
+use rune_ui_behaviors::testing::{
     AppSelect, ExpectedActivation, ExpectedEdge, ExpectedOrientation, ExpectedPanel, ExpectedTab,
     Pattern, TabsPattern,
 };
-use behaviors_rune::{Panel, Tabs, lens};
-use rune::{Cx, Direction, El, KeyEvent, Tx, col, row, text};
+use rune_ui_behaviors::{Panel, Tabs, lens};
+use ui_behaviors::tabs::Activation;
+use ui_behaviors::{Edge, Item, LayoutDirection, Orientation};
 
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
@@ -42,7 +42,7 @@ impl Item for Tab {
 
 pub struct TabsStory {
     tabs: Vec<Tab>,
-    state: behaviors::Tabs<&'static str>,
+    state: ui_behaviors::Tabs<&'static str>,
     activation: Activation,
     orientation: Orientation,
     dir: LayoutDirection,
@@ -80,7 +80,7 @@ fn init() -> TabsStory {
                 body: Body::Words("Ada and Grace can edit this project."),
             },
         ],
-        state: behaviors::Tabs::new(None),
+        state: ui_behaviors::Tabs::new(None),
         activation: Activation::Automatic,
         orientation: Orientation::Horizontal,
         dir: LayoutDirection::LeftToRight,
@@ -93,7 +93,7 @@ fn init() -> TabsStory {
 
 /// Makes the behavior state from the story's configuration.
 fn configure(s: &mut TabsStory) {
-    s.state = behaviors::Tabs::new(None)
+    s.state = ui_behaviors::Tabs::new(None)
         .with_activation(s.activation)
         .with_orientation(s.orientation)
         .with_edge(Edge::Wrap);
