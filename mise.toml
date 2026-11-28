@@ -1,0 +1,36 @@
+# The tools the checks and releases use, each at a pinned version. Rust comes from
+# rust-toolchain.toml through rustup, so a checkout builds with cargo alone.
+[tools]
+hk = "2.13.0"
+release-plz = "0.4.3"
+"github:obi1kenobi/cargo-semver-checks" = "0.51.0"
+# Checks the licences, sources and advisories of every crate in Cargo.lock against deny.toml.
+cargo-deny = "0.22.1"
+actionlint = "1.7.12"
+# actionlint checks each workflow's shell steps with ShellCheck when it is on PATH, as it is on
+# GitHub's runners, so the same one is pinned here.
+shellcheck = "0.11.0"
+
+[tasks.setup]
+description = "Install the git hooks from hk.pkl: rustfmt, the lint checks and the commit message"
+run = "hk install --mise"
+
+[tasks.lint]
+description = "The checks that need no build: the licence copies, rustfmt, the workflows and every tracked shell script"
+run = "scripts/lint.sh"
+
+[tasks.deny]
+description = "Every crate in Cargo.lock held to deny.toml: its licence, its source and its advisories"
+run = "cargo deny check"
+
+[tasks.check]
+description = "Every check a change must pass: lint, clippy, every test, the doc gate, the oldest Rust and the consumer app"
+run = "scripts/check.sh"
+
+[tasks.msrv]
+description = "Check ui-behaviors and rune-ui-behaviors on the Rust each names as its rust-version"
+run = "scripts/msrv.sh"
+
+[tasks.gallery]
+description = "Open the gallery: every widget on Rune's Playground, with what a screen reader gets beside it (macOS)"
+run = "cargo gallery"

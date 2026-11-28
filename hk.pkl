@@ -1,0 +1,29 @@
+amends "package://github.com/jdx/hk/releases/download/v2.13.0/hk@2.13.0#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v2.13.0/hk@2.13.0#/Builtins.pkl"
+
+// `check`, `fix` and `pre-commit` run these. Clippy and the tests stay in `mise run check`,
+// which takes minutes.
+steps {
+  ["cargo_fmt"] = Builtins.cargo_fmt
+  ["actionlint"] = Builtins.actionlint
+  // Check only: in fix mode the builtin applies ShellCheck's own diff, which can quote a variable a
+  // script splits on purpose.
+  ["shellcheck"] = (Builtins.shellcheck) {
+    check_diff = null
+    check_after_diff = false
+  }
+  ["license"] {
+    glob = List("LICENSE", "*/LICENSE")
+    check = "scripts/license.sh"
+    fix = "scripts/license.sh --fix"
+  }
+}
+
+hooks {
+  // release-plz reads the version bump and the changelog from Conventional Commits.
+  ["commit-msg"] {
+    steps {
+      ["conventional-commit"] = Builtins.check_conventional_commit
+    }
+  }
+}

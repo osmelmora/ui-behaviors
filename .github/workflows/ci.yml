@@ -1,0 +1,94 @@
+# CI runs in two jobs, each one command a developer runs the same way: the checks that need no
+# build, `mise run lint` and `mise run deny`, and every check on Linux arm64, `mise run check`.
+# Locally the tests run on macOS. It runs on every pull request and every push to main, and when
+# started by hand. A change to documentation only skips both.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Debug info is most of target/, and a runner has 14 GB of disk. A panic still names its file
+  # and line, and debug assertions stay on, so the same tests run.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+
+# A newer run cancels an older one of the same pull request, or of main for the same event.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.event_name) }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Changes
+    # Whether the pull request or push changes anything but documentation, by
+    # `scripts/code-changed.sh`; started by hand, everything counts. A job its `if` skips reports
+    # success, so the required `Linux arm64` passes on a change to documentation alone, where a
+    # workflow left out by `paths` would keep the pull request waiting for it.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: scripts/code-changed.sh "$BASE" >> "$GITHUB_OUTPUT"
+
+  lint:
+    name: Lint
+    needs: changes
+    # Skipped only on a `false`: if `changes` fails, both jobs run.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    # The licence copies, rustfmt, the workflows, the shell scripts and Cargo.lock's crates, none of
+    # which builds anything, so they report long before the tests do.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      # The Rust that rust-toolchain.toml names, with rustfmt and clippy.
+      - run: rustup toolchain install
+      - uses: jdx/mise-action@v5.2.10
+        with:
+          install_args: actionlint shellcheck cargo-deny
+      - run: mise run lint
+      - run: mise run deny
+
+  linux:
+    name: Linux arm64
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      # Rune links xkbcommon and Wayland on Linux.
+      - run: >-
+          sudo apt-get update -q &&
+          sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libwayland-dev
+      - run: rustup toolchain install
+      - uses: jdx/mise-action@v5.2.10
+        with:
+          install_args: actionlint shellcheck
+      # Cargo's registry, Rune's git checkout and the dependencies built in target/. Saved from
+      # main only, so pull requests restore main's and add no caches of their own. Keyed on
+      # Cargo.toml as well, so a change of the Rune pin or of build settings saves a new one.
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: mise run check
