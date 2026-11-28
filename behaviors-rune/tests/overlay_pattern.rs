@@ -1,5 +1,6 @@
 mod common;
 
+use behaviors::overlay::PopupId;
 use behaviors::popup::{CloseReason, Input};
 use behaviors::{Overlays, Select};
 use behaviors_rune::testing::{
@@ -12,8 +13,8 @@ use behaviors_rune::{
 use common::drive::button;
 use common::{FRUIT, Fruit};
 use rune::{
-    Cx, El, Env, Key, KeyEvent, Mods, Runtime, TextEdit, TextStyle, Transition, Tx, col, el, row,
-    text, text_input,
+    Cx, El, Env, HasPopup, Key, KeyEvent, Mods, Runtime, TextEdit, TextStyle, Transition, Tx, col,
+    el, row, text, text_input,
 };
 
 const WINDOW: Window<App> = window!(App => overlays);
@@ -28,6 +29,16 @@ enum Shows {
     SelectInDialog,
 }
 
+/// A wrong dialog, for the checker to fail.
+#[derive(Clone, Copy, PartialEq)]
+enum Break {
+    Nothing,
+    /// After Done closes it, the trigger says it opens a menu, until the dialog opens again.
+    MenuAfterDone,
+    /// Only the first open is described as the fixture says.
+    DescribedOnce,
+}
+
 struct App {
     overlays: Overlays,
     shows: Shows,
@@ -38,6 +49,10 @@ struct App {
     locked: bool,
     outside: usize,
     kept: usize,
+    breaks: Break,
+    was_open: bool,
+    opens: usize,
+    closed_by_done: bool,
 }
 
 fn counter(key: &str, count: usize) -> El {
@@ -69,6 +84,7 @@ fn settings(alert: bool) -> Dialog<App> {
 }
 
 fn close_settings(s: &mut App, tx: &mut Tx) {
+    s.closed_by_done = true;
     let alert = s.shows == Shows::AlertDialog;
     settings(alert).dispatch(s, Input::Close(CloseReason::Programmatic), tx);
 }
@@ -99,10 +115,14 @@ fn popover(s: &App, cx: &mut Cx<App>, layer: &mut Layer<App>) -> El {
 
 fn dialog(s: &App, cx: &mut Cx<App>, layer: &mut Layer<App>) -> El {
     let alert = s.shows == Shows::AlertDialog;
-    settings(alert).view(s, cx, "Settings", layer, move |s, cx, inner| {
+    let trigger = settings(alert).view(s, cx, "Settings", layer, move |s, cx, inner| {
+        let words = match s.breaks == Break::DescribedOnce && s.opens > 1 {
+            true => "Something else.",
+            false => "Changes apply at once.",
+        };
         let body = col()
             .child(inner.title(text("Settings")))
-            .child(inner.description(text("Changes apply at once.")));
+            .child(inner.description(text(words)));
         let lock = button("lock").on_press(|s: &mut App| s.locked = !s.locked);
         match s.shows {
             Shows::SelectInDialog => body
@@ -117,7 +137,11 @@ fn dialog(s: &App, cx: &mut Cx<App>, layer: &mut Layer<App>) -> El {
                 .child(lock)
                 .child(button("done").on_press_tx(close_settings)),
         }
-    })
+    });
+    match s.breaks == Break::MenuAfterDone && s.closed_by_done {
+        true => trigger.has_popup(HasPopup::Menu),
+        false => trigger,
+    }
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -164,6 +188,10 @@ fn app_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn runtime(shows: Shows) -> Runtime<App> {
+    breaking(shows, Break::Nothing)
+}
+
+fn breaking(shows: Shows, breaks: Break) -> Runtime<App> {
     let app = App {
         overlays: Overlays::new(),
         shows,
@@ -174,9 +202,23 @@ fn runtime(shows: Shows) -> Runtime<App> {
         locked: false,
         outside: 0,
         kept: 0,
+        breaks,
+        was_open: false,
+        opens: 0,
+        closed_by_done: false,
     };
     let mut rt = Runtime::new(app, view, (480.0, 480.0), Env::default());
-    rt.poll = Some(|s: &mut App, now, tx| WINDOW.poll(s, now, tx));
+    rt.poll = Some(|s: &mut App, now, tx| {
+        let changed = WINDOW.poll(s, now, tx);
+        let open = s.overlays.is_open(PopupId("settings"));
+        let opened = open && !s.was_open;
+        if opened {
+            s.opens += 1;
+            s.closed_by_done = false;
+        }
+        s.was_open = open;
+        changed || opened
+    });
     rt.on_key = Some(app_key);
     rt.set_full_keyboard_access(true);
     rt.frame(0.0);
@@ -264,6 +306,32 @@ fn alert_dialog_passes_the_alert_dialog_pattern() {
     );
     let report = passes(check_pattern(&mut rt, Pattern::AlertDialog(pattern)));
     assert!(report.assertions > 50, "{} assertions", report.assertions);
+}
+
+fn fails_at(result: Result<PatternReport, PatternError>, at: &str) {
+    assert!(
+        matches!(&result, Err(PatternError::Assertion { step, .. }) if step == at),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn the_dialog_check_reads_the_trigger_after_every_close() {
+    let mut rt = breaking(Shows::Dialog, Break::MenuAfterDone);
+    let pattern = dialog_pattern("first", ["first", "lock", "done"], "done");
+    let result = check_pattern(&mut rt, Pattern::Dialog(pattern));
+    fails_at(result, "the close button: hasPopup");
+}
+
+#[test]
+fn the_dialog_check_reads_the_dialog_on_every_open() {
+    let mut rt = breaking(Shows::Dialog, Break::DescribedOnce);
+    let pattern = dialog_pattern("first", ["first", "lock", "done"], "done");
+    let result = check_pattern(&mut rt, Pattern::Dialog(pattern));
+    fails_at(
+        result,
+        "reopen after a press outside: described by its description",
+    );
 }
 
 #[test]

@@ -519,27 +519,7 @@ impl<S: 'static> DialogCheck<'_, S> {
         let taken = self.run.presses("closed", &tree, &f.outside_key)?;
         self.run.one_tab_stop(f)?;
 
-        let tree = self.open("Enter opens")?;
-        let dialog = all(&tree, |d| d["role"] == self.role)[0];
-        self.run.check(
-            "open: the dialog is modal",
-            true,
-            states(dialog).contains(&"modal"),
-        )?;
-        self.run.check(
-            "open: described by its description",
-            p.description.as_deref(),
-            dialog["description"].as_str(),
-        )?;
-        // A reader stays inside a modal dialog, and the page leaves the tree, the trigger with
-        // it. The dialog pattern asks no `expanded` of the trigger: it reads collapsed on every
-        // close below.
-        self.run.check(
-            "open: the modal hides its trigger",
-            0,
-            all(&tree, |t| t["key"] == f.trigger_key.as_str()).len(),
-        )?;
-
+        self.open("Enter opens")?;
         for step in 1..=n {
             let stop = &p.stops[(at + step) % n];
             self.run.key("Tab", Key::Tab, PLAIN)?;
@@ -589,32 +569,57 @@ impl<S: 'static> DialogCheck<'_, S> {
         self.run
             .count("window blur", &tree, self.role, &p.title, 1)?;
         let tree = self.run.key("Escape after blur", Key::Escape, PLAIN)?;
-        self.run
-            .count("Escape after blur", &tree, self.role, &p.title, 0)?;
-
-        let step = "the closed dialog's trigger";
-        let tree = self.run.settle(step)?;
-        let trigger = self.run.keyed(step, &tree, &f.trigger_key)?;
-        let popup = trigger["hasPopup"].as_str().unwrap_or_default().to_owned();
-        self.run
-            .check(&format!("{step}: hasPopup"), "dialog", &popup)?;
-        Ok(())
+        self.trigger_back("Escape after blur", &tree)
     }
 
+    /// Opens it from the trigger with Enter, and checks it as every open must read: one modal
+    /// dialog, named by its title and described by its description, with focus on its initial
+    /// stop. A reader stays inside a modal dialog, and the page leaves the tree, the trigger
+    /// with it. The dialog pattern asks no `expanded` of the trigger: it reads collapsed on
+    /// every close.
     fn open(&mut self, step: &str) -> Result<Value, PatternError> {
         let (p, f) = (self.p, &self.p.fixture);
         self.run.focus(step, &f.trigger_key)?;
         let tree = self.run.key(step, Key::Enter, PLAIN)?;
         self.run.count(step, &tree, self.role, &p.title, 1)?;
         self.run.focused(step, &p.initial_focus, true)?;
+        let dialog = all(&tree, |d| {
+            d["role"] == self.role && d["name"] == p.title.as_str()
+        })[0];
+        self.run.check(
+            &format!("{step}: the dialog is modal"),
+            true,
+            states(dialog).contains(&"modal"),
+        )?;
+        self.run.check(
+            &format!("{step}: described by its description"),
+            p.description.as_deref(),
+            dialog["description"].as_str(),
+        )?;
+        for key in [&f.trigger_key, &f.before_key, &f.after_key, &f.outside_key] {
+            self.run.check(
+                &format!("{step}: the modal hides {key}"),
+                0,
+                all(&tree, |n| n["key"] == key.as_str()).len(),
+            )?;
+        }
         Ok(tree)
     }
 
     fn closed(&mut self, step: &str, tree: &Value, ring: bool) -> Result<(), PatternError> {
+        self.trigger_back(step, tree)?;
+        self.run.focused(step, &self.p.fixture.trigger_key, ring)
+    }
+
+    /// Closed, and the trigger back in the tree as it was: collapsed, and opening a dialog.
+    fn trigger_back(&mut self, step: &str, tree: &Value) -> Result<(), PatternError> {
         let (p, f) = (self.p, &self.p.fixture);
         self.run.count(step, tree, self.role, &p.title, 0)?;
         self.run.trigger(step, tree, f, "collapsed")?;
-        self.run.focused(step, &f.trigger_key, ring)
+        let trigger = self.run.keyed(step, tree, &f.trigger_key)?;
+        let popup = trigger["hasPopup"].as_str().unwrap_or_default().to_owned();
+        self.run
+            .check(&format!("{step}: hasPopup"), "dialog", &popup)
     }
 }
 
