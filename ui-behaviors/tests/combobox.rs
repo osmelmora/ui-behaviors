@@ -253,7 +253,7 @@ impl Bench {
     }
 
     fn value(&self) -> Value<Key> {
-        self.combobox.value().to_owned()
+        self.combobox.value().to_value()
     }
 
     fn open(&self) -> bool {
@@ -326,7 +326,7 @@ fn a_value_is_checked_where_the_app_hands_it_over() {
     for case in cases {
         let rows = rows(FRUIT);
         let made = Combobox::new(&rows, case.value.clone(), case.config)
-            .map(|combobox| (combobox.value().to_owned(), combobox.query().to_owned()));
+            .map(|combobox| (combobox.value().to_value(), combobox.query().to_owned()));
         let held = case
             .held
             .clone()

@@ -818,7 +818,7 @@ where
         if out.value == ValueChange::User
             && let Some(change) = &self.change
         {
-            let value = (self.lens.read)(s).1.machine.value().to_owned();
+            let value = (self.lens.read)(s).1.machine.value().to_value();
             change(s, value, tx);
         }
         Told {

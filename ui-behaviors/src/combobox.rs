@@ -68,7 +68,7 @@ impl<K> Copy for ValueRef<'_, K> {}
 
 impl<K: Clone> ValueRef<'_, K> {
     /// An owned copy of the value.
-    pub fn to_owned(self) -> Value<K> {
+    pub fn to_value(self) -> Value<K> {
         match self {
             ValueRef::Empty => Value::Empty,
             ValueRef::Option(key) => Value::Option(key.clone()),
@@ -785,7 +785,7 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         value: Value<K>,
     ) -> Result<Outcome<K>, InvalidValue<K>> {
         let next = self.committed.under_the_same_rule(rows, value)?;
-        let before = self.value().to_owned();
+        let before = self.value().to_value();
         self.committed = next;
         self.draft = Draft::Clean;
         self.pending = None;
@@ -920,7 +920,7 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
                 }
             }
             Action::Clear => {
-                let before = self.value().to_owned();
+                let before = self.value().to_value();
                 self.committed.set_choice(None);
                 self.draft = Draft::Clean;
                 self.pending = None;
@@ -1054,7 +1054,7 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         let Some(text) = NonEmptyText::parse(shown) else {
             return Outcome::new(true);
         };
-        let before = self.value().to_owned();
+        let before = self.value().to_value();
         let Some(slot) = self.committed.slot_that_takes_text() else {
             return Outcome::new(true);
         };
@@ -1069,7 +1069,7 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         view: &Presentation<K>,
         index: usize,
     ) -> Outcome<K> {
-        let before = self.value().to_owned();
+        let before = self.value().to_value();
         self.committed.set_choice(Some(Choice {
             key: view.key(index).clone(),
             label_when_chosen: rows.label(view.source_index(index)).into_owned(),
@@ -1174,7 +1174,7 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
             (ClosedBy::Escape, Draft::Typed { query, .. }) => query,
             (ClosedBy::AnythingElse, typed) => typed.as_the_field_shows_it().unwrap_or_default(),
         };
-        let before = self.value().to_owned();
+        let before = self.value().to_value();
         let kept = left_in_the_field.trim();
         if left_in_the_field.is_empty() {
             if closed_by != ClosedBy::Escape {
