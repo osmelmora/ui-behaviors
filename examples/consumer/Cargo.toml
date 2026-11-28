@@ -1,0 +1,28 @@
+# An app outside the ui-behaviors workspace that builds on rune-ui-behaviors, set up as the
+# README's "Using rune-ui-behaviors in your app" says. `scripts/consumer.sh` builds and tests it.
+[package]
+name = "ui-behaviors-consumer"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# A workspace of its own, as an app's is: the ui-behaviors workspace's `[patch]` does not reach it.
+[workspace]
+
+[dependencies]
+# Its code and tests run headless, so it names Rune as `rune_ui_behaviors::rune` and needs no
+# `rune` of its own. An app that opens a window adds `rune` at the same rev, with a GPU backend,
+# as the README says.
+rune-ui-behaviors = { path = "../../rune-ui-behaviors" }
+
+# Rune's patches, from the rev rune-ui-behaviors pins. Without them `rune` does not resolve. An app
+# with a GPU backend also patches `naga`, as the README shows; here nothing uses it, and Cargo
+# warns about a patch nothing uses.
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
