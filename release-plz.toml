@@ -1,0 +1,34 @@
+# Releases are git tags on GitHub, not crates.io (git_only): rune-ui-behaviors depends on Rune by
+# git, which crates.io does not take. ui-behaviors and rune-ui-behaviors share one version and one
+# tag, `v{{ version }}`, which apps pin; the root CHANGELOG.md covers both.
+[workspace]
+git_only = true
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
+dependencies_update = false
+semver_check = true
+pr_labels = ["release"]
+
+[[package]]
+name = "rune-ui-behaviors"
+version_group = "ui-behaviors"
+git_tag_name = "v{{ version }}"
+git_tag_enable = true
+git_release_enable = true
+git_release_name = "v{{ version }}"
+changelog_update = true
+changelog_path = "./CHANGELOG.md"
+changelog_include = ["ui-behaviors"]
+
+[[package]]
+name = "ui-behaviors"
+version_group = "ui-behaviors"
+git_tag_name = "v{{ version }}"
+
+[[package]]
+name = "gallery"
+release = false
+
+[changelog]
+protect_breaking_commits = true
