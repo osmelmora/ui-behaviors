@@ -36,9 +36,13 @@ const BESIDE_ITS_ROW: Placement = Placement {
 /// color.
 #[non_exhaustive]
 pub struct MenuItemView<'a, K, G> {
+    /// The item's place in its level, from 0.
     pub index: usize,
+    /// The item's key.
     pub key: &'a K,
+    /// Its label. The adapter already sets it as the item's accessible name.
     pub label: Cow<'a, str>,
+    /// Action, checkbox, radio or submenu, which sets the item's role.
     pub kind: ItemKind<G>,
     /// `None` for an action or a submenu item.
     pub checked: Option<bool>,
@@ -47,6 +51,7 @@ pub struct MenuItemView<'a, K, G> {
     pub active: bool,
     /// For a submenu item, whether its submenu is open. `None` for the other kinds.
     pub expanded: Option<bool>,
+    /// The item is disabled: it still takes focus, and activating it does nothing.
     pub disabled: bool,
 }
 

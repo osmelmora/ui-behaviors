@@ -23,22 +23,30 @@ const CMD: Mods = Mods { cmd: true, ..PLAIN };
 pub struct SliderPattern {
     /// The track: the slider's named group.
     pub group_key: String,
+    /// The group's accessible name.
     pub name: String,
     /// Focusable controls before and after the slider, in tree order.
     pub before_key: String,
+    /// The control after the slider, where Tab out of it lands.
     pub after_key: String,
     /// In value order. Names are unique.
     pub thumbs: Vec<ExpectedThumb>,
+    /// The lowest value, at the track's start.
     pub min: f64,
+    /// The highest value, at the track's end. The grid may stop short of it.
     pub max: f64,
+    /// The grid's step, which each thumb must read as its own.
     pub step: f64,
     /// Steps Shift with an arrow and the Page keys take.
     pub large_steps: u32,
     /// Steps neighbouring thumbs keep between them.
     pub gap_steps: u32,
+    /// The track's axis, which each thumb must read as its `orientation`.
     pub orientation: ExpectedOrientation,
     /// The window lays out right to left: Left steps up on a horizontal slider.
     pub rtl: bool,
+    /// The thumbs read as disabled, offer no adjust actions and are no Tab stops, and neither
+    /// assistive technology nor the pointer moves them.
     pub disabled: bool,
     /// Named by how often the app's change callback ran.
     pub changes_key: String,
@@ -46,10 +54,14 @@ pub struct SliderPattern {
     pub commits_key: String,
 }
 
+/// One thumb as the user should meet it.
 #[derive(Clone, Debug)]
 pub struct ExpectedThumb {
+    /// The thumb's element, a `slider`.
     pub key: String,
+    /// The thumb's accessible name.
     pub name: String,
+    /// Its value at the start, on the grid.
     pub initial: f64,
     /// The fixture's own words for a value, as the thumb's value text should read.
     pub value_text: fn(f64) -> String,

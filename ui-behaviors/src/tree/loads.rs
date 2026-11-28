@@ -12,7 +12,9 @@ pub struct LoadId(u64);
 /// [`Tree::accepts`](super::Tree::accepts) and [`Input::Finish`](super::Input::Finish).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoadRequest<K> {
+    /// The load's token: hand it to [`Tree::accepts`](super::Tree::accepts) when the load ends.
     pub id: LoadId,
+    /// The branch whose children to list.
     pub key: K,
 }
 

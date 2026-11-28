@@ -69,6 +69,8 @@ impl<S: 'static> Popover<S> {
         }
     }
 
+    /// `true` opens it as Rune's modal: Tab is trapped, the page is inert, and an outside press
+    /// closes it and reaches nothing. Default: `false`.
     pub fn modal(mut self, modal: bool) -> Self {
         self.modal = modal;
         self
@@ -87,11 +89,13 @@ impl<S: 'static> Popover<S> {
         self
     }
 
+    /// Where the popover sits against its trigger. Default: below it, start-aligned, 4 points away.
     pub fn placement(mut self, placement: Placement) -> Self {
         self.placement = placement;
         self
     }
 
+    /// The popover's motion; see [`Select::transition`](crate::Select::transition).
     pub fn transition(mut self, transition: Transition) -> Self {
         self.transition = Some(transition);
         self

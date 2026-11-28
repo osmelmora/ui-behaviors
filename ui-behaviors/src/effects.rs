@@ -4,21 +4,32 @@
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect<T> {
     /// Move real focus to `target`, showing the focus ring when `visible`.
-    Focus { target: T, visible: bool },
+    Focus {
+        /// What takes focus.
+        target: T,
+        /// Whether focus shows its ring.
+        visible: bool,
+    },
     /// Scroll `target` into view.
-    Reveal { target: T },
+    Reveal {
+        /// What to scroll into view.
+        target: T,
+    },
     /// Tell assistive technology what the tree can't show, such as a selection change on rows a
     /// virtual list hasn't built. Data; the host words it in the user's language.
     Announce(Announcement),
 }
 
+/// What a list widget's [`Effect`] acts on: the listbox, or one of its rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListTarget<K> {
     /// The listbox itself.
     Owner,
+    /// The row with this key.
     Item(K),
 }
 
+/// What an [`Effect::Announce`] tells assistive technology.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Announcement {

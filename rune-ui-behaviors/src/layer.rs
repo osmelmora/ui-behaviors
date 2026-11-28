@@ -302,6 +302,8 @@ pub struct Layer<S> {
     dir: LayoutDirection,
 }
 
+/// Why [`Layer::mount`] returned no root: a widget wired wrong, or two modals at once. Debug builds
+/// panic on all but [`TwoModals`](LayerError::TwoModals).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LayerError {
@@ -311,24 +313,44 @@ pub enum LayerError {
     /// A combobox closed, or its text was edited, and its own poll never ran: the app's `poll`
     /// doesn't run [`Combobox::poll`](crate::Combobox::poll) for it, so its typed text never
     /// opens its list and a close never puts its text back.
-    ComboboxPollMissing { combobox: &'static str },
+    ComboboxPollMissing {
+        /// The combobox's `scope`, the first by name when several miss their poll.
+        combobox: &'static str,
+    },
     /// Two modals were opened from one level in one view. The window's `Overlays` never keeps
     /// both open, so a view that builds both read state from somewhere else.
-    TwoModals { level: Option<&'static str> },
+    TwoModals {
+        /// The `scope` of the popup whose content opened both, `None` at the page level.
+        level: Option<&'static str>,
+    },
     /// A dialog's content marked no title with [`Layer::title`], so the dialog has no name.
-    Untitled { dialog: &'static str },
+    Untitled {
+        /// The dialog's `scope`.
+        dialog: &'static str,
+    },
     /// An alert dialog's content didn't mark its cancel part exactly once with
     /// [`Layer::cancel`], so focus has no least destructive action to open on.
     CancelPart {
+        /// The alert dialog's `scope`.
         dialog: &'static str,
+        /// The cancel part's name, as given to [`Dialog::alert`](crate::Dialog::alert).
         cancel: &'static str,
+        /// How many times the content marked it.
         marked: usize,
     },
     /// A part of a popup's content was declared at the page level.
-    OutsidePopup { part: &'static str },
+    OutsidePopup {
+        /// The [`Layer`] method that marked it: `title`, `description` or `cancel`.
+        part: &'static str,
+    },
     /// Two rows of one menu's open levels have the same key, shown here as its element's.
     /// A menu names its rows by key across the whole tree, submenus included.
-    DuplicateMenuRow { menu: &'static str, row: String },
+    DuplicateMenuRow {
+        /// The menu's `scope`.
+        menu: &'static str,
+        /// The element key the two rows share.
+        row: String,
+    },
 }
 
 impl fmt::Display for LayerError {

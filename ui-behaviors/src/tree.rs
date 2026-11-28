@@ -65,10 +65,20 @@ pub enum Input<K> {
     /// A press on a row. A pointer press makes it active and focuses the tree, a disabled row
     /// too, then selects an enabled one by its gesture, toggles a branch when expand-on-press is
     /// on, and runs the action. See [`PressedBy::Assistive`] for the other kind.
-    Press { key: K, by: PressedBy },
+    Press {
+        /// The row pressed.
+        key: K,
+        /// Who pressed it, and how.
+        by: PressedBy,
+    },
     /// A press on a row's disclosure indicator: the row becomes active and the tree focused; an
     /// enabled branch toggles, deeply with `deep` (Alt). No selection, no action.
-    Disclose { key: K, deep: bool },
+    Disclose {
+        /// The row whose indicator was pressed.
+        key: K,
+        /// Alt was held: the enabled branches below it open or close with it.
+        deep: bool,
+    },
     /// The app expands an enabled branch, hidden or not, loading it if it is unloaded.
     Expand(K),
     /// The app collapses an enabled branch, revoking its load.
@@ -78,7 +88,12 @@ pub enum Input<K> {
     /// Running it twice converges.
     Reveal(K),
     /// A load [`Tree::accepts`] took ended, its children installed (or not).
-    Finish { load: Accepted<K>, result: Loaded },
+    Finish {
+        /// The load [`Tree::accepts`] took.
+        load: Accepted<K>,
+        /// Whether the app listed the children ([`Loaded::Ok`]) or the load failed.
+        result: Loaded,
+    },
 }
 
 /// Why [`Tree::accepts`] refused a finished load.
@@ -94,14 +109,20 @@ pub enum Refused {
 /// Which parts of the tree an input changed. Read the new values from [`Tree::rows`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
+    /// The active row or its stored place changed.
     pub active: bool,
+    /// The selection changed.
     pub selection: bool,
+    /// A branch expanded or collapsed.
     pub expanded: bool,
+    /// A load started, ended or was revoked.
     pub loading: bool,
+    /// The typeahead query changed, or when it expires ([`Tree::next_wake`]).
     pub typeahead: bool,
 }
 
 impl Changes {
+    /// Whether anything changed.
     pub fn any(self) -> bool {
         self.active || self.selection || self.expanded || self.loading || self.typeahead
     }
@@ -116,6 +137,7 @@ pub enum Announce<K> {
     /// The active row opened or closed. A platform whose accessibility API carries no expanded
     /// state (macOS, at this AccessKit) needs this said; elsewhere a host drops it.
     Expanded(K),
+    /// The active row closed: [`Announce::Expanded`]'s counterpart, for the same platforms.
     Collapsed(K),
     /// An expand started loading this branch: "Loading".
     Loading(K),
@@ -130,11 +152,13 @@ pub enum Announce<K> {
 pub struct Outcome<K> {
     /// The input was the tree's: consume it. `false` lets the renderer pass a key on.
     pub handled: bool,
+    /// What the input changed, to read back from [`Tree::rows`].
     pub changes: Changes,
     /// Move real focus to the tree, without the ring: a pointer press or a reveal.
     pub focus: bool,
     /// Scroll this row into view: the active row moved, or the app revealed it.
     pub reveal: Option<K>,
+    /// What to say to assistive technology, in order.
     pub announce: Vec<Announce<K>>,
     /// List each branch's children, then answer through [`Tree::accepts`] and
     /// [`Input::Finish`].
@@ -261,6 +285,8 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         self
     }
 
+    /// How printable text searches the visible rows: [`TypeaheadPolicy::Off`] passes it on. A
+    /// one-second prefix search by default.
     pub fn with_typeahead(mut self, policy: TypeaheadPolicy) -> Self {
         self.typeahead = Typeahead::new(policy);
         self
@@ -271,6 +297,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         !matches!(self.selection, Selection::None)
     }
 
+    /// Whether any number of rows can be selected ([`Tree::multiple`]).
     pub fn is_multiple(&self) -> bool {
         self.selection.is_multi()
     }

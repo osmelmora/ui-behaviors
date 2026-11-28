@@ -27,8 +27,11 @@ pub(super) const SHIFT: Mods = Mods {
 /// sentinels, so Tab can prove where focus goes around it.
 #[derive(Clone, Debug)]
 pub struct OverlayFixture {
+    /// The trigger, a `button`.
     pub trigger_key: String,
+    /// The Tab stop just before the trigger.
     pub before_key: String,
+    /// The Tab stop just after the trigger.
     pub after_key: String,
     /// The trigger's name.
     pub name: String,
@@ -40,6 +43,7 @@ pub struct OverlayFixture {
 /// A non-modal popover.
 #[derive(Clone, Debug)]
 pub struct PopoverPattern {
+    /// The trigger and what sits around it. The open popover is a `dialog` named as the trigger.
     pub fixture: OverlayFixture,
     /// The Tab stops of its content in order, at least three. Two neighbours must be keyed by
     /// the app, not under the popover: Tab between them has to keep it open.
@@ -56,8 +60,11 @@ pub struct PopoverPattern {
 /// A dialog or an alert dialog, with a title and at least two Tab stops.
 #[derive(Clone, Debug)]
 pub struct DialogPattern {
+    /// The trigger and what sits around it, all hidden while the dialog is open.
     pub fixture: OverlayFixture,
+    /// The dialog's title, which names it.
     pub title: String,
+    /// The words that must describe the dialog, `None` when nothing does.
     pub description: Option<String>,
     /// The element focus must open on: the `autofocus` one (an alert dialog's cancel action),
     /// else the first Tab stop. One of `stops`.
@@ -74,7 +81,9 @@ pub struct DialogPattern {
 /// Two triggers with tooltips, so the warm group and one-at-a-time show.
 #[derive(Clone, Debug)]
 pub struct TooltipPattern {
+    /// The first trigger, which the check hovers, presses and reaches by Tab.
     pub trigger_key: String,
+    /// The other trigger, hovered while the group is warm.
     pub second_trigger_key: String,
     /// The Tab stop just before the trigger.
     pub before_key: String,
@@ -82,26 +91,36 @@ pub struct TooltipPattern {
     pub away_key: String,
     /// The tooltips' words, which describe their triggers.
     pub text: String,
+    /// The second trigger's tooltip words.
     pub second_text: String,
     /// Seconds. vercel's: 0.6, 0.4, and a 0.1 leave grace.
     pub delay: f64,
+    /// How long the group stays warm after a tooltip hides, in seconds: a hover then shows the next
+    /// one at once.
     pub warm_for: f64,
+    /// How long a tooltip stays after the pointer leaves its trigger and its content, in seconds.
     pub leave_grace: f64,
 }
 
 /// A dialog whose content holds a select-only combobox.
 #[derive(Clone, Debug)]
 pub struct SelectInDialogPattern {
+    /// The dialog's trigger and what sits around it.
     pub dialog: OverlayFixture,
+    /// The dialog's title, which names it.
     pub title: String,
+    /// The select's trigger, inside the dialog.
     pub select_key: String,
+    /// The name the select's open list reads.
     pub select_name: String,
+    /// The select's options. Opening the list must put focus on one of them.
     pub options: Vec<ExpectedOption>,
     /// The dialog's Tab stop after the select.
     pub after_select_key: String,
     /// A key the fixture's app handles from anywhere by closing the dialog, as an app would on
     /// a timer or a message: the only way to close the dialog under its open list.
     pub close_dialog_key: Key,
+    /// The modifiers held with [`close_dialog_key`](Self::close_dialog_key).
     pub close_dialog_mods: Mods,
 }
 

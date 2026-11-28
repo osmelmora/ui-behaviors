@@ -75,6 +75,7 @@ impl<K: Clone + Eq + Hash + Debug> ComboboxState<K> {
         }
     }
 
+    /// The committed value, not the text being typed.
     pub fn value(&self) -> ValueRef<'_, K> {
         self.machine.value()
     }
@@ -86,6 +87,9 @@ impl<K: Clone + Eq + Hash + Debug> ComboboxState<K> {
         self.machine.filter_query()
     }
 
+    /// Whether it is disabled. Disabling, by
+    /// [`Action::SetDisabled`](ui_behaviors::combobox::Action::SetDisabled), closes the list,
+    /// and the field reads as disabled.
     pub fn disabled(&self) -> bool {
         self.machine.disabled()
     }
@@ -130,6 +134,7 @@ pub struct ComboboxParts {
     /// The visible label. The combobox, its field and its list are named by it, so it has to
     /// be placed. A press on it opens the list.
     pub label: El,
+    /// The text field, the `combobox` itself, already keyed, named and wired.
     pub field: El,
     /// Opens and closes the list. Hidden from assistive technology, which expands the
     /// combobox itself.
@@ -308,6 +313,8 @@ where
         self
     }
 
+    /// Where the list sits against the box around the field. Default: below it, start-aligned,
+    /// 4 points away.
     pub fn placement(mut self, placement: Placement) -> Self {
         self.placement = placement;
         self

@@ -11,8 +11,11 @@ use crate::Collection;
 /// have one that opens, so "expanded on a leaf" can't be said.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Disclosure {
+    /// A leaf: nothing to open, and no `expanded` state.
     Leaf,
+    /// A branch with its children hidden, whether listed or not loaded yet.
     Collapsed,
+    /// A listed branch whose children show below it.
     Expanded,
     /// Its children are loading: read as collapsed and busy.
     Loading,
@@ -51,6 +54,7 @@ pub struct Row<K> {
 }
 
 impl<K> Row<K> {
+    /// The row's key in the outline.
     pub fn key(&self) -> &K {
         &self.key
     }
@@ -75,10 +79,12 @@ impl<K> Row<K> {
         self.parent
     }
 
+    /// Whether it opens, and how it stands now.
     pub fn disclosure(&self) -> Disclosure {
         self.disclosure
     }
 
+    /// Whether the outline disables it ([`Outline::disabled`]).
     pub fn disabled(&self) -> bool {
         self.disabled
     }
@@ -100,18 +106,22 @@ pub struct Rows<K> {
 }
 
 impl<K: Eq + Hash> Rows<K> {
+    /// How many rows show.
     pub fn len(&self) -> usize {
         self.rows.len()
     }
 
+    /// Whether no row shows.
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
 
+    /// The row at `index` in display order, `None` past the last.
     pub fn get(&self, index: usize) -> Option<&Row<K>> {
         self.rows.get(index)
     }
 
+    /// Where the row keyed `key` shows, `None` when it doesn't.
     pub fn index_of(&self, key: &K) -> Option<usize> {
         self.at.get(key).copied()
     }
@@ -122,6 +132,7 @@ impl<K: Eq + Hash> Rows<K> {
         self.active
     }
 
+    /// The rows in display order.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &Row<K>> {
         self.rows.iter()
     }

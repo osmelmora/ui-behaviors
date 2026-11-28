@@ -17,12 +17,15 @@ pub trait Collection {
     /// Stable identity of a row across inserts, removals and sorts. Cheap to clone and hash.
     type Key: Clone + Eq + Hash + Debug;
 
+    /// How many rows there are now.
     fn len(&self) -> usize;
 
+    /// Whether there are no rows.
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
+    /// The key of the row at `index`.
     fn key(&self, index: usize) -> Self::Key;
 
     /// What typeahead matches and what a reader hears.
@@ -44,9 +47,13 @@ pub trait Collection {
 
 /// One row of a plain `Vec<T>` or `[T]`, which then is a [`Collection`] with no conversion.
 pub trait Item {
+    /// Stable identity of the row, as [`Collection::Key`].
     type Key: Clone + Eq + Hash + Debug;
+    /// The row's key, unique in its list.
     fn key(&self) -> Self::Key;
+    /// What typeahead matches and what a reader hears.
     fn label(&self) -> &str;
+    /// Whether the row can't be picked, as [`Collection::disabled`] says.
     fn disabled(&self) -> bool {
         false
     }
@@ -96,14 +103,20 @@ impl<T: Item> Collection for Vec<T> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CollectionError<K> {
+    /// Two rows hold the same key.
     DuplicateKey {
+        /// The key they share.
         key: K,
+        /// The index of the first row that holds it.
         first: usize,
+        /// The index of the next row that holds it.
         second: usize,
     },
     /// `index_of(&key(index))` returned `found` instead of `Some(index)`.
     BrokenIndex {
+        /// The row whose key was looked up.
         index: usize,
+        /// What `index_of` returned.
         found: Option<usize>,
     },
 }

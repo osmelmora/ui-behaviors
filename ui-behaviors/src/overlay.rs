@@ -29,12 +29,15 @@ pub struct PopupId(pub &'static str);
 pub struct Within(Option<PopupId>);
 
 impl Within {
+    /// The page, outside every popup.
     pub const PAGE: Within = Within(None);
 
+    /// Popup `id`, whose content holds the trigger.
     pub const fn popup(id: PopupId) -> Self {
         Within(Some(id))
     }
 
+    /// The popup it opens from, `None` for the page.
     pub fn parent(self) -> Option<PopupId> {
         self.0
     }
@@ -45,6 +48,7 @@ impl Within {
 /// goes to, and the nearest trigger or surface holding it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Landing {
+    /// The popup whose trigger or surface the press landed on.
     pub popup: PopupId,
     /// Where `popup` opens from, which is where its trigger is laid out.
     pub within: Within,
@@ -54,14 +58,18 @@ pub struct Landing {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Overlay {
+    /// A popup widget, by its id.
     Popup(PopupId),
     /// The tooltip of the trigger with this key.
     Tooltip(&'static str),
 }
 
+/// Which of a flow popup's two edge stops ([`Part::Edge`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
+    /// The stop mounted before the content: the way in, and Shift-Tab's way back to the trigger.
     Start,
+    /// The stop mounted after the content: Tab past the last stop lands there and closes the popup.
     End,
 }
 
@@ -74,6 +82,7 @@ pub enum Part<'a> {
     /// One of the two stops a flow popup mounts first and last in its surface. Focus lands on
     /// one only by Tab, so it tells which way Tab left.
     Edge(&'a str, Edge),
+    /// The surface of the popup with this scope: the popup itself, not an element in it.
     Surface(&'a str),
     /// An element the host keyed under the popup's scope: a row, a title, app content.
     Content(&'a str),
@@ -85,13 +94,16 @@ pub enum Part<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FocusAt<'a> {
+    /// Nothing has keyboard focus.
     Nothing,
     /// An element the host has no name for, or names by position only. Nothing tells it from
     /// another such element, so it is inside no popup.
     Unkeyed,
+    /// An element the host names by key.
     Element {
         /// The host's name for the element, compared only for equality.
         key: &'a str,
+        /// Which popup part the key names, if any.
         part: Part<'a>,
     },
 }
@@ -109,6 +121,7 @@ impl<'a> FocusAt<'a> {
 /// together ([`Overlays::set_sites`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Site {
+    /// The level the view built it in: the page, or the popup whose content holds it.
     pub within: Within,
     /// It has a tooltip: keyboard focus on it opens that tooltip at once.
     pub tooltip: bool,
@@ -117,8 +130,11 @@ pub struct Site {
 /// A popup or tooltip the window closed, and where focus goes: the host carries out `plan`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Closed {
+    /// The popup or tooltip that closed.
     pub overlay: Overlay,
+    /// What opened it.
     pub opened_by: Opener,
+    /// Why it closed.
     pub reason: CloseReason,
     /// `ReturnTarget::None` unless focus was inside it and has to go somewhere: a flow popup
     /// that Tab left, or a popup closed by an Escape that cost it its focus
@@ -130,8 +146,11 @@ pub struct Closed {
 /// closed, or what an opening modal took over. It asks for no focus move.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cascaded {
+    /// The popup or tooltip that closed.
     pub overlay: Overlay,
+    /// What opened it.
     pub opened_by: Opener,
+    /// Why it closed: `ParentClose` for a descendant, `Takeover` for what a modal took over.
     pub reason: CloseReason,
 }
 
@@ -140,13 +159,18 @@ pub struct Cascaded {
 pub enum FocusMove {
     /// Replay Tab from where focus is: a flow popup's start edge on to its first stop.
     Tab,
+    /// Focus the popup's trigger: Shift-Tab left a flow popup's first stop for its start edge.
     Trigger {
+        /// The popup whose trigger takes focus.
         id: PopupId,
+        /// Whether focus shows its ring.
         ring: bool,
     },
     /// The popup's own surface: a flow popup with no Tab stops.
     Surface {
+        /// The popup whose surface takes focus.
         id: PopupId,
+        /// Whether focus shows its ring, as it does when the keyboard opened the popup.
         ring: bool,
     },
     /// Keep focus where it is and hide its ring: the replayed Tab showed one after a press
@@ -157,17 +181,22 @@ pub enum FocusMove {
 /// A tooltip that started showing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shown {
+    /// The key of the trigger whose tooltip shows.
     pub trigger: &'static str,
     /// It skipped its delay (keyboard focus, a warm group, a takeover): the host may cut its
     /// entrance motion.
     pub instant: bool,
 }
 
+/// What [`Overlays::poll`] found, for the host to carry out.
 #[must_use = "carry out each close's plan and each focus move, then re-arm the wake"]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Polled {
+    /// Every popup and tooltip the poll closed, each with the focus plan the host carries out.
     pub closed: Vec<Closed>,
+    /// The focus moves the host carries out, in order.
     pub moves: Vec<FocusMove>,
+    /// The tooltip that started showing in this poll.
     pub shown: Option<Shown>,
     /// When to run `poll` again for a timer, on the same clock as `now`.
     pub wake: Option<f64>,
@@ -376,10 +405,12 @@ const NO_MOVE: ReturnPlan = ReturnPlan {
 };
 
 impl Overlays {
+    /// A window with nothing open and the default [`TooltipPolicy`].
     pub fn new() -> Self {
         Overlays::default()
     }
 
+    /// A window with nothing open whose tooltips follow `policy`.
     pub fn with_tooltips(policy: TooltipPolicy) -> Self {
         Overlays {
             tooltips: TooltipGroup::new(policy),
@@ -400,6 +431,7 @@ impl Overlays {
         }
     }
 
+    /// Whether popup `id` is open.
     pub fn is_open(&self, id: PopupId) -> bool {
         self.open.get(id).is_some()
     }

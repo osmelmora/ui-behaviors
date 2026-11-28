@@ -18,6 +18,8 @@ pub enum Activation {
     Manual,
 }
 
+/// What one key or selection did. Carry out the effects, then return `handled` to the
+/// renderer.
 #[must_use = "carry out the effects and return `handled` to the renderer"]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outcome<K> {
@@ -60,11 +62,14 @@ impl<K: Clone + Eq + Hash + Debug> Tabs<K> {
         }
     }
 
+    /// What selects a tab besides a press: [`Activation::Automatic`] by default.
     pub fn with_activation(mut self, activation: Activation) -> Self {
         self.activation = activation;
         self
     }
 
+    /// The axis the tabs run along, which picks the arrows that move: Left and Right for
+    /// [`Orientation::Horizontal`], the default, and Up and Down for [`Orientation::Vertical`].
     pub fn with_orientation(mut self, orientation: Orientation) -> Self {
         self.orientation = orientation;
         self
@@ -76,6 +81,7 @@ impl<K: Clone + Eq + Hash + Debug> Tabs<K> {
         self
     }
 
+    /// The axis the tabs run along ([`Tabs::with_orientation`]).
     pub fn orientation(&self) -> Orientation {
         self.orientation
     }

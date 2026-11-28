@@ -17,11 +17,13 @@ use crate::r#virtual::{InView, RowHeight};
 /// A tree's state, stored by the app.
 #[derive(Clone, Debug)]
 pub struct TreeState<K> {
+    /// The pure [`ui_behaviors::Tree`]: selection, expanded branches and loads.
     pub tree: State<K>,
     in_view: InView,
 }
 
 impl<K> TreeState<K> {
+    /// Wraps `tree` for a [`Tree`](crate::Tree).
     pub fn new(tree: State<K>) -> Self {
         TreeState {
             tree,
@@ -42,15 +44,21 @@ impl<K> From<State<K>> for TreeState<K> {
 /// busy, so the kit sets none of those.
 #[non_exhaustive]
 pub struct TreeRowView<'a, K> {
+    /// The row's place among the rows that show, from 0.
     pub index: usize,
+    /// The row's key in the outline.
     pub key: &'a K,
+    /// Its label. The adapter already sets it as the row's accessible name.
     pub label: Cow<'a, str>,
     /// 1 at the top level.
     pub level: u32,
+    /// Leaf, collapsed, expanded, loading or failed: what the indicator shows.
     pub disclosure: Disclosure,
+    /// The row is selected. Never true for a disabled row.
     pub selected: bool,
     /// The active descendant: paint it as focused. Rune paints no ring on a row.
     pub active: bool,
+    /// The outline disables it: it takes focus, and nothing selects, expands or activates it.
     pub disabled: bool,
     indicator: &'a dyn Fn(El) -> El,
 }

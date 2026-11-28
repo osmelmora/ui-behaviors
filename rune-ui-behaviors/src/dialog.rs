@@ -78,6 +78,7 @@ impl<S: 'static> Dialog<S> {
         self
     }
 
+    /// The dialog's motion; see [`Select::transition`](crate::Select::transition).
     pub fn transition(mut self, transition: Transition) -> Self {
         self.transition = Some(transition);
         self

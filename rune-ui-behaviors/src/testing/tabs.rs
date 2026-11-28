@@ -27,13 +27,17 @@ const CMD: Mods = Mods { cmd: true, ..PLAIN };
 pub struct TabsPattern {
     /// The `tablist` element.
     pub list_key: String,
+    /// The tab list's accessible name.
     pub name: String,
     /// Focusable controls before and after the tabs and their panel, in tree order.
     pub before_key: String,
+    /// The control after the tabs and their panel: Tab from a static panel lands there.
     pub after_key: String,
     /// In order. Names are unique.
     pub tabs: Vec<ExpectedTab>,
+    /// Whether moving focus selects a tab.
     pub activation: ExpectedActivation,
+    /// The strip's axis, which sets the arrows that move and the list's `orientation`.
     pub orientation: ExpectedOrientation,
     /// The strip is laid out right to left: Left goes to the next tab in a horizontal strip.
     pub rtl: bool,
@@ -49,14 +53,18 @@ pub struct TabsPattern {
     pub default_button_key: String,
 }
 
+/// One tab as the user should meet it.
 #[derive(Clone, Debug)]
 pub struct ExpectedTab {
+    /// The tab's accessible name, which also names its panel.
     pub name: String,
+    /// `false` for a tab that reads as disabled: the arrows focus it, and nothing selects it.
     pub enabled: bool,
     /// What Tab reaches after this tab while it is selected. Read only for enabled tabs.
     pub panel: ExpectedPanel,
 }
 
+/// What Tab reaches from the selected tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExpectedPanel {
     /// Nothing inside takes focus: Tab lands on the panel itself, then on `after_key`.
@@ -65,6 +73,7 @@ pub enum ExpectedPanel {
     FirstControl(String),
 }
 
+/// What selects a tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExpectedActivation {
     /// Moving focus onto an enabled tab selects it.
@@ -73,9 +82,12 @@ pub enum ExpectedActivation {
     Manual,
 }
 
+/// The axis of a tab strip or a slider, as its `orientation` reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExpectedOrientation {
+    /// Along a row, read as `horizontal`. Right to left swaps Left and Right.
     Horizontal,
+    /// Along a column, read as `vertical`. Right to left changes nothing on it.
     Vertical,
 }
 
@@ -83,6 +95,7 @@ pub enum ExpectedOrientation {
 /// Click on it selects a tab without moving focus.
 #[derive(Clone, Debug)]
 pub struct AppSelect {
+    /// The check clicks it through assistive technology, which moves no focus.
     pub button_key: String,
     /// The tab it selects: enabled.
     pub selects: String,

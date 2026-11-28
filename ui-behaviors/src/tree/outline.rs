@@ -54,6 +54,7 @@ pub trait Outline {
 /// What a row is, as the app knows it now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    /// A row with no children: nothing expands it.
     Leaf,
     /// Its children are listed, possibly none: an empty folder.
     Branch,
@@ -67,11 +68,17 @@ pub enum Kind {
 #[non_exhaustive]
 pub enum OutlineError<K> {
     /// `key` is listed under two parents, twice under one, or under its own descendant.
-    DuplicateKey { key: K },
+    DuplicateKey {
+        /// The key the walk met a second time.
+        key: K,
+    },
     /// `key` is listed under `listed_under` but says its parent is `parent`.
     WrongParent {
+        /// The key whose parent disagrees with where it is listed.
         key: K,
+        /// The row whose children list it, `None` for the top level.
         listed_under: Option<K>,
+        /// What [`Outline::parent`] returns for it.
         parent: Option<K>,
     },
 }

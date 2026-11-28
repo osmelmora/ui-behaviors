@@ -3,6 +3,8 @@
 //! keeps is a combobox's chosen option's. Time comes in with each input as seconds on the
 //! renderer's clock.
 
+#![warn(missing_docs)]
+
 mod collection;
 pub mod combobox;
 mod effects;

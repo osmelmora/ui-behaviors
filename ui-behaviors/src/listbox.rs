@@ -12,8 +12,10 @@ use crate::{
 /// What a relative move does past the last enabled row or before the first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Edge {
+    /// It goes on from the other end.
     #[default]
     Wrap,
+    /// It stays where it is.
     Clamp,
 }
 
@@ -21,13 +23,18 @@ pub enum Edge {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Input<K> {
+    /// Move the active row. Clears the typeahead query.
     Navigate {
+        /// Where the active row goes.
         to: Navigation<K>,
+        /// What the move does to the selection.
         selection: NavigationSelection,
     },
     /// Pick the row holding `key`; the active row moves there.
     Activate {
+        /// The row picked. A disabled row is refused, and the input is still consumed.
         key: K,
+        /// What the pick does to the selection.
         gesture: ActivationSelection,
     },
     /// Typeahead: text typed at a time, in seconds.
@@ -36,6 +43,7 @@ pub enum Input<K> {
     SelectAll,
     /// Select every enabled row, or none when every one already is: ⌘A. Multi only.
     ToggleAll,
+    /// Deselect every row, in any selection mode.
     Clear,
     /// The clock reached a time: clears an expired typeahead query. Idempotent.
     Tick(f64),
@@ -44,23 +52,31 @@ pub enum Input<K> {
 /// Which parts of the listbox an input changed. Read the new values from the listbox.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
+    /// The row keys act on ([`Listbox::active`]) changed.
     pub active: bool,
+    /// The selected rows changed.
     pub selection: bool,
+    /// The typeahead query ([`Listbox::query`]) changed.
     pub typeahead: bool,
 }
 
 impl Changes {
+    /// Whether any part changed.
     pub fn any(self) -> bool {
         self.active || self.selection || self.typeahead
     }
 }
 
+/// What one input did. Carry out the effects, then return `handled` to the renderer.
 #[must_use = "carry out the effects and return `handled` to the renderer"]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outcome<K> {
     /// The input was the listbox's: consume it. `false` lets the renderer pass a key on.
     pub handled: bool,
+    /// Which parts changed.
     pub changes: Changes,
+    /// A reveal of the active row when it moved, and the selected count to announce when a
+    /// multiple selection changed.
     pub effects: Vec<Effect<ListTarget<K>>>,
 }
 
@@ -135,11 +151,15 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
         })
     }
 
+    /// What a move to the next or previous row does at the ends: [`Edge::Wrap`] by default.
+    /// Home, End and paging ignore it.
     pub fn with_edge(mut self, edge: Edge) -> Self {
         self.edge = edge;
         self
     }
 
+    /// How typed text finds a row: prefix matching with a one-second pause by default.
+    /// [`TypeaheadPolicy::Off`] leaves typed text unhandled, for the host.
     pub fn with_typeahead(mut self, policy: TypeaheadPolicy) -> Self {
         self.typeahead = Typeahead::new(policy);
         self

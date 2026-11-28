@@ -30,6 +30,7 @@ const PAST: f64 = 0.001;
 /// beside the menu for a submenu on the side the layout runs toward.
 #[derive(Clone, Debug)]
 pub struct SubmenuPattern {
+    /// The trigger and what sits around it.
     pub fixture: PopupFixture,
     /// The root's items, each submenu item with its own
     /// ([`ExpectedMenuKind::Submenu`]).

@@ -13,15 +13,22 @@ use crate::{
     NavigationSelection,
 };
 
+/// A select input from a press or the app, for [`Select::apply`]. Keys go to
+/// [`Select::on_trigger_key`] and [`Select::on_popup_key`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Input<K> {
+    /// Open the list on the value's option, else the first enabled one. Opened by Home or
+    /// End, it lands on the first or last enabled option.
     Open(Opener),
+    /// Close the list without choosing, when its policy allows the reason.
     Close(CloseReason),
     /// The user picked the option holding this key: a press on it.
     Choose(K),
     /// The app sets the value. Any key is accepted, a disabled or absent row's too.
     SetValue(Option<K>),
+    /// The app disables or enables the select. Disabling closes it, and a disabled select
+    /// doesn't open.
     SetDisabled(bool),
 }
 
@@ -30,20 +37,28 @@ pub enum Input<K> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ValueChange {
+    /// The value is as it was.
     None,
+    /// The app set it.
     Programmatic,
+    /// The user changed it: a choice, typing, or a combobox's clear button.
     User,
 }
 
+/// What one input did. Carry out the effects and the popup's return plan, then tell the app of
+/// a change the user made.
 #[must_use = "carry out the effects and the popup's return plan, then notify the app"]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outcome<K> {
     /// The input was the select's: consume it.
     pub handled: bool,
+    /// Whether the value changed, and who changed it.
     pub value: ValueChange,
     /// An open's initial focus is already in `effects`; a close's return plan is the host's, from
     /// [`PopupPolicy::return_plan`].
     pub popup: Option<Change>,
+    /// Focus on the highlighted option and a reveal of it, or focus on the list itself when no
+    /// option is enabled.
     pub effects: Vec<Effect<ListTarget<K>>>,
 }
 
@@ -69,6 +84,7 @@ pub struct Select<K> {
 }
 
 impl<K: Clone + Eq + Hash + Debug> Select<K> {
+    /// An enabled select holding `value`. Any key is accepted, as for [`Input::SetValue`].
     pub fn new(value: Option<K>) -> Self {
         Select {
             value,
@@ -82,6 +98,8 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
         PopupPolicy::preset(PopupKind::Select)
     }
 
+    /// Whether the app disabled the select ([`Input::SetDisabled`]). It then takes no key on
+    /// its trigger and doesn't open.
     pub fn disabled(&self) -> bool {
         self.disabled
     }
@@ -91,6 +109,8 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
         self.value.as_ref()
     }
 
+    /// The row holding the value now, a disabled one too. `None` with no value, or when no row
+    /// holds it.
     pub fn value_index<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Option<usize> {
         self.value.as_ref().and_then(|key| rows.index_of(key))
     }
@@ -111,6 +131,7 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
         list.active(rows)
     }
 
+    /// One input from a press or the app. See [`Input`].
     pub fn apply<C: Collection<Key = K> + ?Sized>(
         &mut self,
         rows: &C,

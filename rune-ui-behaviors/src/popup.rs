@@ -20,8 +20,11 @@ use crate::tooltip::Tooltip;
 /// by the window).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
+    /// The side of the trigger it opens on. It flips to the other side when it doesn't fit.
     pub side: Side,
+    /// How it lines up along that side.
     pub align: Align,
+    /// Its distance from the trigger, in points.
     pub gap: f32,
 }
 
@@ -39,11 +42,15 @@ impl Default for Placement {
 /// key, role, name, value, `expanded`, focus and handlers to that element.
 #[non_exhaustive]
 pub struct TriggerView<'a> {
+    /// The name given to the widget's `view`. The adapter sets it as the trigger's accessible name.
     pub name: &'a str,
     /// A select's value label, a disabled option's too. `None` for a menu button, or a select
     /// with no value or one whose row is gone.
     pub value: Option<Cow<'a, str>>,
+    /// The popup is open.
     pub open: bool,
+    /// The widget is disabled, and the adapter takes the trigger out of the Tab order. Always
+    /// `false` for a dialog's or a popover's trigger.
     pub disabled: bool,
 }
 

@@ -11,9 +11,15 @@ use crate::keys::Keys;
 /// so the kit sets none of those.
 #[non_exhaustive]
 pub struct RowView<'a, K> {
+    /// The row's place among the rows, from 0. In a [`Combobox`](crate::Combobox), among the
+    /// options listed now.
     pub index: usize,
+    /// The row's key.
     pub key: &'a K,
+    /// Its label. The adapter already sets it as the row's accessible name.
     pub label: Cow<'a, str>,
+    /// The row is selected. In a [`Select`](crate::Select) or a [`Combobox`](crate::Combobox), it
+    /// holds the value.
     pub selected: bool,
     /// Virtual mode: this row is the active descendant; paint it. Native mode: always `false`,
     /// since Rune focuses the row itself and paints its focus ring. In a [`Select`](crate::Select)
@@ -22,6 +28,8 @@ pub struct RowView<'a, K> {
     /// [`Combobox`](crate::Combobox) it is the highlighted option, from the keyboard or the
     /// pointer: paint it, since focus stays in the field and no option has a ring.
     pub active: bool,
+    /// The row is disabled ([`Collection::disabled`](ui_behaviors::Collection::disabled)), so it
+    /// can't be picked.
     pub disabled: bool,
 }
 

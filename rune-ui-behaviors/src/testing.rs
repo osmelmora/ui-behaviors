@@ -35,19 +35,26 @@ pub use tree::{AppCollapse, ExpectedTreeItem, ExpectedTreeSelection, LazyBranch,
 use rune::Runtime;
 use serde_json::Value;
 
+/// What the arrows do at the first and last item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExpectedEdge {
+    /// Past either end they go on from the other end.
     Wrap,
+    /// At either end they stay put.
     Clamp,
 }
 
 /// One option as the user should meet it. Names must be unique in a fixture.
 #[derive(Clone, Debug)]
 pub struct ExpectedOption {
+    /// The option's accessible name.
     pub name: String,
+    /// `false` for an option that reads as disabled and can't be chosen.
     pub enabled: bool,
 }
 
+/// A widget's WAI-ARIA pattern, with the fixture that describes it, for [`check_pattern`]. Each
+/// variant says what it checks.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Pattern {
@@ -155,27 +162,39 @@ pub enum MissingSemantics {
 pub struct UnsupportedProperty {
     /// The element that should carry it, `None` when no one element should.
     pub node_key: Option<String>,
+    /// Which semantics are missing.
     pub semantics: MissingSemantics,
+    /// What the pattern expected there, in a word or two, such as `unverified`.
     pub expected: String,
 }
 
+/// Why a pattern check ended without a clean pass.
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PatternError {
+    /// An assertion failed, the fixture's own rules included, and the run stopped there.
     Assertion {
+        /// The step and what it asserted, in words.
         step: String,
+        /// What the pattern called for, mostly as `Debug` text.
         expected: String,
+        /// What the run found instead, in the same form.
         observed: String,
     },
     /// Every behavioral check passed; `unsupported` lists what the tree can't say.
     UnsupportedSemantics(PatternReport),
     /// The accessibility tree kept changing for 12 frames after `step`.
-    DidNotSettle { step: String },
+    DidNotSettle {
+        /// The step after which it kept changing.
+        step: String,
+    },
 }
 
+/// A run's tally: how many assertions passed, and what the tree couldn't say.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PatternReport {
+    /// How many assertions passed.
     pub assertions: usize,
     /// Required properties found absent, each once, in the order first met. Empty in an `Ok`.
     pub unsupported: Vec<UnsupportedProperty>,

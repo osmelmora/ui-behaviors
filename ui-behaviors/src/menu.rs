@@ -30,25 +30,36 @@ use crate::safe_area::{Point, Rect};
 use crate::typeahead::search;
 use crate::{Collection, Direction, Effect, Item, KeyName, KeyPress, LayoutDirection, Mods};
 
+/// What kind of item a menu row is: what activating it does, and whether it has a checked
+/// state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ItemKind<G> {
+    /// Activating it invokes the app's action ([`Invocation::Action`]) and, by default, closes
+    /// the menu.
     Action,
+    /// Activating it flips its checked state, which the [`Menu`] holds, and by default keeps
+    /// the menu open.
     Checkbox,
     /// At most one item of a group is checked.
     Radio {
+        /// The group the item belongs to.
         group: G,
     },
     /// Opens a nested menu of the rows [`MenuCollection::submenu`] gives for it.
     Submenu,
 }
 
+/// Whether activating an item closes the menu. A submenu row only opens its submenu, whatever
+/// this says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CloseOnSelect {
     /// An action closes it; a checkbox or radio item keeps it open.
     #[default]
     ByKind,
+    /// The item closes it, a checkbox or radio item too.
     Close,
+    /// The item keeps it open, an action too.
     KeepOpen,
 }
 
@@ -60,10 +71,14 @@ pub enum CloseOnSelect {
 ///
 /// For a `Vec<T>` or `[T]`, implement [`MenuItem`] on `T` instead.
 pub trait MenuCollection: Collection {
+    /// What names a radio group ([`ItemKind::Radio`]).
     type Group: Clone + Eq + Hash + Debug;
 
+    /// What kind of item row `index` is.
     fn kind(&self, index: usize) -> ItemKind<Self::Group>;
 
+    /// Whether activating row `index` closes the menu. The default goes by its kind
+    /// ([`CloseOnSelect::ByKind`]).
     fn close_on_select(&self, index: usize) -> CloseOnSelect {
         let _ = index;
         CloseOnSelect::ByKind
@@ -77,11 +92,17 @@ pub trait MenuCollection: Collection {
     }
 }
 
+/// One row of a plain `Vec<T>` or `[T]`, which then is a [`MenuCollection`] with no
+/// conversion. A submenu item holds its own rows ([`MenuItem::submenu`]).
 pub trait MenuItem: Item {
+    /// What names a radio group ([`ItemKind::Radio`]).
     type Group: Clone + Eq + Hash + Debug;
 
+    /// What kind of item this is.
     fn kind(&self) -> ItemKind<Self::Group>;
 
+    /// Whether activating this item closes the menu. The default goes by its kind
+    /// ([`CloseOnSelect::ByKind`]).
     fn close_on_select(&self) -> CloseOnSelect {
         CloseOnSelect::ByKind
     }
@@ -130,7 +151,9 @@ impl<T: MenuItem> MenuCollection for Vec<T> {
 /// A level of an open menu: the menu itself, or the submenu that the row keyed `K` opens.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Level<K> {
+    /// The menu itself.
     Root,
+    /// The submenu that the row holding this key opens.
     Sub(K),
 }
 
@@ -164,9 +187,13 @@ pub enum Anchor {
     Element(String),
 }
 
+/// What the user, the app or the host's layout did, for [`Menu::apply`]. Keys go to
+/// [`Menu::on_trigger_key`] and [`Menu::on_popup_key`], the pointer to [`Menu::pointer`].
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Input<K> {
+    /// Open on the trigger. A press focuses the menu itself, Up the last item, any other
+    /// opener the first. While open it does nothing.
     Open(Opener),
     /// Open at a point, in window points: a context menu. While open it opens there afresh,
     /// so its submenus close and focus goes where the opener says.
@@ -174,25 +201,33 @@ pub enum Input<K> {
     /// Open on an element the host names: a context menu the keyboard opened, on the element
     /// that held focus. While open it opens afresh, as [`Input::OpenAt`] does.
     OpenOn(Opener, String),
+    /// Close the whole menu, its submenus with it, when its policy allows the reason.
     Close(CloseReason),
     /// The user pressed the item holding this key, at any open level. A submenu row opens its
     /// submenu and keeps focus.
     Activate(K),
     /// The app sets a checkbox item's state. Invokes nothing.
     SetChecked {
+        /// The item's key, at any level.
         key: K,
+        /// Whether it is checked now.
         checked: bool,
     },
     /// The app checks a radio item, in the group its row names now. Invokes nothing.
     SetRadio {
+        /// The item's key, at any level.
         key: K,
     },
+    /// The app disables or enables the whole menu. Disabling closes it, and a disabled menu
+    /// doesn't open.
     SetDisabled(bool),
     /// The host laid `level`'s surface out at `rect`, in window points. Repeatable. The rect
     /// stands until the next report, across opens: a host reports a surface when it shows and
     /// when it moves, and one that opens again where it was reports nothing.
     LaidOut {
+        /// The level whose surface it is.
         level: Level<K>,
+        /// The surface's bounds.
         rect: Rect,
     },
     /// The host laid a context menu's area out at this rect, in window points as it shows.
@@ -209,7 +244,12 @@ pub enum Input<K> {
 #[non_exhaustive]
 pub enum PointerInput<K> {
     /// The pointer moved to `at`, which is over the row keyed `row`, at any open level.
-    Over { row: K, at: Point },
+    Over {
+        /// The key of the row under the pointer.
+        row: K,
+        /// Where the pointer is, in window points.
+        at: Point,
+    },
     /// The pointer left the row holding this key.
     Left(K),
     /// The pointer moved to this point, wherever the host sees it: over a row, in a gap
@@ -222,33 +262,45 @@ pub enum PointerInput<K> {
     Secondary(Point),
 }
 
+/// An item the user activated, at any level, for the app to act on. A submenu row and the
+/// app's own `Set…` inputs invoke nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Invocation<K, G> {
+    /// The action item holding this key: run its action.
     Action(K),
     /// `checked` is the item's new state.
     Checkbox {
+        /// The checkbox item's key.
         key: K,
+        /// Whether it is checked now.
         checked: bool,
     },
+    /// A radio item, now the checked one of its group, whether or not it was before.
     Radio {
+        /// The radio item's key.
         key: K,
+        /// Its group, as its row names it now.
         group: G,
     },
 }
 
+/// What a focus or reveal effect of the menu names, for the host to find the element.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target<K> {
     /// The menu itself, with no item highlighted.
     Surface,
     /// The submenu that the row keyed `K` opens, with no item highlighted.
     Submenu(K),
+    /// The item holding this key, at any open level.
     Item(K),
 }
 
 /// One open level, for the view: its rows and what shows on them.
 #[non_exhaustive]
 pub struct OpenLevel<'a, C: MenuCollection + ?Sized> {
+    /// Which level this is.
     pub level: Level<C::Key>,
+    /// The level's rows: the menu's own, or those its submenu row gives.
     pub rows: &'a C,
     /// The highlighted row, which may be disabled.
     pub active: Option<usize>,
@@ -256,6 +308,8 @@ pub struct OpenLevel<'a, C: MenuCollection + ?Sized> {
     pub expanded: bool,
 }
 
+/// What one input did to the menu. Carry out `effects` and the popup's return plan, then hand
+/// `invocation` to the app.
 #[must_use = "carry out the effects and the popup's return plan, and deliver the invocation"]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outcome<K, G> {
@@ -264,11 +318,15 @@ pub struct Outcome<K, G> {
     pub consume: bool,
     /// `false` promises that nothing the view shows changed, so the host can skip drawing.
     pub changed: bool,
+    /// The checked state the menu holds changed: a checkbox flipped, a radio group's checked
+    /// item moved, or a `Set…` input changed one.
     pub checks_changed: bool,
+    /// The item the user activated, for the app to act on.
     pub invocation: Option<Invocation<K, G>>,
     /// An open's initial focus is already in `effects`; a close's return plan is the host's, from
     /// [`PopupPolicy::return_plan`].
     pub popup: Option<Change>,
+    /// Where real focus goes and what scrolls into view.
     pub effects: Vec<Effect<Target<K>>>,
 }
 
@@ -346,10 +404,12 @@ where
     K: Clone + Eq + Hash + Debug,
     G: Clone + Eq + Hash + Debug,
 {
+    /// An enabled menu with nothing checked, on the default hover timings.
     pub fn new() -> Self {
         Menu::with_timing(MenuTiming::default())
     }
 
+    /// An enabled menu with nothing checked, on these hover timings.
     pub fn with_timing(timing: MenuTiming) -> Self {
         Menu {
             open: Scoped::default(),
@@ -366,6 +426,7 @@ where
         PopupPolicy::preset(PopupKind::Menu)
     }
 
+    /// Whether the app disabled the menu ([`Input::SetDisabled`]). A disabled menu doesn't open.
     pub fn disabled(&self) -> bool {
         self.disabled
     }
@@ -464,6 +525,7 @@ where
         })
     }
 
+    /// One input from the user, the app or the host's layout. See [`Input`].
     pub fn apply<C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &mut self,
         rows: &C,

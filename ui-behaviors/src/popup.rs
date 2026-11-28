@@ -9,30 +9,43 @@
 use crate::Direction;
 use crate::overlay::PopupId;
 
+/// A kind of popup the library has a policy for ([`PopupPolicy::preset`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PopupKind {
+    /// A menu of actions. Modal; Tab or the window losing focus closes it.
     Menu,
+    /// A select's list of options. It closes as a menu does, and opens on the selected option.
     Select,
+    /// A combobox's list of options. Focus stays in the field, and leaving the field closes the
+    /// list.
     Combobox,
+    /// A non-modal panel that Tab flows into and out of. Focus leaving it closes it.
     Popover,
+    /// A modal dialog. Tab stays inside, and focus goes back to the trigger however it closes.
     Dialog,
     /// A dialog that asks for a decision: an outside press never closes it, and it opens on the
     /// least destructive action, which the caller names.
     AlertDialog,
+    /// A tooltip. Focus never moves into it or back.
     Tooltip,
 }
 
+/// What the Escape key does to an open popup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Escape {
+    /// Escape leaves it open.
     Ignore,
+    /// Escape dismisses it, which the app may refuse ([`Input::Dismiss`]).
     Dismiss,
 }
 
+/// What a press outside an open popup does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum OutsidePress {
+    /// The popup stays open.
     Ignore,
     /// Dismiss and stop the press, so layers beneath stay as they are.
     DismissAndConsume,
@@ -40,13 +53,19 @@ pub enum OutsidePress {
     DismissAndPassThrough,
 }
 
+/// What a press outside an open modal does. There is no pass-through: a press that dismisses
+/// stops there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ModalOutsidePress {
+    /// The modal stays open.
     Ignore,
+    /// Dismiss and stop the press ([`OutsidePress::DismissAndConsume`]).
     Dismiss,
 }
 
+/// What Tab does while a popup is open, read from either kind of policy
+/// ([`PopupPolicy::tab_mode`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TabMode {
@@ -60,50 +79,71 @@ pub enum TabMode {
     Native,
 }
 
+/// What Tab does in an open modal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ModalTab {
+    /// Tab closes the popup and focus moves on from the trigger.
     Close,
+    /// Tab wraps inside the popup.
     Trap,
 }
 
+/// What Tab does in an open non-modal popup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum NonModalTab {
+    /// Tab closes the popup and focus moves on from the trigger.
     Close,
+    /// Tab moves from the trigger into the popup and on; focus leaving closes it.
     Flow,
+    /// The host moves focus and nothing closes.
     Native,
 }
 
+/// The key that opened a popup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum OpeningKey {
+    /// Enter on the trigger.
     Enter,
+    /// Space on the trigger.
     Space,
+    /// Down on the trigger.
     Down,
+    /// Up on the trigger. A menu opens on its last item.
     Up,
+    /// Home on a select's trigger, which opens on the first option.
     Home,
+    /// End on a select's trigger, which opens on the last option.
     End,
+    /// Alt+Down on a select's or a combobox's trigger.
     AltDown,
     /// The Menu key or Shift+F10 on a context menu's area.
     ContextMenu,
 }
 
+/// What opened a popup. It decides whether focus shows its ring, and for a menu or a select
+/// where focus lands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Opener {
     /// The user changed a combobox's text: typing, a paste, an input method's commit, an
     /// assistive technology's set value.
     Input,
+    /// A key opened it, and focus shows its ring.
     Keyboard(OpeningKey),
+    /// A pointer press on the trigger, or on a context menu's area.
     Press,
     /// The pointer rested on the trigger (a tooltip's open delay ran out, or the group was warm).
     Hover,
     /// The trigger took keyboard focus (a tooltip).
     Focus,
+    /// The app opened it from its own code, such as a menu item that opens a dialog.
     Programmatic,
 }
 
+/// Where focus goes as a popup opens, as [`Change::Opened`] reports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum InitialFocus {
@@ -111,14 +151,19 @@ pub enum InitialFocus {
     Keep,
     /// The popup itself, with no item highlighted.
     Surface,
+    /// The first item.
     First,
+    /// The last item.
     Last,
+    /// The selected option, unless it is gone or disabled, else the first.
     SelectedOrFirst,
     /// The host's own order: the element the caller marked (`autofocus`, an alert dialog's
     /// least destructive action), else the first Tab stop, else the popup itself.
     Auto,
 }
 
+/// How a policy picks a popup's [`InitialFocus`] from its [`Opener`]
+/// ([`PopupPolicy::initial_focus`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FocusOnOpen {
@@ -126,45 +171,73 @@ pub enum FocusOnOpen {
     Menu,
     /// Home the first option, End the last, anything else the value's option.
     Select,
+    /// This focus, whatever opened the popup.
     Fixed(InitialFocus),
 }
 
+/// Where focus goes as a popup closes, for [`PopupPolicy::return_plan`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FocusReturn {
+    /// Focus stays where it is, unless Tab closed the popup.
     Never,
+    /// Focus goes back to the trigger, whatever closed the popup.
     Always,
     /// By why it closed: see [`PopupPolicy::return_plan`].
     ByReason,
 }
 
+/// What closes an open non-modal popup. Its widget and the app can always close it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DismissPolicy {
+    /// What Escape does.
     pub escape: Escape,
+    /// What a press outside it does.
     pub outside_press: OutsidePress,
+    /// Whether focus leaving it closes it. The window's `poll` watches focus only for a popup
+    /// that sets this.
     pub focus_out: bool,
+    /// Whether the window losing focus closes it.
     pub window_blur: bool,
 }
 
+/// What closes an open modal. Its widget and the app can always close it, and focus leaving
+/// never does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModalDismissPolicy {
+    /// What Escape does.
     pub escape: Escape,
+    /// What a press outside it does.
     pub outside_press: ModalOutsidePress,
+    /// Whether the window losing focus closes it.
     pub window_blur: bool,
 }
 
+/// How a popup closes, and where focus goes as it opens and closes. [`PopupPolicy::preset`]
+/// gives the one for each [`PopupKind`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupPolicy {
+    /// A modal. Opening it closes every open modal that isn't its ancestor.
     Modal {
+        /// What closes it.
         dismiss: ModalDismissPolicy,
+        /// What Tab does while it is open.
         tab: ModalTab,
+        /// Where focus goes as it opens.
         focus_on_open: FocusOnOpen,
+        /// Where focus goes as it closes.
         focus_return: FocusReturn,
     },
+    /// A non-modal popup. The window's `poll` closes it when focus leaves or a press lands
+    /// outside, as its [`DismissPolicy`] allows.
     NonModal {
+        /// What closes it.
         dismiss: DismissPolicy,
+        /// What Tab does while it is open.
         tab: NonModalTab,
+        /// Where focus goes as it opens.
         focus_on_open: FocusOnOpen,
+        /// Where focus goes as it closes.
         focus_return: FocusReturn,
     },
 }
@@ -173,20 +246,33 @@ pub enum PopupPolicy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum OutsideTarget {
+    /// The press was stopped, as a modal stops one, and reached nothing beneath.
     Blocked,
+    /// The press landed on something that took focus.
     Focusable,
+    /// The press landed on something that took no focus.
     NonFocusable,
 }
 
+/// Why a popup closes. The policy decides which reasons close it, and
+/// [`PopupPolicy::return_plan`] where focus goes after each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CloseReason {
+    /// The Escape key closed it.
     Escape,
+    /// Tab left it in this direction. Focus goes to the trigger, then on from it.
     Tab(Direction),
+    /// A press landed outside it, on this target.
     OutsidePress(OutsideTarget),
+    /// The user picked an item or an option in it.
     Selection,
+    /// A press on its trigger closed it.
     TriggerPress,
+    /// Focus left it, or left the element that keeps focus while it shows (a combobox's field,
+    /// a tooltip's trigger).
     FocusOut,
+    /// The window lost focus.
     WindowBlur,
     /// The pointer left both the trigger and the popup (a hover-opened tooltip).
     HoverLeave,
@@ -198,7 +284,10 @@ pub enum CloseReason {
     /// The view stopped building its trigger, and with it the popup: it closes and no focus
     /// moves.
     TriggerGone,
+    /// The app closed it from its own code, such as a dialog's Close button.
     Programmatic,
+    /// Its widget was disabled. A tooltip also hides for it when its trigger is gone or lost its
+    /// tooltip.
     Disabled,
 }
 
@@ -210,10 +299,12 @@ impl CloseReason {
     }
 }
 
+/// Where focus goes as a popup closes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReturnTarget {
     /// Leave focus where it is.
     None,
+    /// The trigger.
     Trigger,
     /// The trigger, unless the closing change already moved focus (a pick that focused a field).
     UnlessMoved,
@@ -221,17 +312,26 @@ pub enum ReturnTarget {
     ContinueTab(Direction),
 }
 
+/// Where focus goes as a popup closes, and whether it shows its ring
+/// ([`PopupPolicy::return_plan`]). The host carries it out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReturnPlan {
+    /// Where focus goes.
     pub target: ReturnTarget,
     /// Show the focus ring: a key closed the popup, and Tab closed it or the keyboard opened it.
     pub visible: bool,
 }
 
+/// Whether a popup is open, and what opened it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
+    /// It isn't showing, as every popup starts.
     Closed,
-    Open { by: Opener },
+    /// It is showing.
+    Open {
+        /// What opened it. An open while it is open keeps the first opener.
+        by: Opener,
+    },
 }
 
 /// One stretch of one popup's life: one open, or the closed time between two opens. Every
@@ -272,6 +372,7 @@ pub struct Scoped<T> {
 }
 
 impl<T> Scoped<T> {
+    /// `value`, written in `session`.
     pub fn new(session: Session, value: T) -> Self {
         Scoped { session, value }
     }
@@ -291,9 +392,11 @@ impl<T> Scoped<T> {
     }
 }
 
+/// What a popup is asked to do, for [`Popup::apply`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Input {
+    /// Open it. Ignored while it is open.
     Open(Opener),
     /// The widget or the app closes it, whenever the policy allows `reason`.
     Close(CloseReason),
@@ -303,31 +406,45 @@ pub enum Input {
     /// the moment of the attempt; nothing stores it. `Dismiss { dismissible: true, .. }` is
     /// `Close`.
     Dismiss {
+        /// Why it would close. Only a dismissal can be refused; any other reason closes it as
+        /// `Close` does.
         reason: CloseReason,
+        /// Whether the app lets it close now.
         dismissible: bool,
     },
 }
 
+/// A transition [`Popup::apply`] made, for the host to act on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Change {
+    /// It opened.
     Opened {
+        /// What opened it.
         by: Opener,
+        /// Where focus goes, by the policy and `by`.
         focus: InitialFocus,
         /// Show the focus ring: the keyboard opened it.
         visible: bool,
     },
+    /// It closed. [`PopupPolicy::return_plan`] says where focus goes.
     Closed {
+        /// What had opened it.
         opened_by: Opener,
+        /// Why it closed.
         reason: CloseReason,
     },
     /// The app refused a dismissal: still open. The host consumes the event that asked (an
     /// Escape in the popup's `on_key`, never in a modal's dismiss callback, which runs after
     /// the runtime already moved focus) and may tell the app.
-    Refused { reason: CloseReason },
+    Refused {
+        /// The dismissal the app refused.
+        reason: CloseReason,
+    },
 }
 
 impl PopupPolicy {
+    /// The policy the library uses for `kind`.
     pub fn preset(kind: PopupKind) -> Self {
         let dialog = |outside_press| PopupPolicy::Modal {
             dismiss: ModalDismissPolicy {
@@ -406,10 +523,12 @@ impl PopupPolicy {
         )
     }
 
+    /// Whether it is a [`PopupPolicy::Modal`].
     pub fn is_modal(self) -> bool {
         matches!(self, PopupPolicy::Modal { .. })
     }
 
+    /// Whether the window losing focus closes the popup.
     pub fn window_blur(self) -> bool {
         match self {
             PopupPolicy::Modal { dismiss, .. } => dismiss.window_blur,
@@ -417,6 +536,7 @@ impl PopupPolicy {
         }
     }
 
+    /// What Tab does while the popup is open.
     pub fn tab_mode(self) -> TabMode {
         match self {
             PopupPolicy::Modal { tab, .. } => match tab {
@@ -431,6 +551,7 @@ impl PopupPolicy {
         }
     }
 
+    /// What a press outside the open popup does. A modal that dismisses on one stops the press.
     pub fn outside_press(self) -> OutsidePress {
         match self {
             PopupPolicy::Modal { dismiss, .. } => match dismiss.outside_press {
@@ -441,6 +562,7 @@ impl PopupPolicy {
         }
     }
 
+    /// Where focus goes as `by` opens the popup, by its [`FocusOnOpen`].
     pub fn initial_focus(self, by: Opener) -> InitialFocus {
         let (PopupPolicy::Modal { focus_on_open, .. }
         | PopupPolicy::NonModal { focus_on_open, .. }) = self;
@@ -542,6 +664,7 @@ impl PopupPolicy {
     }
 }
 
+/// One popup: its policy, its [`Phase`] and its [`Session`]. [`Popup::apply`] drives it.
 #[derive(Clone, Debug)]
 pub struct Popup {
     policy: PopupPolicy,
@@ -550,6 +673,8 @@ pub struct Popup {
 }
 
 impl Popup {
+    /// A closed popup under `policy`. A window's popups come from
+    /// [`Overlays::popup`](crate::overlay::Overlays::popup) instead.
     pub fn new(policy: PopupPolicy) -> Self {
         Popup {
             policy,
@@ -574,18 +699,22 @@ impl Popup {
         }
     }
 
+    /// The policy it runs under.
     pub fn policy(&self) -> PopupPolicy {
         self.policy
     }
 
+    /// Whether it is open, and what opened it.
     pub fn phase(&self) -> Phase {
         self.phase
     }
 
+    /// Whether it is open.
     pub fn is_open(&self) -> bool {
         matches!(self.phase, Phase::Open { .. })
     }
 
+    /// The session it is in now. Every transition starts a new one.
     pub fn session(&self) -> Session {
         self.session
     }

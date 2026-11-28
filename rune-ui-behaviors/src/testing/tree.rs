@@ -24,22 +24,28 @@ use super::{PatternError, PatternReport, bounds, middle, new_words, states};
 pub struct TreePattern {
     /// The `tree` element.
     pub tree_key: String,
+    /// The tree's accessible name.
     pub name: String,
     /// Focusable controls before and after the tree, in tree order.
     pub before_key: String,
+    /// The control after the tree, where Tab out of it lands.
     pub after_key: String,
     /// The outline at first, top level in order. Names are unique across the outline, and
     /// nothing starts selected.
     pub items: Vec<ExpectedTreeItem>,
+    /// The selection mode the rows must follow.
     pub selection: ExpectedTreeSelection,
     /// Laid out right to left: Left enters a branch.
     pub rtl: bool,
+    /// Enter and a press on a branch toggle it, after selecting it.
     pub expand_on_press: bool,
     /// The tree says "Expanded" and "Collapsed" (on macOS by default).
     pub announces_disclosure: bool,
     /// A row's disclosure indicator is keyed this followed by the row's name.
     pub indicator_prefix: String,
+    /// A branch whose children load, when the fixture has one.
     pub lazy: Option<LazyBranch>,
+    /// A way for the app to collapse a branch around the active row, when the fixture has one.
     pub app_collapse: Option<AppCollapse>,
     /// Named by how often the app's action ran.
     pub actions_key: String,
@@ -50,16 +56,21 @@ pub struct TreePattern {
 /// One row of the outline as the user should meet it.
 #[derive(Clone, Debug)]
 pub struct ExpectedTreeItem {
+    /// The row's accessible name.
     pub name: String,
+    /// `false` for a row that reads as disabled: focused, but never selected, expanded or
+    /// activated.
     pub enabled: bool,
     /// Expanded at first. Only for a branch.
     pub expanded: bool,
     /// Empty for a leaf. A lazy branch lists none: [`LazyBranch`] names them.
     pub children: Vec<ExpectedTreeItem>,
+    /// `true` for a branch, which reads `expanded` or `collapsed`; a leaf reads neither.
     pub branch: bool,
 }
 
 impl ExpectedTreeItem {
+    /// An enabled leaf.
     pub fn leaf(name: &str) -> Self {
         ExpectedTreeItem {
             name: name.to_owned(),
@@ -70,6 +81,7 @@ impl ExpectedTreeItem {
         }
     }
 
+    /// An enabled branch over `children`, expanded at first when `expanded` is true.
     pub fn branch(name: &str, expanded: bool, children: Vec<ExpectedTreeItem>) -> Self {
         ExpectedTreeItem {
             expanded,
@@ -79,16 +91,19 @@ impl ExpectedTreeItem {
         }
     }
 
+    /// The same row, disabled.
     pub fn disabled(mut self) -> Self {
         self.enabled = false;
         self
     }
 }
 
+/// Which rows the user can select, and how.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExpectedTreeSelection {
     /// Rows carry no selected state.
     None,
+    /// One row at most.
     Single {
         /// Automatic: every key move selects the enabled row it lands on.
         follows_focus: bool,
@@ -117,6 +132,7 @@ pub struct LazyBranch {
 /// A pressable element outside the tree that collapses a branch, as an app's command would.
 #[derive(Clone, Debug)]
 pub struct AppCollapse {
+    /// The check clicks it through assistive technology, which moves no focus.
     pub button_key: String,
     /// Enabled and expanded at first, with an expanded branch child that has children, so the
     /// active row can sit two levels inside it.

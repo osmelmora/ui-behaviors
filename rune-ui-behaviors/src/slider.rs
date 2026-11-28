@@ -20,6 +20,7 @@ pub struct SliderState {
 }
 
 impl SliderState {
+    /// Wraps `model`, with no track measured and no drag.
     pub fn new(model: Model) -> Self {
         SliderState {
             model,
@@ -28,6 +29,7 @@ impl SliderState {
         }
     }
 
+    /// The model, read-only: change the values with [`Slider::set_values`].
     pub fn model(&self) -> &Model {
         &self.model
     }
@@ -41,10 +43,13 @@ pub struct ThumbSize {
     height: f32,
 }
 
+/// The sizes [`ThumbSize::new`] refused: at least one is not finite or not positive.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct InvalidThumbSize {
+    /// The width given, in points.
     pub width: f32,
+    /// The height given, in points.
     pub height: f32,
 }
 
@@ -67,13 +72,16 @@ impl ThumbSize {
 pub struct ThumbView {
     /// Its place in value order, which never changes.
     pub index: usize,
+    /// Its value now.
     pub value: f64,
     /// The lowest and highest values it can move to now: its neighbours kept the gap away,
     /// else the grid's ends.
     pub min: f64,
+    /// The highest value it can move to now.
     pub max: f64,
     /// Where it sits along the track, 0 at `min` and 1 at the app's `max`.
     pub fraction: f64,
+    /// The slider is disabled, so every thumb is.
     pub disabled: bool,
     /// A pointer drags it.
     pub active: bool,
@@ -210,6 +218,7 @@ impl<S: 'static> Slider<S> {
         self
     }
 
+    /// The box each thumb takes input in, centered on its value. Default: 16 × 16 points.
     pub fn thumb_size(mut self, size: ThumbSize) -> Self {
         self.size = size;
         self

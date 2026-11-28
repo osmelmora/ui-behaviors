@@ -99,6 +99,7 @@ where
         self
     }
 
+    /// Where the list sits against the trigger. Default: below it, start-aligned, 4 points away.
     pub fn placement(mut self, placement: Placement) -> Self {
         self.chrome.placement = placement;
         self

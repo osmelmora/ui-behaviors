@@ -14,8 +14,11 @@ use crate::lens::Lens;
 /// handlers to it, so the kit sets none of those. Rune paints the focus ring.
 #[non_exhaustive]
 pub struct TabView<'a, K> {
+    /// The tab's place in the strip, from 0.
     pub index: usize,
+    /// The tab's key.
     pub key: &'a K,
+    /// Its label. The adapter already sets it as the tab's accessible name.
     pub label: Cow<'a, str>,
     /// This tab's panel is the one showing.
     pub selected: bool,

@@ -28,6 +28,7 @@ use crate::{
 /// A combobox's value, as the app sets and receives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value<K> {
+    /// No value. The field shows no text for it.
     Empty,
     /// The option holding this key.
     Option(K),
@@ -36,6 +37,7 @@ pub enum Value<K> {
 }
 
 impl<K> Value<K> {
+    /// The value, borrowed.
     pub fn as_ref(&self) -> ValueRef<'_, K> {
         match self {
             Value::Empty => ValueRef::Empty,
@@ -45,10 +47,14 @@ impl<K> Value<K> {
     }
 }
 
+/// A combobox's value, borrowed: what [`Combobox::value`] returns.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ValueRef<'a, K> {
+    /// No value.
     Empty,
+    /// The option holding this key.
     Option(&'a K),
+    /// Text that is no option's.
     Custom(&'a str),
 }
 
@@ -61,6 +67,7 @@ impl<K> Clone for ValueRef<'_, K> {
 impl<K> Copy for ValueRef<'_, K> {}
 
 impl<K: Clone> ValueRef<'_, K> {
+    /// An owned copy of the value.
     pub fn to_owned(self) -> Value<K> {
         match self {
             ValueRef::Empty => Value::Empty,
@@ -86,6 +93,9 @@ pub enum Filter {
     Off,
 }
 
+/// How a combobox takes its value and lists its options. The default takes its value from the
+/// list only, completes nothing, highlights nothing as the user types, and filters by
+/// [`Filter::Contains`].
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
     /// Typed text that is no option's label becomes the value when the list closes. A
@@ -96,6 +106,7 @@ pub struct Config {
     pub inline: bool,
     /// Typing highlights the first listed option.
     pub auto_highlight: bool,
+    /// Which rows are listed for the typed text.
     pub filter: Filter,
 }
 
@@ -133,6 +144,7 @@ impl<K: Debug> fmt::Display for InvalidValue<K> {
 
 impl<K: Debug> std::error::Error for InvalidValue<K> {}
 
+/// A press on one of the combobox's parts or options, or a request from the app.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Action<K> {
@@ -140,18 +152,24 @@ pub enum Action<K> {
     Open,
     /// A trigger button's press: [`Action::Open`], or a close.
     Toggle,
+    /// Closes the list, when its policy allows the reason. The draft is committed or put back
+    /// as for any close.
     Close(CloseReason),
     /// A press on the option holding this key.
     Choose(K),
     /// A clear button's press: no value, no text. The list neither opens nor closes.
     Clear,
+    /// Disables or enables the combobox. Disabling closes the list, and a disabled combobox
+    /// takes no key and no other action.
     SetDisabled(bool),
 }
 
 /// What one change to the field's text did. Only an insertion can be completed inline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditKind {
+    /// The change added text, in place of the selection or not.
     Insertion,
+    /// The change only removed text.
     Deletion,
 }
 
@@ -217,13 +235,20 @@ pub struct Field {
     pub active: bool,
     /// The caret sits at the end of the text with nothing selected.
     pub caret_at_end: bool,
+    /// An input method is composing in it. An edit then completes nothing inline.
     pub composing: bool,
 }
 
+/// An input to [`Combobox::apply`]: an action, a key in the field, a hover, or what the host
+/// read off the field.
 #[non_exhaustive]
 pub enum Input<'a, K> {
+    /// A press on a part or an option, or a request from the app.
     Action(Action<K>),
+    /// A key pressed in the field. Down, Up and Alt+Down open the list; in the open list the
+    /// arrows and paging move the highlight, Enter commits, and Escape, Alt+Up and Tab close it.
     Key {
+        /// The key and its modifiers.
         press: KeyPress<'a>,
         /// An input method is composing: every key is its own.
         composing: bool,
@@ -250,9 +275,16 @@ pub enum EditorWrite {
     Committed(String),
     /// What the user typed and a completion after it, selected. The field still holds a
     /// user edit. An empty `suffix` leaves the caret at the end.
-    Draft { typed: String, suffix: String },
+    Draft {
+        /// What the user typed, with any completion they accepted.
+        typed: String,
+        /// The completion to show after it, selected. Empty when there is none.
+        suffix: String,
+    },
 }
 
+/// What one input did. Write the field, store the popup back, carry out the effects, then tell
+/// the app of a change the user made.
 #[must_use = "write the field, commit the popup, carry out the effects, then notify the app"]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outcome<K> {
@@ -260,9 +292,15 @@ pub struct Outcome<K> {
     pub handled: bool,
     /// State the view reads changed.
     pub changed: bool,
+    /// Whether the committed value changed, and who changed it. Tell the app only of
+    /// [`ValueChange::User`].
     pub value: ValueChange,
+    /// Text to put in the field, when it changes.
     pub editor: Option<EditorWrite>,
+    /// The popup's open or close, when the input made one.
     pub popup: Option<Change>,
+    /// Focus for the field ([`ListTarget::Owner`]), an option to scroll into view, and the
+    /// count of listed options to announce.
     pub effects: Vec<Effect<ListTarget<K>>>,
 }
 
@@ -527,6 +565,9 @@ enum Reading {
     Typed { kind: EditKind, field: Field },
 }
 
+/// An editable combobox's behavior state: the committed value, the draft and one open's
+/// highlight. It stores keys and the chosen option's label, never rows: every method takes the
+/// rows as they are now.
 #[derive(Clone, Debug)]
 pub struct Combobox<K> {
     committed: Committed<K>,
@@ -558,6 +599,7 @@ pub struct Presentation<K> {
 }
 
 impl<K: Clone + Eq + Hash + Debug> Presentation<K> {
+    /// Whether the list was open when this was read.
     pub fn is_open(&self) -> bool {
         self.open
     }
@@ -567,6 +609,7 @@ impl<K: Clone + Eq + Hash + Debug> Presentation<K> {
         self.listed.len()
     }
 
+    /// Whether no option is listed, as while closed.
     pub fn is_empty(&self) -> bool {
         self.listed.is_empty()
     }
@@ -576,10 +619,13 @@ impl<K: Clone + Eq + Hash + Debug> Presentation<K> {
         self.listed[index].source
     }
 
+    /// The key of listed option `index`.
     pub fn key(&self, index: usize) -> &K {
         &self.listed[index].key
     }
 
+    /// Whether listed option `index` is disabled. It is listed, but it can't be highlighted or
+    /// chosen.
     pub fn disabled(&self, index: usize) -> bool {
         self.listed[index].disabled
     }
@@ -670,10 +716,13 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         PopupPolicy::preset(PopupKind::Combobox)
     }
 
+    /// The committed value. Typing leaves it as it is until a choice or a close commits.
     pub fn value(&self) -> ValueRef<'_, K> {
         self.committed.value()
     }
 
+    /// Whether the app disabled the combobox ([`Action::SetDisabled`]). It then takes no key
+    /// and no other action, and its list stays closed.
     pub fn disabled(&self) -> bool {
         self.disabled
     }
@@ -752,6 +801,8 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         Ok(out.then(self.read(rows, popup, Reading::NewQuery)))
     }
 
+    /// One input. Every input but [`Input::Edited`] first settles a session the popup ended
+    /// since the last one.
     pub fn apply<C: Collection<Key = K> + ?Sized>(
         &mut self,
         rows: &C,

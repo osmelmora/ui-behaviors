@@ -4,8 +4,10 @@ use crate::{Direction, Edge, KeyName, LayoutDirection};
 /// the other two do.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Orientation {
+    /// Items run side by side: Left and Right move, swapped in a right-to-left layout.
     #[default]
     Horizontal,
+    /// Items run top to bottom: Up and Down move.
     Vertical,
 }
 
@@ -13,9 +15,13 @@ pub enum Orientation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Step {
+    /// Back one item. Before the first it wraps or stays put, by the [`Edge`].
     Previous,
+    /// On one item. Past the last it wraps or stays put, by the [`Edge`].
     Next,
+    /// To the first item.
     First,
+    /// To the last item.
     Last,
 }
 

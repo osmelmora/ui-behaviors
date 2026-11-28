@@ -4,16 +4,22 @@
 /// A point in window points.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Point {
+    /// The horizontal position, growing to the right.
     pub x: f32,
+    /// The vertical position, growing downward.
     pub y: f32,
 }
 
 /// A laid-out rect in window points.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
+    /// The left edge.
     pub x: f32,
+    /// The top edge.
     pub y: f32,
+    /// The width.
     pub w: f32,
+    /// The height.
     pub h: f32,
 }
 

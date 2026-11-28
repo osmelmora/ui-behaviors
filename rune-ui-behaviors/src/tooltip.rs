@@ -46,6 +46,8 @@ pub struct Tooltip<S> {
 }
 
 impl<S: 'static> Tooltip<S> {
+    /// A tooltip whose state lives in `window`. Its content is empty until [`Tooltip::content`]
+    /// sets it.
     pub fn new(window: Window<S>) -> Self {
         Tooltip {
             window,
@@ -65,11 +67,13 @@ impl<S: 'static> Tooltip<S> {
         self
     }
 
+    /// Where the tooltip sits against its trigger. Default: above it, centered, 4 points away.
     pub fn placement(mut self, placement: Placement) -> Self {
         self.placement = placement;
         self
     }
 
+    /// The tooltip's motion; see [`Select::transition`](crate::Select::transition).
     pub fn transition(mut self, transition: Transition) -> Self {
         self.transition = Some(transition);
         self

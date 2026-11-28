@@ -39,8 +39,11 @@ const PLAIN: Mods = Mods {
 /// sentinels, so Tab can prove it is one stop and that Tab in the popup moves on past it.
 #[derive(Clone, Debug)]
 pub struct PopupFixture {
+    /// The trigger: a `combobox` for a select, a `button` for a menu button.
     pub trigger_key: String,
+    /// The Tab stop just before the trigger, where Shift+Tab in the open popup lands.
     pub before_key: String,
+    /// The Tab stop just after the trigger, where Tab in the open popup lands.
     pub after_key: String,
     /// The trigger's name, and the popup's.
     pub name: String,
@@ -55,7 +58,9 @@ pub struct PopupFixture {
 /// A select-only combobox with at least two enabled options.
 #[derive(Clone, Debug)]
 pub struct SelectPattern {
+    /// The trigger and what sits around it.
     pub fixture: PopupFixture,
+    /// The options, in order.
     pub options: Vec<ExpectedOption>,
     /// The value at the start, by option name: the trigger's accessibility value. May name a
     /// disabled option.
@@ -75,7 +80,9 @@ pub struct SelectPattern {
 /// a menu with those is a [`SubmenuPattern`](super::SubmenuPattern).
 #[derive(Clone, Debug)]
 pub struct MenuButtonPattern {
+    /// The trigger and what sits around it.
     pub fixture: PopupFixture,
+    /// The items, in order.
     pub items: Vec<ExpectedMenuItem>,
     /// Type-select in the open menu, from the first item: each step's `expect` is the
     /// highlighted item.
@@ -85,24 +92,32 @@ pub struct MenuButtonPattern {
 /// One item as the user should meet it. Names must be unique in a fixture.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExpectedMenuItem {
+    /// The item's accessible name.
     pub name: String,
     /// A disabled item still takes focus, and does nothing.
     pub enabled: bool,
+    /// What the item is, which sets its role and what activating it does.
     pub kind: ExpectedMenuKind,
     /// Whether activating it closes the menu. The fixture states it, whatever the default for
     /// its kind.
     pub closes: bool,
 }
 
+/// What a menu item is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExpectedMenuKind {
+    /// A plain `menuitem`: activating it checks nothing.
     Action,
+    /// A `menuitemcheckbox`: activating it flips its checked state.
     Checkbox {
+        /// Checked at the start.
         checked: bool,
     },
     /// Checking one unchecks the others with the same `group`.
     Radio {
+        /// The name of its group.
         group: String,
+        /// Checked at the start.
         checked: bool,
     },
     /// Opens a submenu of these items. Activating it invokes nothing and keeps the menu open,

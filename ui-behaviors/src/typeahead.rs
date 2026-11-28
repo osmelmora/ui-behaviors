@@ -6,13 +6,17 @@ use std::time::Duration;
 
 use crate::Collection;
 
+/// Whether text typed in a listbox or a tree moves to a row whose label starts with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TypeaheadPolicy {
     /// Typed text is not the widget's.
     Off,
     /// Lowercase prefix matching; the query starts over `timeout` after the last character.
-    Prefix { timeout: Duration },
+    Prefix {
+        /// How long the query lives after its last character.
+        timeout: Duration,
+    },
 }
 
 const PAUSE: Duration = Duration::from_secs(1);

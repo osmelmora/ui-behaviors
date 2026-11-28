@@ -52,6 +52,8 @@
 //! accessibility tree, readable but inert, and the dialog around it. An open dialog leaves only itself, so a
 //! dialog's trigger and its state read only while the dialog is closed.
 
+#![warn(missing_docs)]
+
 mod combobox;
 mod context_menu;
 mod dialog;

@@ -14,11 +14,13 @@ const ALT: Mods = Mods { alt: true, ..PLAIN };
 /// text.
 #[derive(Clone, Debug)]
 pub struct ComboboxFixture {
+    /// The text field, which reads as the `combobox`.
     pub field_key: String,
     /// The list's key while it is open.
     pub list_key: String,
     /// The Tab stops just before and just after the field.
     pub before_key: String,
+    /// The Tab stop just after the field.
     pub after_key: String,
     /// The visible label's words, which name the combobox, the field and the list.
     pub name: String,
@@ -40,9 +42,13 @@ pub struct ComboboxFixture {
     pub dialog: Option<ComboboxDialog>,
 }
 
+/// A dialog around the combobox, and the trigger that opens it.
 #[derive(Clone, Debug)]
 pub struct ComboboxDialog {
+    /// The dialog's trigger. The check presses it first, and focus returns to it when the dialog
+    /// closes.
     pub trigger_key: String,
+    /// The dialog's title, which names it.
     pub title: String,
 }
 
@@ -51,8 +57,11 @@ pub struct ComboboxDialog {
 /// when it differs from the last one said: `None` is a case that must stay silent.
 #[derive(Clone, Debug)]
 pub struct FilterCase {
+    /// Typed over the field's whole text, one character at a time.
     pub text: String,
+    /// The names of the options the list must show, in order.
     pub listed: Vec<String>,
+    /// What the announcer must say, or `None` to stay silent.
     pub announcement: Option<String>,
 }
 
@@ -60,10 +69,13 @@ pub struct FilterCase {
 /// everything after what was typed is selected.
 #[derive(Clone, Debug)]
 pub struct InlineCase {
+    /// Typed over the field's text.
     pub typed: String,
+    /// The field's text once `typed` is completed.
     pub shown: String,
     /// One more character, typed over the selected completion.
     pub next: String,
+    /// The field's text once `next` is completed.
     pub next_shown: String,
 }
 
@@ -72,6 +84,7 @@ pub struct InlineCase {
 /// option, and every close that is no commit puts the text back.
 #[derive(Clone, Debug)]
 pub struct ComboboxPattern {
+    /// The field and what sits around it.
     pub fixture: ComboboxFixture,
     /// Every option in order: at least three enabled ones, all names distinct, none
     /// containing another's.
@@ -84,6 +97,8 @@ pub struct ComboboxPattern {
     pub filtering: Vec<FilterCase>,
     /// Text no option's name contains, in any case.
     pub no_match: String,
+    /// Inline completion, `None` when the combobox doesn't complete inline. The field's
+    /// `autoComplete` must read `both` with it, else `list`.
     pub inline: Option<InlineCase>,
     /// The list builds only the options near its viewport.
     pub virtual_rows: bool,

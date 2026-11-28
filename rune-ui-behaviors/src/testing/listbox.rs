@@ -13,6 +13,7 @@ use super::{
     SETTLE_FRAMES, all, bounds, middle, new_words, said, states, with_parents,
 };
 
+/// How the active option shows to assistive technology: by focus, or by `activeDescendant`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FocusModel {
     /// Focus moves onto the options (Rune core's focus group).
@@ -24,9 +25,11 @@ pub enum FocusModel {
 /// Text typed into the listbox, and the option it must make active.
 #[derive(Clone, Debug)]
 pub struct TypeaheadStep {
+    /// Sent as one key event.
     pub text: String,
     /// Wait out the one-second typeahead pause first, so the text starts a new query.
     pub after_pause: bool,
+    /// The name of the option, or menu item, the text must land on.
     pub expect: String,
 }
 
@@ -35,11 +38,17 @@ pub struct TypeaheadStep {
 /// option at most, [`Pattern::MultiListbox`](super::Pattern::MultiListbox) with any number.
 #[derive(Clone, Debug)]
 pub struct ListboxPattern {
+    /// The `listbox` element.
     pub listbox_key: String,
+    /// The focusable sentinel just before the listbox.
     pub before_key: String,
+    /// The focusable sentinel just after the listbox.
     pub after_key: String,
+    /// The listbox's accessible name.
     pub name: String,
+    /// Where focus sits while an option is active.
     pub focus: FocusModel,
+    /// What the arrows do at the first and last enabled option.
     pub edge: ExpectedEdge,
     /// Names must be unique, and few enough that the listbox mounts every one at once: the
     /// check reads them all from one accessibility snapshot. In multiple selection at least three
@@ -50,6 +59,7 @@ pub struct ListboxPattern {
     pub follows_focus: bool,
     /// The option PageDown reaches from the first one: the host's geometry decides it.
     pub page_down_from_first_name: Option<String>,
+    /// Typed in order, starting from the first enabled option.
     pub typeahead: Vec<TypeaheadStep>,
 }
 

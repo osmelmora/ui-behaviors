@@ -16,6 +16,7 @@ use crate::row::{self, Render, RowView};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RowHeight(f32);
 
+/// The points [`RowHeight::fixed`] refused: not finite or not positive.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InvalidRowHeight(pub f32);
 
@@ -29,6 +30,7 @@ impl RowHeight {
         }
     }
 
+    /// The height, in points.
     pub fn points(self) -> f32 {
         self.0
     }
@@ -42,13 +44,16 @@ impl RowHeight {
     }
 }
 
+/// A virtual listbox's state, stored by the app.
 #[derive(Clone, Debug)]
 pub struct VirtualState<K> {
+    /// The pure [`ui_behaviors::Listbox`]: the active row and the selection.
     pub list: Listbox<K>,
     in_view: InView,
 }
 
 impl<K> VirtualState<K> {
+    /// Wraps `list` for a [`VirtualListbox`].
     pub fn new(list: Listbox<K>) -> Self {
         VirtualState {
             list,

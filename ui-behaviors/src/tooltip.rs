@@ -33,9 +33,13 @@ impl Default for TooltipPolicy {
     }
 }
 
+/// Which part of a tooltip the pointer entered or left, for
+/// [`Overlays::tooltip_hover`](crate::overlay::Overlays::tooltip_hover).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TipPart {
+    /// The element the tooltip describes. Hovering it opens the tooltip.
     Trigger,
+    /// The tooltip itself, while it shows. The pointer on it keeps the tooltip open.
     Content,
 }
 

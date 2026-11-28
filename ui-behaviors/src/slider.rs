@@ -17,10 +17,12 @@ struct Tick(u32);
 pub struct Steps(u32);
 
 impl Steps {
+    /// `count` grid steps.
     pub const fn new(count: u32) -> Self {
         Steps(count)
     }
 
+    /// How many steps this is.
     pub const fn get(self) -> u32 {
         self.0
     }
@@ -31,6 +33,7 @@ impl Steps {
 pub struct StepDelta(i64);
 
 impl StepDelta {
+    /// `count` steps: toward `max` when positive, toward `min` when negative.
     pub const fn new(count: i64) -> Self {
         StepDelta(count)
     }
@@ -41,6 +44,7 @@ impl StepDelta {
 pub struct ThumbId(usize);
 
 impl ThumbId {
+    /// The thumb's place in value order, 0 for the lowest.
     pub fn index(self) -> usize {
         self.0
     }
@@ -57,6 +61,7 @@ impl PointerPosition {
         fraction.is_finite().then_some(PointerPosition(fraction))
     }
 
+    /// The fraction along the track toward `max`.
     pub fn get(self) -> f64 {
         self.0
     }
@@ -73,11 +78,15 @@ impl PointerPosition {
 /// | Down | −1 | −1 | −1 |
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Axis {
+    /// A horizontal track: `max` at the right end left to right, at the left end right to left.
     Horizontal(LayoutDirection),
+    /// A vertical track, with `max` at the top.
     Vertical,
 }
 
 impl Axis {
+    /// The axis of a slider laid out along `orientation` in a window laid out in `dir`. A
+    /// vertical one ignores `dir`.
     pub fn new(orientation: Orientation, dir: LayoutDirection) -> Self {
         match orientation {
             Orientation::Horizontal => Axis::Horizontal(dir),
@@ -225,6 +234,7 @@ pub struct Grid {
 }
 
 impl Grid {
+    /// The grid from `min` by `step` up to `max`, or the [`ConfigError`] that refuses it.
     pub fn new(min: f64, max: f64, step: f64) -> Result<Self, ConfigError> {
         if !(min.is_finite() && max.is_finite() && step.is_finite() && (max - min).is_finite()) {
             return Err(ConfigError::NonFinite);
@@ -280,6 +290,7 @@ impl Grid {
         Ok(grid)
     }
 
+    /// The lowest value, where the grid and the track start.
     pub fn min(&self) -> f64 {
         self.min
     }
@@ -289,6 +300,7 @@ impl Grid {
         self.max
     }
 
+    /// The distance between two adjacent values.
     pub fn step(&self) -> f64 {
         self.step
     }
@@ -399,6 +411,7 @@ pub enum Press {
     Thumb(ThumbId),
 }
 
+/// How a drag ends ([`Slider::end_drag`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragEnd {
     /// Released: the gesture's values stand.
@@ -447,11 +460,13 @@ pub struct Outcome {
     pub focus: Option<ThumbId>,
 }
 
+/// What a press did ([`Slider::begin_drag`]): the gesture's token and its outcome.
 #[must_use = "keep the drag token and carry out the outcome"]
 #[derive(Clone, Debug, PartialEq)]
 pub struct BeganDrag {
     /// The gesture's token, `None` when the press was refused.
     pub drag: Option<DragId>,
+    /// What the press did, carried out as any [`Outcome`] is.
     pub outcome: Outcome,
 }
 
@@ -459,11 +474,15 @@ pub struct BeganDrag {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Thumb {
+    /// Which thumb it is.
     pub id: ThumbId,
+    /// Its value, on the grid.
     pub value: f64,
     /// The lowest and highest values it can move to now: its neighbours kept the gap away,
     /// else the grid's ends. Home and End go there.
     pub min: f64,
+    /// The highest value it can move to now: the minimum gap below the next thumb up, else
+    /// [`Grid::end`]. End goes there.
     pub max: f64,
     /// Where it sits along the track, 0 at `min` and 1 at the requested `max`.
     pub fraction: f64,
@@ -522,31 +541,38 @@ impl Slider {
         self
     }
 
+    /// Lays the track out along `orientation`. Horizontal by default.
     pub fn with_orientation(mut self, orientation: Orientation) -> Self {
         self.orientation = orientation;
         self
     }
 
+    /// The grid the values lie on.
     pub fn grid(&self) -> &Grid {
         &self.grid
     }
 
+    /// Which way the track lies ([`Slider::with_orientation`]).
     pub fn orientation(&self) -> Orientation {
         self.orientation
     }
 
+    /// Which way values grow on screen in a window laid out in `dir`.
     pub fn axis(&self, dir: LayoutDirection) -> Axis {
         Axis::new(self.orientation, dir)
     }
 
+    /// Whether the slider refuses input ([`Slider::set_disabled`]).
     pub fn disabled(&self) -> bool {
         self.disabled
     }
 
+    /// The fewest steps between adjacent thumbs ([`Slider::with_min_gap`]).
     pub fn min_gap(&self) -> Steps {
         self.gap
     }
 
+    /// The steps Shift with an arrow, PageUp and PageDown take ([`Slider::with_large_step`]).
     pub fn large_step(&self) -> NonZeroU32 {
         self.large_step
     }
@@ -556,10 +582,12 @@ impl Slider {
         matches!(self.interaction, Interaction::Drag(_))
     }
 
+    /// Every thumb's value, in thumb order.
     pub fn values(&self) -> Vec<f64> {
         self.ticks.iter().map(|&t| self.grid.value(t)).collect()
     }
 
+    /// Every thumb as a view draws it, in thumb order.
     pub fn thumbs(&self) -> Vec<Thumb> {
         (0..self.ticks.len()).map(|i| self.view(i)).collect()
     }
