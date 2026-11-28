@@ -51,8 +51,67 @@
 //! and inline too when it does. An open menu or listbox modal keeps its trigger in the
 //! accessibility tree, readable but inert, and the dialog around it. An open dialog leaves only itself, so a
 //! dialog's trigger and its state read only while the dialog is closed.
+//!
+//! # Example
+//!
+//! Tabs over the app's sections, driven headless as an app's own test drives them. Tab focuses
+//! the first tab, and Right moves to the next and selects it, since tabs follow focus unless
+//! told otherwise.
+//!
+//! ```
+//! use rune_ui_behaviors::rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, text};
+//! use rune_ui_behaviors::ui_behaviors::{self, Item, LayoutDirection};
+//! use rune_ui_behaviors::{Panel, Tabs, lens};
+//!
+//! struct Section(&'static str);
+//!
+//! impl Item for Section {
+//!     type Key = &'static str;
+//!     fn key(&self) -> &'static str {
+//!         self.0
+//!     }
+//!     fn label(&self) -> &str {
+//!         self.0
+//!     }
+//! }
+//!
+//! struct App {
+//!     sections: Vec<Section>,
+//!     tabs: ui_behaviors::Tabs<&'static str>,
+//! }
+//!
+//! fn tabs() -> Tabs<App, Vec<Section>> {
+//!     Tabs::new("sections", lens!(App => sections, tabs))
+//!         .tab(|_, tab| text(tab.label.to_string()))
+//! }
+//!
+//! fn view(s: &App, cx: &mut Cx<App>) -> El {
+//!     let parts = tabs().view(s, cx, "Settings", LayoutDirection::LeftToRight, |section| {
+//!         Panel::Static(text(format!("{section} settings")))
+//!     });
+//!     col().child(parts.list).children(parts.panel)
+//! }
+//!
+//! let app = App {
+//!     sections: vec![Section("General"), Section("Privacy")],
+//!     tabs: ui_behaviors::Tabs::new(None),
+//! };
+//! let mut rt = Runtime::new(app, view, (480.0, 320.0), Env::default());
+//! rt.frame(0.0);
+//! for key in [Key::Tab, Key::Right] {
+//!     rt.key(KeyEvent { key, mods: Mods::default() });
+//!     rt.frame(1.0 / 60.0);
+//! }
+//! assert_eq!(rt.state.tabs.selected(&rt.state.sections), Some(1));
+//! ```
 
 #![warn(missing_docs)]
+
+/// The Rune this crate builds on, at the revision it pins. Its types are the ones this crate's
+/// signatures use.
+pub use rune;
+/// The renderer-neutral state machines this crate binds to Rune, whose types its signatures use.
+pub use ui_behaviors;
 
 mod combobox;
 mod context_menu;

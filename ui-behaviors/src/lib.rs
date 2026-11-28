@@ -2,6 +2,54 @@
 //! every call, so data can change between calls with no notification. The one label a widget
 //! keeps is a combobox's chosen option's. Time comes in with each input as seconds on the
 //! renderer's clock.
+//!
+//! # Example
+//!
+//! A listbox over the app's rows. The host turns its toolkit's key events into a [`KeyPress`],
+//! hands them over with the rows as they are now, and draws the active and selected rows the
+//! listbox then reports.
+//!
+//! ```
+//! use std::num::NonZeroUsize;
+//! use ui_behaviors::{Item, KeyName, KeyPress, Listbox, Mods};
+//!
+//! struct Fruit {
+//!     name: &'static str,
+//!     sold_out: bool,
+//! }
+//!
+//! impl Item for Fruit {
+//!     type Key = &'static str;
+//!     fn key(&self) -> &'static str {
+//!         self.name
+//!     }
+//!     fn label(&self) -> &str {
+//!         self.name
+//!     }
+//!     fn disabled(&self) -> bool {
+//!         self.sold_out
+//!     }
+//! }
+//!
+//! let rows = vec![
+//!     Fruit { name: "Apple", sold_out: false },
+//!     Fruit { name: "Apricot", sold_out: true },
+//!     Fruit { name: "Banana", sold_out: false },
+//! ];
+//! // One selected row, which follows the active one.
+//! let mut listbox = Listbox::single(true);
+//! // How many rows Page Down moves by: what fits in the view.
+//! let page = NonZeroUsize::new(10).unwrap();
+//!
+//! let down = KeyPress { key: KeyName::Down, mods: Mods::default(), repeat: false, now: 0.0 };
+//! let outcome = listbox.on_key(&rows, &down, page);
+//!
+//! // The key was the listbox's, so the host stops it there.
+//! assert!(outcome.handled);
+//! // Down went from Apple past the sold-out Apricot.
+//! assert_eq!(listbox.active(&rows), Some(2));
+//! assert_eq!(listbox.selected(&rows), vec![2]);
+//! ```
 
 #![warn(missing_docs)]
 
