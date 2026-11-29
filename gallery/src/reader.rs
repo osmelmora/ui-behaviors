@@ -1,10 +1,10 @@
-//! The reader column: what a screen reader gets from each story. Its reports are made on one
-//! background thread, never in a view, poll or handler, and every word in them comes from Rune's
-//! accessibility tree or from `check_pattern`.
+//! The reader column: what a screen reader gets from each story. Its reports are made one at a
+//! time on `rune::task`, never in a view, poll or handler, and every word in them comes from
+//! Rune's accessibility tree or from `check_pattern`.
 
 use std::any::Any;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use rune::{Color, Cx, El, Runtime, col, row, text};
@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use crate::look::{self, Pal, SMALL, SMALL_STRONG};
 use crate::script::{LEAD, Step};
+use crate::story::Entry;
 
 /// What `check_pattern` said, or how it stopped.
 #[derive(Debug)]
@@ -66,49 +67,118 @@ pub struct Heard {
 
 const FRAME: f64 = 1.0 / 60.0;
 
-type Store = Mutex<HashMap<(&'static str, usize), Arc<Report>>>;
-
-fn store() -> &'static Store {
-    static STORE: OnceLock<Store> = OnceLock::new();
-    STORE.get_or_init(Default::default)
+#[derive(Clone, Copy)]
+struct Job {
+    entry: &'static dyn Entry,
+    variant: usize,
 }
 
-/// Starts the reader's thread, once per process: it reports on every story's every variant,
-/// in the playground's order.
+impl Job {
+    fn key(self) -> (&'static str, usize) {
+        (self.entry.path(), self.variant)
+    }
+}
+
+#[derive(Default)]
+struct Reader {
+    reports: HashMap<(&'static str, usize), Arc<Report>>,
+    waiting: VecDeque<Job>,
+    running: Option<(&'static str, usize)>,
+    stored: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl Reader {
+    fn made_or_running(&self, job: Job) -> bool {
+        self.reports.contains_key(&job.key()) || self.running == Some(job.key())
+    }
+}
+
+fn reader() -> MutexGuard<'static, Reader> {
+    static READER: OnceLock<Mutex<Reader>> = OnceLock::new();
+    READER
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Starts the reader, once per process. Natively it reports on every story's every variant, in
+/// the playground's order. On the web it reports only on the variants that [`want`] asks for.
 pub fn start() {
     start_with(None, || {});
 }
 
 /// [`start`], reporting first on the story that `first` names (its path, name or slug), and
 /// calling `stored` after each report it stores. A window passes its app's wake there.
-pub fn start_with(first: Option<&str>, stored: impl Fn() + Send + 'static) {
-    static STARTED: OnceLock<()> = OnceLock::new();
-    let first = first.map(str::to_owned);
-    STARTED.get_or_init(move || {
-        std::thread::Builder::new()
-            .name("gallery-reader".into())
-            .spawn(move || {
-                // The opened story first, then every story's first variant, then every second
-                // one, and so on. A slow variant, such as the ten thousand row tree, then holds
-                // back only variants after it.
-                let mut work: Vec<_> = crate::stories::all()
-                    .into_iter()
-                    .flat_map(|e| (0..e.variant_names().len()).map(move |v| (e, v)))
-                    .collect();
-                work.sort_by_key(|&(e, v)| {
-                    (!first.as_deref().is_some_and(|f| names(e.path(), f)), v)
-                });
-                for (entry, v) in work {
-                    let report = Arc::new(entry.report(v));
-                    store()
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert((entry.path(), v), report);
-                    stored();
+pub fn start_with(first: Option<&str>, stored: impl Fn() + Send + Sync + 'static) {
+    {
+        let mut r = reader();
+        if r.stored.is_some() {
+            return;
+        }
+        r.stored = Some(Arc::new(stored));
+        // On the web a report blocks the page while it is made, so there each one waits until
+        // its story's variant is shown and asks for it with `want`.
+        if !cfg!(target_arch = "wasm32") {
+            // The opened story first, then every story's first variant, then every second one,
+            // and so on. A slow variant, such as the ten thousand row tree, then holds back only
+            // variants after it.
+            let mut work: Vec<Job> = crate::stories::all()
+                .into_iter()
+                .flat_map(|entry| {
+                    (0..entry.variant_names().len()).map(move |variant| Job { entry, variant })
+                })
+                .collect();
+            work.sort_by_key(|j| (!first.is_some_and(|f| names(j.entry.path(), f)), j.variant));
+            for job in work {
+                if !r.made_or_running(job) && !r.waiting.iter().any(|j| j.key() == job.key()) {
+                    r.waiting.push_back(job);
                 }
-            })
-            .expect("the reader's thread starts");
-    });
+            }
+        }
+    }
+    start_next();
+}
+
+/// Makes the report on `entry`'s `variant` next, unless it is stored or being made.
+pub fn want(entry: &'static dyn Entry, variant: usize) {
+    let job = Job { entry, variant };
+    {
+        let mut r = reader();
+        if r.made_or_running(job) {
+            return;
+        }
+        r.waiting.retain(|j| j.key() != job.key());
+        r.waiting.push_front(job);
+    }
+    start_next();
+}
+
+fn start_next() {
+    let job = {
+        let mut r = reader();
+        if r.running.is_some() {
+            return;
+        }
+        let Some(job) = r.waiting.pop_front() else {
+            return;
+        };
+        r.running = Some(job.key());
+        job
+    };
+    rune::task::spawn("gallery-reader", move || {
+        let report = Arc::new(job.entry.report(job.variant));
+        let stored = {
+            let mut r = reader();
+            r.reports.insert(job.key(), report);
+            r.running = None;
+            r.stored.clone()
+        };
+        if let Some(stored) = stored {
+            stored();
+        }
+        start_next();
+    })
+    .expect("the reader's task starts");
 }
 
 /// Whether `name` names the story at `path`, as `--playground` does: its path, its name or
@@ -130,10 +200,10 @@ pub fn wait_story(name: &str, limit: Duration) -> bool {
         })
 }
 
-/// The report on a story's variant, once the reader's thread has made it.
+/// The report on a story's variant, once the reader has made it.
 pub fn report(path: &str, variant: usize) -> Option<Arc<Report>> {
-    let store = store().lock().unwrap_or_else(|e| e.into_inner());
-    store
+    reader()
+        .reports
         .iter()
         .find(|((p, v), _)| *p == path && *v == variant)
         .map(|(_, r)| r.clone())

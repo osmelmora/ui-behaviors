@@ -1,6 +1,6 @@
 //! A story as data: its init, view, poll, variants and scripts, all plain fns and statics. The
 //! Playground story, the pattern check and the reader replay are built from the same `Def`, on
-//! the UI thread and on the reader's thread, so what the column reports is what the stage runs.
+//! the UI thread and in the reader's tasks, so what the column reports is what the stage runs.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;
@@ -52,7 +52,7 @@ pub struct Def<P: 'static> {
     pub variants: &'static [Variant<P>],
 }
 
-/// A [`Def`] with its state type erased, for the playground and the reader's thread.
+/// A [`Def`] with its state type erased, for the playground and the reader.
 pub trait Entry: Send + Sync {
     fn path(&self) -> &'static str;
     fn widget(&self) -> &'static str;
@@ -141,6 +141,7 @@ impl<P: Staged + 'static> Entry for Def<P> {
                 let repaint = ready != p.slot().shown;
                 p.slot_mut().shown = ready;
                 if !ready {
+                    reader::want(self, p.slot().variant);
                     tx.wake_after(Duration::from_millis(100));
                 }
                 changed || !ready || repaint

@@ -1,6 +1,5 @@
 //! A gallery of the ui-behaviors kit on Rune's Playground: one live story per widget family, drawn
-//! plainly, with a side column showing what a screen reader gets from it. The column's reports
-//! are made off the UI thread by [`reader::start`].
+//! plainly, with a side column showing what a screen reader gets from it.
 
 pub mod look;
 pub mod reader;
