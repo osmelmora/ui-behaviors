@@ -1,6 +1,7 @@
 # On every push to main: `release` tags a version that has no tag yet (and makes its GitHub
-# release); `release-pr` opens or updates the pull request that bumps the version and writes
-# CHANGELOG.md. The tools come from mise.toml, as they do locally.
+# release); `release-pr` then opens or updates the pull request that bumps the version and writes
+# CHANGELOG.md. Running `release-pr` after `release` ensures `git_only` tag lookups see a tag
+# created on the same push. The tools come from mise.toml, as they do locally.
 #
 # Both jobs act as the repository's release GitHub App when its secrets are set, so that CI runs
 # on the release pull request: GitHub starts no workflow for what GITHUB_TOKEN pushes or opens.
@@ -13,6 +14,10 @@ name: Release-plz
 on:
   push:
     branches: [main]
+
+concurrency:
+  group: release-plz-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   # A step's `if` cannot read `secrets`, so this says whether the App's ID is set.
@@ -57,13 +62,11 @@ jobs:
 
   release-pr:
     name: Release pull request
+    needs: release
     runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
-    concurrency:
-      group: release-plz-${{ github.ref }}
-      cancel-in-progress: false
     steps:
       - *app-token
       - *checkout
