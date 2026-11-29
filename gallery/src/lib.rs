@@ -1,6 +1,5 @@
 //! A gallery of the ui-behaviors kit on Rune's Playground: one live story per widget family, drawn
-//! plainly, with a side column showing what a screen reader gets from it. The column's reports
-//! are made off the UI thread by [`reader::start`].
+//! plainly, with a side column showing what a screen reader gets from it.
 
 pub mod look;
 pub mod reader;
@@ -68,4 +67,13 @@ pub fn app() -> App<Root> {
     App::new(spec())
         .playground(playground())
         .tab_visits_controls(true)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn start() {
+    let app = app();
+    let handle = app.handle();
+    reader::start_with(None, move || handle.wake());
+    app.run();
 }

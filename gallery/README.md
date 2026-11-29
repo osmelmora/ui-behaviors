@@ -16,6 +16,17 @@ Open a story directly with `cargo gallery --playground "Lists/Tree"`, and pick a
 
 Tab visits buttons as well as fields and lists, whatever the system's keyboard navigation setting. The scripts, the pattern check and the reader's replay all run headless, where Tab visits every control, so the window does the same.
 
+## Run it in a browser
+
+```sh
+mise run gallery-web
+mise run gallery-serve
+```
+
+The first command builds the gallery for the web into `out/gallery-web` with Rune's `scripts/web-build.sh`. It needs the wasm target, which `rustup toolchain install` adds, and Python and the wasm-bindgen CLI, which `mise install` adds. The second serves the folder on http://localhost:8000. Open it in a browser with WebGPU, such as current Chrome, Edge or Safari. WebGPU works over HTTPS, or over plain HTTP on localhost.
+
+On the web the side column makes a variant's report when the variant is first shown. While it makes the report, the page doesn't draw or take input. The ten thousand row tree's report takes about 3.4 seconds, measured in Chrome on an Apple M3 Pro. Every other report takes under 0.2 seconds. The page reads no arguments, so `--playground` and `--variant` don't apply there.
+
 ## Stories
 
 | Group | Story | Variants |
@@ -56,7 +67,7 @@ The column has two parts. Every word in it comes from Rune's accessibility tree 
 
 **Screen reader.** The story's script is a short list of keys, each with a label. The column replays it on a fresh headless runtime, the same replay R plays on the stage. After each step it shows what a reader is on. That is the focused node, or the active descendant it names. It shows the node's role, name, value, description and states, its place as "k of n", its level, and anything the window's announcer said.
 
-Both are computed on one background thread, started when the app starts. It does the opened story first, then every story's first variant, then every second one, and so on. The column says "Checking…" until its report is in. The stage, the checker and the replay all build from the same init, view, variants and script, so they can't drift apart.
+In the window both are computed one variant at a time off the UI thread, starting when the app starts. The reader does the opened story first, then every story's first variant, then every second one, and so on. The variant on the stage moves to the front of the queue. The column says "Checking…" until its report is in. The stage, the checker and the replay all build from the same init, view, variants and script, so they can't drift apart.
 
 The ten thousand row tree's check takes about 25 seconds in a debug build. It walks the first and last hundred rows with Down and Up, not all of them.
 

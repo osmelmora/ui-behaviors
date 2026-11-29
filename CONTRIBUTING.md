@@ -4,11 +4,13 @@ This guide covers setting up a checkout, what each check proves, and how a chang
 
 ## Prerequisites
 
-- **Rust through rustup.** `rust-toolchain.toml` pins Rust 1.99.1 with rustfmt and clippy, and
-  `rustup toolchain install` in the checkout installs it. `scripts/msrv.sh` also installs Rust 1.88 and
-  1.95, the oldest each crate names.
+- **Rust through rustup.** `rust-toolchain.toml` pins Rust 1.99.1 with rustfmt, clippy and the
+  `wasm32-unknown-unknown` target for the gallery's web build, and `rustup toolchain install` in
+  the checkout installs it. `scripts/msrv.sh` also installs Rust 1.88 and 1.95, the oldest each
+  crate names.
 - **mise** for the other tools. [mise](https://mise.jdx.dev) installs them at the versions
   `mise.toml` pins: hk, release-plz, cargo-semver-checks, cargo-deny, actionlint and ShellCheck.
+  The gallery's web build also needs Python and the wasm-bindgen CLI, which mise pins too.
 - **git and a network** for the first build, which fetches Rune from GitHub.
 
 Where it works:
@@ -43,6 +45,7 @@ Times are wall-clock times on an Apple M3 Pro, with nothing changed since the la
 | `mise run msrv` | `ui-behaviors` on Rust 1.88 and `rune-ui-behaviors` on 1.95, the `rust-version` each names. | 3 s |
 | `scripts/consumer.sh` | `examples/consumer`, an app in a workspace of its own: rustfmt, clippy and its tests. One runs the WAI-ARIA tabs check on its tabs, and one holds the README's Rune revision and patches to the workspace's. | Under a minute |
 | `cargo gallery` | Opens the gallery on macOS. | |
+| `mise run gallery-web` | Builds the gallery for the web into `out/gallery-web` with Rune's `scripts/web-build.sh`, in release. `mise run gallery-serve` serves it on localhost. | About 1.5 min with an empty target folder, 30 s after a change to the gallery. |
 
 The doc gate is `RUSTDOCFLAGS="-D warnings -D missing_docs" cargo doc --no-deps -p ui-behaviors
 -p rune-ui-behaviors`. It fails on a broken doc link and on a public item with no doc comment.
@@ -54,6 +57,7 @@ The doc gate is `RUSTDOCFLAGS="-D warnings -D missing_docs" cargo doc --no-deps 
 | `ui-behaviors` | The state machines, with no dependencies. Each widget's module holds its state, its inputs and the outcome a host carries out. `Overlays` owns every popup's phase in a window. |
 | `rune-ui-behaviors` | The Rune adapter, the only crate that depends on Rune. `testing` holds the WAI-ARIA pattern checks. |
 | `gallery` | Rune's Playground with a story for each widget, a pattern check and a screen reader's view beside it. Not released. |
+| `gallery/web` | The gallery's web page and `build.sh`, which `mise run gallery-web` runs. |
 | `examples/consumer` | An app in a workspace of its own that builds on `rune-ui-behaviors` as the README says. |
 | `scripts/` | The scripts behind the mise tasks and CI. |
 

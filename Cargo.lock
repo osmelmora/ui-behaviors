@@ -973,6 +973,7 @@ dependencies = [
  "rune-ui-behaviors",
  "serde_json",
  "ui-behaviors",
+ "wasm-bindgen",
 ]
 
 [[package]]
