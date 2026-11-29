@@ -298,21 +298,21 @@ pub static DIALOG: Def<DialogStory> = Def {
             apply: |_| {},
             start: "before",
             script: DIALOG_SCRIPT,
-            pattern: dialog_pattern,
+            pattern: Some(dialog_pattern),
         },
         Variant {
             name: "Alert dialog",
             apply: |s| s.kind = DialogKind::Alert,
             start: "before",
             script: ALERT_SCRIPT,
-            pattern: dialog_pattern,
+            pattern: Some(dialog_pattern),
         },
         Variant {
             name: "Select inside",
             apply: |s| s.kind = DialogKind::Order,
             start: "before",
             script: ORDER_SCRIPT,
-            pattern: order_pattern,
+            pattern: Some(order_pattern),
         },
     ],
 };
@@ -436,7 +436,7 @@ pub static POPOVER: Def<PopoverStory> = Def {
         apply: |_| {},
         start: "before",
         script: POPOVER_SCRIPT,
-        pattern: popover_pattern,
+        pattern: Some(popover_pattern),
     }],
 };
 
@@ -535,6 +535,6 @@ pub static TOOLTIP: Def<TooltipStory> = Def {
         apply: |_| {},
         start: "before",
         script: TOOLTIP_SCRIPT,
-        pattern: tooltip_pattern,
+        pattern: Some(tooltip_pattern),
     }],
 };

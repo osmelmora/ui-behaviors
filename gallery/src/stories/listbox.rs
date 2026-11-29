@@ -185,14 +185,14 @@ pub static NATIVE: Def<NativeStory> = Def {
             apply: |_| {},
             start: "before",
             script: SCRIPT,
-            pattern: |s| pattern(&s.rows, FocusModel::RovingItems),
+            pattern: Some(|s| pattern(&s.rows, FocusModel::RovingItems)),
         },
         Variant {
             name: "Banana selected",
             apply: |s| s.state = NativeState::single(Some("Banana"), false),
             start: "before",
             script: FROM_A_SELECTION,
-            pattern: |s| pattern(&s.rows, FocusModel::RovingItems),
+            pattern: Some(|s| pattern(&s.rows, FocusModel::RovingItems)),
         },
     ],
 };
@@ -253,14 +253,16 @@ pub static VIRTUAL: Def<VirtualStory> = Def {
             apply: |_| {},
             start: "before",
             script: SCRIPT,
-            pattern: |s| pattern(&s.rows, FocusModel::ActiveDescendant),
+            pattern: Some(|s| pattern(&s.rows, FocusModel::ActiveDescendant)),
         },
         Variant {
             name: "Multiple",
             apply: |s| s.state = Listbox::multi(false).into(),
             start: "before",
             script: MULTIPLE,
-            pattern: |s| Pattern::MultiListbox(listbox(&s.rows, FocusModel::ActiveDescendant)),
+            pattern: Some(|s| {
+                Pattern::MultiListbox(listbox(&s.rows, FocusModel::ActiveDescendant))
+            }),
         },
     ],
 };

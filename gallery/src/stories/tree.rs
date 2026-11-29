@@ -477,7 +477,7 @@ pub static DEF: Def<TreeStory> = Def {
             apply: |_| {},
             start: "before",
             script: SCRIPT,
-            pattern,
+            pattern: Some(pattern),
         },
         Variant {
             name: "Multiple",
@@ -487,21 +487,21 @@ pub static DEF: Def<TreeStory> = Def {
             },
             start: "before",
             script: MULTIPLE,
-            pattern,
+            pattern: Some(pattern),
         },
         Variant {
             name: "Right to left",
             apply: |s| s.dir = LayoutDirection::RightToLeft,
             start: "before",
             script: RIGHT_TO_LEFT,
-            pattern,
+            pattern: Some(pattern),
         },
         Variant {
             name: "Ten thousand rows",
             apply: add_logs,
             start: "before",
             script: THOUSANDS,
-            pattern,
+            pattern: Some(pattern),
         },
     ],
 };

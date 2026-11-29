@@ -27,15 +27,16 @@ pub trait Staged {
 }
 
 /// One variant: its setup on a fresh state, the element its script starts from, the script,
-/// and the pattern the checker runs, built from the state the variant made.
+/// and the optional pattern the checker runs, built from the state the variant made.
 pub struct Variant<P: 'static> {
     pub name: &'static str,
     pub apply: fn(&mut P),
     /// Focused, with a visible ring, before the first key.
     pub start: &'static str,
     pub script: &'static [Step],
-    /// The pattern the checker runs, built from the state the variant made.
-    pub pattern: fn(&P) -> Pattern,
+    /// The pattern the checker runs, built from the state the variant made, or `None` when
+    /// this behavior has no WAI-ARIA APG pattern.
+    pub pattern: Option<fn(&P) -> Pattern>,
 }
 
 pub struct Def<P: 'static> {
@@ -83,7 +84,9 @@ impl<P: Staged + 'static> Def<P> {
     }
 
     fn verdict(&self, variant: usize) -> Verdict {
-        let pattern = self.variants[variant].pattern;
+        let Some(pattern) = self.variants[variant].pattern else {
+            return Verdict::NoPattern;
+        };
         let checked = catch_unwind(AssertUnwindSafe(|| {
             let mut rt = self.runtime(variant);
             let pattern = pattern(&rt.state);

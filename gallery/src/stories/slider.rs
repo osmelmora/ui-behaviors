@@ -271,14 +271,14 @@ pub static DEF: Def<SliderStory> = Def {
             apply: |_| {},
             start: "before",
             script: SCRIPT,
-            pattern,
+            pattern: Some(pattern),
         },
         Variant {
             name: "Price range",
             apply: |s| *s = with(PRICE),
             start: "before",
             script: RANGE,
-            pattern,
+            pattern: Some(pattern),
         },
         Variant {
             name: "Right to left",
@@ -290,7 +290,7 @@ pub static DEF: Def<SliderStory> = Def {
             },
             start: "before",
             script: RIGHT_TO_LEFT,
-            pattern,
+            pattern: Some(pattern),
         },
     ],
 };

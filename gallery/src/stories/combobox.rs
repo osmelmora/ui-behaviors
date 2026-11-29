@@ -257,7 +257,7 @@ pub static DEF: Def<ComboboxStory> = Def {
             apply: |_| {},
             start: "before",
             script: SCRIPT,
-            pattern,
+            pattern: Some(pattern),
         },
         Variant {
             name: "Inline completion",
@@ -269,7 +269,7 @@ pub static DEF: Def<ComboboxStory> = Def {
             },
             start: "before",
             script: INLINE,
-            pattern,
+            pattern: Some(pattern),
         },
     ],
 };

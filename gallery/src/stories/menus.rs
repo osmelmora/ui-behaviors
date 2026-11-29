@@ -270,14 +270,14 @@ pub static MENU_BUTTON: Def<MenuStory> = Def {
             apply: |_| {},
             start: "before",
             script: MENU_SCRIPT,
-            pattern: menu_pattern,
+            pattern: Some(menu_pattern),
         },
         Variant {
             name: "Right to left",
             apply: |s| s.rtl = true,
             start: "before",
             script: MENU_SCRIPT_RTL,
-            pattern: menu_pattern,
+            pattern: Some(menu_pattern),
         },
     ],
 };
@@ -379,6 +379,6 @@ pub static CONTEXT_MENU: Def<ContextStory> = Def {
         apply: |_| {},
         start: "inner",
         script: CONTEXT_SCRIPT,
-        pattern: context_pattern,
+        pattern: Some(context_pattern),
     }],
 };
