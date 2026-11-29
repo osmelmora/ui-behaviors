@@ -13,11 +13,17 @@ publish = false
 # builds Rune with the same features as before the gallery existed.
 window = ["rune/metal-backend", "rune/keys-overlay"]
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
 [dependencies]
 ui-behaviors.workspace = true
 rune-ui-behaviors.workspace = true
 rune.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
 
 [[bin]]
 name = "gallery"

@@ -68,3 +68,12 @@ pub fn app() -> App<Root> {
         .playground(playground())
         .tab_visits_controls(true)
 }
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn start() {
+    let app = app();
+    let handle = app.handle();
+    reader::start_with(None, move || handle.wake());
+    app.run();
+}
