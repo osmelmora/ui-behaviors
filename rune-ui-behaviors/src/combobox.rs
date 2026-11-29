@@ -662,11 +662,11 @@ where
 
     fn field_now(&self, s: &S, tx: &Tx) -> Field {
         let editor = &(self.lens.read)(s).1.editor;
-        let end = editor.text.len();
+        let (start, end) = editor.range();
         Field {
             active: tx.focused() == Some(self.keys.owner())
                 && (self.window.read)(s).window_focused(),
-            caret_at_end: editor.range() == (end, end),
+            caret: (start == end).then_some(end),
             composing: editor.is_composing(),
         }
     }

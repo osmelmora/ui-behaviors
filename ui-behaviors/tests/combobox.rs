@@ -35,15 +35,20 @@ const INLINE_CUSTOM: Config = Config {
     ..CUSTOM
 };
 
-const AT_END: Field = Field {
-    active: true,
-    caret_at_end: true,
-    composing: false,
-};
-const AWAY: Field = Field {
-    active: false,
-    ..AT_END
-};
+const fn at_end(text: &str) -> Field {
+    Field {
+        active: true,
+        caret: Some(text.len()),
+        composing: false,
+    }
+}
+
+const fn away(text: &str) -> Field {
+    Field {
+        active: false,
+        ..at_end(text)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 enum Step {
@@ -56,14 +61,14 @@ enum Step {
     Act(Action<Key>),
     Hover(Key),
     Poll,
-    PollWith(Field),
+    PollAway,
     ClosedBy(CloseReason),
     Rows(&'static str),
     Set(Value<Key>),
 }
 
 use Step::{
-    Act, ClosedBy, Composing, DeletedTo, Edit, Hover, Poll, PollWith, Repeat, Rows, Set, TypedTo,
+    Act, ClosedBy, Composing, DeletedTo, Edit, Hover, Poll, PollAway, Repeat, Rows, Set, TypedTo,
 };
 
 const DOWN: Step = Step::Key(KeyName::Down, PLAIN);
@@ -176,6 +181,15 @@ impl Bench {
         }
     }
 
+    fn field_now(&self, active: bool) -> Field {
+        let Shown { typed, completion } = &self.field;
+        Field {
+            active,
+            caret: completion.is_empty().then_some(typed.len()),
+            composing: false,
+        }
+    }
+
     fn edit(&mut self, text: &'static str, kind: EditKind, field: Field) -> Outcome<Key> {
         self.field = Shown::text(text);
         let session = self.popup.session();
@@ -189,8 +203,8 @@ impl Bench {
 
     fn run(&mut self, step: Step) -> Outcome<Key> {
         match step {
-            TypedTo(text) => self.edit(text, EditKind::Insertion, AT_END),
-            DeletedTo(text) => self.edit(text, EditKind::Deletion, AT_END),
+            TypedTo(text) => self.edit(text, EditKind::Insertion, at_end(text)),
+            DeletedTo(text) => self.edit(text, EditKind::Deletion, at_end(text)),
             Edit(text, kind, field) => self.edit(text, kind, field),
             Step::Key(name, mods) => self.apply(Input::Key {
                 press: press(name, mods, 0.0),
@@ -213,16 +227,16 @@ impl Bench {
             }),
             Act(action) => self.apply(Input::Action(action)),
             Hover(key) => self.apply(Input::Hover(key)),
-            Poll => self.apply(Input::Synchronize(AT_END)),
-            PollWith(field) => self.apply(Input::Synchronize(field)),
+            Poll => self.apply(Input::Synchronize(self.field_now(true))),
+            PollAway => self.apply(Input::Synchronize(self.field_now(false))),
             ClosedBy(reason) => {
                 let closed = self.popup.apply(popup::Input::Close(reason));
                 assert!(closed.is_some(), "the policy lets {reason:?} close it");
-                self.apply(Input::Synchronize(AWAY))
+                self.apply(Input::Synchronize(self.field_now(false)))
             }
             Rows(spec) => {
                 self.rows = rows(spec);
-                self.apply(Input::Synchronize(AT_END))
+                self.apply(Input::Synchronize(self.field_now(true)))
             }
             Set(value) => {
                 let out = self
@@ -527,7 +541,7 @@ fn what_opens_the_list() {
         },
         Case {
             name: "text that changed in a field without focus",
-            steps: &[Edit("b", EditKind::Insertion, AWAY)],
+            steps: &[Edit("b", EditKind::Insertion, const { away("b") })],
             opened: None,
             highlighted: None,
         },
@@ -1107,7 +1121,7 @@ fn every_close_that_is_no_commit_puts_the_text_back_or_keeps_it_as_the_value() {
 
             let settled = bench.field.clone();
             bench.field = Shown::text("left alone");
-            bench.all(&[Poll, PollWith(AWAY), Poll]);
+            bench.all(&[Poll, PollAway, Poll]);
             assert_eq!(
                 bench.field, "left alone",
                 "{name}: settling again writes nothing"
@@ -1176,7 +1190,7 @@ fn an_edit_belongs_to_the_session_it_was_made_in() {
             text: text.to_owned(),
             kind: EditKind::Insertion,
         }));
-        bench.apply(Input::Synchronize(AWAY))
+        bench.apply(Input::Synchronize(away(text)))
     };
 
     let mut bench = Bench::after(CUSTOM, Value::Empty, &[TypedTo("Dur")]);
@@ -1214,7 +1228,7 @@ fn an_edit_belongs_to_the_session_it_was_made_in() {
         text: "Applex".to_owned(),
         kind: EditKind::Insertion,
     }));
-    let _ = bench.apply(Input::Synchronize(AT_END));
+    let _ = bench.apply(Input::Synchronize(at_end("Applex")));
     assert!(
         !bench.open(),
         "an edit from a session that ended opens nothing"
@@ -1244,7 +1258,7 @@ fn an_open_list_closes_once_its_field_is_no_longer_active() {
         (CUSTOM, custom("Applex"), "Applex"),
     ] {
         let mut bench = Bench::after(config, Value::Option("Apple"), &[TypedTo("Applex")]);
-        let out = bench.run(PollWith(AWAY));
+        let out = bench.run(PollAway);
         assert!(matches!(
             out.popup,
             Some(Change::Closed {
@@ -1261,19 +1275,19 @@ fn an_open_list_closes_once_its_field_is_no_longer_active() {
 fn an_open_that_asks_for_focus_gives_the_host_one_poll_to_move_it() {
     for action in [Action::Open, Action::Toggle] {
         let mut bench = Bench::new(STRICT, FRUIT, Value::Empty);
-        bench.all(&[Act(action.clone()), PollWith(AWAY)]);
+        bench.all(&[Act(action.clone()), PollAway]);
         assert!(bench.open(), "{action:?}: focus lands after the first poll");
-        bench.all(&[PollWith(AWAY)]);
+        bench.all(&[PollAway]);
         assert!(!bench.open(), "{action:?}: focus that never came closes it");
 
         let mut bench = Bench::new(STRICT, FRUIT, Value::Empty);
-        bench.all(&[Act(action.clone()), Poll, PollWith(AWAY)]);
+        bench.all(&[Act(action.clone()), Poll, PollAway]);
         assert!(
             !bench.open(),
             "{action:?}: focus that came and left closes it at once"
         );
     }
-    let bench = Bench::after(STRICT, Value::Empty, &[DOWN, PollWith(AWAY)]);
+    let bench = Bench::after(STRICT, Value::Empty, &[DOWN, PollAway]);
     assert!(
         !bench.open(),
         "a key's open asked for no focus and waits for none"
@@ -1285,7 +1299,7 @@ fn a_commit_is_never_undone_by_the_settling_that_follows_its_close() {
     let mut bench = Bench::after(CUSTOM, Value::Empty, &[TypedTo("b"), DOWN, ENTER]);
     assert_eq!(bench.value(), Value::Option("Banana"));
     bench.field = Shown::text("left alone");
-    bench.all(&[Poll, PollWith(AWAY), ESCAPE, Poll]);
+    bench.all(&[Poll, PollAway, ESCAPE, Poll]);
     assert_eq!(bench.value(), Value::Option("Banana"));
     assert_eq!(bench.field, "left alone");
     assert_eq!(bench.user_changes, 1);
@@ -1430,14 +1444,10 @@ fn a_change_is_an_insertion_or_a_deletion_by_the_field_as_it_was_before_it() {
 
 #[test]
 fn an_insertion_at_the_end_completes_the_first_option_that_starts_with_it() {
-    const ROWS: &str = "!Apricot, Apple, Banana, İzmir, Ünye, Straße, a";
-    const MIDDLE: Field = Field {
-        caret_at_end: false,
-        ..AT_END
-    };
+    const ROWS: &str = "!Apricot, Apple, Banana, İzmir, Ünye, Straße, Café au lait, a";
     const COMPOSING: Field = Field {
         composing: true,
-        ..AT_END
+        ..at_end("ap")
     };
     struct Case {
         name: &'static str,
@@ -1450,31 +1460,38 @@ fn an_insertion_at_the_end_completes_the_first_option_that_starts_with_it() {
         Case {
             name: "the first enabled option, in the case the user typed",
             config: INLINE,
-            edit: ("ap", Insertion, AT_END),
+            edit: ("ap", Insertion, at_end("ap")),
             field: ("ap", "ple"),
         },
         Case {
             name: "capitals stay as typed too",
             config: INLINE,
-            edit: ("BAN", Insertion, AT_END),
+            edit: ("BAN", Insertion, at_end("BAN")),
             field: ("BAN", "ana"),
         },
         Case {
             name: "a match in the middle of a label is nothing to append",
             config: INLINE,
-            edit: ("an", Insertion, AT_END),
+            edit: ("an", Insertion, at_end("an")),
             field: ("an", ""),
         },
         Case {
             name: "a deletion completes nothing",
             config: INLINE,
-            edit: ("ap", Deletion, AT_END),
+            edit: ("ap", Deletion, at_end("ap")),
             field: ("ap", ""),
         },
         Case {
             name: "an insertion away from the end completes nothing",
             config: INLINE,
-            edit: ("ap", Insertion, MIDDLE),
+            edit: (
+                "ap",
+                Insertion,
+                Field {
+                    caret: Some(1),
+                    ..at_end("ap")
+                },
+            ),
             field: ("ap", ""),
         },
         Case {
@@ -1486,49 +1503,94 @@ fn an_insertion_at_the_end_completes_the_first_option_that_starts_with_it() {
         Case {
             name: "nor one without the option",
             config: STRICT,
-            edit: ("ap", Insertion, AT_END),
+            edit: ("ap", Insertion, at_end("ap")),
             field: ("ap", ""),
         },
         Case {
             name: "a whole label has nothing left to add",
             config: INLINE,
-            edit: ("banana", Insertion, AT_END),
+            edit: ("banana", Insertion, at_end("banana")),
             field: ("banana", ""),
         },
         Case {
             name: "a multibyte prefix is cut at the label's own characters",
             config: INLINE,
-            edit: ("ü", Insertion, AT_END),
+            edit: ("ü", Insertion, at_end("ü")),
             field: ("ü", "nye"),
         },
         Case {
             name: "a capital whose lowercase is two characters matches whole",
             config: INLINE,
-            edit: ("İ", Insertion, AT_END),
+            edit: ("İ", Insertion, at_end("İ")),
             field: ("İ", "zmir"),
         },
         Case {
             name: "and never by half: a plain i is no prefix of it",
             config: INLINE,
-            edit: ("i", Insertion, AT_END),
+            edit: ("i", Insertion, at_end("i")),
             field: ("i", ""),
         },
         Case {
             name: "a prefix ending past a multibyte character",
             config: INLINE,
-            edit: ("straß", Insertion, AT_END),
+            edit: ("straß", Insertion, at_end("straß")),
             field: ("straß", "e"),
+        },
+        Case {
+            name: "a caret at the end of multibyte text completes it",
+            config: INLINE,
+            edit: ("café", Insertion, at_end("café")),
+            field: ("café", " au lait"),
+        },
+        Case {
+            name: "a caret counted in characters sits short of the end",
+            config: INLINE,
+            edit: (
+                "café",
+                Insertion,
+                Field {
+                    caret: Some("café".chars().count()),
+                    ..at_end("café")
+                },
+            ),
+            field: ("café", ""),
+        },
+        Case {
+            name: "selected text completes nothing",
+            config: INLINE,
+            edit: (
+                "café",
+                Insertion,
+                Field {
+                    caret: None,
+                    ..at_end("café")
+                },
+            ),
+            field: ("café", ""),
+        },
+        Case {
+            name: "a caret past the end completes nothing",
+            config: INLINE,
+            edit: (
+                "café",
+                Insertion,
+                Field {
+                    caret: Some("café".len() + 1),
+                    ..at_end("café")
+                },
+            ),
+            field: ("café", ""),
         },
         Case {
             name: "no text is no prefix",
             config: INLINE,
-            edit: ("", Insertion, AT_END),
+            edit: ("", Insertion, at_end("")),
             field: ("", ""),
         },
         Case {
             name: "leading space typed is no prefix",
             config: INLINE,
-            edit: (" ap", Insertion, AT_END),
+            edit: (" ap", Insertion, at_end(" ap")),
             field: (" ap", ""),
         },
     ];
@@ -1582,7 +1644,7 @@ fn only_the_last_of_several_changes_decides_whether_the_text_is_completed() {
                 kind,
             }));
         }
-        let _ = bench.apply(Input::Synchronize(AT_END));
+        let _ = bench.apply(Input::Synchronize(at_end("ap")));
         assert_eq!(bench.field, case.field, "{}", case.name);
         assert!(bench.open(), "{}", case.name);
         assert_eq!(bench.said.len(), 1, "{}: one announcement", case.name);
@@ -1885,7 +1947,7 @@ fn a_count_is_announced_when_it_changes_and_never_otherwise() {
         Case {
             name: "text that changed without opening the list says nothing",
             config: STRICT,
-            steps: &[Edit("b", EditKind::Insertion, AWAY), Poll],
+            steps: &[Edit("b", EditKind::Insertion, const { away("b") }), Poll],
             said: vec![],
         },
         Case {
@@ -1972,7 +2034,7 @@ fn an_app_that_filters_its_own_rows_is_heard_after_it_has() {
         assert!(out.effects.is_empty(), "recording the text reads no rows");
         assert_eq!(bench.combobox.filter_query(), text);
         bench.rows = rows(filtered);
-        bench.apply(Input::Synchronize(AT_END))
+        bench.apply(Input::Synchronize(at_end(text)))
     };
     let _ = typed(&mut bench, "b", "Banana, Blueberry");
     let _ = typed(&mut bench, "bl", "Blueberry");
