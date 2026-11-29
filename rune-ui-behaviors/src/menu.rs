@@ -10,8 +10,7 @@ use ui_behaviors::menu::{
 };
 use ui_behaviors::overlay::Within;
 use ui_behaviors::popup::{Opener, Popup};
-use ui_behaviors::safe_area::{Point, Rect};
-use ui_behaviors::{Effect, LayoutDirection, Menu as State, MenuCollection};
+use ui_behaviors::{Effect, LayoutDirection, Menu as State, MenuCollection, Point, Rect};
 
 use crate::keys::{self, Keys};
 use crate::layer::{self, Layer, LayerError, Window};
@@ -442,16 +441,13 @@ where
             .on_layout_tx(move |s: &mut S, rect: [f32; 4], tx: &mut Tx| {
                 let input = Input::LaidOut {
                     level: laid_out.clone(),
-                    rect: Rect::from_xywh(rect),
+                    rect: Rect::from_xywh_f32(rect),
                 };
                 on_layout.apply(s, within, input, tx);
                 tx.live_only();
             })
             .on_pointer_move_local(move |s: &mut S, ev, tx: &mut Tx| {
-                let at = Point {
-                    x: ev.window_x,
-                    y: ev.window_y,
-                };
+                let at = Point::from_f32([ev.window_x, ev.window_y]);
                 on_move.pointer(s, tx, within, PointerInput::Moved(at));
             })
     }
@@ -518,10 +514,7 @@ where
         .on_pointer_move_local(move |s: &mut S, ev, tx: &mut Tx| {
             let input = PointerInput::Over {
                 row: moved_over.clone(),
-                at: Point {
-                    x: ev.window_x,
-                    y: ev.window_y,
-                },
+                at: Point::from_f32([ev.window_x, ev.window_y]),
             };
             on_move.pointer(s, tx, within, input);
         })
