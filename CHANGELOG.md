@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/osmelmora/ui-behaviors/compare/v0.1.1...v0.2.0) - 2026-11-29
+
+### Added
+
+- *(input)* [**breaking**] add KeyRelease, secondary modifier, new keys, and slider key-up commits
+
+### Fixed
+
+- *(rune-ui-behaviors)* use platform primary modifier in tree tests
+
 ## [0.1.1](https://github.com/osmelmora/ui-behaviors/compare/v0.1.0...v0.1.1) - 2026-11-29
 
 ### Other

@@ -967,7 +967,7 @@ dependencies = [
 
 [[package]]
 name = "gallery"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "rune",
  "rune-ui-behaviors",
@@ -2684,7 +2684,7 @@ dependencies = [
 
 [[package]]
 name = "rune-ui-behaviors"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "rune",
  "serde_json",
@@ -3261,7 +3261,7 @@ dependencies = [
 
 [[package]]
 name = "ui-behaviors"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "unicode-ident"
