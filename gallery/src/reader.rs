@@ -21,6 +21,8 @@ use crate::story::Entry;
 #[derive(Debug)]
 pub enum Verdict {
     Checked(Result<PatternReport, PatternError>),
+    /// This variant has no WAI-ARIA APG pattern to check.
+    NoPattern,
     /// The check panicked, with these words.
     Stopped(String),
 }
@@ -474,6 +476,7 @@ fn verdict(p: Pal, verdict: &Verdict) -> El {
             col().child(small(format!("The tree kept changing after: {step}"), bad))
         }
         Verdict::Checked(Err(error)) => col().child(small(format!("Failed: {error:?}"), bad)),
+        Verdict::NoPattern => col().child(small("No WAI-ARIA pattern", p.muted)),
         Verdict::Stopped(words) => col().child(small(format!("The check stopped: {words}"), bad)),
     }
 }
@@ -535,4 +538,30 @@ pub fn column<S: 'static>(path: &str, variant: usize, cx: &mut Cx<S>) -> El {
         .px(12.0)
         .py(10.0)
         .child(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::Env;
+
+    fn view(_: &(), cx: &mut Cx<()>) -> El {
+        let p = look::pal(cx);
+        col().child(verdict(p, &Verdict::NoPattern))
+    }
+
+    #[test]
+    fn no_pattern_verdict_renders_plain_label() {
+        let mut rt = Runtime::new((), view, (360.0, 120.0), Env::default());
+        rt.frame(0.0);
+        let tree = rt.accessibility_json();
+        let mut nodes = Vec::new();
+        walk(&tree, None, &mut nodes);
+        assert!(
+            nodes
+                .iter()
+                .any(|(n, _)| n["name"].as_str() == Some("No WAI-ARIA pattern")),
+            "expected No WAI-ARIA pattern in tree: {tree:#}"
+        );
+    }
 }

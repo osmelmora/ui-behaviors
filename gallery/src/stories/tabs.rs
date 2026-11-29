@@ -305,7 +305,7 @@ pub static DEF: Def<TabsStory> = Def {
             apply: configure,
             start: "before",
             script: AUTOMATIC,
-            pattern,
+            pattern: Some(pattern),
         },
         Variant {
             name: "Manual",
@@ -315,7 +315,7 @@ pub static DEF: Def<TabsStory> = Def {
             },
             start: "before",
             script: MANUAL,
-            pattern,
+            pattern: Some(pattern),
         },
         Variant {
             name: "Right to left",
@@ -325,7 +325,7 @@ pub static DEF: Def<TabsStory> = Def {
             },
             start: "before",
             script: RIGHT_TO_LEFT,
-            pattern,
+            pattern: Some(pattern),
         },
         Variant {
             name: "Vertical",
@@ -335,7 +335,7 @@ pub static DEF: Def<TabsStory> = Def {
             },
             start: "before",
             script: VERTICAL,
-            pattern,
+            pattern: Some(pattern),
         },
     ],
 };

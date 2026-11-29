@@ -4,8 +4,10 @@
 use std::time::Duration;
 
 use gallery::reader::{self, Verdict};
-use gallery::script;
-use rune::{App, Env};
+use gallery::script::{self, Press, Step};
+use gallery::staged;
+use gallery::story::{Def, Entry, Slot, Variant};
+use rune::{App, Cx, El, Env, col, el};
 use rune_ui_behaviors::testing::{MissingSemantics, PatternError, PatternReport};
 
 use MissingSemantics::*;
@@ -18,6 +20,8 @@ enum Expect {
     /// Every check passes; these kinds of property are missing, each once, in the order the
     /// checker first meets them.
     Missing(&'static [MissingSemantics]),
+    /// This behavior has no WAI-ARIA APG pattern to check; its replay still runs.
+    NoPattern,
 }
 
 use Expect::*;
@@ -93,6 +97,17 @@ fn every_variant_replays_on_the_stage_and_keeps_its_widget() {
     }
 }
 
+fn assert_verdict(what: &str, verdict: &Verdict, expected: &Expect) {
+    match (verdict, expected) {
+        (Verdict::Checked(Ok(_)), Pass) => {}
+        (Verdict::Checked(Err(PatternError::UnsupportedSemantics(r))), Missing(kinds_expected)) => {
+            assert_eq!(kinds(r), kinds_expected.to_vec(), "{what}")
+        }
+        (Verdict::NoPattern, NoPattern) => {}
+        (other, expected) => panic!("{what}: {other:?}, expected {expected:?}"),
+    }
+}
+
 #[test]
 fn every_variant_has_its_known_verdict_and_a_whole_transcript() {
     reader::start();
@@ -107,16 +122,7 @@ fn every_variant_has_its_known_verdict_and_a_whole_transcript() {
                 .find(|(path, variant, _)| *path == entry.path() && *variant == name)
                 .unwrap_or_else(|| panic!("{what}: no expected verdict"))
                 .2;
-            match (&report.verdict, expected) {
-                (Verdict::Checked(Ok(_)), Pass) => {}
-                (
-                    Verdict::Checked(Err(PatternError::UnsupportedSemantics(r))),
-                    Missing(kinds_expected),
-                ) => {
-                    assert_eq!(kinds(r), kinds_expected.to_vec(), "{what}")
-                }
-                (other, expected) => panic!("{what}: {other:?}, expected {expected:?}"),
-            }
+            assert_verdict(&what, &report.verdict, expected);
             assert_eq!(report.replay_stopped, None, "{what}");
             assert_eq!(
                 report.lines.len(),
@@ -138,5 +144,70 @@ fn every_variant_has_its_known_verdict_and_a_whole_transcript() {
     assert!(
         unknown.is_empty(),
         "verdicts for variants the gallery doesn't have: {unknown:?}"
+    );
+}
+
+#[derive(Default)]
+struct NoPatternStory {
+    slot: Slot,
+}
+
+staged!(NoPatternStory);
+
+fn no_pattern_view(_: &NoPatternStory, _: &mut Cx<NoPatternStory>) -> El {
+    col()
+        .child(
+            el().key("first")
+                .role("button")
+                .label("First")
+                .focusable(true)
+                .size(80.0, 24.0),
+        )
+        .child(
+            el().key("second")
+                .role("button")
+                .label("Second")
+                .focusable(true)
+                .size(80.0, 24.0),
+        )
+}
+
+const NO_PATTERN_SCRIPT: &[Step] = &[Step::key(Press::Tab, "Tab to second button")];
+
+static NO_PATTERN_DEF: Def<NoPatternStory> = Def {
+    path: "Test/No pattern",
+    init: NoPatternStory::default,
+    view: no_pattern_view,
+    poll: None,
+    size: (320.0, 160.0),
+    widget: "first",
+    variants: &[Variant {
+        name: "Plain",
+        apply: |_| {},
+        start: "first",
+        script: NO_PATTERN_SCRIPT,
+        pattern: None,
+    }],
+};
+
+#[test]
+fn variant_without_pattern_reports_no_pattern_and_still_replays() {
+    let report = NO_PATTERN_DEF.report(0);
+    assert_verdict("Test/No pattern / Plain", &report.verdict, &NoPattern);
+    assert_eq!(report.replay_stopped, None);
+    assert_eq!(report.lines.len(), NO_PATTERN_SCRIPT.len() + 1);
+    assert_eq!(
+        report.lines[0]
+            .heard
+            .as_ref()
+            .and_then(|h| h.key.as_deref()),
+        Some("first")
+    );
+    assert_eq!(
+        report.lines[1]
+            .heard
+            .as_ref()
+            .and_then(|h| h.key.as_deref()),
+        Some("second")
     );
 }

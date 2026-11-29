@@ -63,7 +63,7 @@ A click in a column gives it the keyboard. On the stage every key is the story's
 
 The column has two parts. Every word in it comes from Rune's accessibility tree or from the kit's `check_pattern`.
 
-**Pattern check.** The kit's checker runs the widget's WAI-ARIA pattern against a headless runtime of the same story and variant. It drives keys and reads only the accessibility tree. The column shows how many checks passed, or the step that failed with what it expected and what it saw. It then lists the properties this Rune revision can't express, grouped by kind.
+**Pattern check.** The kit's checker runs the widget's WAI-ARIA pattern against a headless runtime of the same story and variant. It drives keys and reads only the accessibility tree. The column shows how many checks passed, or the step that failed with what it expected and what it saw. It then lists the properties this Rune revision can't express, grouped by kind. Variants for behaviors without a WAI-ARIA pattern report "No WAI-ARIA pattern" while still replaying their screen reader script.
 
 **Screen reader.** The story's script is a short list of keys, each with a label. The column replays it on a fresh headless runtime, the same replay R plays on the stage. After each step it shows what a reader is on. That is the focused node, or the active descendant it names. It shows the node's role, name, value, description and states, its place as "k of n", its level, and anything the window's announcer said.
 

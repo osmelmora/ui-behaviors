@@ -187,14 +187,14 @@ pub static DEF: Def<SelectStory> = Def {
             apply: |_| {},
             start: "before",
             script: SCRIPT,
-            pattern,
+            pattern: Some(pattern),
         },
         Variant {
             name: "Sold out value",
             apply: |s| *s = starting_on(Some("Cortado")),
             start: "before",
             script: SOLD_OUT,
-            pattern,
+            pattern: Some(pattern),
         },
     ],
 };
