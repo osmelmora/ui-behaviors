@@ -99,12 +99,12 @@ pub(crate) fn rune_dir(dir: LayoutDirection) -> Direction {
 }
 
 pub(crate) fn mods(m: rune::Mods) -> Mods {
+    mods_for(m, cfg!(target_os = "macos"))
+}
+
+fn mods_for(m: rune::Mods, macos: bool) -> Mods {
     let secondary = if m.cmd {
-        if cfg!(target_os = "macos") {
-            m.ctrl
-        } else {
-            m.logo
-        }
+        if macos { m.ctrl } else { m.logo }
     } else {
         m.ctrl || m.logo
     };
@@ -245,7 +245,7 @@ mod tests {
     use rune::{Cx, Env, Key, KeyEvent, Mods as RuneMods, Runtime, Tx, el};
     use ui_behaviors::{KeyName, Mods};
 
-    use super::{mods, press, press_with_control, release};
+    use super::{mods, mods_for, press, press_with_control, release};
 
     const PLAIN: RuneMods = RuneMods {
         shift: false,
@@ -257,6 +257,102 @@ mod tests {
 
     #[test]
     fn mods_maps_secondary_across_platform_and_synthetic_combos() {
+        let primary = Mods {
+            primary: true,
+            ..Mods::NONE
+        };
+        let secondary = Mods {
+            secondary: true,
+            ..Mods::NONE
+        };
+        let primary_and_secondary = Mods {
+            primary: true,
+            secondary: true,
+            ..Mods::NONE
+        };
+        let all = Mods {
+            shift: true,
+            primary: true,
+            alt: true,
+            secondary: true,
+        };
+
+        for macos in [true, false] {
+            assert_eq!(mods_for(PLAIN, macos), Mods::NONE, "macos={macos}");
+            assert_eq!(
+                mods_for(RuneMods { cmd: true, ..PLAIN }, macos),
+                primary,
+                "synthetic cmd, macos={macos}"
+            );
+            assert_eq!(
+                mods_for(
+                    RuneMods {
+                        ctrl: true,
+                        ..PLAIN
+                    },
+                    macos
+                ),
+                secondary,
+                "ctrl only, macos={macos}"
+            );
+            assert_eq!(
+                mods_for(
+                    RuneMods {
+                        logo: true,
+                        ..PLAIN
+                    },
+                    macos
+                ),
+                secondary,
+                "logo only, macos={macos}"
+            );
+            assert_eq!(
+                mods_for(
+                    RuneMods {
+                        ctrl: true,
+                        logo: true,
+                        ..PLAIN
+                    },
+                    macos
+                ),
+                secondary,
+                "ctrl+logo without cmd, macos={macos}"
+            );
+            assert_eq!(
+                mods_for(
+                    RuneMods {
+                        cmd: true,
+                        ctrl: true,
+                        logo: true,
+                        shift: true,
+                        alt: true,
+                    },
+                    macos
+                ),
+                all,
+                "all modifiers, macos={macos}"
+            );
+        }
+
+        // macOS native ⌘ arrives as `cmd + logo`; off macOS that combination is primary + Meta.
+        let cmd_logo = RuneMods {
+            cmd: true,
+            logo: true,
+            ..PLAIN
+        };
+        assert_eq!(mods_for(cmd_logo, true), primary);
+        assert_eq!(mods_for(cmd_logo, false), primary_and_secondary);
+
+        // Linux/Windows native Ctrl arrives as `cmd + ctrl`; on macOS that combination is ⌘ + Ctrl.
+        let cmd_ctrl = RuneMods {
+            cmd: true,
+            ctrl: true,
+            ..PLAIN
+        };
+        assert_eq!(mods_for(cmd_ctrl, false), primary);
+        assert_eq!(mods_for(cmd_ctrl, true), primary_and_secondary);
+
+        // Host `mods` delegates to `mods_for` with `cfg!(target_os = "macos")`.
         assert_eq!(mods(PLAIN), Mods::NONE);
         assert_eq!(
             mods(RuneMods {
@@ -265,52 +361,16 @@ mod tests {
                 ctrl: !cfg!(target_os = "macos"),
                 ..PLAIN
             }),
-            Mods {
-                primary: true,
-                ..Mods::NONE
-            }
-        );
-        assert_eq!(
-            mods(RuneMods { cmd: true, ..PLAIN }),
-            Mods {
-                primary: true,
-                ..Mods::NONE
-            }
-        );
-        assert_eq!(
-            mods(RuneMods {
-                ctrl: true,
-                ..PLAIN
-            }),
-            Mods {
-                secondary: true,
-                ..Mods::NONE
-            }
-        );
-        assert_eq!(
-            mods(RuneMods {
-                logo: true,
-                ..PLAIN
-            }),
-            Mods {
-                secondary: true,
-                ..Mods::NONE
-            }
+            primary
         );
         assert_eq!(
             mods(RuneMods {
                 cmd: true,
-                ctrl: true,
-                logo: true,
-                shift: true,
-                alt: true,
+                logo: !cfg!(target_os = "macos"),
+                ctrl: cfg!(target_os = "macos"),
+                ..PLAIN
             }),
-            Mods {
-                shift: true,
-                primary: true,
-                alt: true,
-                secondary: true,
-            }
+            primary_and_secondary
         );
     }
 

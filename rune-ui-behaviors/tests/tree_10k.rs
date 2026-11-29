@@ -14,10 +14,10 @@ const FILES: usize = 100;
 const VISIBLE: usize = FOLDERS * (FILES + 1);
 const CMD: Mods = Mods {
     shift: false,
-    ctrl: false,
+    ctrl: !cfg!(target_os = "macos"),
     alt: false,
     cmd: true,
-    logo: true,
+    logo: cfg!(target_os = "macos"),
 };
 
 fn folder(f: usize) -> String {

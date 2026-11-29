@@ -34,10 +34,10 @@ const ALT: Mods = Mods {
 };
 const CMD: Mods = Mods {
     shift: false,
-    ctrl: false,
+    ctrl: !cfg!(target_os = "macos"),
     alt: false,
     cmd: true,
-    logo: true,
+    logo: cfg!(target_os = "macos"),
 };
 const MAC_CTRL: Mods = Mods {
     shift: false,
