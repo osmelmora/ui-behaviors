@@ -15,6 +15,8 @@ accessibility for the widgets of the [WAI-ARIA Authoring Practices], in Rust.
 </p>
 
 The pictures are from the gallery, which draws every widget plainly (`cargo gallery`, below).
+The gallery also builds for the web, and https://osmelmora.github.io/ui-behaviors/ runs it in a
+browser with WebGPU.
 
 ## Widgets
 
