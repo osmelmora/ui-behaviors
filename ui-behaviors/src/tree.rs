@@ -1296,7 +1296,11 @@ fn keymap<'a>(
         shift,
         primary,
         alt,
+        secondary,
     } = press.mods;
+    if secondary {
+        return Keyed::Pass;
+    }
     let once = |keyed| {
         if press.repeat { Keyed::Consume } else { keyed }
     };

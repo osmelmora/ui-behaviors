@@ -4,7 +4,10 @@ use std::num::NonZeroU32;
 
 use common::drive::{FRAME, SHIFT, focus, focused, key, node, plain, rect};
 use rune::accesskit::{Action as Ak, ActionData};
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, ScrollSpec, TouchPhase, Tx, col, el};
+use rune::{
+    Cx, El, Env, Key, KeyEvent, Mods, PhysicalInput, PhysicalKeyCode, Runtime, ScrollSpec,
+    TouchPhase, Tx, col, el,
+};
 use rune_ui_behaviors::{Slider, SliderState, ThumbSize, lens};
 use serde_json::{Value, json};
 use ui_behaviors::slider::{Grid, Steps};
@@ -18,6 +21,20 @@ const CMD: Mods = Mods {
     alt: false,
     cmd: true,
     logo: false,
+};
+const CTRL: Mods = Mods {
+    shift: false,
+    ctrl: true,
+    alt: false,
+    cmd: false,
+    logo: false,
+};
+const LOGO: Mods = Mods {
+    shift: false,
+    ctrl: false,
+    alt: false,
+    cmd: false,
+    logo: true,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -259,6 +276,41 @@ fn tab_order(rt: &mut Runtime<App>, mods: Mods, presses: usize) -> Vec<String> {
         .collect()
 }
 
+fn release_key(rt: &mut Runtime<App>, k: Key, mods: Mods) {
+    rt.key_up(KeyEvent { key: k, mods });
+    frame(rt);
+    frame(rt);
+}
+
+fn tap(rt: &mut Runtime<App>, k: Key) {
+    plain(rt, k.clone());
+    release_key(rt, k, Mods::default());
+}
+
+fn physical_key(
+    rt: &mut Runtime<App>,
+    code: PhysicalKeyCode,
+    k: Key,
+    mods: Mods,
+    pressed: bool,
+    repeat: bool,
+) {
+    rt.physical_key_input(
+        PhysicalInput::Key {
+            key: code,
+            mods,
+            pressed,
+            repeat,
+            text: None,
+            consumed_mods: Mods::default(),
+        },
+        KeyEvent { key: k, mods },
+        None,
+    );
+    frame(rt);
+    frame(rt);
+}
+
 #[test]
 fn quickstart_tab_reaches_the_thumb_and_an_arrow_changes_live_then_commits() {
     let mut rt = run(app(Show::Volume));
@@ -266,7 +318,9 @@ fn quickstart_tab_reaches_the_thumb_and_an_arrow_changes_live_then_commits() {
     plain(&mut rt, Key::Tab);
     assert_eq!(focused(&rt), "volume/thumb/0(ring)");
     plain(&mut rt, Key::Right);
-    assert_eq!(take(&mut rt), ["change 0 [36.0]", "commit 0 [36.0]"]);
+    assert_eq!(take(&mut rt), ["change 0 [36.0]"]);
+    release_key(&mut rt, Key::Right, Mods::default());
+    assert_eq!(take(&mut rt), ["commit 0 [36.0]"]);
     let thumb = node(&rt, "volume/thumb/0");
     assert_eq!(
         (
@@ -316,12 +370,12 @@ fn a_thumb_reads_its_own_bounds_and_its_neighbours_follow_a_move() {
     assert_eq!(node(&rt, "price/thumb/1")["name"], "Maximum price");
     assert_eq!(node(&rt, "price/thumb/1")["value"], "$300");
     focus(&mut rt, "price/thumb/0");
-    plain(&mut rt, Key::Right);
+    tap(&mut rt, Key::Right);
     assert_eq!(
         range(&rt, "price/thumb/1"),
         json!([300.0, 115.0, 500.0, 5.0])
     );
-    plain(&mut rt, Key::End);
+    tap(&mut rt, Key::End);
     assert_eq!(range(&rt, "price/thumb/0"), json!([290.0, 0.0, 290.0, 5.0]));
     assert_eq!(
         take(&mut rt)[2..],
@@ -349,6 +403,7 @@ fn the_thumbs_keys_take_a_custom_large_step_and_a_vertical_slider_ignores_right_
         (Key::End, Mods::default(), 12.0),
     ] {
         key(&mut rt, k.clone(), mods);
+        release_key(&mut rt, k.clone(), mods);
         assert_eq!(value(&rt), expected, "{k:?} {mods:?}");
     }
     assert_eq!(node(&rt, "gain/thumb/0")["value"], "+12.0 dB");
@@ -367,11 +422,11 @@ fn keys_at_a_bound_are_still_the_thumbs_and_never_scroll_the_page() {
     s.scroll = true;
     let mut rt = run(s);
     focus(&mut rt, "volume/thumb/0");
-    plain(&mut rt, Key::Home);
+    tap(&mut rt, Key::Home);
     take(&mut rt);
     let top = rect(&rt, "marker")[1];
     for k in [Key::Down, Key::PageDown, Key::Home, Key::Left] {
-        plain(&mut rt, k);
+        tap(&mut rt, k);
     }
     for _ in 0..20 {
         frame(&mut rt);
@@ -389,7 +444,7 @@ fn right_to_left_reverses_a_horizontal_sliders_arrows_and_its_pointer() {
     s.dir = RTL;
     let mut rt = run(s);
     focus(&mut rt, "price/thumb/0");
-    plain(&mut rt, Key::Left);
+    tap(&mut rt, Key::Left);
     assert_eq!(range(&rt, "price/thumb/0")[0], 105.0);
     take(&mut rt);
     let lo = center(&rt, "price/thumb/0");
@@ -668,10 +723,100 @@ fn a_callback_that_resets_the_slider_leaves_the_commit_its_own_snapshot() {
     let mut s = app(Show::Volume);
     s.reset_on_change = true;
     let mut rt = run(s);
-    focus(&mut rt, "volume/thumb/0");
-    plain(&mut rt, Key::Right);
+    assert!(rt.accessibility_action("volume/thumb/0", Ak::Increment, None));
+    frame(&mut rt);
+    frame(&mut rt);
     assert_eq!(take(&mut rt), ["change 0 [36.0]", "commit 0 [36.0]"]);
     assert_eq!(range(&rt, "volume/thumb/0")[0], 0.0);
+
+    // On a keyboard step, resetting during `on_change` ends the pending key gesture so the
+    // later key-up commits nothing, matching a drag reset.
+    let mut s = app(Show::Volume);
+    s.reset_on_change = true;
+    let mut rt = run(s);
+    focus(&mut rt, "volume/thumb/0");
+    tap(&mut rt, Key::Right);
+    assert_eq!(take(&mut rt), ["change 0 [36.0]"]);
+    assert_eq!(range(&rt, "volume/thumb/0")[0], 0.0);
+}
+
+#[test]
+fn a_held_key_commits_once_on_release_and_blur_commits_without_double_committing() {
+    let mut rt = run(app(Show::Volume));
+    focus(&mut rt, "volume/thumb/0");
+
+    physical_key(
+        &mut rt,
+        PhysicalKeyCode::ArrowRight,
+        Key::Right,
+        Mods::default(),
+        true,
+        false,
+    );
+    physical_key(
+        &mut rt,
+        PhysicalKeyCode::ArrowRight,
+        Key::Right,
+        Mods::default(),
+        true,
+        true,
+    );
+    physical_key(
+        &mut rt,
+        PhysicalKeyCode::ArrowRight,
+        Key::Right,
+        Mods::default(),
+        true,
+        true,
+    );
+    assert_eq!(
+        take(&mut rt),
+        ["change 0 [36.0]", "change 0 [37.0]", "change 0 [38.0]"],
+        "repeats fire on_change live without committing"
+    );
+    physical_key(
+        &mut rt,
+        PhysicalKeyCode::ArrowRight,
+        Key::Right,
+        Mods::default(),
+        false,
+        false,
+    );
+    assert_eq!(take(&mut rt), ["commit 0 [38.0]"]);
+
+    // Returning to the starting value before key-up commits nothing.
+    plain(&mut rt, Key::Right);
+    plain(&mut rt, Key::Left);
+    release_key(&mut rt, Key::Left, Mods::default());
+    assert_eq!(take(&mut rt), ["change 0 [39.0]", "change 0 [38.0]"]);
+
+    // Tabbing away before key-up commits once on blur, and the late release does not repeat it.
+    plain(&mut rt, Key::Right);
+    assert_eq!(take(&mut rt), ["change 0 [39.0]"]);
+    plain(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), "after(ring)");
+    assert_eq!(take(&mut rt), ["commit 0 [39.0]"]);
+    release_key(&mut rt, Key::Right, Mods::default());
+    assert!(take(&mut rt).is_empty());
+}
+
+#[test]
+fn secondary_modifier_and_newly_forwarded_keys_reach_the_app_untouched() {
+    let mut rt = run(app(Show::Volume));
+    focus(&mut rt, "volume/thumb/0");
+    for (k, mods, expected) in [
+        (Key::Right, CTRL, "app Right"),
+        (Key::Up, LOGO, "app Up"),
+        (Key::Backspace, Mods::default(), "app Backspace"),
+        (Key::Delete, Mods::default(), "app Delete"),
+        (Key::Function(1), Mods::default(), "app Function(1)"),
+        (Key::Function(12), Mods::default(), "app Function(12)"),
+    ] {
+        key(&mut rt, k.clone(), mods);
+        release_key(&mut rt, k, mods);
+        assert_eq!(take(&mut rt), [expected]);
+    }
+    assert_eq!(range(&rt, "volume/thumb/0")[0], 35.0);
 }
 
 #[test]
@@ -679,7 +824,7 @@ fn the_default_value_text_has_the_grids_decimals() {
     let mut rt = run(app(Show::Fine));
     assert_eq!(node(&rt, "fine/thumb/0")["value"], "0.2");
     focus(&mut rt, "fine/thumb/0");
-    plain(&mut rt, Key::Right);
+    tap(&mut rt, Key::Right);
     assert_eq!(node(&rt, "fine/thumb/0")["value"], "0.3");
     assert_eq!(
         node(&rt, "fine/thumb/0")["name"],
@@ -790,7 +935,7 @@ fn hide_the_slider_and_release(rt: &mut Runtime<App>) {
 
 fn key_at_step_and_thumb_drag(rt: &mut Runtime<App>) -> [Vec<String>; 3] {
     focus(rt, "volume/thumb/0");
-    plain(rt, Key::Right);
+    tap(rt, Key::Right);
     let key = take(rt);
     rt.accessibility_action("volume/thumb/0", Ak::Increment, None);
     frame(rt);

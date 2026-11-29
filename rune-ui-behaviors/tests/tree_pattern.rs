@@ -501,6 +501,7 @@ fn press(ev: &KeyEvent, now: f64) -> Option<KeyPress<'_>> {
         shift: ev.mods.shift,
         primary: ev.mods.cmd,
         alt: ev.mods.alt,
+        secondary: false,
     };
     Some(KeyPress {
         key,
@@ -600,6 +601,7 @@ fn plain_view(s: &Plain, _: &mut Cx<Plain>) -> El {
                             shift: tx.mods().shift,
                             primary: tx.mods().cmd,
                             alt: tx.mods().alt,
+                            secondary: false,
                         };
                         plain_apply(
                             s,

@@ -26,11 +26,7 @@ Empty/
 Zucchini
 ";
 
-const PLAIN: Mods = Mods {
-    shift: false,
-    primary: false,
-    alt: false,
-};
+const PLAIN: Mods = Mods::NONE;
 const SHIFT: Mods = Mods {
     shift: true,
     ..PLAIN

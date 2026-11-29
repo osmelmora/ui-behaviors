@@ -183,10 +183,11 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
             shift,
             primary,
             alt,
+            secondary,
         } = press.mods;
-        let plain = !shift && !primary && !alt;
+        let plain = !shift && !primary && !alt && !secondary;
         let opening = match press.key {
-            KeyName::Down if alt && !shift && !primary => Some(OpeningKey::AltDown),
+            KeyName::Down if alt && !shift && !primary && !secondary => Some(OpeningKey::AltDown),
             KeyName::Enter if plain => Some(OpeningKey::Enter),
             KeyName::Space if plain => Some(OpeningKey::Space),
             KeyName::Down if plain => Some(OpeningKey::Down),
@@ -227,14 +228,15 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
             shift,
             primary,
             alt,
+            secondary,
         } = press.mods;
-        let plain = !shift && !primary && !alt;
+        let plain = !shift && !primary && !alt && !secondary;
         match press.key {
-            KeyName::Escape if !primary && !alt => Outcome {
+            KeyName::Escape if !primary && !alt && !secondary => Outcome {
                 handled: true,
                 ..self.close(popup, CloseReason::Escape)
             },
-            KeyName::Tab if !primary && !alt => self.close(
+            KeyName::Tab if !primary && !alt && !secondary => self.close(
                 popup,
                 CloseReason::Tab(if shift {
                     Direction::Backward
@@ -245,7 +247,7 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
             KeyName::Enter | KeyName::Space if plain => {
                 self.choose_active(rows, popup, press.repeat)
             }
-            KeyName::Up if alt && !shift && !primary => {
+            KeyName::Up if alt && !shift && !primary && !secondary => {
                 self.choose_active(rows, popup, press.repeat)
             }
             _ => {

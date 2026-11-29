@@ -941,12 +941,11 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         press: &KeyPress<'_>,
         page: NonZeroUsize,
     ) -> Outcome<K> {
-        const PLAIN: Mods = Mods {
-            shift: false,
-            primary: false,
-            alt: false,
-        };
+        const PLAIN: Mods = Mods::NONE;
         const ALT: Mods = Mods { alt: true, ..PLAIN };
+        if press.mods.secondary {
+            return Outcome::new(false);
+        }
         let page = |direction| Navigation::Page {
             direction,
             stride: page,

@@ -95,12 +95,12 @@ type Callback<S> = Rc<dyn Fn(&mut S, Change, &mut Tx)>;
 /// where needed, in `view` and in a handler that sets the values.
 ///
 /// Every thumb is a Tab stop with real focus, with Full Keyboard Access on or off.
-/// `ui-behaviors` owns every key through a handler on each thumb: all four arrows, Shift with an
+/// `ui-behaviors` owns every key through handlers on each thumb: all four arrows, Shift with an
 /// arrow and the Page keys by the large step, Home and End to the thumb's own bounds. A key
-/// with the primary modifier reaches the app. Rune's step handler carries only assistive
-/// technology's Increment and Decrement. A value assistive technology sets lands where a
-/// pointer at that value would: on the grid's nearest step, the greater of two equally near,
-/// and within the thumb's bounds.
+/// with the primary or secondary modifier reaches the app. Rune's step handler carries only
+/// assistive technology's Increment and Decrement. A value assistive technology sets lands
+/// where a pointer at that value would: on the grid's nearest step, the greater of two equally
+/// near, and within the thumb's bounds.
 ///
 /// A press on the track moves the nearest thumb there and drags it; a press on a thumb drags
 /// it from where it was grabbed. Either focuses that thumb without the ring. Escape or a
@@ -112,8 +112,9 @@ type Callback<S> = Rc<dyn Fn(&mut S, Change, &mut Tx)>;
 /// [`Slider::on_change`], and then that input acts.
 ///
 /// [`Slider::on_change`] hears every change live. [`Slider::on_commit`] hears a released
-/// drag that changed the values, and every key or assistive-technology step that did: Rune
-/// has no key-up, so a held key commits on each repeat, unlike vercel's one commit per press.
+/// drag that changed the values, a released or blurred keyboard gesture that changed them, and
+/// every assistive-technology step that did. A held repeating key changes live on each repeat
+/// and commits once when the key comes up or focus leaves the thumb.
 pub struct Slider<S> {
     wiring: Wiring<S>,
     size: ThumbSize,
@@ -246,8 +247,9 @@ impl<S: 'static> Slider<S> {
         self
     }
 
-    /// Called when values a user changed stand: a released drag that changed them, and each
-    /// key or assistive-technology step that did. After that change's [`Slider::on_change`].
+    /// Called when values a user changed stand: a released drag, a released or blurred
+    /// keyboard gesture, or an assistive-technology step that changed them. After that
+    /// change's [`Slider::on_change`].
     pub fn on_commit(mut self, callback: impl Fn(&mut S, Change, &mut Tx) + 'static) -> Self {
         self.wiring.commit = Some(Rc::new(callback));
         self
@@ -311,7 +313,8 @@ impl<S: 'static> Slider<S> {
     }
 
     /// Disables or enables every thumb. Disabling mid-drag puts the values from before the
-    /// press back, through [`Slider::on_change`], and commits nothing.
+    /// press back, through [`Slider::on_change`], and commits nothing. Disabling while a
+    /// keyboard step is still uncommitted commits it through [`Slider::on_commit`].
     pub fn set_disabled(&self, s: &mut S, disabled: bool, tx: &mut Tx) {
         let (_, state) = (self.wiring.lens.split)(s);
         let out = state.model.set_disabled(disabled);
@@ -367,6 +370,8 @@ impl<S: 'static> Slider<S> {
         };
         let id = thumb.id;
         let key = self.wiring.clone();
+        let key_up = self.wiring.clone();
+        let blur = self.wiring.clone();
         let step = self.wiring.clone();
         let set = self.wiring.clone();
         let drag = self.wiring.clone();
@@ -385,6 +390,12 @@ impl<S: 'static> Slider<S> {
             .range_step(model.grid().step())
             .a11y_value(text)
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| key.key(s, id, ev, tx, dir))
+            .on_key_up(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| key_up.key_up(s, id, ev, tx))
+            .on_focus_change(move |s: &mut S, focused, tx: &mut Tx| {
+                if !focused {
+                    blur.blur(s, id, tx);
+                }
+            })
             .on_step(move |s: &mut S, delta, tx: &mut Tx| step.assistive_step(s, id, delta, tx))
             .on_set_value(move |s: &mut S, value, tx: &mut Tx| set.assistive_set(s, id, value, tx))
             .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
@@ -409,6 +420,19 @@ impl<S: 'static> Wiring<S> {
         };
         let out = (self.lens.split)(s).1.model.on_key(thumb, &press, dir);
         self.carry(s, out, tx)
+    }
+
+    fn key_up(&self, s: &mut S, thumb: ThumbId, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        let Some(release) = keys::release(ev, tx) else {
+            return false;
+        };
+        let out = (self.lens.split)(s).1.model.on_key_up(thumb, &release);
+        self.carry(s, out, tx)
+    }
+
+    fn blur(&self, s: &mut S, thumb: ThumbId, tx: &mut Tx) {
+        let out = (self.lens.split)(s).1.model.on_blur(thumb);
+        self.carry(s, out, tx);
     }
 
     fn assistive_step(&self, s: &mut S, thumb: ThumbId, delta: i32, tx: &mut Tx) {

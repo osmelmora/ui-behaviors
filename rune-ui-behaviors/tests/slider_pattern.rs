@@ -45,6 +45,8 @@ enum NegativeControl {
     /// Right in every way the check reaches first, but a set value reaches only `on_step`,
     /// which Rune hands a count of steps rounded half away from zero.
     SetValueAsSteps,
+    /// Commits immediately on every key-down instead of waiting for key-up or blur.
+    CommitOnKeyDown,
 }
 
 struct App {
@@ -53,6 +55,7 @@ struct App {
     vertical: bool,
     broken: Option<NegativeControl>,
     hand_built: Vec<f64>,
+    hand_built_key_before: Option<Vec<f64>>,
     disabled: bool,
     changes: usize,
     commits: usize,
@@ -111,7 +114,7 @@ fn hand_built_bounds(s: &App, i: usize) -> (f64, f64) {
     (lower, upper)
 }
 
-fn hand_built_to(s: &mut App, i: usize, target: f64, tx: &mut Tx) {
+fn hand_built_to(s: &mut App, i: usize, target: f64, tx: &mut Tx, from_key: bool) {
     tx.instant();
     let (lower, upper) = match s.broken {
         Some(NegativeControl::Crossing) => (0.0, 100.0),
@@ -119,14 +122,28 @@ fn hand_built_to(s: &mut App, i: usize, target: f64, tx: &mut Tx) {
     };
     let next = target.clamp(lower, upper);
     if next != s.hand_built[i] {
+        let defer = from_key && s.broken != Some(NegativeControl::CommitOnKeyDown);
+        if defer && s.hand_built_key_before.is_none() {
+            s.hand_built_key_before = Some(s.hand_built.clone());
+        }
         s.hand_built[i] = next;
         s.changes += 1;
+        if !defer {
+            s.commits += 1;
+        }
+    }
+}
+
+fn hand_built_commit_key(s: &mut App) {
+    if let Some(before) = s.hand_built_key_before.take()
+        && s.hand_built != before
+    {
         s.commits += 1;
     }
 }
 
 fn hand_built_key(s: &mut App, i: usize, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if ev.mods.cmd {
+    if ev.mods.cmd || ev.mods.ctrl || ev.mods.logo {
         return false;
     }
     let large = if ev.mods.shift { 10.0 } else { 1.0 };
@@ -140,8 +157,30 @@ fn hand_built_key(s: &mut App, i: usize, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::End => f64::MAX,
         _ => return false,
     };
-    hand_built_to(s, i, target, tx);
+    hand_built_to(s, i, target, tx, true);
     true
+}
+
+fn hand_built_key_up(s: &mut App, ev: &KeyEvent) -> bool {
+    let slider_key = matches!(
+        ev.key,
+        Key::Up
+            | Key::Down
+            | Key::Left
+            | Key::Right
+            | Key::PageUp
+            | Key::PageDown
+            | Key::Home
+            | Key::End
+    );
+    if !slider_key {
+        return false;
+    }
+    if s.hand_built_key_before.is_some() {
+        hand_built_commit_key(s);
+        return true;
+    }
+    !(ev.mods.cmd || ev.mods.ctrl || ev.mods.logo)
 }
 
 fn hand_built(s: &App, broken: NegativeControl, track: El) -> El {
@@ -171,19 +210,38 @@ fn hand_built(s: &App, broken: NegativeControl, track: El) -> El {
             NegativeControl::VerticalOnRunesKeys => thumb
                 .dir(Direction::Rtl)
                 .on_key(|_: &mut App, _: &KeyEvent, _: &mut Tx| false)
+                .on_key_up(|s: &mut App, ev: &KeyEvent, _: &mut Tx| hand_built_key_up(s, ev))
+                .on_focus_change(|s: &mut App, focused, _: &mut Tx| {
+                    if !focused {
+                        hand_built_commit_key(s);
+                    }
+                })
                 .on_step(move |s: &mut App, d, tx: &mut Tx| {
-                    hand_built_to(s, i, s.hand_built[i] + f64::from(d), tx)
+                    hand_built_to(s, i, s.hand_built[i] + f64::from(d), tx, tx.by_keys())
                 })
                 .on_step_limit(move |s: &mut App, end, tx: &mut Tx| {
-                    hand_built_to(s, i, if end { f64::MAX } else { f64::MIN }, tx)
+                    hand_built_to(
+                        s,
+                        i,
+                        if end { f64::MAX } else { f64::MIN },
+                        tx,
+                        tx.by_keys(),
+                    )
                 }),
             NegativeControl::Crossing
             | NegativeControl::UnguardedDisabled
-            | NegativeControl::SetValueAsSteps => thumb
+            | NegativeControl::SetValueAsSteps
+            | NegativeControl::CommitOnKeyDown => thumb
                 .on_key(move |s: &mut App, ev: &KeyEvent, tx: &mut Tx| hand_built_key(s, i, ev, tx))
+                .on_key_up(|s: &mut App, ev: &KeyEvent, _: &mut Tx| hand_built_key_up(s, ev))
+                .on_focus_change(|s: &mut App, focused, _: &mut Tx| {
+                    if !focused {
+                        hand_built_commit_key(s);
+                    }
+                })
                 .on_step(move |s: &mut App, d, tx: &mut Tx| {
                     if !tx.by_keys() {
-                        hand_built_to(s, i, s.hand_built[i] + f64::from(d), tx);
+                        hand_built_to(s, i, s.hand_built[i] + f64::from(d), tx, false);
                     }
                 }),
         };
@@ -216,6 +274,7 @@ fn run(c: &Config, broken: Option<NegativeControl>, full_keyboard_access: bool) 
         vertical: c.vertical,
         broken,
         hand_built: c.values.clone(),
+        hand_built_key_before: None,
         disabled: c.disabled,
         changes: 0,
         commits: 0,
@@ -380,6 +439,15 @@ fn a_slider_that_takes_a_set_value_as_steps_fails() {
         &config(0.0, 100.0, 1.0, &[50.0]),
         NegativeControl::SetValueAsSteps,
         "AT SetValue halfway between two steps on level/thumb/0",
+    );
+}
+
+#[test]
+fn a_slider_that_commits_on_key_down_fails() {
+    fails_at(
+        &config(0.0, 100.0, 1.0, &[50.0]),
+        NegativeControl::CommitOnKeyDown,
+        "Up on level/thumb/0: commit callbacks",
     );
 }
 

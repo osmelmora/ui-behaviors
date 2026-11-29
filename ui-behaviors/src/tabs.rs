@@ -205,8 +205,9 @@ fn keymap(press: &KeyPress<'_>, orientation: Orientation, dir: LayoutDirection) 
         shift,
         primary,
         alt,
+        secondary,
     } = press.mods;
-    if shift || primary || alt {
+    if shift || primary || alt || secondary {
         return Keyed::Pass;
     }
     if let Some(step) = Step::from_key(press.key, orientation, dir) {
@@ -544,9 +545,13 @@ mod tests {
             alt: true,
             ..Mods::default()
         };
+        let secondary = Mods {
+            secondary: true,
+            ..Mods::default()
+        };
         let rows = rows("A B- C D");
         let mut tabs = Tabs::new(None);
-        for mods in [shift, primary, alt] {
+        for mods in [shift, primary, alt, secondary] {
             for key in [
                 Right,
                 Down,

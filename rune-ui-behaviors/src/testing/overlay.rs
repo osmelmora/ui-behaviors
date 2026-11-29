@@ -1,4 +1,4 @@
-use rune::{Key, KeyEvent, Mods, Runtime};
+use rune::{Key, KeyEvent, Mods, PhysicalInput, PhysicalKeyCode, Runtime};
 use serde_json::Value;
 
 use super::{
@@ -182,6 +182,42 @@ impl<'a, S: 'static> PatternRun<'a, S> {
 
     pub(super) fn key(&mut self, step: &str, key: Key, mods: Mods) -> Result<Value, PatternError> {
         self.rt.key(KeyEvent { key, mods });
+        self.rt.frame(FRAME);
+        self.settle(step)
+    }
+
+    pub(super) fn key_up(
+        &mut self,
+        step: &str,
+        key: Key,
+        mods: Mods,
+    ) -> Result<Value, PatternError> {
+        self.rt.key_up(KeyEvent { key, mods });
+        self.rt.frame(FRAME);
+        self.settle(step)
+    }
+
+    pub(super) fn physical_key(
+        &mut self,
+        step: &str,
+        code: PhysicalKeyCode,
+        key: Key,
+        mods: Mods,
+        pressed: bool,
+        repeat: bool,
+    ) -> Result<Value, PatternError> {
+        self.rt.physical_key_input(
+            PhysicalInput::Key {
+                key: code,
+                mods,
+                pressed,
+                repeat,
+                text: None,
+                consumed_mods: Mods::default(),
+            },
+            KeyEvent { key, mods },
+            None,
+        );
         self.rt.frame(FRAME);
         self.settle(step)
     }
