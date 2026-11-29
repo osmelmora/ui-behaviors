@@ -7,7 +7,7 @@ use ui_behaviors::{ActivationSelection, Announcement, Effect, KeyName, KeyPress,
 const PRIMARY_SHIFT: Mods = Mods {
     shift: true,
     primary: true,
-    alt: false,
+    ..Mods::NONE
 };
 
 struct Step {

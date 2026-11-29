@@ -644,8 +644,9 @@ where
             shift,
             primary,
             alt,
+            secondary,
         } = press.mods;
-        let plain = !shift && !primary && !alt;
+        let plain = !shift && !primary && !alt && !secondary;
         let Some(state) = self.tree(popup).level_mut(depth) else {
             return Outcome::passed();
         };
@@ -655,12 +656,12 @@ where
             LayoutDirection::RightToLeft => (KeyName::Left, KeyName::Right),
         };
         match press.key {
-            KeyName::Escape if !primary && !alt && depth == 0 => Outcome {
+            KeyName::Escape if !primary && !alt && !secondary && depth == 0 => Outcome {
                 consume: true,
                 ..self.close(popup, CloseReason::Escape)
             },
-            KeyName::Escape if !primary && !alt => self.close_level(popup, depth),
-            KeyName::Tab if !primary && !alt => self.close(
+            KeyName::Escape if !primary && !alt && !secondary => self.close_level(popup, depth),
+            KeyName::Tab if !primary && !alt && !secondary => self.close(
                 popup,
                 CloseReason::Tab(if shift {
                     Direction::Backward

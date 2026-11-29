@@ -1,11 +1,19 @@
 use rune::accesskit::{Action as Ak, ActionData};
-use rune::{Key, Mods, Runtime};
+use rune::{Key, Mods, PhysicalKeyCode, Runtime};
 use serde_json::Value;
 
 use super::overlay::{PLAIN, PatternRun, SHIFT};
 use super::{ExpectedOrientation, PatternError, PatternReport, bounds, states};
 
 const CMD: Mods = Mods { cmd: true, ..PLAIN };
+const CTRL: Mods = Mods {
+    ctrl: true,
+    ..PLAIN
+};
+const LOGO: Mods = Mods {
+    logo: true,
+    ..PLAIN
+};
 
 /// A slider between two focusable sentinels: each thumb a Tab stop, every arrow stepping by
 /// one, Shift with an arrow and the Page keys by the large step, Home and End to the thumb's
@@ -347,6 +355,8 @@ impl<'a, 'p, S: 'static> SliderCheck<'a, 'p, S> {
                 ("PageDown", Key::PageDown, PLAIN, To::By(-large), true),
                 ("PageUp", Key::PageUp, PLAIN, To::By(large), true),
                 ("Cmd+Up", Key::Up, CMD, To::By(0), false),
+                ("Ctrl+Up", Key::Up, CTRL, To::By(0), false),
+                ("Logo+Up", Key::Up, LOGO, To::By(0), false),
                 ("Home", Key::Home, PLAIN, To::Lower, true),
                 (
                     "Down at the lower bound",
@@ -359,11 +369,94 @@ impl<'a, 'p, S: 'static> SliderCheck<'a, 'p, S> {
                 ("Up at the upper bound", Key::Up, PLAIN, To::By(1), true),
             ] {
                 let step = format!("{label} on {key}");
+                let before = self.expected_ticks[i];
                 let next = self.target(i, to);
-                self.run.key(&step, k, mods)?;
-                self.moved(i, next, commits);
+                self.run.key(&step, k.clone(), mods)?;
+                self.moved(i, next, false);
                 self.expect(&step)?;
                 self.run.focused(&step, &key, true)?;
+                let up_step = format!("release {label} on {key}");
+                self.run.key_up(&up_step, k, mods)?;
+                if commits && self.expected_ticks[i] != before {
+                    self.commits += 1;
+                }
+                self.expect(&up_step)?;
+                self.run.focused(&up_step, &key, true)?;
+            }
+
+            let (lower, upper) = self.bounds(i);
+            if upper - lower >= 2 {
+                let hold_start = format!("hold Down on {key}");
+                let first = self.target(i, To::By(-1));
+                self.run.physical_key(
+                    &hold_start,
+                    PhysicalKeyCode::ArrowDown,
+                    Key::Down,
+                    PLAIN,
+                    true,
+                    false,
+                )?;
+                self.moved(i, first, false);
+                self.expect(&hold_start)?;
+
+                let repeat_step = format!("repeat Down on {key}");
+                let second = self.target(i, To::By(-1));
+                self.run.physical_key(
+                    &repeat_step,
+                    PhysicalKeyCode::ArrowDown,
+                    Key::Down,
+                    PLAIN,
+                    true,
+                    true,
+                )?;
+                self.moved(i, second, false);
+                self.expect(&repeat_step)?;
+
+                let release_step = format!("release held Down on {key}");
+                self.run.physical_key(
+                    &release_step,
+                    PhysicalKeyCode::ArrowDown,
+                    Key::Down,
+                    PLAIN,
+                    false,
+                    false,
+                )?;
+                self.commits += 1;
+                self.expect(&release_step)?;
+            }
+
+            if upper - lower >= 1 {
+                let (away_key, back_key, away_delta) = if self.expected_ticks[i] < upper {
+                    (Key::Up, Key::Down, 1)
+                } else {
+                    (Key::Down, Key::Up, -1)
+                };
+                let away_step = format!("step away before returning on {key}");
+                let away = self.target(i, To::By(away_delta));
+                self.run.key(&away_step, away_key.clone(), PLAIN)?;
+                self.moved(i, away, false);
+                self.expect(&away_step)?;
+
+                let back_step = format!("step back to start on {key}");
+                let back = self.target(i, To::By(-away_delta));
+                self.run.key(&back_step, back_key.clone(), PLAIN)?;
+                self.moved(i, back, false);
+                self.expect(&back_step)?;
+
+                let release_step = format!("release after returning to start on {key}");
+                self.run.key_up(&release_step, back_key, PLAIN)?;
+                self.expect(&release_step)?;
+
+                let blur_down = format!("step before blur on {key}");
+                let moved = self.target(i, To::By(away_delta));
+                self.run.key(&blur_down, away_key, PLAIN)?;
+                self.moved(i, moved, false);
+                self.expect(&blur_down)?;
+
+                let blur_step = format!("blur {key} commits pending key step");
+                self.run.focus(&blur_step, &self.p.before_key)?;
+                self.commits += 1;
+                self.expect(&blur_step)?;
             }
         }
         Ok(())
@@ -520,6 +613,8 @@ impl<'a, 'p, S: 'static> SliderCheck<'a, 'p, S> {
         let key = self.p.thumbs[0].key.clone();
         self.run.focus(&format!("focus {key}"), &key)?;
         self.run.key("Home before a thumb drag", Key::Home, PLAIN)?;
+        self.run
+            .key_up("release Home before a thumb drag", Key::Home, PLAIN)?;
         let lower = self.target(0, To::Lower);
         self.moved(0, lower, true);
         let tree = self.expect("Home before a thumb drag")?;

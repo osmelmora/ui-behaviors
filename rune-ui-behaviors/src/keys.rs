@@ -2,14 +2,10 @@ use std::fmt::Display;
 
 use rune::{Direction, Key, KeyEvent, Tx};
 use ui_behaviors::overlay::{Edge, FocusAt, Part, PopupId};
-use ui_behaviors::{KeyName, KeyPress, LayoutDirection, Mods};
+use ui_behaviors::{KeyName, KeyPress, KeyRelease, LayoutDirection, Mods};
 
-/// Control without ⌘ (macOS) and the logo key alone are never ours.
-pub(crate) fn press<'a>(ev: &'a KeyEvent, tx: &Tx) -> Option<KeyPress<'a>> {
-    if (ev.mods.ctrl || ev.mods.logo) && !ev.mods.cmd {
-        return None;
-    }
-    let key = match &ev.key {
+fn key_name(key: &Key) -> Option<KeyName<'_>> {
+    Some(match key {
         Key::Up => KeyName::Up,
         Key::Down => KeyName::Down,
         Key::Left => KeyName::Left,
@@ -21,24 +17,53 @@ pub(crate) fn press<'a>(ev: &'a KeyEvent, tx: &Tx) -> Option<KeyPress<'a>> {
         Key::Enter => KeyName::Enter,
         Key::Escape => KeyName::Escape,
         Key::Tab => KeyName::Tab,
+        Key::Backspace => KeyName::Backspace,
+        Key::Delete => KeyName::Delete,
+        Key::Function(1) => KeyName::F1,
+        Key::Function(2) => KeyName::F2,
+        Key::Function(3) => KeyName::F3,
+        Key::Function(4) => KeyName::F4,
+        Key::Function(5) => KeyName::F5,
+        Key::Function(6) => KeyName::F6,
+        Key::Function(7) => KeyName::F7,
+        Key::Function(8) => KeyName::F8,
+        Key::Function(9) => KeyName::F9,
+        Key::Function(10) => KeyName::F10,
+        Key::Function(11) => KeyName::F11,
+        Key::Function(12) => KeyName::F12,
         // Space arrives as text natively, ⌘Space too; scripts send `Command(' ')`.
         Key::Text(t) if t == " " => KeyName::Space,
         Key::Command(' ') => KeyName::Space,
         Key::Text(t) => KeyName::Text(t),
         Key::Command(c) => KeyName::Shortcut(*c),
         _ => return None,
-    };
+    })
+}
+
+/// Maps Rune's key-down event to [`KeyPress`], preserving [`Mods::secondary`] so widgets can
+/// bind or pass through Control (macOS) and Meta (elsewhere).
+pub(crate) fn press<'a>(ev: &'a KeyEvent, tx: &Tx) -> Option<KeyPress<'a>> {
     Some(KeyPress {
-        key,
+        key: key_name(&ev.key)?,
         mods: mods(ev.mods),
         repeat: tx.key_repeat(),
         now: tx.clock(),
     })
 }
 
+/// Maps Rune's key-up event to [`KeyRelease`].
+pub(crate) fn release<'a>(ev: &'a KeyEvent, tx: &Tx) -> Option<KeyRelease<'a>> {
+    Some(KeyRelease {
+        key: key_name(&ev.key)?,
+        mods: mods(ev.mods),
+        now: tx.clock(),
+    })
+}
+
 /// [`press`], plus Control on text without ⌘ as the primary modifier, for what selects several
-/// rows: macOS sends Ctrl+A and Ctrl+Space as `Text` with only `ctrl`, which [`press`] leaves
-/// to the app. Off macOS Control already arrives with `cmd`, so this changes nothing there.
+/// rows: macOS sends Ctrl+A and Ctrl+Space as `Text` with only `ctrl`, which [`press`] marks
+/// with `secondary` and leaves to the app. Off macOS Control already arrives with `cmd`, so
+/// this changes nothing there.
 pub(crate) fn press_with_control<'a>(ev: &'a KeyEvent, tx: &Tx) -> Option<KeyPress<'a>> {
     if !(ev.mods.ctrl && !ev.mods.cmd && !ev.mods.logo) {
         return press(ev, tx);
@@ -58,6 +83,7 @@ pub(crate) fn press_with_control<'a>(ev: &'a KeyEvent, tx: &Tx) -> Option<KeyPre
         key,
         mods: Mods {
             primary: true,
+            secondary: false,
             ..mods(ev.mods)
         },
         repeat: tx.key_repeat(),
@@ -73,10 +99,20 @@ pub(crate) fn rune_dir(dir: LayoutDirection) -> Direction {
 }
 
 pub(crate) fn mods(m: rune::Mods) -> Mods {
+    let secondary = if m.cmd {
+        if cfg!(target_os = "macos") {
+            m.ctrl
+        } else {
+            m.logo
+        }
+    } else {
+        m.ctrl || m.logo
+    };
     Mods {
         shift: m.shift,
         primary: m.cmd,
         alt: m.alt,
+        secondary,
     }
 }
 
@@ -202,4 +238,137 @@ pub(crate) fn focus_at(focused: Option<&str>) -> FocusAt<'_> {
         Part::Other
     };
     FocusAt::Element { key, part }
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Cx, Env, Key, KeyEvent, Mods as RuneMods, Runtime, Tx, el};
+    use ui_behaviors::{KeyName, Mods};
+
+    use super::{mods, press, press_with_control, release};
+
+    const PLAIN: RuneMods = RuneMods {
+        shift: false,
+        ctrl: false,
+        alt: false,
+        cmd: false,
+        logo: false,
+    };
+
+    #[test]
+    fn mods_maps_secondary_across_platform_and_synthetic_combos() {
+        assert_eq!(mods(PLAIN), Mods::NONE);
+        assert_eq!(
+            mods(RuneMods {
+                cmd: true,
+                logo: cfg!(target_os = "macos"),
+                ctrl: !cfg!(target_os = "macos"),
+                ..PLAIN
+            }),
+            Mods {
+                primary: true,
+                ..Mods::NONE
+            }
+        );
+        assert_eq!(
+            mods(RuneMods { cmd: true, ..PLAIN }),
+            Mods {
+                primary: true,
+                ..Mods::NONE
+            }
+        );
+        assert_eq!(
+            mods(RuneMods {
+                ctrl: true,
+                ..PLAIN
+            }),
+            Mods {
+                secondary: true,
+                ..Mods::NONE
+            }
+        );
+        assert_eq!(
+            mods(RuneMods {
+                logo: true,
+                ..PLAIN
+            }),
+            Mods {
+                secondary: true,
+                ..Mods::NONE
+            }
+        );
+        assert_eq!(
+            mods(RuneMods {
+                cmd: true,
+                ctrl: true,
+                logo: true,
+                shift: true,
+                alt: true,
+            }),
+            Mods {
+                shift: true,
+                primary: true,
+                alt: true,
+                secondary: true,
+            }
+        );
+    }
+
+    #[test]
+    fn press_release_and_press_with_control_forward_keys_and_modifiers() {
+        let mut rt = Runtime::new(
+            (),
+            |_: &(), _: &mut Cx<()>| el().size(10.0, 10.0),
+            (20.0, 20.0),
+            Env::default(),
+        );
+        rt.frame(0.0);
+        rt.update(|_, tx: &mut Tx| {
+            for (rune_key, expected) in [
+                (Key::Backspace, KeyName::Backspace),
+                (Key::Delete, KeyName::Delete),
+                (Key::Function(1), KeyName::F1),
+                (Key::Function(6), KeyName::F6),
+                (Key::Function(12), KeyName::F12),
+                (Key::Text(" ".into()), KeyName::Space),
+                (Key::Command('a'), KeyName::Shortcut('a')),
+            ] {
+                let ev = KeyEvent {
+                    key: rune_key,
+                    mods: RuneMods {
+                        ctrl: true,
+                        ..PLAIN
+                    },
+                };
+                let p = press(&ev, tx).expect("forwarded press");
+                assert_eq!(p.key, expected);
+                assert!(p.mods.secondary);
+                assert!(!p.mods.primary);
+
+                let r = release(&ev, tx).expect("forwarded release");
+                assert_eq!(r.key, expected);
+                assert!(r.mods.secondary);
+                assert!(!r.mods.primary);
+            }
+
+            let unsupported = KeyEvent {
+                key: Key::Function(13),
+                mods: PLAIN,
+            };
+            assert!(press(&unsupported, tx).is_none());
+            assert!(release(&unsupported, tx).is_none());
+
+            let ctrl_a = KeyEvent {
+                key: Key::Text("a".into()),
+                mods: RuneMods {
+                    ctrl: true,
+                    ..PLAIN
+                },
+            };
+            let mapped = press_with_control(&ctrl_a, tx).expect("Ctrl+A mapped");
+            assert_eq!(mapped.key, KeyName::Shortcut('a'));
+            assert!(mapped.mods.primary);
+            assert!(!mapped.mods.secondary);
+        });
+    }
 }

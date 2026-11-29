@@ -75,7 +75,7 @@ mod typeahead;
 pub use collection::{Collection, CollectionError, Item, audit};
 pub use combobox::Combobox;
 pub use effects::{Announcement, Effect, ListTarget};
-pub use input::{Direction, KeyName, KeyPress, LayoutDirection, Mods, Navigation};
+pub use input::{Direction, KeyName, KeyPress, KeyRelease, LayoutDirection, Mods, Navigation};
 pub use listbox::{Edge, Listbox};
 pub use menu::{Menu, MenuCollection, MenuItem};
 pub use overlay::{Overlays, PopupId, Within};

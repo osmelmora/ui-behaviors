@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 use ui_behaviors::slider::{
     Axis, ConfigError, DragEnd, Grid, Outcome, PointerPosition, Press, StepDelta, Steps, ThumbId,
 };
-use ui_behaviors::{KeyName, KeyPress, LayoutDirection, Mods, Orientation, Slider};
+use ui_behaviors::{KeyName, KeyPress, KeyRelease, LayoutDirection, Mods, Orientation, Slider};
 
 const LTR: LayoutDirection = LayoutDirection::LeftToRight;
 const RTL: LayoutDirection = LayoutDirection::RightToLeft;
@@ -29,14 +29,25 @@ fn press(key: KeyName<'_>, mods: Mods) -> KeyPress<'_> {
     }
 }
 
+fn release(key: KeyName<'_>, mods: Mods) -> KeyRelease<'_> {
+    KeyRelease {
+        key,
+        mods,
+        now: 0.0,
+    }
+}
+
 fn plain(key: KeyName<'_>) -> KeyPress<'_> {
     press(key, Mods::default())
 }
 
+fn plain_up(key: KeyName<'_>) -> KeyRelease<'_> {
+    release(key, Mods::default())
+}
+
 const SHIFT: Mods = Mods {
     shift: true,
-    primary: false,
-    alt: false,
+    ..Mods::NONE
 };
 
 fn at(fraction: f64) -> PointerPosition {
@@ -300,6 +311,10 @@ fn shift_arrows_and_page_keys_take_the_large_step_and_alt_a_plain_one() {
         primary: true,
         ..Mods::default()
     };
+    let secondary = Mods {
+        secondary: true,
+        ..Mods::default()
+    };
     assert_eq!(after(KeyName::Right, SHIFT), (true, 56.0));
     assert_eq!(after(KeyName::Down, SHIFT), (true, 44.0));
     assert_eq!(after(KeyName::PageUp, Mods::default()), (true, 56.0));
@@ -310,6 +325,11 @@ fn shift_arrows_and_page_keys_take_the_large_step_and_alt_a_plain_one() {
         after(KeyName::Right, primary),
         (false, 50.0),
         "the app's shortcut"
+    );
+    assert_eq!(
+        after(KeyName::Right, secondary),
+        (false, 50.0),
+        "secondary-modified keys pass through to the app"
     );
     assert_eq!(after(KeyName::Enter, Mods::default()), (false, 50.0));
     assert_eq!(after(KeyName::Text("a"), Mods::default()), (false, 50.0));
@@ -326,15 +346,28 @@ fn a_large_step_past_the_end_stops_there() {
 }
 
 #[test]
-fn a_key_move_is_a_change_and_a_commit_and_a_key_at_a_bound_is_taken_with_neither() {
+fn a_key_move_changes_live_and_commits_once_on_release_and_a_key_at_a_bound_does_neither() {
     let mut s = slider(0.0, 10.0, 1.0, &[9.0]);
     let thumb = id(&s, 0);
     let out = s.on_key(thumb, &plain(KeyName::Right), LTR);
     assert_eq!(
         (out.handled, moved(&out), committed(&out), out.focus),
-        (true, Some(vec![10.0]), Some(vec![10.0]), None)
+        (true, Some(vec![10.0]), None, None)
+    );
+    let out = s.on_key_up(thumb, &plain_up(KeyName::Right));
+    assert_eq!(
+        (out.handled, moved(&out), committed(&out), out.focus),
+        (true, None, Some(vec![10.0]), None)
     );
     let out = s.on_key(thumb, &plain(KeyName::Right), LTR);
+    assert_eq!(
+        out,
+        Outcome {
+            handled: true,
+            ..Outcome::default()
+        }
+    );
+    let out = s.on_key_up(thumb, &plain_up(KeyName::Right));
     assert_eq!(
         out,
         Outcome {
@@ -349,6 +382,68 @@ fn a_key_move_is_a_change_and_a_commit_and_a_key_at_a_bound_is_taken_with_neithe
             handled: true,
             ..Outcome::default()
         }
+    );
+}
+
+#[test]
+fn a_held_key_commits_once_on_release_and_returning_to_start_commits_nothing() {
+    let mut s = slider(0.0, 10.0, 1.0, &[5.0]);
+    let thumb = id(&s, 0);
+    let mut repeat = plain(KeyName::Right);
+    repeat.repeat = true;
+
+    let first = s.on_key(thumb, &plain(KeyName::Right), LTR);
+    let second = s.on_key(thumb, &repeat, LTR);
+    let third = s.on_key(thumb, &repeat, LTR);
+    assert_eq!((moved(&first), committed(&first)), (Some(vec![6.0]), None));
+    assert_eq!(
+        (moved(&second), committed(&second)),
+        (Some(vec![7.0]), None)
+    );
+    assert_eq!((moved(&third), committed(&third)), (Some(vec![8.0]), None));
+
+    let up = s.on_key_up(thumb, &plain_up(KeyName::Right));
+    assert_eq!(
+        (up.handled, moved(&up), committed(&up)),
+        (true, None, Some(vec![8.0]))
+    );
+
+    // Stepping away and back before releasing commits nothing.
+    let _ = s.on_key(thumb, &plain(KeyName::Right), LTR);
+    let _ = s.on_key(thumb, &plain(KeyName::Left), LTR);
+    let up = s.on_key_up(thumb, &plain_up(KeyName::Left));
+    assert_eq!((up.handled, moved(&up), committed(&up)), (true, None, None));
+}
+
+#[test]
+fn blur_and_disable_commit_an_uncommitted_key_hold_once() {
+    let mut s = slider(0.0, 10.0, 1.0, &[5.0]);
+    let thumb = id(&s, 0);
+    let _ = s.on_key(thumb, &plain(KeyName::Right), LTR);
+    let blur = s.on_blur(thumb);
+    assert_eq!(
+        (blur.handled, moved(&blur), committed(&blur)),
+        (false, None, Some(vec![6.0]))
+    );
+    assert_eq!(
+        s.on_key_up(thumb, &plain_up(KeyName::Right)),
+        Outcome {
+            handled: true,
+            ..Outcome::default()
+        },
+        "a late key-up does not commit a second time"
+    );
+
+    let _ = s.on_key(thumb, &plain(KeyName::Right), LTR);
+    let disabled = s.set_disabled(true);
+    assert_eq!(
+        (moved(&disabled), committed(&disabled)),
+        (None, Some(vec![7.0]))
+    );
+    assert_eq!(s.values(), [7.0]);
+    assert_eq!(
+        s.on_key_up(thumb, &plain_up(KeyName::Right)),
+        Outcome::default()
     );
 }
 
@@ -644,16 +739,19 @@ fn a_press_a_key_or_an_at_step_during_a_drag_cancels_it_first_then_acts() {
         Thumb(f64),
     }
     const PRIMARY: Mods = Mods {
-        shift: false,
         primary: true,
-        alt: false,
+        ..Mods::NONE
+    };
+    const SECONDARY: Mods = Mods {
+        secondary: true,
+        ..Mods::NONE
     };
     for (input, values, change, commit, dragging) in [
         (
             Input::Key(Mods::default()),
             [51.0],
             Some([51.0]),
-            Some([51.0]),
+            None,
             false,
         ),
         (Input::At(3), [53.0], Some([53.0]), Some([53.0]), false),
@@ -661,6 +759,7 @@ fn a_press_a_key_or_an_at_step_during_a_drag_cancels_it_first_then_acts() {
         (Input::Track(0.2), [20.0], Some([20.0]), None, true),
         (Input::Thumb(0.7), [50.0], Some([50.0]), None, true),
         (Input::Key(PRIMARY), [70.0], None, None, true),
+        (Input::Key(SECONDARY), [70.0], None, None, true),
     ] {
         let mut s = slider(0.0, 100.0, 1.0, &[50.0]);
         let thumb = id(&s, 0);
@@ -682,7 +781,7 @@ fn a_press_a_key_or_an_at_step_during_a_drag_cancels_it_first_then_acts() {
             ),
             "{input:?}"
         );
-        if !matches!(input, Input::Key(PRIMARY)) {
+        if !matches!(input, Input::Key(PRIMARY | SECONDARY)) {
             assert_eq!(s.drag_to(stale, at(0.9)), Outcome::default(), "{input:?}");
             assert_eq!(s.end_drag(stale, DragEnd::Commit), Outcome::default());
             assert_eq!(s.values(), values, "{input:?}: the old token moves nothing");

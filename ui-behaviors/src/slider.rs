@@ -7,7 +7,7 @@
 
 use std::num::NonZeroU32;
 
-use crate::{KeyName, KeyPress, LayoutDirection, Orientation};
+use crate::{KeyName, KeyPress, KeyRelease, LayoutDirection, Orientation};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Tick(u32);
@@ -363,6 +363,21 @@ pub struct DragId(u64);
 enum Interaction {
     Idle,
     Drag(Gesture),
+    Key { thumb: ThumbId, before: Box<[Tick]> },
+}
+
+fn is_slider_key(key: KeyName<'_>) -> bool {
+    matches!(
+        key,
+        KeyName::Up
+            | KeyName::Down
+            | KeyName::Left
+            | KeyName::Right
+            | KeyName::PageUp
+            | KeyName::PageDown
+            | KeyName::Home
+            | KeyName::End
+    )
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -453,8 +468,8 @@ pub struct Outcome {
     pub handled: bool,
     /// The values changed: a live update.
     pub changed: Option<Change>,
-    /// An interaction ended with values unlike its start: a key or assistive-technology step,
-    /// or a released drag.
+    /// An interaction ended with values unlike its start: a released key or key hold,
+    /// an assistive-technology step, or a released drag.
     pub committed: Option<Change>,
     /// A press chose this thumb: focus it, without the ring.
     pub focus: Option<ThumbId>,
@@ -599,8 +614,12 @@ impl Slider {
 
     /// Every arrow steps by one, Right and Left reversed only on a horizontal slider right to
     /// left; Shift with an arrow, PageUp and PageDown take the large step; Home and End go to
-    /// the thumb's own bounds. Alt is a plain step and a key with the primary modifier is the
-    /// app's. A key at a bound is still the slider's, changing nothing.
+    /// the thumb's own bounds. Alt is a plain step and a key with the primary or secondary
+    /// modifier is the app's. A key at a bound is still the slider's, changing nothing.
+    ///
+    /// Keys change values live and commit once when the key comes up ([`Slider::on_key_up`]) or
+    /// when focus leaves the thumb ([`Slider::on_blur`]), so holding a key does not commit on
+    /// every auto-repeat.
     ///
     /// A key the slider takes during a drag first cancels the drag, putting the values from
     /// before its press back as a live change. The key then steps from those values, and the
@@ -609,7 +628,7 @@ impl Slider {
         let Some(i) = self.enabled(thumb) else {
             return Outcome::default();
         };
-        if key.mods.primary {
+        if key.mods.primary || key.mods.secondary {
             return Outcome::default();
         }
         let large = i64::from(self.large_step.get());
@@ -624,7 +643,66 @@ impl Slider {
                 None => return Outcome::default(),
             },
         };
-        self.step(i, step)
+        let (restored, prev_commit) = match &self.interaction {
+            Interaction::Drag(_) => (self.cancel_drag().changed, None),
+            Interaction::Key { thumb: held, .. } if *held != thumb => (None, self.commit_key()),
+            _ => (None, None),
+        };
+        let starting_key = matches!(self.interaction, Interaction::Idle);
+        let before = starting_key.then(|| self.ticks.clone());
+        let moved = self.apply_step(i, step);
+        if let Some(before) = before
+            && moved.is_some()
+        {
+            self.interaction = Interaction::Key { thumb, before };
+        }
+        Outcome {
+            handled: true,
+            changed: moved.or(restored),
+            committed: prev_commit,
+            focus: None,
+        }
+    }
+
+    /// Releases a slider key on `thumb`. If a keyboard gesture on `thumb` changed the values
+    /// relative to where it started, commits once and returns to idle; returning to the start
+    /// value before releasing commits nothing.
+    pub fn on_key_up(&mut self, thumb: ThumbId, release: &KeyRelease<'_>) -> Outcome {
+        let Some(_) = self.enabled(thumb) else {
+            return Outcome::default();
+        };
+        if !is_slider_key(release.key) {
+            return Outcome::default();
+        }
+        if matches!(&self.interaction, Interaction::Key { thumb: held, .. } if *held == thumb) {
+            return Outcome {
+                handled: true,
+                changed: None,
+                committed: self.commit_key(),
+                focus: None,
+            };
+        }
+        if release.mods.primary || release.mods.secondary {
+            return Outcome::default();
+        }
+        Outcome {
+            handled: true,
+            ..Outcome::default()
+        }
+    }
+
+    /// Focus left `thumb`. Commits any uncommitted keyboard movement on `thumb` so a missing
+    /// key-up (such as Tabbing away or window deactivation) never drops the commit.
+    pub fn on_blur(&mut self, thumb: ThumbId) -> Outcome {
+        if matches!(&self.interaction, Interaction::Key { thumb: held, .. } if *held == thumb) {
+            return Outcome {
+                handled: false,
+                changed: None,
+                committed: self.commit_key(),
+                focus: None,
+            };
+        }
+        Outcome::default()
     }
 
     /// Assistive technology's adjustment by `delta` steps: Increment or Decrement. Clamped to
@@ -634,7 +712,7 @@ impl Slider {
         let Some(i) = self.enabled(thumb) else {
             return Outcome::default();
         };
-        self.step(i, Step::By(delta.0))
+        self.step_assistive(i, Step::By(delta.0))
     }
 
     /// Assistive technology set `thumb` to `value`. It lands where a pointer at `value` would:
@@ -648,7 +726,7 @@ impl Slider {
         if !value.is_finite() {
             return Outcome::default();
         }
-        self.step(i, Step::To(self.grid.snap(value)))
+        self.step_assistive(i, Step::To(self.grid.snap(value)))
     }
 
     /// A pointer pressed the track or a thumb at `pointer`. The values from before the press
@@ -676,7 +754,7 @@ impl Slider {
             Press::Thumb(ThumbId(i)) => pointer.0 - self.grid.fraction(self.ticks[i]),
             Press::Track => 0.0,
         };
-        let restored = self.interrupt().changed;
+        let interrupted = self.interrupt();
         let restore_on_cancel = self.ticks.clone();
         let (target, moved) = match press {
             Press::Thumb(ThumbId(i)) => (self.stack_target(i, Pressed::OnThumb), None),
@@ -704,8 +782,8 @@ impl Slider {
             drag: Some(id),
             outcome: Outcome {
                 handled: true,
-                changed: moved.or(restored),
-                committed: None,
+                changed: moved.or(interrupted.changed),
+                committed: interrupted.committed,
                 focus: Some(ThumbId(target.thumb())),
             },
         }
@@ -799,8 +877,8 @@ impl Slider {
         Ok(())
     }
 
-    /// Disabling ends a drag first, restoring its values as a live change with no commit.
-    /// Setting the state it already has does nothing.
+    /// Disabling ends an active drag by restoring its values as a live change with no commit,
+    /// and commits any pending keyboard gesture. Setting the state it already has does nothing.
     pub fn set_disabled(&mut self, disabled: bool) -> Outcome {
         if disabled == self.disabled {
             return Outcome::default();
@@ -810,9 +888,31 @@ impl Slider {
         out
     }
 
+    fn cancel_drag(&mut self) -> Outcome {
+        match self.interaction {
+            Interaction::Drag(Gesture { id, .. }) => self.end_drag(id, DragEnd::Cancel),
+            Interaction::Idle | Interaction::Key { .. } => Outcome::default(),
+        }
+    }
+
+    fn commit_key(&mut self) -> Option<Change> {
+        let Interaction::Key { thumb, before } =
+            std::mem::replace(&mut self.interaction, Interaction::Idle)
+        else {
+            return None;
+        };
+        (self.ticks != before).then(|| self.change(thumb.0))
+    }
+
     fn interrupt(&mut self) -> Outcome {
         match self.interaction {
             Interaction::Drag(Gesture { id, .. }) => self.end_drag(id, DragEnd::Cancel),
+            Interaction::Key { .. } => Outcome {
+                handled: true,
+                changed: None,
+                committed: self.commit_key(),
+                focus: None,
+            },
             Interaction::Idle => Outcome::default(),
         }
     }
@@ -853,8 +953,7 @@ impl Slider {
         Tick(target.clamp(i64::from(lower.0), i64::from(upper.0)) as u32)
     }
 
-    fn step(&mut self, i: usize, step: Step) -> Outcome {
-        let restored = self.interrupt().changed;
+    fn apply_step(&mut self, i: usize, step: Step) -> Option<Change> {
         let (lower, upper) = self.bounds(i);
         let target = match step {
             Step::ToLower => lower,
@@ -862,10 +961,30 @@ impl Slider {
             Step::By(steps) => self.stepped(i, steps),
             Step::To(tick) => tick,
         };
-        let moved = self.move_to(i, target);
+        self.move_to(i, target)
+    }
+
+    fn step_assistive(&mut self, i: usize, step: Step) -> Outcome {
+        let (restored, key_before) = match &self.interaction {
+            Interaction::Drag(_) => (self.cancel_drag().changed, None),
+            Interaction::Key { .. } => {
+                let Interaction::Key { thumb, before } =
+                    std::mem::replace(&mut self.interaction, Interaction::Idle)
+                else {
+                    unreachable!("matched a key gesture above");
+                };
+                (None, Some((thumb, before)))
+            }
+            Interaction::Idle => (None, None),
+        };
+        let moved = self.apply_step(i, step);
+        let committed = moved.clone().or_else(|| {
+            key_before
+                .and_then(|(thumb, before)| (self.ticks != before).then(|| self.change(thumb.0)))
+        });
         Outcome {
             handled: true,
-            committed: moved.clone(),
+            committed,
             changed: moved.or(restored),
             focus: None,
         }

@@ -477,8 +477,9 @@ fn keymap<K>(
         shift,
         primary,
         alt,
+        secondary,
     } = press.mods;
-    if alt {
+    if alt || secondary {
         return None;
     }
     // In multiple selection a range adds to what was selected when it began, with ⌘ or without.

@@ -56,11 +56,7 @@ pub fn press(key: KeyName<'_>, mods: Mods, now: f64) -> KeyPress<'_> {
     }
 }
 
-pub const PLAIN: Mods = Mods {
-    shift: false,
-    primary: false,
-    alt: false,
-};
+pub const PLAIN: Mods = Mods::NONE;
 pub const SHIFT: Mods = Mods {
     shift: true,
     ..PLAIN
