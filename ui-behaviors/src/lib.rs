@@ -58,6 +58,7 @@ pub mod combobox;
 mod cursor;
 pub mod drag;
 mod effects;
+pub mod fuzzy;
 pub mod geometry;
 mod input;
 pub mod input_history;
