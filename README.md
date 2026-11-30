@@ -32,9 +32,13 @@ browser with WebGPU.
 | `Combobox` | A text field with a list of options that typing filters, with or without inline completion. |
 | `Tooltip` | A hint beside a trigger, on hover and keyboard focus. |
 | `Tabs` | A strip of tabs and the selected tab's panel, with automatic or manual activation. |
+| `Toolbar` | A group of controls with one Tab stop, and arrows that move focus between them. |
 | `Slider` | A track with one or more thumbs. |
 | `Splitter` | Panels in a row or a column, resized by a handle between each two, which can collapse a panel and restore it. |
+| `RadioGroup` | Radios of which one at most is checked, behind one Tab stop, drawn as radios or as a segmented control. |
+| `NumberInput` | A text field for one number, with step keys and two stepper buttons. |
 | `Tree` | An outline of rows that expand and collapse, of any size, whose branches can load their children. |
+| `Accordion` | Sections whose headers expand and collapse their panels, one or several at a time. One section is a collapsible. |
 | `Grid` | A data grid of cells in rows, with one Tab stop, keys in two dimensions and a rectangle selection. |
 
 Popups nest and close in the right order, focus returns where it should, and every popup's state

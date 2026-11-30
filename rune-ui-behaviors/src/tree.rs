@@ -10,6 +10,7 @@ use ui_behaviors::tree::{
 };
 use ui_behaviors::{Coverage, LayoutDirection, TypeaheadPolicy};
 
+use crate::disclosure;
 use crate::keys::{self, Keys, rune_dir};
 use crate::lens::Lens;
 use crate::r#virtual::{InView, RowHeight};
@@ -172,7 +173,7 @@ where
                 lens,
                 on_load: None,
                 on_action: None,
-                says_disclosure: cfg!(target_os = "macos"),
+                says_disclosure: disclosure::SAID_BY_DEFAULT,
             },
             row_height,
             render: Rc::new(|_, row| rune::text(row.label.to_string())),
@@ -568,8 +569,10 @@ where
         let (outline, _) = (self.lens.read)(s);
         match said {
             Announce::SelectedCount(n) => Some(format!("{n} selected")),
-            Announce::Expanded(_) => self.says_disclosure.then(|| "Expanded".to_owned()),
-            Announce::Collapsed(_) => self.says_disclosure.then(|| "Collapsed".to_owned()),
+            Announce::Expanded(_) => self.says_disclosure.then(|| disclosure::words(true).into()),
+            Announce::Collapsed(_) => self
+                .says_disclosure
+                .then(|| disclosure::words(false).into()),
             Announce::Loading(_) => Some("Loading".to_owned()),
             Announce::LoadFailed(key) => Some(format!("Couldn't load {}", outline.label(key))),
             _ => None,
