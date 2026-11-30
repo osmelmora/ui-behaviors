@@ -75,7 +75,7 @@ pub mod tooltip;
 pub mod tree;
 mod typeahead;
 
-pub use collection::{Collection, CollectionError, Item, audit};
+pub use collection::{Collection, CollectionError, Item, RowKind, audit};
 pub use combobox::Combobox;
 pub use drag::{DragEnd, DragId, DragSession};
 pub use effects::{Announcement, Effect, ListTarget};

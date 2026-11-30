@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::hash::Hash;
 
+use crate::nav;
 use crate::{Collection, Mods};
 
 /// What a move does to the selection.
@@ -86,7 +87,7 @@ impl<K: Clone + Eq + Hash> Selection<K> {
     }
 
     pub(crate) fn is_selected<C: Collection<Key = K> + ?Sized>(&self, rows: &C, i: usize) -> bool {
-        !rows.disabled(i) && self.contains(&rows.key(i))
+        nav::pickable(rows, i) && self.contains(&rows.key(i))
     }
 
     pub(crate) fn selected<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Vec<usize> {
@@ -95,7 +96,7 @@ impl<K: Clone + Eq + Hash> Selection<K> {
             Selection::Single { selected, .. } => selected
                 .as_ref()
                 .and_then(|k| rows.index_of(k))
-                .filter(|&i| !rows.disabled(i))
+                .filter(|&i| nav::pickable(rows, i))
                 .into_iter()
                 .collect(),
             Selection::Multi { .. } => (0..rows.len())
@@ -194,7 +195,7 @@ impl<K: Clone + Eq + Hash> Selection<K> {
                         .unwrap_or_default();
                     next.extend(
                         (start.min(to)..=start.max(to))
-                            .filter(|&i| !rows.disabled(i))
+                            .filter(|&i| nav::pickable(rows, i))
                             .map(|i| rows.key(i)),
                     );
                     let changed = next != *selected;
@@ -213,7 +214,7 @@ impl<K: Clone + Eq + Hash> Selection<K> {
             return false;
         };
         let all: HashSet<K> = (0..rows.len())
-            .filter(|&i| !rows.disabled(i))
+            .filter(|&i| nav::pickable(rows, i))
             .map(|i| rows.key(i))
             .collect();
         *range = None;
@@ -255,7 +256,9 @@ impl<K: Clone + Eq + Hash> Selection<K> {
         if !self.is_multi() {
             return false;
         }
-        let mut enabled = (0..rows.len()).filter(|&i| !rows.disabled(i)).peekable();
+        let mut enabled = (0..rows.len())
+            .filter(|&i| nav::pickable(rows, i))
+            .peekable();
         let all = enabled.peek().is_some() && enabled.all(|i| self.is_selected(rows, i));
         if all {
             self.clear()

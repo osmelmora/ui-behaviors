@@ -3,7 +3,7 @@
 use std::fmt::Debug;
 use std::hash::Hash;
 
-use crate::nav::Policy;
+use crate::nav::{self, Policy};
 use crate::{
     Collection, Edge, Effect, KeyName, KeyPress, LayoutDirection, Mods, Orientation, Step,
 };
@@ -100,8 +100,8 @@ impl<K: Clone + Eq + Hash + Debug> Tabs<K> {
         self.picked
             .as_ref()
             .and_then(|key| rows.index_of(key))
-            .filter(|&i| !rows.disabled(i))
-            .or_else(|| (0..rows.len()).find(|&i| !rows.disabled(i)))
+            .filter(|&i| nav::pickable(rows, i))
+            .or_else(|| (0..rows.len()).find(|&i| nav::pickable(rows, i)))
     }
 
     /// A key that arrived on the focused tab `on`, in a window laid out in `dir`.
@@ -161,10 +161,11 @@ impl<K: Clone + Eq + Hash + Debug> Tabs<K> {
 
     /// Selects the tab holding `key`: a press on it, an assistive-technology Click, or the
     /// app (a shortcut, a link, a restored session). A disabled or absent tab is refused, and
-    /// nothing changes. Otherwise `Reveal` of the tab, so a scrolling strip shows it, though
-    /// it was already selected: running it twice converges. Focus does not move.
+    /// so is a group header or a separator row: nothing changes. Otherwise `Reveal` of the
+    /// tab, so a scrolling strip shows it, though it was already selected: running it twice
+    /// converges. Focus does not move.
     pub fn select<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C, key: &K) -> Outcome<K> {
-        let Some(at) = rows.index_of(key).filter(|&i| !rows.disabled(i)) else {
+        let Some(at) = rows.index_of(key).filter(|&i| nav::pickable(rows, i)) else {
             return Outcome {
                 handled: false,
                 changed: None,
@@ -183,7 +184,7 @@ impl<K: Clone + Eq + Hash + Debug> Tabs<K> {
     }
 
     fn pick<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C, at: usize) {
-        if !rows.disabled(at) {
+        if nav::pickable(rows, at) {
             self.picked = Some(rows.key(at));
         }
     }

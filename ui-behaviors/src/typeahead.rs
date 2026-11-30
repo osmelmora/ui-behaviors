@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use crate::Collection;
-use crate::nav::Disabled;
+use crate::nav::{self, Disabled};
 
 /// Whether text typed in a listbox or a tree moves to a row whose label starts with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +119,6 @@ pub(crate) fn find<C: Collection + ?Sized>(
     };
     (0..n)
         .map(|k| (start + k) % n)
-        .filter(|&i| disabled.takes(rows, i))
+        .filter(|&i| nav::takes(disabled, rows, i))
         .find(|&i| rows.label(i).to_lowercase().starts_with(prefix))
 }

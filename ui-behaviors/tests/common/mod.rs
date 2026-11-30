@@ -5,7 +5,9 @@ pub mod outline;
 use std::num::NonZeroUsize;
 
 use ui_behaviors::listbox::{Input, Outcome};
-use ui_behaviors::{Item, KeyName, KeyPress, Listbox, Mods, Navigation, NavigationSelection};
+use ui_behaviors::{
+    Item, KeyName, KeyPress, Listbox, Mods, Navigation, NavigationSelection, RowKind,
+};
 
 pub const FRUIT: &str = "Apple, !Apricot, Banana, Blueberry, Cherry";
 
@@ -15,6 +17,7 @@ pub const PAGE: NonZeroUsize = NonZeroUsize::new(2).unwrap();
 pub struct Row {
     pub label: &'static str,
     pub disabled: bool,
+    pub kind: RowKind,
 }
 
 impl Item for Row {
@@ -28,21 +31,33 @@ impl Item for Row {
     fn disabled(&self) -> bool {
         self.disabled
     }
+    fn row_kind(&self) -> RowKind {
+        self.kind
+    }
 }
 
 pub fn rows(spec: &'static str) -> Vec<Row> {
     spec.split(',')
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|s| match s.strip_prefix('!') {
-            Some(label) => Row {
-                label,
-                disabled: true,
-            },
-            None => Row {
-                label: s,
-                disabled: false,
-            },
+        .map(|s| {
+            let (kind, s) = match (s.strip_prefix('#'), s.strip_prefix('~')) {
+                (Some(label), _) => (RowKind::GroupHeader, label),
+                (_, Some(label)) => (RowKind::Separator, label),
+                _ => (RowKind::Choice, s),
+            };
+            match s.strip_prefix('!') {
+                Some(label) => Row {
+                    label,
+                    disabled: true,
+                    kind,
+                },
+                None => Row {
+                    label: s,
+                    disabled: false,
+                    kind,
+                },
+            }
         })
         .collect()
 }

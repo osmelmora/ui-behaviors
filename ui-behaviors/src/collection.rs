@@ -38,6 +38,14 @@ pub trait Collection {
         false
     }
 
+    /// What row `index` is. Every widget passes over a [`RowKind::GroupHeader`] or a
+    /// [`RowKind::Separator`] row: a key, typeahead or the pointer never highlights or focuses
+    /// it, and it is never selected or activated. The default is [`RowKind::Choice`].
+    fn row_kind(&self, index: usize) -> RowKind {
+        let _ = index;
+        RowKind::Choice
+    }
+
     /// The row holding `key` now. The default scans; override it when the collection keeps an
     /// index.
     fn index_of(&self, key: &Self::Key) -> Option<usize> {
@@ -57,6 +65,22 @@ pub trait Item {
     fn disabled(&self) -> bool {
         false
     }
+    /// What the row is, as [`Collection::row_kind`] says.
+    fn row_kind(&self) -> RowKind {
+        RowKind::Choice
+    }
+}
+
+/// What a row of a [`Collection`] is. Only a [`RowKind::Choice`] row takes the highlight.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RowKind {
+    /// A row the user can highlight and pick: an option, a menu item, a tab.
+    #[default]
+    Choice,
+    /// The label of the rows that follow it, up to the next header or separator.
+    GroupHeader,
+    /// A line between two rows.
+    Separator,
 }
 
 impl<T: Item> Collection for [T] {
@@ -77,6 +101,10 @@ impl<T: Item> Collection for [T] {
     fn disabled(&self, index: usize) -> bool {
         self[index].disabled()
     }
+
+    fn row_kind(&self, index: usize) -> RowKind {
+        self[index].row_kind()
+    }
 }
 
 impl<T: Item> Collection for Vec<T> {
@@ -96,6 +124,10 @@ impl<T: Item> Collection for Vec<T> {
 
     fn disabled(&self, index: usize) -> bool {
         self[index].disabled()
+    }
+
+    fn row_kind(&self, index: usize) -> RowKind {
+        self[index].row_kind()
     }
 }
 

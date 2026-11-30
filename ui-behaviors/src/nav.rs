@@ -1,15 +1,39 @@
-use crate::{Collection, Direction, Edge, Navigation};
+use crate::{Collection, Direction, Edge, Navigation, RowKind};
+
+pub(crate) fn pickable<C: Collection + ?Sized>(rows: &C, index: usize) -> bool {
+    takes(Disabled::Skip, rows, index)
+}
+
+pub(crate) fn takes<C: Collection + ?Sized>(rule: Disabled, rows: &C, index: usize) -> bool {
+    takes_row(rule, rows.row_kind(index), || rows.disabled(index))
+}
+
+pub(crate) fn takes_row(rule: Disabled, kind: RowKind, disabled: impl FnOnce() -> bool) -> bool {
+    kind == RowKind::Choice && (rule == Disabled::Focus || !disabled())
+}
+
+pub(crate) fn recover<C: Collection + ?Sized>(
+    rule: Disabled,
+    rows: &C,
+    key: &C::Key,
+    at: usize,
+) -> Option<usize> {
+    let n = rows.len();
+    let found = if at < n && rows.key(at) == *key {
+        Some(at)
+    } else {
+        rows.index_of(key)
+    };
+    let i = found.unwrap_or(at).min(n.checked_sub(1)?);
+    (i..n)
+        .find(|&j| takes(rule, rows, j))
+        .or_else(|| (0..i).rev().find(|&j| takes(rule, rows, j)))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Disabled {
     Skip,
     Focus,
-}
-
-impl Disabled {
-    pub(crate) fn takes<C: Collection + ?Sized>(self, rows: &C, index: usize) -> bool {
-        self == Disabled::Focus || !rows.disabled(index)
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,7 +85,7 @@ impl Policy {
         to: &Navigation<C::Key>,
     ) -> Option<usize> {
         let n = rows.len();
-        let takes = |i: &usize| self.disabled.takes(rows, *i);
+        let takes = |i: &usize| takes(self.disabled, rows, *i);
         let first = || (0..n).find(takes);
         let last = || (0..n).rev().find(takes);
         let Some(i) = from else {

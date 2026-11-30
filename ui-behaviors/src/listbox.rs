@@ -5,7 +5,7 @@ use std::fmt::Debug;
 use std::hash::Hash;
 use std::num::NonZeroUsize;
 
-use crate::nav::Policy;
+use crate::nav::{self, Disabled, Policy};
 use crate::selection::Selection;
 use crate::typeahead::{Typeahead, search};
 use crate::{
@@ -36,7 +36,8 @@ pub enum Input<K> {
     },
     /// Pick the row holding `key`; the active row moves there.
     Activate {
-        /// The row picked. A disabled row is refused, and the input is still consumed.
+        /// The row picked. A disabled row, a group header or a separator is refused, and the
+        /// input is still consumed.
         key: K,
         /// What the pick does to the selection.
         gesture: ActivationSelection,
@@ -184,7 +185,7 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
     pub fn active<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Option<usize> {
         self.resolve(rows)
             .or_else(|| self.selection.first(rows))
-            .or_else(|| (0..rows.len()).find(|&i| !rows.disabled(i)))
+            .or_else(|| (0..rows.len()).find(|&i| nav::pickable(rows, i)))
     }
 
     /// Focus left the listbox: forget the active row, so focus comes back on the first selected
@@ -286,7 +287,7 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
             }
             Input::Activate { key, gesture } => match rows.index_of(&key) {
                 None => false,
-                Some(i) if rows.disabled(i) => true,
+                Some(i) if !nav::pickable(rows, i) => true,
                 Some(i) => {
                     self.set_active(rows, i);
                     changes.selection =
@@ -348,7 +349,7 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
     }
 
     pub(crate) fn observe_active<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C, key: &K) {
-        if let Some(at) = rows.index_of(key).filter(|&i| !rows.disabled(i)) {
+        if let Some(at) = rows.index_of(key).filter(|&i| nav::pickable(rows, i)) {
             self.set_active(rows, at);
         }
     }
@@ -384,26 +385,8 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
 
     fn resolve<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Option<usize> {
         let active = self.active.as_ref()?;
-        let n = rows.len();
-        let found = if active.at < n && rows.key(active.at) == active.key {
-            Some(active.at)
-        } else {
-            rows.index_of(&active.key)
-        };
-        match found {
-            Some(i) if !rows.disabled(i) => Some(i),
-            Some(i) => nearest_enabled(rows, i),
-            None => nearest_enabled(rows, active.at),
-        }
+        nav::recover(Disabled::Skip, rows, &active.key, active.at)
     }
-}
-
-fn nearest_enabled<C: Collection + ?Sized>(rows: &C, index: usize) -> Option<usize> {
-    let n = rows.len();
-    let i = index.min(n.checked_sub(1)?);
-    (i..n)
-        .find(|&j| !rows.disabled(j))
-        .or_else(|| (0..i).rev().find(|&j| !rows.disabled(j)))
 }
 
 fn keymap<K>(

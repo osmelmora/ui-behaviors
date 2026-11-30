@@ -21,7 +21,7 @@ use std::num::NonZeroUsize;
 
 use crate::geometry::{Point, Rect};
 use crate::menu_tree::{Cursor, Highlight, LevelState, Opened, OverRow, Tree};
-use crate::nav::Policy;
+use crate::nav::{self, Policy};
 use crate::overlay::PopupId;
 use crate::popup::{
     self, Change, CloseReason, InitialFocus, Opener, OpeningKey, OutsideTarget, Popup, PopupKind,
@@ -445,7 +445,8 @@ where
     }
 
     /// The open levels, the root first, each with its rows and its highlight. Empty while
-    /// closed. A level whose trigger row is gone, or no longer opens a submenu, ends the list.
+    /// closed. A level whose trigger row is gone, is a group header or a separator now, or no
+    /// longer opens a submenu, ends the list.
     pub fn levels<'a, C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &self,
         rows: &'a C,
@@ -497,14 +498,17 @@ where
         self.tree_of(popup)?.next_wake()
     }
 
-    /// Whether row `index` of `rows` is checked: `None` for an action or a submenu row. It
-    /// follows the row's kind and group as they are now, so state stored for another kind or
-    /// group doesn't show. `rows` is the level the row is in.
+    /// Whether row `index` of `rows` is checked: `None` for an action or a submenu row, a group
+    /// header or a separator. It follows the row's kind and group as they are now, so state
+    /// stored for another kind or group doesn't show. `rows` is the level the row is in.
     pub fn checked<C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &self,
         rows: &C,
         index: usize,
     ) -> Option<bool> {
+        if !nav::takes(Policy::MENU.disabled, rows, index) {
+            return None;
+        }
         let key = rows.key(index);
         match rows.kind(index) {
             ItemKind::Action | ItemKind::Submenu => None,
@@ -514,17 +518,21 @@ where
     }
 
     /// The checked item of `group`, if a row anywhere in the tree still holds it as a radio
-    /// item of that group.
+    /// item of that group. A group header or a separator holds no radio item.
     pub fn radio<'a, C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &'a self,
         rows: &C,
         group: &G,
     ) -> Option<&'a K> {
-        self.radios.get(group).filter(|key| {
-            find_in_whole_tree(rows, key).is_some_and(
-                |(rows, i)| matches!(rows.kind(i), ItemKind::Radio { group: g } if g == *group),
-            )
-        })
+        let in_group = |(rows, i): (&C, usize)| match rows.kind(i) {
+            ItemKind::Radio { group: g } => {
+                g == *group && nav::takes(Policy::MENU.disabled, rows, i)
+            }
+            _ => false,
+        };
+        self.radios
+            .get(group)
+            .filter(|key| find_in_whole_tree(rows, key).is_some_and(in_group))
     }
 
     /// One input from the user, the app or the host's layout. See [`Input`].
@@ -610,8 +618,9 @@ where
     }
 
     /// A key heard in the open menu's `level`. The arrows wrap over the level's items,
-    /// disabled ones included; Home, End and paging jump; typed text finds an item; Enter and
-    /// Space activate the highlighted one. Then, with `dir` the layout's direction:
+    /// disabled ones included, and pass over group headers and separators. Home, End and
+    /// paging jump; typed text finds an item; Enter and Space activate the highlighted one.
+    /// Then, with `dir` the layout's direction:
     ///
     /// | Key | In the root | In a submenu |
     /// |---|---|---|
@@ -738,7 +747,12 @@ where
             }
             Some(key) => {
                 let highlighted = state.cursor().is_some_and(|cursor| cursor.key == *key);
-                if let Some(at) = open[depth].index_of(key).filter(|_| !highlighted) {
+                let takes = |at: &usize| nav::takes(Policy::MENU.disabled, open[depth], *at);
+                if let Some(at) = open[depth]
+                    .index_of(key)
+                    .filter(takes)
+                    .filter(|_| !highlighted)
+                {
                     state.highlight(Cursor {
                         key: key.clone(),
                         last_index: at,
@@ -796,6 +810,12 @@ where
             PointerInput::Moved(at) => tree.record_pointer(at, submenu_of),
             PointerInput::Over { row, at } => {
                 tree.record_pointer(at, submenu_of);
+                let found = find_in_open_levels(&open, &row);
+                if found
+                    .is_some_and(|(depth, i)| !nav::takes(Policy::MENU.disabled, open[depth], i))
+                {
+                    return Outcome::passed();
+                }
                 let over = OverRow {
                     row: row.clone(),
                     at,
@@ -804,7 +824,7 @@ where
                     return Outcome::passed();
                 }
                 let came_from = tree.pointer.over.replace(over).map(|over| over.row);
-                let Some((depth, i)) = find_in_open_levels(&open, &row) else {
+                let Some((depth, i)) = found else {
                     return Outcome::passed();
                 };
                 for above in 0..depth {
@@ -876,7 +896,9 @@ where
         for (depth, rows) in open.iter().enumerate() {
             let tree = self.tree(popup);
             let under_pointer = tree.pointer.over.as_ref();
-            let under_pointer = under_pointer.and_then(|over| rows.index_of(&over.row));
+            let under_pointer = under_pointer
+                .and_then(|over| rows.index_of(&over.row))
+                .filter(|&i| nav::takes(Policy::MENU.disabled, *rows, i));
             let Some(state) = tree.level_mut(depth) else {
                 break;
             };
@@ -969,10 +991,9 @@ where
             return Outcome::passed();
         };
         self.tree(popup).anchor = on;
-        let last = rows.len().checked_sub(1);
         let to = match focus {
-            InitialFocus::First => last.map(|_| 0),
-            InitialFocus::Last => last,
+            InitialFocus::First => Policy::MENU.land(rows, None, &Navigation::First),
+            InitialFocus::Last => Policy::MENU.land(rows, None, &Navigation::Last),
             _ => None,
         };
         let effects = match to {
@@ -1030,7 +1051,7 @@ where
         how: Activated,
     ) -> Outcome<K, G> {
         let rows = open[depth];
-        if rows.disabled(i) {
+        if !nav::pickable(rows, i) {
             return Outcome::taken();
         }
         let key = rows.key(i);
@@ -1099,7 +1120,7 @@ where
         depth: usize,
         trigger: K,
     ) -> Vec<Effect<Target<K>>> {
-        let first = (0..rows.len()).find(|i| !rows.disabled(*i));
+        let first = (0..rows.len()).find(|&i| nav::pickable(rows, i));
         if first.is_some() {
             return self.move_to(rows, popup, depth, first, true);
         }
@@ -1227,12 +1248,12 @@ fn hover_row<C: MenuCollection + ?Sized>(
 }
 
 fn opens_submenu<C: MenuCollection + ?Sized>(rows: &C, i: usize) -> bool {
-    !rows.disabled(i) && rows.kind(i) == ItemKind::Submenu && rows.submenu(i).is_some()
+    nav::pickable(rows, i) && rows.kind(i) == ItemKind::Submenu && rows.submenu(i).is_some()
 }
 
 fn child_rows<'a, C: MenuCollection + ?Sized>(rows: &'a C, trigger: &C::Key) -> Option<&'a C> {
     let i = rows.index_of(trigger)?;
-    (rows.kind(i) == ItemKind::Submenu)
+    (nav::takes(Policy::MENU.disabled, rows, i) && rows.kind(i) == ItemKind::Submenu)
         .then(|| rows.submenu(i))
         .flatten()
 }

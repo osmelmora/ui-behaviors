@@ -41,9 +41,34 @@ const CASES: &[Case] = &[
     Case { rule: "page down from the fixture's first row lands on Banana", rows: FRUIT, edge: WRAP, from: Some("Apple"), keys: &[KeyName::PageDown], want: Some("Banana") },
 ];
 
+#[rustfmt::skip]
+const KIND_CASES: &[Case] = &[
+    Case { rule: "down passes over a separator", rows: "Apple, ~Line, Banana", edge: WRAP, from: Some("Apple"), keys: &[KeyName::Down], want: Some("Banana") },
+    Case { rule: "up passes over a group header and wraps", rows: "#Fruit, Apple, Banana", edge: WRAP, from: Some("Apple"), keys: &[KeyName::Up], want: Some("Banana") },
+    Case { rule: "up under a group header stays put when clamped", rows: "#Fruit, Apple, Banana", edge: CLAMP, from: Some("Apple"), keys: &[KeyName::Up], want: Some("Apple") },
+    Case { rule: "down wraps past a trailing separator", rows: "Apple, Banana, ~Line", edge: WRAP, from: Some("Banana"), keys: &[KeyName::Down], want: Some("Apple") },
+    Case { rule: "home goes to the first choice, not its header", rows: "#Fruit, Apple, Banana", edge: WRAP, from: Some("Banana"), keys: &[KeyName::Home], want: Some("Apple") },
+    Case { rule: "end goes to the last choice, not a trailing separator", rows: "Apple, Banana, ~Line", edge: WRAP, from: Some("Apple"), keys: &[KeyName::End], want: Some("Banana") },
+    Case { rule: "an untouched list is active on its first choice", rows: "#Fruit, Apple, Banana", edge: WRAP, from: None, keys: &[], want: Some("Apple") },
+    Case { rule: "down from an untouched list moves past the first choice", rows: "#Fruit, ~Line, Apple, Banana", edge: WRAP, from: None, keys: &[KeyName::Down], want: Some("Banana") },
+    Case { rule: "page down onto a separator takes the farthest choice within the stride", rows: "a, b, ~c, d", edge: WRAP, from: Some("a"), keys: &[KeyName::PageDown], want: Some("b") },
+    Case { rule: "page up onto a group header takes the farthest choice within the stride", rows: "a, b, #c, d", edge: WRAP, from: Some("d"), keys: &[KeyName::PageUp], want: Some("b") },
+    Case { rule: "page down with no choice within the stride takes the next one past it", rows: "a, #b, ~c, d", edge: WRAP, from: Some("a"), keys: &[KeyName::PageDown], want: Some("d") },
+    Case { rule: "headers and separators only: nothing is active", rows: "#Fruit, ~Line", edge: WRAP, from: None, keys: &[KeyName::Down, KeyName::End], want: None },
+];
+
 #[test]
 fn navigation_table() {
-    for case in CASES {
+    check(CASES);
+}
+
+#[test]
+fn group_headers_and_separators_never_take_the_active_row() {
+    check(KIND_CASES);
+}
+
+fn check(cases: &[Case]) {
+    for case in cases {
         let rows = rows(case.rows);
         let mut lb = Listbox::single(false).with_edge(case.edge);
         if let Some(from) = case.from {
@@ -216,5 +241,47 @@ fn a_clamped_down_on_the_last_row_reads_no_more_rows_on_a_long_list_than_on_a_sh
     assert_eq!(
         reads_for_down_on_the_last_row(4096),
         reads_for_down_on_the_last_row(64)
+    );
+}
+
+#[test]
+fn a_move_to_a_group_header_or_a_separator_is_refused() {
+    use ui_behaviors::listbox::Input;
+    use ui_behaviors::{ActivationSelection, Navigation, NavigationSelection};
+
+    let rows = rows("#Fruit, Apple, ~Line, Banana");
+    let mut lb = Listbox::single(true);
+    let _ = lb.apply(
+        &rows,
+        Input::Activate {
+            key: "Banana",
+            gesture: ActivationSelection::Replace,
+        },
+    );
+    for key in ["Fruit", "Line"] {
+        let out = lb.apply(
+            &rows,
+            Input::Navigate {
+                to: Navigation::To(key),
+                selection: NavigationSelection::Policy,
+            },
+        );
+        assert!(out.handled && !out.changes.active, "{key} is refused");
+        assert_eq!(active(&lb, &rows), Some("Banana"));
+        assert_eq!(selected(&lb, &rows), ["Banana"]);
+    }
+}
+
+#[test]
+fn an_active_row_that_becomes_a_header_or_separator_hands_over_to_the_next_choice() {
+    let before = rows("Apple, Banana, Cherry");
+    let mut lb = Listbox::single(false);
+    go(&mut lb, &before, "Banana");
+    assert_eq!(active(&lb, &rows("Apple, #Banana, Cherry")), Some("Cherry"));
+    assert_eq!(active(&lb, &rows("Apple, ~Banana, Cherry")), Some("Cherry"));
+    assert_eq!(
+        active(&lb, &rows("Apple, ~Banana, #Cherry")),
+        Some("Apple"),
+        "else the choice before it"
     );
 }

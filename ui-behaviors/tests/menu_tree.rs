@@ -7,6 +7,7 @@ use ui_behaviors::overlay::{Overlays, PopupId, Within};
 use ui_behaviors::popup::{Change, CloseReason, Opener, OpeningKey, OutsideTarget, Popup};
 use ui_behaviors::{
     Direction, Effect, Item, KeyName, KeyPress, LayoutDirection, Menu, MenuItem, Mods, Point, Rect,
+    RowKind,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -18,6 +19,7 @@ struct Entry {
     kind: ItemKind<Sort>,
     disabled: bool,
     sub: Vec<Entry>,
+    row: RowKind,
 }
 
 impl Item for Entry {
@@ -30,6 +32,9 @@ impl Item for Entry {
     }
     fn disabled(&self) -> bool {
         self.disabled
+    }
+    fn row_kind(&self) -> RowKind {
+        self.row
     }
 }
 
@@ -55,6 +60,7 @@ fn row(key: &'static str, sub: Vec<Entry>) -> Entry {
         kind,
         disabled: false,
         sub,
+        row: RowKind::Choice,
     }
 }
 
@@ -1416,4 +1422,50 @@ fn a_menu_another_modal_took_over_reopens_with_no_submenu_and_no_pending_hover()
         assert_eq!(menu.next_wake(popup), None);
     });
     assert_eq!(shared.shape(EDIT), "root:New");
+}
+
+#[test]
+fn a_submenu_opens_on_its_first_enabled_item_past_a_group_header() {
+    let header = |key| Entry {
+        row: RowKind::GroupHeader,
+        ..item(key)
+    };
+    let mut menu = Fixture::new(LTR);
+    menu.rows = vec![row(
+        "Share",
+        vec![header("People"), disabled(item("Chat")), item("Mail")],
+    )];
+    let _ = menu.apply(Input::Open(DOWN));
+    let out = menu.key(&ROOT, KeyName::Right);
+    assert_eq!(effects(&out), ["focus Mail ring", "reveal Mail"]);
+    assert_eq!(menu.shape(), "root:Share> | Share:Mail");
+}
+
+#[test]
+fn a_level_whose_trigger_row_becomes_a_group_header_or_a_separator_ends_the_open_path() {
+    for kind in [RowKind::GroupHeader, RowKind::Separator] {
+        let mut menu = Fixture::open_by_keyboard(LTR);
+        let _ = menu.keys(&[(ROOT, KeyName::Down), (ROOT, KeyName::Right)]);
+        assert_eq!(menu.shape(), "root:Share> | Share:Mail");
+
+        menu.rows[1].row = kind;
+        assert_eq!(menu.shape(), "root:Export", "{kind:?}: the next choice");
+        let out = menu.key(&sub("Share"), KeyName::Escape);
+        assert!(
+            !out.consume && out.effects.is_empty(),
+            "{kind:?}: a key for the closed level passes through and focuses nothing"
+        );
+    }
+}
+
+#[test]
+fn a_crossing_that_rests_out_over_a_row_that_became_a_group_header_or_a_separator_keeps_the_submenu()
+ {
+    for kind in [RowKind::GroupHeader, RowKind::Separator] {
+        let mut menu = crossing(Side::Right, Reported::SurfaceThenRow);
+        menu.rows[2].row = kind;
+        let out = menu.tick(2.3);
+        assert!(!out.changed && out.effects.is_empty(), "{kind:?}");
+        assert_eq!(menu.shape(), "root:Share> | Share:-", "{kind:?}");
+    }
 }

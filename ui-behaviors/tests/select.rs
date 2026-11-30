@@ -3,7 +3,9 @@ mod common;
 use common::*;
 use ui_behaviors::popup::{self, Change, CloseReason, InitialFocus, Opener, OpeningKey};
 use ui_behaviors::select::{Input, Outcome, ValueChange};
-use ui_behaviors::{Collection, Direction, Effect, KeyName, KeyPress, ListTarget, Mods, Select};
+use ui_behaviors::{
+    Collection, Direction, Effect, KeyName, KeyPress, ListTarget, Mods, RowKind, Select,
+};
 
 #[derive(Clone, Debug)]
 struct SelectWithPopup {
@@ -826,4 +828,59 @@ fn the_highlight_follows_rows_that_change_while_open() {
     let out = run(&mut s, &removed, Popup(KeyName::Enter, PLAIN, 0.0));
     assert_eq!(out.value, ValueChange::User);
     assert_eq!(s.value(), Some(&"Blueberry"));
+}
+
+#[test]
+fn the_list_opens_and_types_onto_choices_only() {
+    let rows = rows("#Fruit, Apple, ~Line, Banana, #Figs");
+    let mut s = SelectWithPopup::new(None);
+    let _ = run(&mut s, &rows, PressOpen);
+    assert_eq!(s.active(&rows).map(|i| rows[i].label), Some("Apple"));
+    let _ = run(&mut s, &rows, NEXT);
+    assert_eq!(s.active(&rows).map(|i| rows[i].label), Some("Banana"));
+    let _ = run(&mut s, &rows, Popup(KeyName::Down, PLAIN, 0.0));
+    assert_eq!(
+        s.active(&rows).map(|i| rows[i].label),
+        Some("Apple"),
+        "wraps past a trailing header"
+    );
+    let _ = run(&mut s, &rows, Popup(KeyName::Escape, PLAIN, 0.0));
+
+    let _ = run(&mut s, &rows, Trigger(KeyName::End, PLAIN, 0.0));
+    assert_eq!(s.active(&rows).map(|i| rows[i].label), Some("Banana"));
+    let _ = run(&mut s, &rows, Popup(KeyName::Escape, PLAIN, 0.0));
+
+    let mut s = SelectWithPopup::new(None);
+    let _ = run(&mut s, &rows, Trigger(KeyName::Text("f"), PLAIN, 0.0));
+    assert_eq!(s.value(), None, "no choice starts with f");
+}
+
+#[test]
+fn a_group_header_or_a_separator_cannot_be_chosen() {
+    let rows = rows("#Fruit, Apple, ~Line, Banana");
+    let mut s = SelectWithPopup::new(None);
+    let _ = run(&mut s, &rows, PressOpen);
+    for key in ["Fruit", "Line"] {
+        let out = run(&mut s, &rows, Choose(key));
+        assert!(out.handled, "{key} is consumed");
+        assert_eq!(out.value, ValueChange::None, "{key} is refused");
+        assert!(s.popup().is_open());
+    }
+    assert_eq!(s.value(), None);
+}
+
+#[test]
+fn a_value_on_a_row_that_becomes_a_group_header_or_a_separator_is_no_rows_value() {
+    for kind in [RowKind::GroupHeader, RowKind::Separator] {
+        let mut rows = rows("Apple, Banana");
+        let mut s = SelectWithPopup::new(None);
+        let _ = run(&mut s, &rows, PressOpen);
+        let out = run(&mut s, &rows, Popup(KeyName::Enter, PLAIN, 0.0));
+        assert_eq!(out.value, ValueChange::User);
+        assert!(s.is_value(&rows, 0));
+
+        rows[0].kind = kind;
+        assert!(!s.is_value(&rows, 0), "{kind:?}");
+        assert_eq!(s.value_index(&rows), None, "{kind:?}");
+    }
 }
