@@ -312,15 +312,23 @@ pub fn highlight(p: Pal) -> Color {
     p.accent.alpha(0.28)
 }
 
+/// The space between the rows on a [`surface`].
+const SURFACE_GAP: f32 = 1.0;
+
 /// A floating surface: a popup's panel or a dialog's card.
 pub fn surface(p: Pal) -> El {
     col()
         .padding(4.0)
-        .gap(1.0)
+        .gap(SURFACE_GAP)
         .radius(8.0)
         .fill(p.surface)
         .outline(1.0, 0.0, p.line)
         .shadow(4.0, 18.0, Color::BLACK.alpha(0.18))
+}
+
+/// The box around a group's rows on a [`surface`], spaced as the surface spaces its own rows.
+pub fn surface_group() -> El {
+    col().w_full().gap(SURFACE_GAP)
 }
 
 /// A line of fixture readouts under a story: counts the pattern check reads, which a person

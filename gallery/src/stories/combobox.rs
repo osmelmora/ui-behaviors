@@ -1,6 +1,5 @@
 //! Inputs/Combobox: a text field and, while open, a non-modal list beside it that typing filters.
-//! Focus stays in the field. One variant groups the fruit under headers, which the filter keeps
-//! only while one of their fruit is listed.
+//! Focus stays in the field.
 
 use rune::{Cx, El, Transition, Tx, row, text};
 use rune_ui_behaviors::testing::{
@@ -37,7 +36,6 @@ impl ui_behaviors::Item for Fruit {
     }
 }
 
-/// Pome fruit and berries under headers, and Banana in no group after them.
 const GROUPED: [(&str, bool, RowKind); 9] = [
     ("Pome fruit", true, RowKind::GroupHeader),
     ("Apple", true, RowKind::Choice),
@@ -136,6 +134,7 @@ fn fruit(p: Pal) -> Combobox<ComboboxStory, Vec<Fruit>> {
                 .focus_within_ring(2.0, 0.0, p.accent)
         })
         .surface(move |_| look::surface(p).w(240.0))
+        .group(|_| look::surface_group())
         .row(move |_, r| look::any_row(p, r.kind, &r.label, r.selected, r.active, r.disabled))
         .trigger_button(move |_, open| {
             row()
@@ -207,7 +206,6 @@ fn case(text: &str, listed: &[&str], announcement: Option<&str>) -> FilterCase {
     }
 }
 
-/// The options of `rows`, each in the group of the header above it, up to a separator.
 fn options(rows: &[Fruit]) -> Vec<ExpectedOption> {
     let mut group = None;
     let mut options = Vec::new();
@@ -225,9 +223,7 @@ fn options(rows: &[Fruit]) -> Vec<ExpectedOption> {
     options
 }
 
-/// Vercel's `filterData`: a header shows while one of its fruit is listed, its own words never
-/// match, and the count said counts fruit only.
-fn grouped_pattern(s: &ComboboxStory) -> Pattern {
+fn filtering_passes_over_headers(s: &ComboboxStory) -> Pattern {
     let Pattern::Combobox(plain) = pattern(s) else {
         unreachable!("the combobox's pattern")
     };
@@ -360,7 +356,7 @@ pub static DEF: Def<ComboboxStory> = Def {
             apply: |s| *s = over(GROUPED.into(), STRICT),
             start: "before",
             script: GROUPED_SCRIPT,
-            pattern: Some(grouped_pattern),
+            pattern: Some(filtering_passes_over_headers),
         },
     ],
 };

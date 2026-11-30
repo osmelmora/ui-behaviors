@@ -1,6 +1,5 @@
 //! Lists/Native listbox and Lists/Virtual listbox: the same fruit, every row mounted with real
-//! focus on it, or one Tab stop over virtual rows with an active descendant. Each also shows
-//! the fruit in groups under headers, with separators between them.
+//! focus on it, or one Tab stop over virtual rows with an active descendant.
 
 use rune::{Cx, El, Tx, col, row};
 use rune_ui_behaviors::testing::{
@@ -52,8 +51,6 @@ const FRUIT: [(&str, bool); 8] = [
 /// Rows the list shows at once.
 const SHOWN: f32 = 4.0;
 
-/// Pome fruit and berries under headers, and Banana in no group after them. The separators
-/// are drawn and never read.
 const GROUPED: [(&str, bool, RowKind); 9] = [
     ("Pome fruit", true, RowKind::GroupHeader),
     ("Apple", true, RowKind::Choice),
@@ -86,7 +83,6 @@ fn grouped() -> Vec<Fruit> {
         .into()
 }
 
-/// The options of `rows`, each in the group of the header above it, up to a separator.
 fn options(rows: &[Fruit]) -> Vec<ExpectedOption> {
     let mut group = None;
     let mut options = Vec::new();
@@ -159,16 +155,9 @@ fn pattern(rows: &[Fruit], focus: FocusModel) -> Pattern {
     Pattern::SingleListbox(listbox(rows, focus))
 }
 
-/// Typeahead passes over the headers: "Berries" starts like two options, and "p" finds
-/// nothing, since Pear is disabled and "Pome fruit" is a header.
-fn grouped_pattern(rows: &[Fruit], focus: FocusModel) -> Pattern {
+fn typeahead_passes_over_headers(rows: &[Fruit], focus: FocusModel) -> Pattern {
     Pattern::SingleListbox(ListboxPattern {
-        // The rows shown less one from Apple lands past the disabled Pear and the line on
-        // Quince. Rune core pages a native listbox by its own geometry, which the check skips.
-        page_down_from_first_name: match focus {
-            FocusModel::ActiveDescendant => Some("Quince".into()),
-            FocusModel::RovingItems => None,
-        },
+        page_down_from_first_name: Some("Quince".into()),
         typeahead: vec![
             typed("b", false, "Blueberry"),
             typed("b", false, "Banana"),
@@ -288,7 +277,7 @@ pub static NATIVE: Def<NativeStory> = Def {
             apply: |s| s.rows = grouped(),
             start: "before",
             script: GROUPED_SCRIPT,
-            pattern: Some(|s| grouped_pattern(&s.rows, FocusModel::RovingItems)),
+            pattern: Some(|s| typeahead_passes_over_headers(&s.rows, FocusModel::RovingItems)),
         },
     ],
 };
@@ -365,7 +354,7 @@ pub static VIRTUAL: Def<VirtualStory> = Def {
             apply: |s| s.rows = grouped(),
             start: "before",
             script: GROUPED_SCRIPT,
-            pattern: Some(|s| grouped_pattern(&s.rows, FocusModel::ActiveDescendant)),
+            pattern: Some(|s| typeahead_passes_over_headers(&s.rows, FocusModel::ActiveDescendant)),
         },
     ],
 };

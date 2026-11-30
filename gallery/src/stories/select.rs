@@ -1,5 +1,4 @@
 //! Inputs/Select: a select-only combobox whose list opens as a modal popup, through the layer.
-//! One variant groups the drinks under headers, with a separator between the groups.
 
 use rune::{Cx, El, Transition, Tx, row, text};
 use rune_ui_behaviors::testing::{
@@ -30,8 +29,6 @@ pub(crate) fn drinks() -> Vec<Drink> {
         .into()
 }
 
-/// The drinks under two headers, each of which starts like a drink, and a separator between
-/// them.
 const GROUPED: [(&str, bool, RowKind); 10] = [
     ("Espresso drinks", true, RowKind::GroupHeader),
     ("Americano", true, RowKind::Choice),
@@ -122,6 +119,7 @@ fn coffee(p: Pal) -> Select<SelectStory, Vec<Drink>> {
             look::trigger(p, t.value.as_deref().unwrap_or("Pick one"), t.open, 200.0)
         })
         .surface(move |_| look::surface(p).w(200.0))
+        .group(|_| look::surface_group())
         .row(move |_, r| look::any_row(p, r.kind, &r.label, r.selected, false, r.disabled))
         .highlight(look::highlight(p))
         .transition(Transition::none())
@@ -151,7 +149,6 @@ fn typed(text: &str, after_pause: bool, expect: &str) -> TypeaheadStep {
     }
 }
 
-/// The options of `rows`, each in the group of the header above it, up to a separator.
 pub(crate) fn options(rows: &[Drink]) -> Vec<ExpectedOption> {
     let mut group = None;
     let mut options = Vec::new();
@@ -169,9 +166,7 @@ pub(crate) fn options(rows: &[Drink]) -> Vec<ExpectedOption> {
     options
 }
 
-/// Typing passes over the headers: "e" finds Espresso, never "Espresso drinks", and "m" never
-/// finds "Milk drinks".
-fn grouped_pattern(s: &SelectStory) -> Pattern {
+fn typeahead_passes_over_headers(s: &SelectStory) -> Pattern {
     let Pattern::Select(plain) = pattern(s) else {
         unreachable!("the select's pattern")
     };
@@ -290,7 +285,7 @@ pub static DEF: Def<SelectStory> = Def {
             apply: |s| s.drinks = grouped(),
             start: "before",
             script: GROUPED_SCRIPT,
-            pattern: Some(grouped_pattern),
+            pattern: Some(typeahead_passes_over_headers),
         },
     ],
 };
