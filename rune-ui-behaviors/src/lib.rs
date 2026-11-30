@@ -28,6 +28,7 @@
 //!   One Tab stop with `active_descendant`, as in [`VirtualListbox`]; `ui-behaviors` owns every
 //!   key, and a branch whose children load asks the app through [`Tree::on_load`]. A
 //!   page-level widget, like [`Tabs`]; the app also runs [`Tree::poll`] from its `poll`.
+//! - [`Toolbar`]: controls with one Tab stop, each taking real focus. A page-level widget.
 //!
 //! Every popup's open phase lives in the app's [`ui_behaviors::Overlays`], one per window, reached
 //! through a [`Window`]. The app returns [`Layer::mount`] as its view root and calls
@@ -128,6 +129,7 @@ mod select;
 mod slider;
 mod tabs;
 pub mod testing;
+mod toolbar;
 mod tooltip;
 mod tree;
 mod r#virtual;
@@ -145,6 +147,7 @@ pub use row::RowView;
 pub use select::Select;
 pub use slider::{InvalidThumbSize, Slider, SliderState, ThumbSize, ThumbView};
 pub use tabs::{Panel, TabView, Tabs, TabsParts};
+pub use toolbar::{Toolbar, ToolbarRowView};
 pub use tooltip::Tooltip;
 pub use tree::{Tree, TreeRowView, TreeState};
 pub use r#virtual::{InvalidRowHeight, RowHeight, VirtualListbox, VirtualState};

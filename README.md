@@ -32,6 +32,7 @@ browser with WebGPU.
 | `Combobox` | A text field with a list of options that typing filters, with or without inline completion. |
 | `Tooltip` | A hint beside a trigger, on hover and keyboard focus. |
 | `Tabs` | A strip of tabs and the selected tab's panel, with automatic or manual activation. |
+| `Toolbar` | A group of controls with one Tab stop, and arrows that move focus between them. |
 | `Slider` | A track with one or more thumbs. |
 | `Tree` | An outline of rows that expand and collapse, of any size, whose branches can load their children. |
 
