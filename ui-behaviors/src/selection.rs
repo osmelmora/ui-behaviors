@@ -1,8 +1,9 @@
 use std::borrow::Cow;
-use std::collections::{HashSet, hash_set};
+use std::collections::{HashMap, HashSet, hash_set};
 use std::hash::Hash;
 
 use crate::nav;
+use crate::tree::{Kind, Outline};
 use crate::{Collection, Mods, RowKind};
 
 /// What a move does to the selection.
@@ -56,8 +57,9 @@ pub enum RangeMode {
 /// A [`Collection`] that says which rows a range between two of its rows covers.
 /// [`Selection::navigate`] and [`Selection::activate`] read Shift ranges through it.
 ///
-/// [`Ordered`] covers the rows between the two ends of a list. Implement it for another layout,
-/// such as a grid with merged cells.
+/// [`Ordered`] covers the rows between the two ends of a list, and [`OutlineOrder`] the nodes
+/// between two nodes of an outline in preorder. Implement it for another layout, such as a grid
+/// with merged cells.
 pub trait RangeOrder: Collection {
     /// Calls `visit` once with each index the range from row `anchor` to row `extent` covers,
     /// both ends included. Each index is below `len()`. It visits disabled rows, group headers
@@ -123,6 +125,91 @@ impl<C: Collection + ?Sized> Collection for Ordered<'_, C> {
 }
 
 impl<C: Collection + ?Sized> RangeOrder for Ordered<'_, C> {
+    fn visit_range(&self, anchor: usize, extent: usize, visit: impl FnMut(usize)) {
+        (anchor.min(extent)..=anchor.max(extent)).for_each(visit);
+    }
+}
+
+/// An outline's nodes in preorder, as a [`RangeOrder`]. A range covers every node between its
+/// two ends in that order, whatever their depth.
+///
+/// [`OutlineOrder::visible`] lists the rows a tree shows, and [`OutlineOrder::all`] every node
+/// the outline lists, hidden ones too. Each key is listed once, at its first place in
+/// preorder, so an outline that breaks its laws by listing a key twice or in a cycle still ends.
+///
+/// It reads the outline's keys and their order once, when it is made, and keeps them with an
+/// index by key. It doesn't see keys the outline adds, removes or moves later, so make one for
+/// each call. It reads each row's label and `disabled` from the outline at each call, and every
+/// row is a [`RowKind::Choice`].
+#[derive(Debug)]
+pub struct OutlineOrder<'a, O: Outline + ?Sized> {
+    outline: &'a O,
+    keys: Vec<O::Key>,
+    at: HashMap<O::Key, usize>,
+}
+
+impl<'a, O: Outline + ?Sized> OutlineOrder<'a, O> {
+    /// Every node `outline` lists, expanded or not, in preorder. O(nodes listed).
+    pub fn all(outline: &'a O) -> Self {
+        OutlineOrder::walk(outline, |_| true)
+    }
+
+    /// The nodes a tree shows when `expanded` says which branches are open, in preorder. It
+    /// enters a node only when the outline lists it as a [`Kind::Branch`] and `expanded`
+    /// holds it, as [`Tree::rows`](crate::Tree::rows) does. O(nodes shown).
+    pub fn visible(outline: &'a O, expanded: impl Fn(&O::Key) -> bool) -> Self {
+        OutlineOrder::walk(outline, |key| {
+            outline.kind(key) == Kind::Branch && expanded(key)
+        })
+    }
+
+    fn walk(outline: &'a O, enters: impl Fn(&O::Key) -> bool) -> Self {
+        let mut keys = Vec::new();
+        let mut at = HashMap::new();
+        let mut stack = vec![outline.children(None).iter()];
+        while let Some(level) = stack.last_mut() {
+            let Some(key) = level.next() else {
+                stack.pop();
+                continue;
+            };
+            if at.contains_key(key) {
+                continue;
+            }
+            at.insert(key.clone(), keys.len());
+            keys.push(key.clone());
+            if enters(key) {
+                stack.push(outline.children(Some(key)).iter());
+            }
+        }
+        OutlineOrder { outline, keys, at }
+    }
+}
+
+impl<O: Outline + ?Sized> Collection for OutlineOrder<'_, O> {
+    type Key = O::Key;
+
+    fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    fn key(&self, index: usize) -> O::Key {
+        self.keys[index].clone()
+    }
+
+    fn label(&self, index: usize) -> Cow<'_, str> {
+        self.outline.label(&self.keys[index])
+    }
+
+    fn disabled(&self, index: usize) -> bool {
+        self.outline.disabled(&self.keys[index])
+    }
+
+    fn index_of(&self, key: &O::Key) -> Option<usize> {
+        self.at.get(key).copied()
+    }
+}
+
+impl<O: Outline + ?Sized> RangeOrder for OutlineOrder<'_, O> {
     fn visit_range(&self, anchor: usize, extent: usize, visit: impl FnMut(usize)) {
         (anchor.min(extent)..=anchor.max(extent)).for_each(visit);
     }
