@@ -2232,3 +2232,97 @@ fn a_chosen_option_that_becomes_a_group_header_or_a_separator_never_reads_as_sel
         assert_eq!(bench.selected(), None, "{kind:?}");
     }
 }
+
+const GROUPED: &str = "#Fruit, Apple, Banana, ~One, #Nuts, Almond, Cashew, ~Two, Cherry";
+
+#[test]
+fn a_filter_keeps_a_group_header_only_with_an_option_of_its_group() {
+    let cases: [(&str, &[Key]); 5] = [
+        ("an", &["Fruit", "Banana"]),
+        (
+            "a",
+            &[
+                "Fruit", "Apple", "Banana", "One", "Nuts", "Almond", "Cashew",
+            ],
+        ),
+        (
+            "e",
+            &["Fruit", "Apple", "One", "Nuts", "Cashew", "Two", "Cherry"],
+        ),
+        ("ch", &["Cherry"]),
+        ("nut", &[]),
+    ];
+    for (typed, listed) in cases {
+        let mut bench = Bench::new(STRICT, GROUPED, Value::Empty);
+        bench.all(&[TypedTo(typed)]);
+        assert_eq!(bench.listed(), listed, "typed {typed:?}");
+    }
+}
+
+#[test]
+fn a_filter_lists_one_separator_between_two_listed_rows_and_none_at_an_end() {
+    let spec = "~Lead, Apple, ~One, Banana, ~Two, Cherry, ~Trail";
+    let mut bench = Bench::new(STRICT, spec, Value::Empty);
+    bench.all(&[TypedTo("e")]);
+    assert_eq!(bench.listed(), ["Apple", "Two", "Cherry"]);
+    bench.all(&[TypedTo("a")]);
+    assert_eq!(bench.listed(), ["Apple", "One", "Banana"]);
+}
+
+#[test]
+fn a_custom_filter_reads_options_only() {
+    const PREFIX: Config = Config {
+        filter: Filter::Custom(|label, query| label.starts_with(query)),
+        ..STRICT
+    };
+    let mut bench = Bench::new(PREFIX, "#Apple pies, Crumble, #Pears, Pear", Value::Empty);
+    bench.all(&[TypedTo("Apple")]);
+    assert_eq!(bench.listed(), Vec::<Key>::new());
+    bench.all(&[TypedTo("P")]);
+    assert_eq!(bench.listed(), ["Pears", "Pear"]);
+}
+
+#[test]
+fn an_unfiltered_list_shows_every_row_as_the_app_wrote_it() {
+    let spec = "~Lead, #Empty, #Fruit, Apple, ~One, ~Two";
+    let mut bench = Bench::new(STRICT, spec, Value::Empty);
+    bench.all(&[ALT_DOWN]);
+    assert_eq!(
+        bench.listed(),
+        ["Lead", "Empty", "Fruit", "Apple", "One", "Two"]
+    );
+    let off = Config {
+        filter: Filter::Off,
+        ..STRICT
+    };
+    let mut bench = Bench::new(off, spec, Value::Empty);
+    bench.all(&[TypedTo("zzz")]);
+    assert_eq!(
+        bench.listed(),
+        ["Lead", "Empty", "Fruit", "Apple", "One", "Two"]
+    );
+}
+
+#[test]
+fn the_count_said_is_the_options_listed() {
+    let mut bench = Bench::new(STRICT, GROUPED, Value::Empty);
+    bench.all(&[TypedTo("a")]);
+    let four = Announcement::ResultCount(std::num::NonZeroUsize::new(4).unwrap());
+    assert_eq!(bench.said, [four]);
+    bench.all(&[TypedTo("nut")]);
+    assert_eq!(bench.said, [four, Announcement::NoResults]);
+}
+
+#[test]
+fn a_group_header_or_a_separator_is_no_value() {
+    let rows = rows(GROUPED);
+    let popup = Popup::new(Combobox::<Key>::policy());
+    for key in ["Fruit", "One"] {
+        let made = Combobox::new(&rows, Value::Option(key), STRICT);
+        assert_eq!(made.err(), Some(InvalidValue::MissingOption(key)));
+        let mut combobox = Combobox::new(&rows, Value::Option("Apple"), STRICT).unwrap();
+        let set = combobox.set_value(&rows, &popup, Value::Option(key));
+        assert_eq!(set.err(), Some(InvalidValue::MissingOption(key)));
+        assert_eq!(combobox.value().to_value(), Value::Option("Apple"));
+    }
+}
