@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::fmt::Display;
+use std::ops::Range;
 use std::rc::Rc;
 
 use rune::{El, col, text};
@@ -36,6 +37,12 @@ pub struct RowView<'a, K> {
     /// The row is disabled ([`Collection::disabled`](ui_behaviors::Collection::disabled)), so it
     /// can't be picked.
     pub disabled: bool,
+    /// The parts of `label` the typed text matched, for the kit to mark: byte ranges in order
+    /// on character boundaries. Rune draws them with `text(label).spans(..)`, one
+    /// [`Span`](rune::Span) per range. A [`Combobox`](crate::Combobox) fills it from
+    /// [`Presentation::matched`](ui_behaviors::combobox::Presentation::matched), and it is empty
+    /// in every other widget.
+    pub matched: &'a [Range<usize>],
 }
 
 pub(crate) type Render<S, K> = Rc<dyn for<'a> Fn(&S, &RowView<'a, K>) -> El>;

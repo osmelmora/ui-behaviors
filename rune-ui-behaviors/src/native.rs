@@ -150,6 +150,7 @@ where
                 selected: selected == Some(i),
                 active: false,
                 disabled: rows.disabled(i),
+                matched: &[],
             };
             let visuals = (self.render)(s, &view);
             let row = match view.kind {
