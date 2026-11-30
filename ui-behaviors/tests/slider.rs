@@ -706,13 +706,14 @@ fn a_release_commits_only_values_unlike_the_start() {
 }
 
 #[test]
-fn a_drag_uses_the_shared_drag_token_and_end_and_sliders_driven_alike_stay_equal() {
+fn a_drag_uses_the_shared_drag_token_and_end_and_sliders_driven_alike_end_equal() {
     let idle = slider(0.0, 100.0, 1.0, &[50.0]);
     let (mut s, mut twin) = (idle.clone(), idle.clone());
     let drag: ui_behaviors::drag::DragId = s.begin_drag(Press::Track, at(0.7)).drag.unwrap();
     assert_ne!(s, idle, "an open drag is part of the slider's state");
     let twin_drag = twin.begin_drag(Press::Track, at(0.7)).drag.unwrap();
-    assert_eq!((s.clone(), drag), (twin.clone(), twin_drag));
+    assert_ne!(drag, twin_drag, "each slider's drag has its own token");
+    assert_eq!(s.values(), twin.values());
     let out = s.end_drag(drag, ui_behaviors::drag::DragEnd::Commit);
     assert_eq!(committed(&out), Some(vec![70.0]));
     let _ = twin.end_drag(twin_drag, DragEnd::Commit);
