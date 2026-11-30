@@ -3,6 +3,7 @@ use std::num::NonZeroUsize;
 use std::rc::Rc;
 
 use rune::{Color, Cx, El, HasPopup, KeyEvent, Transition, Tx};
+use ui_behaviors::async_options::Status;
 use ui_behaviors::overlay::Within;
 use ui_behaviors::popup::{Opener, Popup};
 use ui_behaviors::select::{Input, Outcome, ValueChange};
@@ -11,6 +12,7 @@ use ui_behaviors::{Collection, ListTarget, RowKind, Select as State};
 use crate::keys::{self, Keys};
 use crate::layer::{Layer, Window};
 use crate::lens::Lens;
+use crate::messages::{Messages, ReadStatus};
 use crate::popup::{self, Chrome, Placement, ReturnTo, Spot, TriggerView};
 use crate::row::{self, Mounted, Places, Render, RowView};
 use crate::tooltip::{self, Tooltip};
@@ -41,6 +43,8 @@ pub struct Select<S, C: Collection + ?Sized> {
     chrome: Chrome<S>,
     render: Render<S, C::Key>,
     group: row::Group<S>,
+    messages: Messages<S>,
+    status: Option<ReadStatus<S>>,
 }
 
 struct Wiring<S, C: Collection + ?Sized> {
@@ -79,6 +83,8 @@ where
             chrome: Chrome::default(),
             render: row::label_only(),
             group: row::full_width(),
+            messages: Messages::default(),
+            status: None,
         }
     }
 
@@ -143,6 +149,32 @@ where
     /// A tooltip for the trigger.
     pub fn tooltip(mut self, tooltip: Tooltip<S>) -> Self {
         self.chrome.tooltip = Some(tooltip);
+        self
+    }
+
+    /// Whether the options the app loads are loading or failed, vercel's `status`. An app that
+    /// loads them with [`AsyncOptions`](ui_behaviors::async_options::AsyncOptions) reads its
+    /// [`status`](ui_behaviors::async_options::AsyncOptions::status) here. The list reads busy
+    /// while they load, as vercel's `aria-busy` does.
+    pub fn status(mut self, status: impl Fn(&S) -> Status + 'static) -> Self {
+        self.status = Some(Rc::new(status));
+        self
+    }
+
+    /// The list's status message, vercel's `SelectStatus`: the app's words for options it
+    /// loads, such as "Loading…", "Couldn't load countries" or "24 shown". It reads as a polite
+    /// `status` in the open list, after the options, so a screen reader says it when it
+    /// changes.
+    pub fn status_message(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
+        self.messages.status = Some(Rc::new(render));
+        self
+    }
+
+    /// The list's empty message, vercel's `SelectEmpty`, such as "No countries". It reads as a
+    /// polite `status` in the open list while the list holds no option, so a screen reader
+    /// says it as it appears.
+    pub fn empty_message(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
+        self.messages.empty = Some(Rc::new(render));
         self
     }
 
@@ -254,11 +286,19 @@ where
             Mounted::of(view.kind, &key, &view.label, row)
         });
         let listed = row::in_groups(keys, || (self.group)(s), built.collect::<Vec<_>>());
+        let no_option = (0..len).all(|i| rows.row_kind(i) != RowKind::Choice);
+        let messages = self.messages.in_the_list(s, keys, no_option);
+        let loading = self
+            .status
+            .as_ref()
+            .is_some_and(|status| status(s) == Status::Loading);
         let (on_key, on_dismiss) = (wiring.clone(), wiring.clone());
         let surface = self
             .chrome
             .surface(s, keys, "listbox")
+            .busy(loading)
             .children(listed)
+            .children(messages)
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
                 let Some(press) = keys::press(ev, tx) else {
                     return false;
