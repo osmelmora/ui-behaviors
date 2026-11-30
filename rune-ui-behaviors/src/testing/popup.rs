@@ -632,7 +632,6 @@ impl<'a, S: 'static> SelectCheck<'a, S> {
         Ok(tree)
     }
 
-    /// What reads in the list, and each option's place and the options' count.
     fn rows(&mut self, step: &str, list: &Value) -> Result<(), PatternError> {
         let held = group_rows(list, &self.p.options, Headers::Groups);
         self.d.report.assertions += rows_at(step, held)?;

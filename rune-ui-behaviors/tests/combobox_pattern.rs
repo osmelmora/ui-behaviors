@@ -85,6 +85,7 @@ fn fruit_pattern(config: Config, dialog: bool) -> ComboboxPattern {
             next_shown: "blueberry".into(),
         }),
         virtual_rows: false,
+        ranks_across_groups: matches!(config.filter, Filter::Fuzzy),
         page_down_from_first: "Cherry".into(),
     }
 }
@@ -151,6 +152,7 @@ fn town_pattern(config: Config) -> ComboboxPattern {
             next_shown: "town 000".into(),
         }),
         virtual_rows: true,
+        ranks_across_groups: matches!(config.filter, Filter::Fuzzy),
         page_down_from_first: town_name(TOWNS_IN_VIEW as u32 - 1),
     }
 }
@@ -355,4 +357,23 @@ fn a_combobox_header_with_no_option_after_it_is_drawn_and_reads_nothing() {
             "{empty} is drawn"
         );
     }
+}
+
+#[test]
+fn a_fuzzy_filter_ranks_options_across_groups_and_lists_no_header() {
+    let config = Config {
+        filter: Filter::Fuzzy,
+        ..STRICT
+    };
+    let mut app = app(config, Value::Empty);
+    app.fruits = grouped_fruits();
+    app.fruit = ComboboxState::new(Machine::new(&app.fruits, Value::Empty, config).unwrap());
+    let mut rt = runtime(app);
+    let pattern = ComboboxPattern {
+        options: grouped_options(),
+        filtering: vec![case("b", &["Banana", "Blueberry"], Some("2 results"))],
+        page_down_from_first: "Banana".into(),
+        ..fruit_pattern(config, false)
+    };
+    passes(check_pattern(&mut rt, Pattern::Combobox(Box::new(pattern))));
 }

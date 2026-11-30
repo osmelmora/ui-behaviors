@@ -33,6 +33,7 @@ const GROUPED: [(&str, bool, RowKind); 9] = [
 
 struct Fruit {
     name: &'static str,
+    label: &'static str,
     enabled: bool,
     kind: RowKind,
 }
@@ -43,7 +44,7 @@ impl Item for Fruit {
         self.name
     }
     fn label(&self) -> &str {
-        self.name
+        self.label
     }
     fn disabled(&self) -> bool {
         !self.enabled
@@ -57,6 +58,7 @@ fn fruit() -> Vec<Fruit> {
     FRUIT
         .map(|(name, enabled)| Fruit {
             name,
+            label: name,
             enabled,
             kind: RowKind::Choice,
         })
@@ -67,6 +69,7 @@ fn grouped() -> Vec<Fruit> {
     GROUPED
         .map(|(name, enabled, kind)| Fruit {
             name,
+            label: name,
             enabled,
             kind,
         })
@@ -78,10 +81,10 @@ fn expected(rows: &[Fruit]) -> Vec<ExpectedOption> {
     let mut options = Vec::new();
     for row in rows {
         match row.kind {
-            RowKind::GroupHeader => group = Some(row.name.to_owned()),
+            RowKind::GroupHeader => group = Some(row.label.to_owned()),
             RowKind::Separator => group = None,
             RowKind::Choice => options.push(ExpectedOption {
-                name: row.name.into(),
+                name: row.label.into(),
                 enabled: row.enabled,
                 group: group.clone(),
             }),
@@ -332,6 +335,7 @@ fn press(rt: &mut Runtime<App>, key: Key) {
 fn header(name: &'static str) -> Fruit {
     Fruit {
         name,
+        label: name,
         enabled: true,
         kind: RowKind::GroupHeader,
     }
@@ -392,5 +396,51 @@ fn a_native_header_with_no_option_after_it_is_drawn_and_reads_nothing() {
     }
     for group in ["Pome", "Berries"] {
         assert_eq!(named(&tree, group)[0]["role"], "group", "{group}");
+    }
+}
+
+#[test]
+fn two_groups_that_share_a_label_pass_as_two_groups() {
+    let fruit = |name, kind| Fruit {
+        name,
+        label: name,
+        enabled: true,
+        kind,
+    };
+    let fruit_header = |name| Fruit {
+        name,
+        label: "Fruit",
+        enabled: true,
+        kind: RowKind::GroupHeader,
+    };
+    let rows = || {
+        vec![
+            fruit_header("Pome fruit"),
+            fruit("Apple", RowKind::Choice),
+            fruit("Quince", RowKind::Choice),
+            fruit("Line", RowKind::Separator),
+            fruit_header("Berry fruit"),
+            fruit("Blueberry", RowKind::Choice),
+            fruit("Banana", RowKind::Choice),
+        ]
+    };
+    for (mode, focus) in [
+        (Mode::Native, FocusModel::RovingItems),
+        (Mode::Virtual, FocusModel::ActiveDescendant),
+    ] {
+        let mut rt = fixture_of(mode, rows());
+        let pattern = ListboxPattern {
+            options: expected(&rows()),
+            page_down_from_first_name: Some("Quince".into()),
+            typeahead: vec![
+                typed("b", false, "Blueberry"),
+                typed("b", false, "Banana"),
+                typed("q", true, "Quince"),
+                typed("a", true, "Apple"),
+            ],
+            ..pattern(focus)
+        };
+        let report = check_pattern(&mut rt, Pattern::SingleListbox(pattern));
+        assert!(report.is_ok(), "{focus:?}: {report:?}");
     }
 }

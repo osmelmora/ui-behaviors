@@ -271,7 +271,6 @@ impl<'a, S: 'static> Checker<'a, S> {
         })
     }
 
-    /// What reads under the listbox, and each option's place and the options' count.
     fn rows(&mut self, step: &str, listbox: &Value) -> Step {
         let headers = match self.p.virtual_rows {
             true => Headers::Headings,
