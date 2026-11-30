@@ -16,6 +16,7 @@ use std::hash::Hash;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
+use crate::fuzzy;
 use crate::nav::{self, Disabled, Policy};
 use crate::popup::{
     self, Change, CloseReason, Opener, OpeningKey, Popup, PopupKind, PopupPolicy, Session,
@@ -90,6 +91,12 @@ pub enum Filter {
     /// The app's matcher over a label and the typed text, for accent folding or prefix
     /// matching.
     Custom(fn(label: &str, query: &str) -> bool),
+    /// The label holds the typed text's characters in order, ignoring case as
+    /// [`Filter::Contains`] does. Listed options are ranked by [`fuzzy::score`], best first,
+    /// and options that score the same keep the app's order. While the text holds more than
+    /// spaces, no group header or separator is listed. Vercel keeps the groups instead. It ranks
+    /// the options within each group, and the groups by their best option.
+    Fuzzy,
     /// The app filters its own rows from [`Combobox::filter_query`]: every row is listed.
     Off,
 }
@@ -102,8 +109,9 @@ pub struct Config {
     /// Typed text that is no option's label becomes the value when the list closes. A
     /// completion shown after it is part of that text, unless Escape closed the list.
     pub allow_custom_value: bool,
-    /// Typing at the end of the text completes the first option that starts with it, the
-    /// added part selected. Enter then commits the option the field spells.
+    /// Typing at the end of the text completes the first listed option that starts with it, the
+    /// added part selected. When that option's label is the text itself, nothing is added.
+    /// Enter then commits the option the field spells.
     pub inline: bool,
     /// Typing highlights the first listed option.
     pub auto_highlight: bool,
@@ -589,8 +597,8 @@ struct Listed<K> {
     kind: RowKind,
 }
 
-/// The options listed for the text as it stands, in the app's order, read off the rows once
-/// for one view or one input.
+/// The options listed for the text as it stands, in the app's order or ranked by
+/// [`Filter::Fuzzy`], read off the rows once for one view or one input.
 #[derive(Clone, Debug)]
 pub struct Presentation<K> {
     listed: Vec<Listed<K>>,
@@ -1261,6 +1269,10 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         let suffix = (0..view.len())
             .filter(|&index| view.takes(index))
             .find_map(|index| completion_suffix(&rows.label(view.source_index(index)), query))?;
+        if suffix.is_empty() {
+            *completion = None;
+            return None;
+        }
         *completion = Some(suffix.clone());
         Some(EditorWrite::Draft {
             typed: query.clone(),
@@ -1271,15 +1283,27 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
     fn scan<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Presentation<K> {
         let query = self.filter_query();
         let folded = fold(query.trim());
-        let lists = |label: &str| match self.filter {
-            _ if query.is_empty() => true,
-            Filter::Contains => fold(label).contains(&folded),
-            Filter::Custom(matches) => matches(label, query),
-            Filter::Off => true,
+        let rank = |source: usize| {
+            let label = rows.label(source);
+            match self.filter {
+                _ if query.is_empty() => Some(1.0),
+                Filter::Contains => fold(&label).contains(&folded).then_some(1.0),
+                Filter::Custom(matches) => matches(&label, query).then_some(1.0),
+                Filter::Fuzzy if folded.is_empty() => Some(1.0),
+                Filter::Fuzzy => match rows.row_kind(source) {
+                    RowKind::Choice => fuzzy::score(&label, query),
+                    RowKind::GroupHeader | RowKind::Separator => None,
+                },
+                Filter::Off => Some(1.0),
+            }
         };
-        let listed: Vec<Listed<K>> = (0..rows.len())
-            .filter(|&source| lists(&rows.label(source)))
-            .map(|source| Listed {
+        let mut ranked: Vec<(f64, usize)> = (0..rows.len())
+            .filter_map(|source| Some((rank(source)?, source)))
+            .collect();
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let listed: Vec<Listed<K>> = ranked
+            .into_iter()
+            .map(|(_, source)| Listed {
                 source,
                 key: rows.key(source),
                 disabled: rows.disabled(source),
@@ -1318,7 +1342,7 @@ fn completion_suffix(label: &str, typed: &str) -> Option<String> {
     let mut rest = label.char_indices();
     let at = loop {
         if typed.peek().is_none() {
-            break rest.next()?.0;
+            break rest.next().map_or(label.len(), |(at, _)| at);
         }
         let (_, c) = rest.next()?;
         if !c.to_lowercase().all(|lower| typed.next() == Some(lower)) {

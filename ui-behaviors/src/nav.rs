@@ -12,27 +12,13 @@ pub(crate) fn takes_row(rule: Disabled, kind: RowKind, disabled: impl FnOnce() -
     kind == RowKind::Choice && (rule == Disabled::Focus || !disabled())
 }
 
-pub(crate) fn recover<C: Collection + ?Sized>(
-    rule: Disabled,
-    rows: &C,
-    key: &C::Key,
-    at: usize,
-) -> Option<usize> {
-    let n = rows.len();
-    let found = if at < n && rows.key(at) == *key {
-        Some(at)
-    } else {
-        rows.index_of(key)
-    };
-    let i = found.unwrap_or(at).min(n.checked_sub(1)?);
-    (i..n)
-        .find(|&j| takes(rule, rows, j))
-        .or_else(|| (0..i).rev().find(|&j| takes(rule, rows, j)))
-}
-
+/// Whether a disabled choice row takes a cursor. A group header or a separator never takes one,
+/// and nothing selects a disabled row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Disabled {
+pub enum Disabled {
+    /// The cursor passes over a disabled row, as in a listbox, a select and a combobox.
     Skip,
+    /// A disabled row takes the cursor, as in a menu, a tab strip and a tree.
     Focus,
 }
 

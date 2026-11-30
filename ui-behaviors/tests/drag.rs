@@ -140,6 +140,36 @@ fn a_move_with_another_token_or_a_point_that_isnt_finite_is_ignored() {
 }
 
 #[test]
+fn a_token_from_another_session_moves_and_ends_nothing() {
+    let (mut a, mut b) = (Session::new(), Session::new());
+    let from_a = begin(&mut a, "a", 1);
+    let own = begin(&mut b, "b", 2);
+    let before = b.clone();
+    let at = Point::new(20.0, 10.0);
+
+    assert_eq!(b.update(from_a, at), DragMove::Ignored);
+    assert_eq!(b.end(from_a, DragEnd::Commit), None);
+    assert_eq!(b.end(from_a, DragEnd::Cancel), None);
+    assert_eq!(b, before, "b's own gesture stays open where it was");
+
+    assert_eq!(
+        b.update(own, at),
+        DragMove::Moved {
+            origin: PRESS,
+            at,
+            data: &mut "b"
+        }
+    );
+    assert_eq!(
+        b.end(own, DragEnd::Commit),
+        Some(DragOutcome::Committed {
+            data: "b",
+            restore: 2
+        })
+    );
+}
+
+#[test]
 fn an_end_reports_how_far_the_gesture_got_and_goes_idle() {
     let mut session = slop(2.0);
     let id = begin(&mut session, "click", 1);
