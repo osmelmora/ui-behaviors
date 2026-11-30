@@ -233,8 +233,8 @@ pub struct ObservedEdit {
 pub struct Field {
     /// It holds keyboard focus in a window that is active.
     pub active: bool,
-    /// The caret sits at the end of the text with nothing selected.
-    pub caret_at_end: bool,
+    /// Byte offset of a collapsed caret in the field's text, or `None` when text is selected.
+    pub caret: Option<usize>,
     /// An input method is composing in it. An edit then completes nothing inline.
     pub composing: bool,
 }
@@ -1245,12 +1245,12 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         else {
             return None;
         };
-        if !self.inline || !field.caret_at_end || field.composing {
-            return None;
-        }
         let Draft::Typed { query, completion } = &mut self.draft else {
             return None;
         };
+        if !self.inline || field.caret != Some(query.len()) || field.composing {
+            return None;
+        }
         let suffix = (0..view.len())
             .filter(|&index| !view.disabled(index))
             .find_map(|index| completion_suffix(&rows.label(view.source_index(index)), query))?;
