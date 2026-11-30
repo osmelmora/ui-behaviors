@@ -53,6 +53,7 @@
 
 #![warn(missing_docs)]
 
+pub mod accordion;
 mod collection;
 pub mod combobox;
 pub mod drag;
@@ -75,6 +76,7 @@ pub mod tooltip;
 pub mod tree;
 mod typeahead;
 
+pub use accordion::Accordion;
 pub use collection::{Collection, CollectionError, Item, RowKind, audit};
 pub use combobox::Combobox;
 pub use drag::{DragEnd, DragId, DragSession};
