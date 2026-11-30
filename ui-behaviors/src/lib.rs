@@ -78,6 +78,7 @@ pub mod slider;
 pub mod splitter;
 pub mod tabs;
 mod token;
+pub mod toolbar;
 pub mod tooltip;
 pub mod tree;
 mod typeahead;
@@ -102,6 +103,7 @@ pub use selection::{Ordered, OutlineOrder, RangeOrder, RectangleError, Rectangul
 pub use slider::Slider;
 pub use splitter::Splitter;
 pub use tabs::Tabs;
+pub use toolbar::Toolbar;
 pub use tree::{Outline, Tree};
 pub use typeahead::{TypeaheadPolicy, search};
 pub use undo::UndoStack;

@@ -17,6 +17,7 @@ mod popup;
 mod slider;
 mod splitter;
 mod tabs;
+mod toolbar;
 mod tree;
 
 pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
@@ -34,6 +35,7 @@ pub use splitter::{ExpectedHandle, ExpectedPane, SplitterPattern};
 pub use tabs::{
     AppSelect, ExpectedActivation, ExpectedOrientation, ExpectedPanel, ExpectedTab, TabsPattern,
 };
+pub use toolbar::{ExpectedDisabledItems, ExpectedToolbarItem, ToolbarPattern};
 pub use tree::{
     AppCollapse, CheckboxMarks, CheckboxTreePattern, ExpectedTreeItem, ExpectedTreeSelection,
     LazyBranch, TreePattern,
@@ -131,6 +133,8 @@ pub enum Pattern {
     /// one Tab stop, Tab into and out of the panel, the panel's name, the pointer, an app-made
     /// selection, the selected tab controlling its panel, and the list's orientation.
     Tabs(Box<TabsPattern>),
+    /// A toolbar of buttons: one Tab stop, the arrows, Home and End, disabled items and presses.
+    Toolbar(Box<ToolbarPattern>),
     /// A slider of one or more thumbs, horizontal or vertical, left to right or right to left:
     /// every arrow stepping by one (right to left reversing Left and Right only when
     /// horizontal), Shift with an arrow and the Page keys taking the large step, Home and End
@@ -271,6 +275,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::ContextMenu(p) => menus::check_context_menu(rt, &p),
         Pattern::Combobox(p) => combobox::check(rt, &p),
         Pattern::Tabs(p) => tabs::check(rt, &p),
+        Pattern::Toolbar(p) => toolbar::check(rt, &p),
         Pattern::Slider(p) => slider::check(rt, &p),
         Pattern::Splitter(p) => splitter::check(rt, &p),
         Pattern::Tree(p) => tree::check(rt, &p),

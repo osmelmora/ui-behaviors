@@ -9,6 +9,7 @@ mod select;
 mod slider;
 mod splitter;
 mod tabs;
+mod toolbar;
 mod tree;
 
 use crate::story::Entry;
@@ -17,6 +18,7 @@ use crate::story::Entry;
 pub fn all() -> Vec<&'static dyn Entry> {
     vec![
         &tabs::DEF,
+        &toolbar::DEF,
         &slider::DEF,
         &combobox::DEF,
         &select::DEF,
