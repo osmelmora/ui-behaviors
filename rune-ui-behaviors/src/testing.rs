@@ -9,6 +9,7 @@
 //! a Rune that gains one shows up as a test diff.
 
 mod combobox;
+mod grid;
 mod listbox;
 mod menus;
 mod overlay;
@@ -18,6 +19,7 @@ mod tabs;
 mod tree;
 
 pub use combobox::{ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase};
+pub use grid::{ExpectedCell, ExpectedGridSelection, GridPattern};
 pub use listbox::{FocusModel, ListboxPattern, TypeaheadStep};
 pub use menus::{ContextMenuPattern, SubmenuPattern};
 pub use overlay::{
@@ -145,6 +147,17 @@ pub enum Pattern {
     /// and set size among its siblings, its own set size else its container's, and the tree
     /// says `multiselectable` exactly in multiple mode.
     Tree(Box<TreePattern>),
+    /// A data grid with no selection or a rectangle selection, left to right or right to left:
+    /// rows as the grid's children and cells as theirs, laid out in the layout direction, each
+    /// cell one node with its row and column index and the grid with both counts, one Tab stop
+    /// that comes back to the cell it left, the arrows over enabled cells and stopping at the
+    /// edges, Home and End, ⌘ with them (and Control on macOS), the Page keys, each key
+    /// scrolling the cell it lands on into the grid's view, disabled cells skipped, read
+    /// disabled and never selected, a press, Shift with the keys, Space, ⌘+Space, ⌘A (and
+    /// Control+A on macOS) and a press selecting a rectangle while focus stays, Escape, the
+    /// size each change says, and the keys it passes on, with every cell read after every press
+    /// and release.
+    Grid(Box<GridPattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -231,6 +244,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Tabs(p) => tabs::check(rt, &p),
         Pattern::Slider(p) => slider::check(rt, &p),
         Pattern::Tree(p) => tree::check(rt, &p),
+        Pattern::Grid(p) => grid::check(rt, &p),
     }
 }
 

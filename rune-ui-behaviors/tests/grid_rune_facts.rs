@@ -446,3 +446,23 @@ fn scroll_into_view_in_the_grid_reveals_a_cell_inside_a_row() {
         "c29-2 at {last:?} shows inside the grid at {view:?}"
     );
 }
+
+#[test]
+fn pointer_down_focuses_the_grid_and_the_cells_press_runs_on_release() {
+    let mut rt = rig(|s| s.group = Group::EachRow);
+    rt.update(|_, tx| tx.focus("before", true));
+    rt.frame(FRAME);
+    let (x, y) = center(&rt, "c1-1");
+    rt.pointer_move(x, y);
+    rt.frame(FRAME);
+    rt.pointer_down(x, y);
+    rt.frame(FRAME);
+    assert_eq!(focused(&rt), "grid");
+    assert!(drain(&mut rt).is_empty(), "no press yet");
+    rt.pointer_up(x, y);
+    rt.frame(FRAME);
+    assert_eq!(
+        drain(&mut rt),
+        ["press c1-1 shift=false focused=Some(\"grid\")"]
+    );
+}
