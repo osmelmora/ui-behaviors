@@ -6,13 +6,13 @@ use rune::{Color, Cx, El, HasPopup, KeyEvent, Transition, Tx};
 use ui_behaviors::overlay::Within;
 use ui_behaviors::popup::{Opener, Popup};
 use ui_behaviors::select::{Input, Outcome, ValueChange};
-use ui_behaviors::{Collection, ListTarget, Select as State};
+use ui_behaviors::{Collection, ListTarget, RowKind, Select as State};
 
 use crate::keys::{self, Keys};
 use crate::layer::{Layer, Window};
 use crate::lens::Lens;
 use crate::popup::{self, Chrome, Placement, ReturnTo, Spot, TriggerView};
-use crate::row::{self, Render, RowView};
+use crate::row::{self, Mounted, Places, Render, RowView};
 use crate::tooltip::{self, Tooltip};
 
 const PAGE: NonZeroUsize = NonZeroUsize::new(10).unwrap();
@@ -32,6 +32,10 @@ type OnChange<S, K> = Rc<dyn Fn(&mut S, K, &mut Tx)>;
 ///
 /// While the list is open Rune's tree holds only the list, so the trigger and its `expanded`
 /// state are not exposed until it closes.
+///
+/// A group header's options sit in a `group` it names, and a separator is never read, as the
+/// [crate docs](crate#group-headers-and-separators) say. The trigger shows the value's own
+/// label, never its group's, as vercel's does.
 pub struct Select<S, C: Collection + ?Sized> {
     wiring: Wiring<S, C>,
     chrome: Chrome<S>,
@@ -200,32 +204,39 @@ where
             rows.len(),
         );
         let row_of = popup::row_of_element(rows, keys);
-        let options = (0..len).map(|i| {
+        let places = Places::of(len, |i| rows.row_kind(i));
+        let built = (0..len).map(|i| {
             let key = rows.key(i);
             let view = RowView {
                 index: i,
                 key: &key,
                 label: rows.label(i),
+                kind: rows.row_kind(i),
                 selected: value == Some(i),
                 active: active == Some(i),
                 disabled: rows.disabled(i),
             };
-            let option = row::option((self.render)(s, &view), keys, &view, len)
-                .focusable(!view.disabled)
-                .focus_highlight(highlight);
-            if view.disabled {
-                return option;
-            }
-            let wiring = wiring.clone();
-            option.on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                wiring.apply(s, within, Input::Choose(key.clone()), tx)
-            })
+            let row = row::row((self.render)(s, &view), keys, &view, &places);
+            let row = match (view.kind, view.disabled) {
+                (RowKind::Choice, false) => {
+                    let (wiring, chosen) = (wiring.clone(), key.clone());
+                    row.focusable(true).focus_highlight(highlight).on_press_tx(
+                        move |s: &mut S, tx: &mut Tx| {
+                            wiring.apply(s, within, Input::Choose(chosen.clone()), tx)
+                        },
+                    )
+                }
+                (RowKind::Choice, true) => row.focusable(false).focus_highlight(highlight),
+                _ => row.focusable(false),
+            };
+            Mounted::of(view.kind, &key, &view.label, row)
         });
+        let listed = row::in_groups(keys, built.collect::<Vec<_>>());
         let (on_key, on_dismiss) = (wiring.clone(), wiring.clone());
         let surface = self
             .chrome
             .surface(s, keys, "listbox")
-            .children(options)
+            .children(listed)
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
                 let Some(press) = keys::press(ev, tx) else {
                     return false;

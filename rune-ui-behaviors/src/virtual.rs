@@ -3,17 +3,18 @@ use std::fmt::{Debug, Display};
 use std::hash::Hash;
 use std::num::NonZeroUsize;
 use std::ops::Range;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rune::{Cx, El, GrowthSpec, KeyEvent, LiveRegion, ScrollSpec, Tx, col, el};
 use ui_behaviors::listbox::Input;
 use ui_behaviors::{
-    ActivationSelection, Announcement, Collection, Edge, Effect, ListTarget, Listbox,
+    ActivationSelection, Announcement, Collection, Edge, Effect, ListTarget, Listbox, RowKind,
     TypeaheadPolicy,
 };
 
 use crate::keys::{self, Keys};
 use crate::lens::Lens;
-use crate::row::{self, Render, RowView};
+use crate::row::{self, Places, Render, RowView};
 
 /// A fixed row height, the unit PageUp and PageDown move by.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,10 +51,29 @@ impl RowHeight {
 /// A virtual listbox's state, stored by the app: the pure [`ui_behaviors::Listbox`] and what the
 /// adapter tracks for virtual rows. Drive changes through [`VirtualListbox::apply`], so the
 /// listbox is read-only from here.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct VirtualState<K> {
     list: Listbox<K>,
     in_view: InView,
+    /// A lock, not a `RefCell`, so the state stays `Sync`: `view` reads the state shared.
+    places: Mutex<StampedPlaces>,
+}
+
+impl<K: Clone> Clone for VirtualState<K> {
+    fn clone(&self) -> Self {
+        VirtualState {
+            list: self.list.clone(),
+            in_view: self.in_view.clone(),
+            places: Mutex::new(self.stamped().clone()),
+        }
+    }
+}
+
+/// The options' places, read off the rows of one length and one revision.
+#[derive(Clone, Debug, Default)]
+struct StampedPlaces {
+    stamp: Option<(usize, u64)>,
+    places: Arc<Places>,
 }
 
 impl<K> VirtualState<K> {
@@ -64,6 +84,7 @@ impl<K> VirtualState<K> {
         VirtualState {
             list,
             in_view: InView::default(),
+            places: Mutex::default(),
         }
     }
 
@@ -85,6 +106,25 @@ impl<K> VirtualState<K> {
 
     fn active_crosses_view(&mut self, visible: Range<usize>, active: Option<usize>) -> bool {
         self.in_view.record_and_report_crossing(visible, active)
+    }
+
+    fn stamped(&self) -> std::sync::MutexGuard<'_, StampedPlaces> {
+        self.places.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Read again only when the length or the revision changed, so a frame costs the same for
+    /// any number of rows. Without a revision, every view reads every row's kind.
+    fn places<C: Collection + ?Sized>(&self, rows: &C, revision: Option<u64>) -> Arc<Places> {
+        let stamp = revision.map(|revision| (rows.len(), revision));
+        let mut cached = self.stamped();
+        if stamp.is_none() || cached.stamp != stamp {
+            let places = Places::of(rows.len(), |i| rows.row_kind(i));
+            *cached = StampedPlaces {
+                stamp,
+                places: Arc::new(places),
+            };
+        }
+        cached.places.clone()
     }
 }
 
@@ -132,6 +172,9 @@ impl<K> From<Listbox<K>> for VirtualState<K> {
 /// The listbox element is the one Tab stop and its own scroll viewport; rows are not
 /// focusable. Its `focus_group` exists only so Rune reports unselected rows as unselected:
 /// the focused node is the listbox itself, so core group navigation never runs.
+///
+/// A group header reads as a `heading` before its options, and a separator is never read, as
+/// the [crate docs](crate#group-headers-and-separators) say.
 pub struct VirtualListbox<S, C: Collection + ?Sized> {
     keys: Keys,
     lens: Lens<S, C, VirtualState<C::Key>>,
@@ -167,7 +210,8 @@ where
     }
 
     /// A number that changes whenever rows are reordered or replaced at the same length
-    /// (`El::virtual_rows_version`). Without it Rune reads every row's key each commit.
+    /// (`El::virtual_rows_version`). Without it Rune reads every row's key each commit, and the
+    /// adapter every row's kind.
     pub fn revision(mut self, revision: fn(&S) -> u64) -> Self {
         self.revision = Some(revision);
         self
@@ -190,12 +234,14 @@ where
                 keys.row(key)
             }
         });
+        let places = state.places(rows, self.revision.map(|revision| revision(s)));
         let option = option_builder(
             lens,
             keys,
             active.map(|(_, key)| key),
             self.render.clone(),
             height,
+            places,
         );
         let blank_row = out_of_view.as_ref().map(|(_, key)| key.clone());
         let pinned_option = out_of_view.map(|(i, key)| {
@@ -323,6 +369,7 @@ fn option_builder<S: 'static, C>(
     active: Option<C::Key>,
     render: Render<S, C::Key>,
     height: f32,
+    places: Arc<Places>,
 ) -> impl Fn(&S, usize) -> El + 'static
 where
     C: Collection + ?Sized + 'static,
@@ -335,14 +382,18 @@ where
             index: i,
             key: &key,
             label: rows.label(i),
+            kind: rows.row_kind(i),
             selected: state.list.is_selected(rows, i),
             active: active.as_ref() == Some(&key),
             disabled: rows.disabled(i),
         };
-        let option = row::option(render(s, &view), keys, &view, rows.len())
-            .focusable(false)
-            .h(height);
-        if view.disabled {
+        let visuals = render(s, &view);
+        let option = match view.kind {
+            RowKind::GroupHeader => row::heading(visuals, keys, &view),
+            RowKind::Choice | RowKind::Separator => row::row(visuals, keys, &view, &places),
+        };
+        let option = option.focusable(false).h(height);
+        if view.kind != RowKind::Choice || view.disabled {
             return option;
         }
         let key = key.clone();

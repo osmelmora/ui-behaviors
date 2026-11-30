@@ -1097,3 +1097,99 @@ fn clearing_selection_keeps_cursor_when_focused_while_empty_and_in_place_update_
         assert_eq!(listbox["activeDescendant"], "files/row/7");
     }
 }
+
+/// How many times a row's kind was read, by [`Grouped`].
+static KIND_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Ten thousand rows, a group header every hundred.
+struct Grouped;
+
+impl ui_behaviors::Collection for Grouped {
+    type Key = u32;
+    fn len(&self) -> usize {
+        ROWS as usize
+    }
+    fn key(&self, index: usize) -> u32 {
+        index as u32
+    }
+    fn label(&self, index: usize) -> std::borrow::Cow<'_, str> {
+        format!("Row {index}").into()
+    }
+    fn row_kind(&self, index: usize) -> ui_behaviors::RowKind {
+        KIND_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        match index % 100 {
+            0 => ui_behaviors::RowKind::GroupHeader,
+            _ => ui_behaviors::RowKind::Choice,
+        }
+    }
+    fn index_of(&self, key: &u32) -> Option<usize> {
+        (*key < ROWS).then_some(*key as usize)
+    }
+}
+
+struct Sections {
+    rows: Grouped,
+    list: VirtualState<u32>,
+}
+
+fn sections() -> VirtualListbox<Sections, Grouped> {
+    VirtualListbox::new(
+        "rows",
+        lens!(Sections => rows, list),
+        RowHeight::fixed(ROW_HEIGHT).unwrap(),
+    )
+    .row(|_, row| text(row.label.to_string()).h(ROW_HEIGHT))
+    .revision(|_| 0)
+}
+
+#[test]
+fn a_frame_of_ten_thousand_grouped_rows_reads_only_the_rows_it_builds() {
+    fn view(s: &Sections, cx: &mut Cx<Sections>) -> El {
+        let host = col().size(300.0, 10.0 * ROW_HEIGHT);
+        col().child(sections().view(s, cx, host, "Rows"))
+    }
+    fn state_is_shared_between_threads<T: Send + Sync>() {}
+    state_is_shared_between_threads::<VirtualState<u32>>();
+    let app = Sections {
+        rows: Grouped,
+        list: Listbox::single(false).into(),
+    };
+    let mut rt = Runtime::new(app, view, (320.0, 300.0), Env::default());
+    rt.poll = Some(|s: &mut Sections, now, tx: &mut Tx| sections().poll(s, now, tx));
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.focus("rows", true));
+    rt.frame(1.0 / 60.0);
+    rt.key(KeyEvent {
+        key: Key::End,
+        mods: PLAIN,
+    });
+    let frames = 30;
+    KIND_READS.store(0, std::sync::atomic::Ordering::Relaxed);
+    for _ in 0..frames {
+        rt.key(KeyEvent {
+            key: Key::Up,
+            mods: PLAIN,
+        });
+        rt.frame(1.0 / 60.0);
+    }
+    let reads = KIND_READS.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(
+        reads < frames * 200,
+        "{reads} kinds read in {frames} frames over {ROWS} rows"
+    );
+    let tree = rt.accessibility_json();
+    let all = nodes(&tree);
+    let row = |name: &str| {
+        all.iter()
+            .find(|n| n["name"] == name && n["role"] == "list-box-option")
+            .copied()
+    };
+    // The hundred headers at 0, 100, ..., 9900 leave 9900 options, and 9870 up to Row 9969.
+    let active = row("Row 9969").expect("thirty rows up from the last");
+    assert_eq!(active["position"], 9870);
+    let size = all
+        .iter()
+        .filter_map(|n| n["setSize"].as_u64())
+        .collect::<Vec<_>>();
+    assert!(size.iter().all(|&s| s == 9900), "{size:?}");
+}

@@ -2,11 +2,11 @@ use std::fmt::{Debug, Display};
 use std::hash::Hash;
 
 use rune::{Cx, El, ScrollSpec, Tx};
-use ui_behaviors::Collection;
+use ui_behaviors::{Collection, RowKind};
 
 use crate::keys::Keys;
 use crate::lens::Lens;
-use crate::row::{self, Render, RowView};
+use crate::row::{self, Mounted, Places, Render, RowView};
 
 /// A native listbox's state: its selection only. Rune owns focus, so there is no active row
 /// to mirror, and the type cannot hold what core can't honour: multi-selection, clamping or
@@ -38,14 +38,15 @@ impl<K: Clone + Eq + Hash + Debug> NativeState<K> {
         })
     }
 
-    /// The selected row in `rows` now. A deleted or disabled row is not selected.
+    /// The selected row in `rows` now. A deleted or disabled row is not selected, nor is a
+    /// group header or a separator.
     pub fn selected<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Option<usize> {
         match &self.0 {
             Mode::None => None,
             Mode::Single { selected, .. } => selected
                 .as_ref()
                 .and_then(|key| rows.index_of(key))
-                .filter(|&i| !rows.disabled(i)),
+                .filter(|&i| rows.row_kind(i) == RowKind::Choice && !rows.disabled(i)),
         }
     }
 
@@ -70,6 +71,10 @@ impl<K: Clone + Eq + Hash + Debug> NativeState<K> {
 /// lists: Rune core handles arrows, Home/End, paging, wrapping, one-second type-select and
 /// Space/Return over mounted rows. The adapter registers no key handler; it marks the
 /// selected row and selects a row when core or the pointer presses it.
+///
+/// A group header's options sit in a `group` it names, and a separator is never read, as the
+/// [crate docs](crate#group-headers-and-separators) say. Neither takes focus, so core's keys and
+/// type-select pass over both.
 pub struct NativeListbox<S, C: Collection + ?Sized> {
     keys: Keys,
     lens: Lens<S, C, NativeState<C::Key>>,
@@ -117,23 +122,32 @@ where
         } else {
             host
         };
-        host.children((0..len).map(|i| {
+        let places = Places::of(len, |i| rows.row_kind(i));
+        let built = (0..len).map(|i| {
             let key = rows.key(i);
             let view = RowView {
                 index: i,
                 key: &key,
                 label: rows.label(i),
+                kind: rows.row_kind(i),
                 selected: selected == Some(i),
                 active: false,
                 disabled: rows.disabled(i),
             };
-            let option =
-                row::option((self.render)(s, &view), keys, &view, len).focusable(!view.disabled);
-            if view.disabled {
-                return option;
-            }
-            let key = key.clone();
-            option.on_press_tx(move |s: &mut S, _: &mut Tx| (lens.split)(s).1.select(key.clone()))
-        }))
+            let row = row::row((self.render)(s, &view), keys, &view, &places);
+            let picks = view.kind == RowKind::Choice && !view.disabled;
+            let row = match picks {
+                true => {
+                    let picked = key.clone();
+                    row.focusable(true)
+                        .on_press_tx(move |s: &mut S, _: &mut Tx| {
+                            (lens.split)(s).1.select(picked.clone())
+                        })
+                }
+                false => row.focusable(false),
+            };
+            Mounted::of(view.kind, &key, &view.label, row)
+        });
+        host.children(row::in_groups(keys, built.collect::<Vec<_>>()))
     }
 }

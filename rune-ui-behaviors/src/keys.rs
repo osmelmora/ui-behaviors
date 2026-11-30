@@ -184,6 +184,10 @@ impl Keys {
         format!("{}/row/{id}", self.scope)
     }
 
+    pub(crate) fn group(self, header: &impl Display) -> String {
+        format!("{}/group/{header}", self.scope)
+    }
+
     pub(crate) fn tab(self, id: &impl Display) -> String {
         format!("{}/tab/{id}", self.scope)
     }

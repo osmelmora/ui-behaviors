@@ -29,6 +29,39 @@
 //!   key, and a branch whose children load asks the app through [`Tree::on_load`]. A
 //!   page-level widget, like [`Tabs`]; the app also runs [`Tree::poll`] from its `poll`.
 //!
+//! # Group headers and separators
+//!
+//! A row whose [`Collection::row_kind`](ui_behaviors::Collection::row_kind) is a group header
+//! names the options after it, up to the next header or separator. [`NativeListbox`],
+//! [`VirtualListbox`], [`Select`] and [`Combobox`] read them alike:
+//!
+//! - A list that mounts every row puts a header's options in a `group` named by the header's
+//!   label, as vercel's lists and the APG's grouped listbox do. A list that builds only the rows
+//!   near its view, a [`VirtualListbox`] or a [`Combobox::virtual_rows`], reads the header as a
+//!   `heading` before its options instead.
+//! - A separator is drawn and never read.
+//! - Neither takes focus or the highlight, typeahead and the arrows pass over both, neither is
+//!   ever selected, and a press on one is a press on the list's padding.
+//! - Each option reads its place among the options and their count, as in "3 of 8", across
+//!   groups. A header or a separator takes no place.
+//!
+//! Where this differs from vercel:
+//!
+//! - Vercel names a group by its label element, which stays in the page as text too. Here the
+//!   header's words are the group's name and nothing else, so a reader says them once.
+//! - Vercel's virtualized lists nest a group's options in the group. A row of `virtual_rows`
+//!   can't hold other rows, so here the header is a `heading`, as in Rune's own virtual lists,
+//!   and an option in no group after a group reads under that group's heading. A virtual
+//!   [`Combobox`] reads its highlighted option from a copy after the rows, so in reading order
+//!   that option leaves its group's heading too.
+//! - Vercel gives an option its place only in a virtualized list and leaves a mounted one to
+//!   the browser. Here every option carries it, counted as vercel's `positionAttrs` counts.
+//! - A combobox's filter follows vercel's rule for data rows ([`Filter`]): vercel also hides a
+//!   separator written as markup whenever the list filters, and a [`Collection`] has no markup.
+//!
+//! [`Filter`]: ui_behaviors::combobox::Filter
+//! [`Collection`]: ui_behaviors::Collection
+//!
 //! Every popup's open phase lives in the app's [`ui_behaviors::Overlays`], one per window, reached
 //! through a [`Window`]. The app returns [`Layer::mount`] as its view root and calls
 //! [`Window::poll`] from its one `poll`, or [`Window::poll_with`] when it has other polls to
