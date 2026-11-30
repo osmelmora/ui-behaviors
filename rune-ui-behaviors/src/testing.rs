@@ -377,8 +377,13 @@ fn group_rows(list: &Value, options: &[ExpectedOption], headers: Headers) -> Res
             }
         }
         Headers::Headings => {
+            let options: Vec<&str> = read
+                .iter()
+                .filter(|r| r.role == OPTION)
+                .map(|r| r.name)
+                .collect();
             for siblings in all(list, |n| n["children"].is_array()) {
-                a_heading_heads_an_option_of_its_group(&mut held, &fixture, siblings)?;
+                a_heading_heads_an_option_of_its_group(&mut held, &fixture, &options, siblings)?;
                 an_option_reads_under_its_groups_heading(&mut held, &fixture, siblings)?;
             }
         }
@@ -486,6 +491,7 @@ fn an_option_reads_in_its_group(
 fn a_heading_heads_an_option_of_its_group(
     held: &mut Held,
     fixture: &Fixture,
+    options: &[&str],
     siblings: &Value,
 ) -> Result<(), Broken> {
     let children: Vec<&Value> = siblings["children"]
@@ -493,6 +499,17 @@ fn a_heading_heads_an_option_of_its_group(
         .into_iter()
         .flatten()
         .collect();
+    let here: Vec<&str> = children
+        .iter()
+        .filter(|c| c["role"] == OPTION)
+        .filter_map(|c| c["name"].as_str())
+        .collect();
+    // A virtual combobox reads its highlighted option from a copy outside the rows.
+    let read_elsewhere = |group: &str| {
+        options
+            .iter()
+            .any(|o| fixture.group_of(o) == Some(group) && !here.contains(o))
+    };
     for (at, heading) in children.iter().enumerate() {
         if heading["role"] != HEADING {
             continue;
@@ -504,11 +521,17 @@ fn a_heading_heads_an_option_of_its_group(
             .map(|c| (c["role"].as_str(), c["name"].as_str()))
             .next()
         {
-            Some((Some(OPTION), Some(option))) => held.hold(
-                format!("the heading {name:?} heads {option}: its group"),
-                format!("{:?}", Some(name)),
-                format!("{:?}", fixture.group_of(option)),
-            )?,
+            Some((Some(OPTION), Some(option))) => {
+                let headed = match fixture.group_of(option) {
+                    None if read_elsewhere(name) => Some(name),
+                    group => group,
+                };
+                held.hold(
+                    format!("the heading {name:?} heads {option}: its group"),
+                    format!("{:?}", Some(name)),
+                    format!("{headed:?}"),
+                )?
+            }
             Some((_, next)) => held.hold(
                 format!("the heading {name:?} heads an option"),
                 "an option".into(),
@@ -537,7 +560,7 @@ fn an_option_reads_under_its_groups_heading(
     let (mut heading_above, mut group_above) = (above_the_rows_built, above_the_rows_built);
     for (is_heading, name) in read {
         if is_heading {
-            heading_above = Some(name);
+            (heading_above, group_above) = (Some(name), Some(name));
             continue;
         }
         let group = fixture.group_of(name);
@@ -638,4 +661,50 @@ fn with_parents(
     let mut out = Vec::new();
     walk(root, None, pred, &mut out);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn town(name: &str, group: Option<&str>) -> ExpectedOption {
+        ExpectedOption {
+            name: name.into(),
+            enabled: true,
+            group: group.map(str::to_owned),
+        }
+    }
+
+    fn virtual_rows_and(pinned: Option<Value>) -> Value {
+        let rows = json!({
+            "role": GROUP,
+            "name": "",
+            "children": [
+                {"role": HEADING, "name": "Block 0"},
+                {"role": OPTION, "name": "Town 001"},
+                {"role": OPTION, "name": "Town 002"},
+            ],
+        });
+        let children: Vec<Value> = [rows].into_iter().chain(pinned).collect();
+        json!({"role": "list-box", "children": children})
+    }
+
+    #[test]
+    fn a_heading_whose_only_option_reads_as_the_pinned_highlight_heads_the_ungrouped_rows() {
+        let options = [
+            town("Town 000", Some("Block 0")),
+            town("Town 001", None),
+            town("Town 002", None),
+        ];
+        let pinned = json!({"role": OPTION, "name": "Town 000"});
+        let list = virtual_rows_and(Some(pinned));
+        assert!(group_rows(&list, &options, Headers::Headings).is_ok());
+        let list = virtual_rows_and(None);
+        assert_eq!(
+            group_rows(&list, &options, Headers::Headings).map_err(|broken| broken.0),
+            Err("the heading \"Block 0\" heads Town 001: its group".into()),
+            "with Town 000 read nowhere, Block 0 heads no option of its group"
+        );
+    }
 }
