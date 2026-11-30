@@ -36,11 +36,10 @@ use loads::{Landed, Loads, Open};
 use rows::Visible;
 
 use crate::nav::Policy;
-use crate::selection::Selection;
 use crate::typeahead::{Typeahead, find};
 use crate::{
     ActivationSelection, Edge, KeyName, KeyPress, LayoutDirection, Mods, NavigationSelection,
-    Orientation, RangeMode, Step, TypeaheadPolicy,
+    Ordered, Orientation, RangeMode, Selection, Step, TypeaheadPolicy,
 };
 
 const CYCLE_STOP_DEPTH: usize = u16::MAX as usize;
@@ -255,28 +254,20 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
 
     /// No selection: a tree of actions and folders.
     pub fn none() -> Self {
-        Tree::new(Selection::None)
+        Tree::new(Selection::none())
     }
 
     /// At most one selected row. With `follows_focus` (automatic activation), every key move
     /// selects the enabled row it lands on; without it (manual, vercel's default), Space,
     /// Enter and a press select.
     pub fn single(follows_focus: bool) -> Self {
-        Tree::new(Selection::Single {
-            selected: None,
-            follows_focus,
-        })
+        Tree::new(Selection::single(follows_focus))
     }
 
     /// Any number of selected rows: a plain press and Space toggle one, Shift extends from the
     /// anchor keeping the rest, Ctrl or ⌘+A selects all visible rows or none. Never automatic.
     pub fn multiple() -> Self {
-        Tree::new(Selection::Multi {
-            selected: HashSet::new(),
-            anchor: None,
-            range: None,
-            follows_focus: false,
-        })
+        Tree::new(Selection::multi(false))
     }
 
     /// Whether Enter and a press toggle a branch, after selecting it. Default on. The
@@ -312,7 +303,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
 
     /// Whether rows read as selected or unselected; `false` for [`Tree::none`].
     pub fn selects(&self) -> bool {
-        !matches!(self.selection, Selection::None)
+        self.selection.selects()
     }
 
     /// Whether any number of rows can be selected ([`Tree::multiple`]).
@@ -327,7 +318,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
             outline,
             &self.expanded,
             |key| self.loads.state(key),
-            |key| self.selection.contains(key),
+            |key| self.selection.stored_contains(key),
         );
         let active = self.resolve(outline, &rows);
         rows.with_active(active)
@@ -347,7 +338,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
             if !seen.insert(key) {
                 continue;
             }
-            if self.selection.contains(key) && !outline.disabled(key) {
+            if self.selection.stored_contains(key) && !outline.disabled(key) {
                 out.push(key.clone());
             }
             stack.push(outline.children(Some(key)).iter());
@@ -653,7 +644,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         let outline = view.outline;
         let mut under_visible: HashMap<K, bool> = HashMap::new();
         let mut total = 0;
-        for key in self.selection.keys() {
+        for key in self.selection.stored_keys() {
             if let Some(i) = rows.index_of(key) {
                 if rows.get(i).is_some_and(|row| !row.disabled()) {
                     total += 1;
@@ -699,10 +690,12 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         at: usize,
         to: usize,
     ) -> bool {
-        !view.row(to).disabled()
-            && self
-                .selection
-                .navigate(view, at, to, NavigationSelection::Policy)
+        self.selection.navigate_at(
+            &Ordered::new(view),
+            Some(at),
+            to,
+            NavigationSelection::Policy,
+        )
     }
 
     fn act_on_key<O: Outline<Key = K> + ?Sized>(
@@ -726,9 +719,9 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
                 }
                 self.make_active(view, to);
                 acted.selection = match (shift, self.is_multiple()) {
-                    (true, true) => self.selection.navigate(
-                        view,
-                        at,
+                    (true, true) => self.selection.navigate_at(
+                        &Ordered::new(view),
+                        Some(at),
                         to,
                         NavigationSelection::Extend(RangeMode::Add),
                     ),
@@ -779,7 +772,9 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
                     }
                 }
             }
-            Keyed::ToggleAll => acted.selection = self.selection.toggle_all(view),
+            Keyed::ToggleAll => {
+                acted.selection = self.selection.toggle_all(view, RangeMode::Replace)
+            }
             Keyed::Press { extend } => {
                 if !disabled {
                     let gesture = match (self.is_multiple(), extend) {
@@ -896,50 +891,18 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
                 acted.focus = true;
                 acted.reveal = true;
             }
-            Input::SetSelection(keys) => match &mut self.selection {
-                Selection::None => {}
-                Selection::Single { selected, .. } => {
-                    let next = if keys.is_empty() {
-                        None
-                    } else {
-                        let top: HashSet<&K> = outline.children(None).iter().collect();
-                        let mut by_parent = HashMap::new();
-                        let mut verified = HashMap::new();
-                        keys.into_iter().find(|k| {
-                            listed_from_top(outline, &top, &mut by_parent, &mut verified, k)
-                        })
-                    };
-                    if *selected != next {
-                        *selected = next;
-                        acted.selection = true;
-                    }
-                }
-                Selection::Multi {
-                    selected,
-                    anchor,
-                    range,
-                    ..
-                } => {
-                    let next: HashSet<K> = if keys.is_empty() {
-                        HashSet::new()
-                    } else {
-                        let top: HashSet<&K> = outline.children(None).iter().collect();
-                        let mut by_parent = HashMap::new();
-                        let mut verified = HashMap::new();
-                        keys.into_iter()
-                            .filter(|k| {
-                                listed_from_top(outline, &top, &mut by_parent, &mut verified, k)
-                            })
-                            .collect()
-                    };
-                    if *selected != next {
-                        *selected = next;
-                        *anchor = None;
-                        *range = None;
-                        acted.selection = true;
-                    }
-                }
-            },
+            Input::SetSelection(keys) => {
+                let mut top: Option<HashSet<&K>> = None;
+                let mut by_parent = HashMap::new();
+                let mut verified = HashMap::new();
+                acted.selection = self
+                    .selection
+                    .replace_validated(keys.into_iter().filter(|k| {
+                        let top =
+                            top.get_or_insert_with(|| outline.children(None).iter().collect());
+                        listed_from_top(outline, top, &mut by_parent, &mut verified, k)
+                    }));
+            }
             Input::Finish { load, result } => {
                 let gone = !reachable_from_top(outline, &load.key) || outline.disabled(&load.key);
                 let listed = outline.kind(&load.key) == Kind::Branch;
@@ -1000,17 +963,13 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         at: usize,
         gesture: Gesture,
     ) -> bool {
-        match gesture {
-            Gesture::Choose => {
-                self.selection
-                    .activate(view, from, at, ActivationSelection::Replace)
-            }
-            Gesture::Toggle => self.selection.toggle_deselecting(view, at),
-            Gesture::Extend => {
-                self.selection
-                    .activate(view, from, at, ActivationSelection::Extend(RangeMode::Add))
-            }
-        }
+        let gesture = match gesture {
+            Gesture::Choose => ActivationSelection::Replace,
+            Gesture::Toggle => return self.selection.toggle_at(view, at),
+            Gesture::Extend => ActivationSelection::Extend(RangeMode::Add),
+        };
+        self.selection
+            .activate_at(&Ordered::new(view), Some(from), at, gesture)
     }
 
     fn toggle<O: Outline<Key = K> + ?Sized>(

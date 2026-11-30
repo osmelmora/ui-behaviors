@@ -4,10 +4,10 @@
 
 use crate::geometry::Point;
 
-/// One pointer gesture, minted by [`DragSession::begin`]. Pass a token only to the session
-/// that minted it. Every session counts its tokens from the same start, so a session doesn't
-/// recognize a token from another session as foreign. A token moves or ends nothing once its
-/// gesture ends.
+/// One pointer gesture, minted by [`DragSession::begin`]. No two gestures share a token. A token
+/// moves or ends nothing in a session that didn't mint it, unless that session is a clone made
+/// while the gesture was open. It also moves or ends nothing in a session where its gesture has
+/// ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DragId(u64);
 
@@ -41,7 +41,6 @@ enum State<D, R> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DragSession<D, R> {
     slop: f64,
-    next_id: u64,
     state: State<D, R>,
 }
 
@@ -134,7 +133,6 @@ impl<D, R> DragSession<D, R> {
     pub fn new() -> Self {
         DragSession {
             slop: 0.0,
-            next_id: 0,
             state: State::Idle,
         }
     }
@@ -208,8 +206,7 @@ impl<D, R> DragSession<D, R> {
             return None;
         }
         let interrupted = self.cancel_active();
-        self.next_id += 1;
-        let id = DragId(self.next_id);
+        let id = DragId(crate::token::mint());
         let entry = Entry {
             id,
             origin,

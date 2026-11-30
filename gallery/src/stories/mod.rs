@@ -7,6 +7,7 @@ mod menus;
 mod overlays;
 mod select;
 mod slider;
+mod splitter;
 mod tabs;
 mod tree;
 
@@ -27,6 +28,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &overlays::DIALOG,
         &overlays::POPOVER,
         &overlays::TOOLTIP,
+        &splitter::DEF,
         &accordion::ACCORDION,
         &accordion::COLLAPSIBLE,
     ]
