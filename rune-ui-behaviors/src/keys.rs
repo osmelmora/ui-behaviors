@@ -188,6 +188,14 @@ impl Keys {
         format!("{}/tab/{id}", self.scope)
     }
 
+    pub(crate) fn header(self, id: &impl Display) -> String {
+        format!("{}/header/{id}", self.scope)
+    }
+
+    pub(crate) fn heading(self, id: &impl Display) -> String {
+        format!("{}/heading/{id}", self.scope)
+    }
+
     pub(crate) fn thumb(self, index: usize) -> String {
         format!("{}/thumb/{index}", self.scope)
     }

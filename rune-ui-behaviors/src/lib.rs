@@ -28,6 +28,7 @@
 //!   One Tab stop with `active_descendant`, as in [`VirtualListbox`]; `ui-behaviors` owns every
 //!   key, and a branch whose children load asks the app through [`Tree::on_load`]. A
 //!   page-level widget, like [`Tabs`]; the app also runs [`Tree::poll`] from its `poll`.
+//! - [`Accordion`]: headers that expand and collapse their panels. One section is a collapsible.
 //!
 //! Every popup's open phase lives in the app's [`ui_behaviors::Overlays`], one per window, reached
 //! through a [`Window`]. The app returns [`Layer::mount`] as its view root and calls
@@ -113,9 +114,11 @@ pub use rune;
 /// The renderer-neutral state machines this crate binds to Rune, whose types its signatures use.
 pub use ui_behaviors;
 
+mod accordion;
 mod combobox;
 mod context_menu;
 mod dialog;
+mod disclosure;
 mod keys;
 mod layer;
 mod lens;
@@ -132,6 +135,7 @@ mod tooltip;
 mod tree;
 mod r#virtual;
 
+pub use accordion::{Accordion, SectionParts, SectionView};
 pub use combobox::{Combobox, ComboboxParts, ComboboxState};
 pub use context_menu::ContextMenu;
 pub use dialog::Dialog;
