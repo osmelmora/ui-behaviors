@@ -1,5 +1,6 @@
 //! One story per widget family, in the order the playground lists them.
 
+mod accordion;
 mod combobox;
 mod listbox;
 mod menus;
@@ -30,5 +31,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &overlays::POPOVER,
         &overlays::TOOLTIP,
         &splitter::DEF,
+        &accordion::ACCORDION,
+        &accordion::COLLAPSIBLE,
     ]
 }

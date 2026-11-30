@@ -53,6 +53,7 @@
 
 #![warn(missing_docs)]
 
+pub mod accordion;
 mod collection;
 pub mod combobox;
 mod cursor;
@@ -66,6 +67,7 @@ pub mod listbox;
 pub mod menu;
 mod menu_tree;
 mod nav;
+pub mod number;
 pub mod overlay;
 pub mod popup;
 mod roving;
@@ -82,6 +84,7 @@ pub mod tree;
 mod typeahead;
 pub mod undo;
 
+pub use accordion::Accordion;
 pub use collection::{Collection, CollectionError, Item, RowKind, audit};
 pub use combobox::Combobox;
 pub use cursor::Cursor;

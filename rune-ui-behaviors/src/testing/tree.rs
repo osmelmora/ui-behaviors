@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
 use rune::accesskit::Action as Ak;
-use rune::{Key, Mods, PhysicalInput, Runtime};
+use rune::{ElementInfo, Key, Mods, PhysicalInput, Runtime};
 use serde_json::Value;
 
 use super::overlay::PatternRun;
-use super::{PatternError, PatternReport, bounds, middle, new_words, states};
+use super::{PatternError, PatternReport, all, bounds, middle, new_words, states};
 
 /// A tree view between two focusable sentinels, checked through the keyboard, the pointer,
 /// assistive-technology actions and the accessibility tree. Expected values come from the
@@ -31,7 +31,9 @@ pub struct TreePattern {
     /// The control after the tree, where Tab out of it lands.
     pub after_key: String,
     /// The outline at first, top level in order. Names are unique across the outline, and
-    /// nothing starts selected.
+    /// nothing starts selected. What shows at first holds a disabled row, an enabled leaf below
+    /// the first row, and an enabled, collapsed top-level branch with an enabled, collapsed
+    /// branch inside. The check panics on an outline without them.
     pub items: Vec<ExpectedTreeItem>,
     /// The selection mode the rows must follow.
     pub selection: ExpectedTreeSelection,
@@ -129,6 +131,38 @@ pub struct LazyBranch {
     pub children: Vec<String>,
 }
 
+/// A tree view whose rows carry tri-state checkboxes, for
+/// [`Pattern::CheckboxTree`](super::Pattern::CheckboxTree). A row reads checked when every leaf
+/// under it is checked, unchecked when none is, and mixed otherwise. A row with no children
+/// listed is a leaf. Space and a press on its checkbox check a row and every leaf under it, or
+/// uncheck them when all it can change are checked. A disabled node keeps its state and
+/// shields the nodes under it. The row carries the checked state, and its checkbox stays
+/// hidden from assistive technology.
+#[derive(Clone, Debug)]
+pub struct CheckboxTreePattern {
+    /// The tree, in [`ExpectedTreeSelection::None`]: Space checks rows and selects none.
+    pub tree: TreePattern,
+    /// The rows checked at first, by name, each in the outline at first. A branch's name stands
+    /// for every leaf under it.
+    pub checked: Vec<String>,
+    /// A row's checkbox is keyed this followed by the row's name.
+    pub checkbox_prefix: String,
+    /// The text each row's checkbox draws inside it, read from `elements()`.
+    pub marks: CheckboxMarks,
+}
+
+/// The text a row's checkbox draws inside it in each state, so the check can tell that the
+/// row renderer got the row's own state. The three differ.
+#[derive(Clone, Debug)]
+pub struct CheckboxMarks {
+    /// Every leaf under the row is checked.
+    pub checked: String,
+    /// Some leaves under the row are checked, and some aren't.
+    pub mixed: String,
+    /// No leaf under the row is checked.
+    pub unchecked: String,
+}
+
 /// A pressable element outside the tree that collapses a branch, as an app's command would.
 #[derive(Clone, Debug)]
 pub struct AppCollapse {
@@ -173,23 +207,45 @@ const PRIMARY: Mods = Mods {
 type Step<T = ()> = Result<T, PatternError>;
 
 pub(super) fn check<S: 'static>(rt: &mut Runtime<S>, p: &TreePattern) -> Step<PatternReport> {
-    let mut c = TreeCheck::new(rt, p)?;
-    c.structure("start")?;
-    c.tab_stop()?;
-    c.vertical()?;
-    c.right_and_left()?;
-    c.deep()?;
-    c.star()?;
-    c.typeahead()?;
-    c.disabled()?;
-    c.selection_by_key()?;
-    c.pointer()?;
-    c.assistive()?;
-    c.collapse_with_focus_inside()?;
-    c.lazy()?;
-    c.passes_through()?;
-    c.multiselectable()?;
-    c.run.report.result()
+    let c = TreeCheck::new(rt, p)?;
+    c.run_all()
+}
+
+pub(super) fn check_checkboxes<S: 'static>(
+    rt: &mut Runtime<S>,
+    p: &CheckboxTreePattern,
+) -> Step<PatternReport> {
+    assert_eq!(
+        p.tree.selection,
+        ExpectedTreeSelection::None,
+        "a checkbox tree's pattern selects nothing, as vercel advises"
+    );
+    let mut c = TreeCheck::new(rt, &p.tree)?;
+    c.model.checked = Some(p.checked.iter().cloned().collect());
+    c.checkboxes = Some(p);
+    c.run_all()
+}
+
+impl<S: 'static> TreeCheck<'_, '_, S> {
+    fn run_all(mut self) -> Step<PatternReport> {
+        self.structure("start")?;
+        self.tab_stop()?;
+        self.vertical()?;
+        self.right_and_left()?;
+        self.deep()?;
+        self.star()?;
+        self.typeahead()?;
+        self.disabled()?;
+        self.selection_by_key()?;
+        self.pointer()?;
+        self.assistive()?;
+        self.collapse_with_focus_inside()?;
+        self.lazy()?;
+        self.checkboxes()?;
+        self.passes_through()?;
+        self.multiselectable()?;
+        self.run.report.result()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -219,6 +275,7 @@ struct Model {
     selected: HashSet<String>,
     anchor: Option<String>,
     baseline: Option<HashSet<String>>,
+    checked: Option<HashSet<String>>,
 }
 
 impl Model {
@@ -251,6 +308,7 @@ impl Model {
             selected: HashSet::new(),
             anchor: None,
             baseline: None,
+            checked: None,
         };
         for item in &p.items {
             add(&mut m, item);
@@ -267,7 +325,7 @@ impl Model {
                     Vec::new()
                 }
             }
-            _ => self.nodes[name].children.clone(),
+            _ => self.node(name).children,
         }
     }
 
@@ -360,6 +418,82 @@ impl Model {
         self.baseline = None;
     }
 
+    fn listed_in_preorder(&self, from: &[String], out: &mut Vec<String>) {
+        for name in from {
+            out.push(name.clone());
+            self.listed_in_preorder(&self.children(name), out);
+        }
+    }
+
+    fn leaves_under(&self, name: &str) -> Vec<String> {
+        let children = self.children(name);
+        if children.is_empty() {
+            return vec![name.to_owned()];
+        }
+        children.iter().flat_map(|c| self.leaves_under(c)).collect()
+    }
+
+    fn checked_leaves(&self, keys: &HashSet<String>) -> HashSet<String> {
+        let mut listed = Vec::new();
+        self.listed_in_preorder(&self.roots, &mut listed);
+        listed
+            .iter()
+            .filter(|n| keys.contains(*n))
+            .flat_map(|n| self.leaves_under(n))
+            .collect()
+    }
+
+    fn checkbox(&self, name: &str) -> Option<Checkbox> {
+        let on = self.checked_leaves(self.checked.as_ref()?);
+        let under = self.leaves_under(name);
+        let count = under.iter().filter(|l| on.contains(*l)).count();
+        Some(match count {
+            0 => Checkbox::Unchecked,
+            n if n == under.len() => Checkbox::Checked,
+            _ => Checkbox::Mixed,
+        })
+    }
+
+    fn toggle_check(&mut self, name: &str) {
+        let Some(keys) = &self.checked else {
+            return;
+        };
+        if !self.node(name).enabled {
+            return;
+        }
+        let mut on = self.checked_leaves(keys);
+        let changeable = self.changeable_leaves(name);
+        let check = !changeable.iter().all(|l| on.contains(l));
+        for leaf in changeable {
+            if check {
+                on.insert(leaf);
+            } else {
+                on.remove(&leaf);
+            }
+        }
+        self.checked = Some(on);
+    }
+
+    fn changeable_leaves(&self, pressed: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        self.unblocked_leaves(pressed, pressed, false, &mut out);
+        out
+    }
+
+    fn unblocked_leaves(&self, name: &str, pressed: &str, blocked: bool, out: &mut Vec<String>) {
+        let blocked = blocked || (name != pressed && !self.node(name).enabled);
+        let children = self.children(name);
+        if children.is_empty() {
+            if !blocked {
+                out.push(name.to_owned());
+            }
+            return;
+        }
+        for child in &children {
+            self.unblocked_leaves(child, pressed, blocked, out);
+        }
+    }
+
     fn extend(&mut self, from: &str, to: &str) {
         let rows = self.visible();
         let anchor = self
@@ -384,10 +518,36 @@ impl Model {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Checkbox {
+    Checked,
+    Mixed,
+    Unchecked,
+}
+
+impl Checkbox {
+    fn state(self) -> &'static str {
+        match self {
+            Checkbox::Checked => "checked",
+            Checkbox::Mixed => "mixed",
+            Checkbox::Unchecked => "unchecked",
+        }
+    }
+
+    fn mark(self, marks: &CheckboxMarks) -> &str {
+        match self {
+            Checkbox::Checked => &marks.checked,
+            Checkbox::Mixed => &marks.mixed,
+            Checkbox::Unchecked => &marks.unchecked,
+        }
+    }
+}
+
 struct TreeCheck<'a, 'p, S: 'static> {
     run: PatternRun<'a, S>,
     p: &'p TreePattern,
     model: Model,
+    checkboxes: Option<&'p CheckboxTreePattern>,
     expected_active: String,
     actions: u64,
     app_keys: u64,
@@ -416,6 +576,7 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
             run: PatternRun::new(rt),
             p,
             model,
+            checkboxes: None,
             expected_active: first,
             actions: 0,
             app_keys: 0,
@@ -529,19 +690,45 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
         self.run.presses(step, tree, key)
     }
 
+    /// Checks that focus is on one element, and that it is one of `keys`.
+    fn focus_in(&mut self, step: &str, keys: &[&str]) -> Step {
+        let focused: Vec<Option<String>> = self
+            .run
+            .rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.focused)
+            .map(|e| e.key)
+            .collect();
+        let on = |key: &&str| vec![Some((*key).to_owned())];
+        let expected = keys
+            .iter()
+            .map(on)
+            .find(|k| *k == focused)
+            .unwrap_or_else(|| on(&keys[0]));
+        let what = match keys {
+            [key] if *key == self.p.tree_key => "focus stays on the tree".to_owned(),
+            _ => format!("focus is on {}", keys.join(" or ")),
+        };
+        self.run
+            .check(&format!("{step}: {what}"), expected, focused)
+    }
+
     fn expect(&mut self, step: &str, said: Option<&str>, before: &str) -> Step<Seen> {
+        let tree = self.p.tree_key.clone();
+        self.expect_focus_in(step, &[&tree], said, before)
+    }
+
+    /// [`Self::expect`], with focus on any one of `keys` instead of on the tree.
+    fn expect_focus_in(
+        &mut self,
+        step: &str,
+        keys: &[&str],
+        said: Option<&str>,
+        before: &str,
+    ) -> Step<Seen> {
         let seen = self.observe(step)?;
-        self.run.check(
-            &format!("{step}: focus stays on the tree"),
-            vec![Some(self.p.tree_key.clone())],
-            self.run
-                .rt
-                .elements()
-                .into_iter()
-                .filter(|e| e.focused)
-                .map(|e| e.key)
-                .collect::<Vec<_>>(),
-        )?;
+        self.focus_in(step, keys)?;
         self.run.check(
             &format!("{step}: the active row"),
             Some(self.expected_active.as_str()),
@@ -657,6 +844,10 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
 
     fn rows(&mut self, step: &str, seen: &Seen) -> Step {
         let visible = self.model.visible();
+        let elements = match self.checkboxes {
+            Some(_) => self.run.rt.elements(),
+            None => Vec::new(),
+        };
         for (i, row) in self.mounted(step, &visible, seen)? {
             let v = &visible[i];
             let st = states(row);
@@ -697,6 +888,17 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
             };
             self.run
                 .check(&format!("{step}: {name}: selected"), want, selected)?;
+            let marks: Vec<&str> = ["checked", "unchecked", "mixed"]
+                .into_iter()
+                .filter(|m| st.contains(m))
+                .collect();
+            let checkbox = self.model.checkbox(name);
+            let want: Vec<&str> = checkbox.map(Checkbox::state).into_iter().collect();
+            self.run
+                .check(&format!("{step}: {name}: checkbox"), want, marks)?;
+            if let (Some(p), Some(checkbox)) = (self.checkboxes, checkbox) {
+                self.drawn_checkbox(step, &seen.tree, &elements, p, name, checkbox)?;
+            }
             let placed = (
                 row["position"].as_u64().map(|p| p as usize),
                 row["setSize"]
@@ -732,6 +934,41 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
             }
         }
         Ok(())
+    }
+
+    fn drawn_checkbox(
+        &mut self,
+        step: &str,
+        tree: &Value,
+        elements: &[ElementInfo],
+        p: &CheckboxTreePattern,
+        name: &str,
+        checkbox: Checkbox,
+    ) -> Step {
+        let key = format!("{}{name}", p.checkbox_prefix);
+        let key = key.as_str();
+        self.run.check(
+            &format!("{step}: {name}: its checkbox is hidden from assistive technology"),
+            0,
+            all(tree, |n| n["key"] == key).len(),
+        )?;
+        let drawn: Vec<&ElementInfo> = elements
+            .iter()
+            .filter(|e| e.key.as_deref() == Some(key) && !e.exiting)
+            .collect();
+        self.run
+            .check(&format!("{step}: one element keyed {key}"), 1, drawn.len())?;
+        let inside = format!("{}/", drawn[0].path);
+        let mark: String = elements
+            .iter()
+            .filter(|e| e.path.starts_with(&inside))
+            .filter_map(|e| e.text.as_deref())
+            .collect();
+        self.run.check(
+            &format!("{step}: {name}: its checkbox draws its state"),
+            checkbox.mark(&p.marks),
+            mark.as_str(),
+        )
     }
 
     fn structure(&mut self, step: &str) -> Step {
@@ -1176,7 +1413,10 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
         self.goto(step, &target)?;
         for (name, key) in [("Space", Key::Text(" ".into())), ("Enter", Key::Enter)] {
             let before = self.key(step, key, PLAIN)?;
-            if name == "Space" && self.p.selection == ExpectedTreeSelection::None {
+            if name == "Space"
+                && self.p.selection == ExpectedTreeSelection::None
+                && self.model.checked.is_none()
+            {
                 self.app_keys += 1;
             }
             self.expect(
@@ -1252,13 +1492,19 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
         let (leaf, branch) = self.leaf_and_branch();
         self.goto(step, &leaf)?;
         if self.p.selection == ExpectedTreeSelection::None {
-            let before = self.key(step, Key::Text(" ".into()), PLAIN)?;
-            self.app_keys += 1;
-            self.expect(
-                &format!("{step}: Space reaches the app in none mode"),
-                None,
-                &before,
-            )?;
+            if self.model.checked.is_some() {
+                for name in ["Space checks the leaf", "Space again unchecks it"] {
+                    self.toggle_by_space(&format!("{step}: {name}"), &leaf)?;
+                }
+            } else {
+                let before = self.key(step, Key::Text(" ".into()), PLAIN)?;
+                self.app_keys += 1;
+                self.expect(
+                    &format!("{step}: Space reaches the app in none mode"),
+                    None,
+                    &before,
+                )?;
+            }
             let before = self.key(step, Key::Enter, PLAIN)?;
             self.actions += 1;
             self.expect(&format!("{step}: Enter runs the action"), None, &before)?;
@@ -1742,6 +1988,210 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
         Ok(())
     }
 
+    fn toggle_by_space(&mut self, step: &str, name: &str) -> Step {
+        if self.expected_active != name {
+            self.goto(step, name)?;
+        }
+        let space = Key::Text(" ".into());
+        let before = self.key(step, space.clone(), PLAIN)?;
+        self.model.toggle_check(name);
+        self.expect(&format!("{step}: after Space's press"), None, &before)?;
+        let before = super::said(&self.run.key_up(step, space, PLAIN)?);
+        self.expect(&format!("{step}: after Space's release"), None, &before)?;
+        Ok(())
+    }
+
+    /// Presses the checkbox of the row `name` with the pointer. With `from_outside`, focus
+    /// starts on the sentinel before the tree, so the press itself has to focus the tree.
+    fn press_checkbox(&mut self, step: &str, name: &str, from_outside: bool) -> Step {
+        let prefix = &self.checkboxes.expect("a checkbox tree").checkbox_prefix;
+        let tree = self.p.tree_key.clone();
+        let outside = from_outside.then(|| self.p.before_key.clone());
+        match &outside {
+            Some(sentinel) => {
+                self.run
+                    .focus(&format!("{step}: focus the sentinel before"), sentinel)?;
+                // The tree forgets its active row once focus leaves it.
+                self.expected_active = self.entry();
+            }
+            None => self.focus_in(&format!("{step}: before the press"), &[&tree])?,
+        }
+        let seen = self.reveal(step, name)?;
+        let (x, y) = self.run.point(step, &format!("{prefix}{name}"))?;
+        let before = super::said(&seen.tree);
+        self.run.rt.pointer_move(x, y);
+        self.run.rt.frame(FRAME);
+        self.run.rt.pointer_down(x, y);
+        self.run.rt.frame(FRAME);
+        let mut keys = vec![tree.as_str()];
+        keys.extend(outside.as_deref());
+        self.expect_focus_in(
+            &format!("{step}: after the pointer's press, nothing yet"),
+            &keys,
+            None,
+            &before,
+        )?;
+        self.run.rt.pointer_up(x, y);
+        self.run.rt.frame(FRAME);
+        self.model.toggle_check(name);
+        self.expected_active = name.to_owned();
+        self.observe_after_press(
+            &format!("{step}: after the pointer's release"),
+            None,
+            &before,
+        )
+    }
+
+    fn checkboxes(&mut self) -> Step {
+        let step = "checkboxes";
+        if self.model.checked.is_none() {
+            return Ok(());
+        }
+        if let Some(branch) = self.collapsed_branch_to_check() {
+            self.collapsed_branch(step, &branch)?;
+        }
+        self.disabled_leaf_and_row(step)?;
+        self.lazy_checks(step)
+    }
+
+    fn collapsed_branch_to_check(&self) -> Option<String> {
+        let candidates: Vec<String> = self
+            .model
+            .visible()
+            .into_iter()
+            .filter(|v| {
+                v.enabled
+                    && !v.expanded
+                    && self.model.listed(&v.name)
+                    && !self.model.children(&v.name).is_empty()
+                    && !self.model.changeable_leaves(&v.name).is_empty()
+            })
+            .map(|v| v.name)
+            .collect();
+        let holds_an_enabled_branch = |name: &String| {
+            self.model
+                .children(name)
+                .iter()
+                .any(|c| self.model.node(c).enabled && !self.model.children(c).is_empty())
+        };
+        candidates
+            .iter()
+            .find(|name| holds_an_enabled_branch(name))
+            .or(candidates.first())
+            .cloned()
+    }
+
+    fn collapsed_branch(&mut self, step: &str, branch: &str) -> Step {
+        self.toggle_by_space(&format!("{step}: Space on the collapsed {branch}"), branch)?;
+        let before = self.key(step, self.forward(), ALT)?;
+        self.model.expanded.insert(branch.to_owned());
+        self.model.open_deep(branch, true);
+        self.expect(
+            &format!("{step}: Alt+Right shows {branch}'s hidden rows, each checked as before"),
+            self.words(true),
+            &before,
+        )?;
+        let leaf = self.model.changeable_leaves(branch)[0].clone();
+        self.toggle_by_space(&format!("{step}: Space on {leaf} inside it"), &leaf)?;
+        for (name, from_outside) in [
+            ("from outside the tree checks all of it", true),
+            ("again unchecks all of it", false),
+        ] {
+            self.press_checkbox(
+                &format!("{step}: {branch}'s checkbox {name}"),
+                branch,
+                from_outside,
+            )?;
+        }
+        let before = self.key(step, self.backward(), ALT)?;
+        self.model.expanded.remove(branch);
+        self.model.open_deep(branch, false);
+        self.expect(
+            &format!("{step}: Alt+Left closes {branch} again"),
+            self.words(false),
+            &before,
+        )?;
+        Ok(())
+    }
+
+    fn disabled_leaf_and_row(&mut self, step: &str) -> Step {
+        let shielded = self.model.visible().into_iter().find(|v| {
+            v.enabled
+                && v.branch
+                && self.model.listed(&v.name)
+                && self
+                    .model
+                    .children(&v.name)
+                    .iter()
+                    .any(|c| !self.model.node(c).enabled && self.model.children(c).is_empty())
+        });
+        if let Some(held) = shielded {
+            for name in ["Space", "Space again"] {
+                self.toggle_by_space(
+                    &format!(
+                        "{step}: {name} on {}, which holds a disabled leaf",
+                        held.name
+                    ),
+                    &held.name,
+                )?;
+            }
+        }
+        let disabled = self
+            .model
+            .visible()
+            .into_iter()
+            .find(|v| !v.enabled)
+            .expect("a visible disabled row")
+            .name;
+        self.toggle_by_space(
+            &format!("{step}: Space on the disabled {disabled}"),
+            &disabled,
+        )?;
+        self.press_checkbox(
+            &format!("{step}: the disabled {disabled}'s checkbox, from outside the tree"),
+            &disabled,
+            true,
+        )
+    }
+
+    fn lazy_checks(&mut self, step: &str) -> Step {
+        let Some(lazy) = self.p.lazy.clone() else {
+            return Ok(());
+        };
+        let before = self.lazy_end(step, &lazy.unload_key)?;
+        self.model.loaded = false;
+        self.expect(
+            &format!("{step}: the app drops {}'s children", lazy.name),
+            None,
+            &before,
+        )?;
+        self.toggle_by_space(
+            &format!("{step}: Space on {} before it loads", lazy.name),
+            &lazy.name,
+        )?;
+        let before = self.key(step, self.forward(), PLAIN)?;
+        self.loads += 1;
+        self.expect(
+            &format!("{step}: Right loads {}", lazy.name),
+            Some("Loading"),
+            &before,
+        )?;
+        self.loads(step, &lazy.loads_key)?;
+        let before = self.lazy_end(step, &lazy.succeed_key)?;
+        self.model.loaded = true;
+        self.model.expanded.insert(lazy.name.clone());
+        self.expect(
+            &format!("{step}: {}'s children show, checked as it was", lazy.name),
+            None,
+            &before,
+        )?;
+        let child = lazy.children[0].clone();
+        self.toggle_by_space(
+            &format!("{step}: Space on {child} leaves {} mixed", lazy.name),
+            &child,
+        )
+    }
+
     fn passes_through(&mut self) -> Step {
         let step = "passes_through";
         for (name, key, mods) in [
@@ -1749,6 +2199,7 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
             ("PageUp", Key::PageUp, PLAIN),
             ("Escape", Key::Escape, PLAIN),
             ("⌘+Right", Key::Right, PRIMARY),
+            ("Alt+Space", Key::Text(" ".into()), ALT),
         ] {
             let before = self.key(step, key, mods)?;
             self.app_keys += 1;
