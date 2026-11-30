@@ -20,13 +20,13 @@ use std::fmt::Debug;
 use std::hash::Hash;
 use std::num::NonZeroUsize;
 
+use crate::geometry::{Point, Rect};
 use crate::menu_tree::{Cursor, Highlight, LevelState, Opened, OverRow, Tree};
 use crate::overlay::PopupId;
 use crate::popup::{
     self, Change, CloseReason, InitialFocus, Opener, OpeningKey, OutsideTarget, Popup, PopupKind,
     PopupPolicy, Scoped,
 };
-use crate::safe_area::{Point, Rect};
 use crate::typeahead::search;
 use crate::{Collection, Direction, Effect, Item, KeyName, KeyPress, LayoutDirection, Mods};
 

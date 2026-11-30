@@ -4,11 +4,10 @@ use std::rc::Rc;
 use rune::{Align, Cx, El, Side, Transition, Tx, el};
 use ui_behaviors::menu::{Anchor, Input, Invocation};
 use ui_behaviors::popup::{Opener, OpeningKey};
-use ui_behaviors::safe_area::{Point, Rect};
-use ui_behaviors::{Menu as State, MenuCollection};
+use ui_behaviors::{Menu as State, MenuCollection, Point, Rect};
 
 use crate::keys;
-use crate::layer::{Layer, Window};
+use crate::layer::{Layer, WINDOW_FILLING_ROOT, Window};
 use crate::lens::Lens;
 use crate::menu::{ItemRenderer, MenuItemView, MenuPopup, OpenedFrom};
 use crate::popup::{Placement, ReturnTo};
@@ -28,10 +27,11 @@ use crate::popup::{Placement, ReturnTo};
 ///   further, and on Windows it closes the menu and reaches what is under the pointer, so a
 ///   right-click in an area opens that area's menu there.
 /// - **Placement.** Below the point and starting at it, flipped and kept in the window by
-///   Rune. Under [`Layer::rtl`] it opens toward the point's left. A keyboard open is placed
-///   the same way against the focused element itself: under it with their left edges
-///   aligned, or their right edges under [`Layer::rtl`]. A focused element with no key of
-///   its own can't be anchored to, and the menu opens at its bottom left corner.
+///   Rune. A point outside the window moves onto the window's nearest edge first. Under
+///   [`Layer::rtl`] it opens toward the point's left. A keyboard open is placed the same way
+///   against the focused element itself: under it with their left edges aligned, or their
+///   right edges under [`Layer::rtl`]. A focused element with no key of its own can't be
+///   anchored to, and the menu opens at its bottom left corner.
 ///
 /// **The area** keeps its own children and handlers, except three the menu sets: its key,
 /// which is the scope, its `on_secondary_press` and its `on_drawn_layout`. The menu follows
@@ -130,15 +130,13 @@ where
                 on_a_point => {
                     let at = match (on_a_point, menu.area(&popup)) {
                         (Some(Anchor::Point(at)), _) => *at,
-                        (_, Some(area)) => Point {
-                            x: area.x,
-                            y: area.y,
-                        },
+                        (_, Some(area)) => Point::new(area.x, area.y),
                         (_, None) => Point::default(),
                     };
+                    let window = cx.layout_size(WINDOW_FILLING_ROOT).unwrap_or_default();
                     // Rune positions an anchored element only against one mounted before
                     // it, and the layer mounts a level's overlays before its modal.
-                    layer.overlay(point_anchor(point.clone(), at));
+                    layer.overlay(point_anchor(point.clone(), at, window));
                     point.as_str()
                 }
             };
@@ -148,15 +146,12 @@ where
         let (on_secondary, on_drawn) = (wiring.clone(), wiring.clone());
         area.key(keys.owner())
             .on_drawn_layout_tx(move |s: &mut S, rect: [f32; 4], tx: &mut Tx| {
-                let input = Input::AreaLaidOut(Rect::from_xywh(rect));
+                let input = Input::AreaLaidOut(Rect::from_xywh_f32(rect));
                 on_drawn.apply(s, within, input, tx);
                 tx.live_only();
             })
             .on_secondary_press(move |s: &mut S, press, tx: &mut Tx| {
-                let at = Point {
-                    x: press.x,
-                    y: press.y,
-                };
+                let at = Point::from_f32([press.x, press.y]);
                 let by_keys = Opener::Keyboard(OpeningKey::ContextMenu);
                 let focused = tx.focused().filter(|focused| !keys::is_unkeyed(focused));
                 let input = match (tx.by_keys(), focused) {
@@ -177,11 +172,20 @@ where
     }
 }
 
-fn point_anchor(key: String, at: Point) -> El {
+fn point_anchor(key: String, at: Point, window: [f32; 2]) -> El {
+    let [x, y] = into_window(at, window);
     el().key(key)
-        .absolute(at.x, at.y)
+        .absolute(x, y)
         .unmirrored()
         .size(0.0, 0.0)
         .a11y_hidden()
         .transition(Transition::none())
+}
+
+fn into_window(at: Point, [w, h]: [f32; 2]) -> [f32; 2] {
+    let within = |v: f64, extent: f32| match v.is_nan() {
+        true => 0.0,
+        false => v.clamp(0.0, f64::from(extent.max(0.0))) as f32,
+    };
+    [within(at.x, w), within(at.y, h)]
 }

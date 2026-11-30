@@ -6,7 +6,8 @@ use common::drive::{
 };
 use common::menus::{ACTIVE_MARK_PREFIX, App, SIZE, entry, forty_rows, leaf, runtime};
 use rune::{Key, Runtime};
-use ui_behaviors::safe_area::{EDGE_PAD, Point, in_triangle};
+use ui_behaviors::safe_area::{EDGE_PAD, in_triangle};
+use ui_behaviors::{Point, Rect};
 
 const JUST_PAST_OPEN_DELAY: f64 = 0.1005;
 
@@ -407,7 +408,7 @@ fn crossing(rt: &Runtime<App>) -> CrossingPath {
         off_the_menus: (toward(0.3), SIZE.1 - 10.0),
         comes_back_closer: (toward(0.7), export[1] + export[3] / 2.0),
     };
-    let point = |(x, y): (f32, f32)| Point { x, y };
+    let point = |(x, y): (f32, f32)| Point::from_f32([x, y]);
     let inside = |rect: [f32; 4], (x, y): (f32, f32)| {
         x > rect[0] && x < rect[0] + rect[2] && y > rect[1] && y < rect[1] + rect[3]
     };
@@ -421,17 +422,12 @@ fn crossing(rt: &Runtime<App>) -> CrossingPath {
         assert!(inside(export, at), "{at:?} is over Export {export:?}");
         assert!(!inside(share, at) && !inside(submenu, at), "{at:?}");
     }
+    let area = Rect::from_xywh_f32(submenu);
     let in_the_area = |at| {
         in_triangle(
             point(crossing.leaves),
-            Point {
-                x: near,
-                y: submenu[1] - EDGE_PAD,
-            },
-            Point {
-                x: near,
-                y: submenu[1] + submenu[3] + EDGE_PAD,
-            },
+            Point::new(f64::from(near), area.y - EDGE_PAD),
+            Point::new(f64::from(near), area.bottom() + EDGE_PAD),
             point(at),
         )
     };

@@ -5,9 +5,8 @@ use ui_behaviors::menu::{
 };
 use ui_behaviors::overlay::{Overlays, PopupId, Within};
 use ui_behaviors::popup::{Change, CloseReason, Opener, OpeningKey, OutsideTarget, Popup};
-use ui_behaviors::safe_area::{Point, Rect};
 use ui_behaviors::{
-    Direction, Effect, Item, KeyName, KeyPress, LayoutDirection, Menu, MenuItem, Mods,
+    Direction, Effect, Item, KeyName, KeyPress, LayoutDirection, Menu, MenuItem, Mods, Point, Rect,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -98,14 +97,14 @@ fn sub(trigger: &'static str) -> Level<&'static str> {
     Level::Sub(trigger)
 }
 
-const OFF_EVERY_LAID_OUT_RECT: (f32, f32) = (-1000.0, -1000.0);
+const OFF_EVERY_LAID_OUT_RECT: (f64, f64) = (-1000.0, -1000.0);
 
 struct Fixture {
     rows: Vec<Entry>,
     menu: Menu<&'static str, Sort>,
     popup: Popup,
     dir: LayoutDirection,
-    hovers: f32,
+    hovers: f64,
 }
 
 impl Fixture {
@@ -158,7 +157,7 @@ impl Fixture {
         self.menu.pointer(&self.rows, &mut self.popup, input, now)
     }
 
-    fn over(&mut self, row: &'static str, x: f32, y: f32, now: f64) -> Out {
+    fn over(&mut self, row: &'static str, x: f64, y: f64, now: f64) -> Out {
         let at = Point { x, y };
         self.pointer(PointerInput::Over { row, at }, now)
     }
@@ -173,7 +172,7 @@ impl Fixture {
         self.pointer(PointerInput::Left(row), now)
     }
 
-    fn moved(&mut self, x: f32, y: f32, now: f64) -> Out {
+    fn moved(&mut self, x: f64, y: f64, now: f64) -> Out {
         self.pointer(PointerInput::Moved(Point { x, y }), now)
     }
 
@@ -761,7 +760,7 @@ enum Side {
 }
 
 impl Side {
-    fn x(self, x: f32) -> f32 {
+    fn x(self, x: f64) -> f64 {
         match self {
             Side::Right => x,
             Side::FlippedLeft => -x,
@@ -786,7 +785,7 @@ impl Fixture {
     fn moves_over(
         &mut self,
         row: &'static str,
-        (x, y): (f32, f32),
+        (x, y): (f64, f64),
         now: f64,
         reported: Reported,
     ) -> Vec<String> {

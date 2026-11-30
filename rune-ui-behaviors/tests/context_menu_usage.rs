@@ -4,11 +4,13 @@ use common::drive::{
     FRAME, SHIFT, click, focus, focused, has, hover, key, mounted, node, plain, rect, settle,
     states, wheel_scrolls,
 };
-use common::menus::{ACTIVE_MARK_PREFIX, App, AreaIn, SIZE, edit, files, forty_rows, runtime};
-use rune::{Key, Mods, Runtime};
+use common::menus::{
+    ACTIVE_MARK_PREFIX, App, AreaIn, SIZE, edit, files, forty_rows, runtime, runtime_sized,
+};
+use rune::{Key, Mods, Runtime, Side};
+use ui_behaviors::Point;
 use ui_behaviors::menu::Input;
 use ui_behaviors::popup::Opener;
-use ui_behaviors::safe_area::Point;
 
 fn with_area() -> Runtime<App> {
     runtime(App {
@@ -335,10 +337,7 @@ fn near_the_windows_far_corner_the_menu_stays_inside_the_window() {
     let mut rt = with_area();
     let corner = (SIZE.0 - 12.0, SIZE.1 - 12.0);
     rt.update(move |s, tx| {
-        let at = Point {
-            x: corner.0,
-            y: corner.1,
-        };
+        let at = Point::from_f32([corner.0, corner.1]);
         files().dispatch(s, Input::OpenAt(Opener::Press, at), tx);
     });
     settle(&mut rt);
@@ -348,6 +347,125 @@ fn near_the_windows_far_corner_the_menu_stays_inside_the_window() {
         "{:?}",
         [x, y, w, h]
     );
+}
+
+const RUNE_POPUP_MARGIN: f32 = 8.0;
+
+fn opened_at(at: Point, rtl: bool, case: &str) -> [f32; 4] {
+    let mut rt = runtime(App {
+        area: Some(AreaIn::Page),
+        rtl,
+        ..App::default()
+    });
+    rt.update(move |s, tx| files().dispatch(s, Input::OpenAt(Opener::Press, at), tx));
+    settle(&mut rt);
+    assert!(mounted(&rt, "files-popup"), "{case}");
+    assert_eq!(focused(&rt), "files-popup", "{case}");
+    let [x, y, w, h] = rect(&rt, "files-popup");
+    assert!(
+        w > 0.0 && h > 0.0 && x >= 0.0 && y >= 0.0 && x + w <= SIZE.0 && y + h <= SIZE.1,
+        "{case}: {:?}",
+        [x, y, w, h]
+    );
+    [x, y, w, h]
+}
+
+#[test]
+fn a_point_anywhere_or_nowhere_opens_the_whole_menu_inside_the_window() {
+    let far = [
+        1e18,
+        -1e18,
+        1e40,
+        -1e40,
+        f64::MAX,
+        f64::MIN,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    let outside = far.into_iter().flat_map(|v| {
+        [
+            ("x", Point::new(v, 120.0)),
+            ("y", Point::new(120.0, v)),
+            ("both", Point::new(v, v)),
+        ]
+    });
+    let (right, bottom) = (f64::from(SIZE.0) - 2.0, f64::from(SIZE.1) - 2.0);
+    let in_the_edge_band = [(2.0, 2.0), (right, 2.0), (2.0, bottom), (right, bottom)];
+    let mut checked = 0;
+    for rtl in [false, true] {
+        for (axis, at) in outside.clone() {
+            opened_at(at, rtl, &format!("rtl {rtl}, {axis} at {at:?}"));
+            checked += 1;
+        }
+        for (at_x, at_y) in in_the_edge_band {
+            let case = format!("rtl {rtl}, in the edge band at {at_x}, {at_y}");
+            let [x, y, w, h] = opened_at(Point::new(at_x, at_y), rtl, &case);
+            let margin = f64::from(RUNE_POPUP_MARGIN);
+            let kept_inside_the_margin = match at_x < margin {
+                true => x == RUNE_POPUP_MARGIN,
+                false => x + w == SIZE.0 - RUNE_POPUP_MARGIN,
+            };
+            let kept_inside_the_margin_or_flipped_to_end_at_the_point = match at_y < margin {
+                true => y == RUNE_POPUP_MARGIN,
+                false => f64::from(y + h) == at_y,
+            };
+            assert!(
+                kept_inside_the_margin && kept_inside_the_margin_or_flipped_to_end_at_the_point,
+                "{case}: {:?}",
+                [x, y, w, h]
+            );
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 62);
+}
+
+fn length_by_rune_fit_rule(at: f64, extent: f32) -> f64 {
+    let margin = f64::from(RUNE_POPUP_MARGIN);
+    let room = (at - margin).max(f64::from(extent) - margin - at);
+    (room - 0.5).floor()
+}
+
+fn assert_keeps_its_room(side: Side, extent: f32, points: impl Iterator<Item = f64> + Clone) {
+    for rtl in [false, true] {
+        for at in points.clone() {
+            let (size, point) = match side {
+                Side::Bottom => ((SIZE.0, extent), Point::new(120.0, at)),
+                _ => ((extent, SIZE.1), Point::new(at, 120.0)),
+            };
+            let app = App {
+                area: Some(AreaIn::Page),
+                rtl,
+                entries: forty_rows(),
+                context_menu_width: 1000.0,
+                context_menu_padding: 0.0,
+                context_menu_side: side,
+                ..App::default()
+            };
+            let mut rt = runtime_sized(app, size);
+            rt.update(move |s, tx| files().dispatch(s, Input::OpenAt(Opener::Press, point), tx));
+            settle(&mut rt);
+            let [_, _, w, h] = rect(&rt, "files-popup");
+            let length = if side == Side::Bottom { h } else { w };
+            assert!(
+                f64::from(length) >= length_by_rune_fit_rule(at, extent),
+                "{side:?} in {extent}, rtl {rtl}, at {at}: {length}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_point_inside_the_window_keeps_the_room_rune_gives_it() {
+    for side in [Side::Bottom, Side::Right] {
+        for extent in [12, 16, 17, 20, 400] {
+            let near_an_edge_or_every_100th =
+                move |&at: &i32| at.min(extent - at) <= 10 || at % 100 == 0;
+            let points = (0..=extent).filter(near_an_edge_or_every_100th);
+            assert_keeps_its_room(side, extent as f32, points.map(f64::from));
+        }
+    }
 }
 
 #[test]
@@ -418,7 +536,7 @@ fn opening_one_menu_closes_the_other_so_one_menu_is_open_in_a_window() {
 
     let at = in_area(&rt, 40.0);
     rt.update(move |s, tx| {
-        let at = Point { x: at.0, y: at.1 };
+        let at = Point::from_f32([at.0, at.1]);
         files().dispatch(s, Input::OpenAt(Opener::Press, at), tx);
     });
     settle(&mut rt);
@@ -529,7 +647,7 @@ fn a_menu_that_opens_again_at_the_same_point_still_takes_no_right_click_over_its
     right_click(&mut rt, at);
     let menu = rect(&rt, "files-popup");
     rt.update(move |s, tx| {
-        let at = Point { x: at.0, y: at.1 };
+        let at = Point::from_f32([at.0, at.1]);
         files().dispatch(s, Input::OpenAt(Opener::Press, at), tx);
     });
     settle(&mut rt);

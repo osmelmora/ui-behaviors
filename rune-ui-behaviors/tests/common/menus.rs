@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use rune::{Cx, El, Env, Runtime, ScrollSpec, Transition, Tx, col, el, row, text};
+use rune::{Align, Cx, El, Env, Runtime, ScrollSpec, Side, Transition, Tx, col, el, row, text};
 use rune_ui_behaviors::{
     ContextMenu, Dialog, Layer, MenuButton, MenuItemView, Popover, Window, lens, window,
 };
@@ -106,6 +106,8 @@ pub struct App {
     pub default_item: bool,
     pub context_menu: Menu<&'static str, Group>,
     pub context_menu_width: f32,
+    pub context_menu_padding: f32,
+    pub context_menu_side: Side,
     pub area: Option<AreaIn>,
     pub invoke_focuses: Option<&'static str>,
     pub outside_presses: usize,
@@ -141,6 +143,8 @@ impl Default for App {
             default_item: false,
             context_menu: Menu::new(),
             context_menu_width: 128.0,
+            context_menu_padding: 4.0,
+            context_menu_side: Side::Bottom,
             area: None,
             invoke_focuses: None,
             outside_presses: 0,
@@ -187,7 +191,11 @@ pub fn edit(s: &App) -> MenuButton<App, Vec<Entry>> {
 
 pub fn files() -> ContextMenu<App, Vec<Entry>> {
     ContextMenu::new("files", WINDOW, lens!(App => entries, context_menu))
-        .surface(|s: &App| col().w(s.context_menu_width).padding(4.0))
+        .surface(|s: &App| {
+            col()
+                .w(s.context_menu_width)
+                .padding(s.context_menu_padding)
+        })
         .item(item)
         .on_invoke(invoked)
 }
@@ -204,9 +212,10 @@ fn area(s: &App, cx: &mut Cx<App>, layer: &mut Layer<App>) -> El {
         Some(AreaIn::ItselfAScrollView) => scroll_view(AREA.0, 48.0).child(content),
         _ => content,
     };
+    let menu = files().placement(s.context_menu_side, Align::Start);
     let menu = match s.animated {
-        true => files(),
-        false => files().transition(Transition::none()),
+        true => menu,
+        false => menu.transition(Transition::none()),
     };
     menu.view(s, cx, "File actions", area, layer)
 }
@@ -286,7 +295,11 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 pub fn runtime(app: App) -> Runtime<App> {
-    let mut rt = Runtime::new(app, view, SIZE, Env::default());
+    runtime_sized(app, SIZE)
+}
+
+pub fn runtime_sized(app: App, size: (f32, f32)) -> Runtime<App> {
+    let mut rt = Runtime::new(app, view, size, Env::default());
     rt.set_full_keyboard_access(true);
     rt.poll = Some(|s: &mut App, now, tx| WINDOW.poll(s, now, tx));
     rt.frame(0.0);

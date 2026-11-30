@@ -7,6 +7,9 @@
 
 use std::num::NonZeroU32;
 
+pub use crate::drag::{DragEnd, DragId};
+use crate::drag::{DragMove, DragOutcome, DragSession};
+use crate::geometry::Point;
 use crate::{KeyName, KeyPress, KeyRelease, LayoutDirection, Orientation};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -354,16 +357,10 @@ impl Grid {
     }
 }
 
-/// One pointer gesture, minted by [`Slider::begin_drag`]. A token from a gesture that already
-/// ended moves and ends nothing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DragId(u64);
-
 #[derive(Clone, Debug, PartialEq)]
-enum Interaction {
-    Idle,
-    Drag(Gesture),
-    Key { thumb: ThumbId, before: Box<[Tick]> },
+struct KeyHold {
+    thumb: ThumbId,
+    before: Box<[Tick]>,
 }
 
 fn is_slider_key(key: KeyName<'_>) -> bool {
@@ -381,12 +378,9 @@ fn is_slider_key(key: KeyName<'_>) -> bool {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Gesture {
-    id: DragId,
+struct SliderDrag {
     target: Target,
-    restore_on_cancel: Box<[Tick]>,
     grab_offset: f64,
-    pressed_at: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -424,15 +418,6 @@ pub enum Press {
     Track,
     /// A thumb: it keeps its offset from the pointer and doesn't jump.
     Thumb(ThumbId),
-}
-
-/// How a drag ends ([`Slider::end_drag`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DragEnd {
-    /// Released: the gesture's values stand.
-    Commit,
-    /// Escape, a window blur or a cancelled touch: the values from before the press return.
-    Cancel,
 }
 
 /// One transition's values, owned: a callback that changes the slider can't change what it
@@ -514,8 +499,8 @@ pub struct Slider {
     large_step: NonZeroU32,
     orientation: Orientation,
     disabled: bool,
-    interaction: Interaction,
-    gestures: u64,
+    drag: DragSession<SliderDrag, Box<[Tick]>>,
+    key_hold: Option<KeyHold>,
 }
 
 const LARGE_STEP: NonZeroU32 = NonZeroU32::new(10).expect("ten is not zero");
@@ -532,8 +517,8 @@ impl Slider {
             large_step: LARGE_STEP,
             orientation: Orientation::Horizontal,
             disabled: false,
-            interaction: Interaction::Idle,
-            gestures: 0,
+            drag: DragSession::new(),
+            key_hold: None,
         })
     }
 
@@ -546,7 +531,8 @@ impl Slider {
             self.grid.last,
         )?;
         self.gap = gap;
-        self.interaction = Interaction::Idle;
+        self.drag.abort();
+        self.key_hold = None;
         Ok(self)
     }
 
@@ -594,7 +580,7 @@ impl Slider {
 
     /// A pointer drags a thumb.
     pub fn dragging(&self) -> bool {
-        matches!(self.interaction, Interaction::Drag(_))
+        !self.drag.is_idle()
     }
 
     /// Every thumb's value, in thumb order.
@@ -643,18 +629,17 @@ impl Slider {
                 None => return Outcome::default(),
             },
         };
-        let (restored, prev_commit) = match &self.interaction {
-            Interaction::Drag(_) => (self.cancel_drag().changed, None),
-            Interaction::Key { thumb: held, .. } if *held != thumb => (None, self.commit_key()),
-            _ => (None, None),
+        let restored = self.cancel_drag().changed;
+        let prev_commit = match &self.key_hold {
+            Some(held) if held.thumb != thumb => self.commit_key(),
+            _ => None,
         };
-        let starting_key = matches!(self.interaction, Interaction::Idle);
-        let before = starting_key.then(|| self.ticks.clone());
+        let before = self.key_hold.is_none().then(|| self.ticks.clone());
         let moved = self.apply_step(i, step);
         if let Some(before) = before
             && moved.is_some()
         {
-            self.interaction = Interaction::Key { thumb, before };
+            self.key_hold = Some(KeyHold { thumb, before });
         }
         Outcome {
             handled: true,
@@ -674,7 +659,7 @@ impl Slider {
         if !is_slider_key(release.key) {
             return Outcome::default();
         }
-        if matches!(&self.interaction, Interaction::Key { thumb: held, .. } if *held == thumb) {
+        if self.holds_key(thumb) {
             return Outcome {
                 handled: true,
                 changed: None,
@@ -694,7 +679,7 @@ impl Slider {
     /// Focus left `thumb`. Commits any uncommitted keyboard movement on `thumb` so a missing
     /// key-up (such as Tabbing away or window deactivation) never drops the commit.
     pub fn on_blur(&mut self, thumb: ThumbId) -> Outcome {
-        if matches!(&self.interaction, Interaction::Key { thumb: held, .. } if *held == thumb) {
+        if self.holds_key(thumb) {
             return Outcome {
                 handled: false,
                 changed: None,
@@ -755,7 +740,7 @@ impl Slider {
             Press::Track => 0.0,
         };
         let interrupted = self.interrupt();
-        let restore_on_cancel = self.ticks.clone();
+        let restore = self.ticks.clone();
         let (target, moved) = match press {
             Press::Thumb(ThumbId(i)) => (self.stack_target(i, Pressed::OnThumb), None),
             Press::Track => {
@@ -769,17 +754,19 @@ impl Slider {
                 (target, moved)
             }
         };
-        self.gestures += 1;
-        let id = DragId(self.gestures);
-        self.interaction = Interaction::Drag(Gesture {
-            id,
-            target,
-            restore_on_cancel,
-            grab_offset,
-            pressed_at: pointer.0,
-        });
+        let began = self
+            .drag
+            .begin(
+                Point::new(pointer.0, 0.0),
+                SliderDrag {
+                    target,
+                    grab_offset,
+                },
+                restore,
+            )
+            .expect("a pointer position is finite");
         BeganDrag {
-            drag: Some(id),
+            drag: Some(began.id),
             outcome: Outcome {
                 handled: true,
                 changed: moved.or(interrupted.changed),
@@ -794,15 +781,15 @@ impl Slider {
     /// picks and focuses a thumb: the lowest for travel toward `min`, the highest toward
     /// `max`. A move to the press point itself picks nothing.
     pub fn drag_to(&mut self, drag: DragId, pointer: PointerPosition) -> Outcome {
-        let (target, grab_offset, pressed_at) = match &self.interaction {
-            Interaction::Drag(gesture) if gesture.id == drag => {
-                (gesture.target, gesture.grab_offset, gesture.pressed_at)
+        let (pressed_at, gesture) = match self.drag.update(drag, Point::new(pointer.0, 0.0)) {
+            DragMove::Activated { origin, data, .. } | DragMove::Moved { origin, data, .. } => {
+                (origin.x, data)
             }
-            _ => return Outcome::default(),
+            DragMove::Ignored | DragMove::Pending => return Outcome::default(),
         };
-        let at = pointer.0 - grab_offset;
+        let at = pointer.0 - gesture.grab_offset;
         let mut focus = None;
-        let i = match target {
+        let i = match gesture.target {
             Target::Thumb(i) => i,
             Target::Undecided { low, high } => {
                 let picked = if pointer.0 < pressed_at {
@@ -815,9 +802,7 @@ impl Slider {
                         ..Outcome::default()
                     };
                 };
-                if let Interaction::Drag(gesture) = &mut self.interaction {
-                    gesture.target = Target::Thumb(picked);
-                }
+                gesture.target = Target::Thumb(picked);
                 focus = Some(ThumbId(picked));
                 picked
             }
@@ -834,27 +819,24 @@ impl Slider {
     /// cancel restores those values, as a live change, and commits nothing. Ending a gesture
     /// that already ended does nothing.
     pub fn end_drag(&mut self, drag: DragId, end: DragEnd) -> Outcome {
-        match &self.interaction {
-            Interaction::Drag(gesture) if gesture.id == drag => {}
-            _ => return Outcome::default(),
-        }
-        let Interaction::Drag(gesture) =
-            std::mem::replace(&mut self.interaction, Interaction::Idle)
-        else {
-            unreachable!("matched a drag above");
+        let Some(ended) = self.drag.end(drag, end) else {
+            return Outcome::default();
         };
-        let thumb = gesture.target.thumb();
+        let (DragOutcome::ReleasedBeforeSlop { data, restore }
+        | DragOutcome::Committed { data, restore }
+        | DragOutcome::Cancelled { data, restore, .. }) = ended;
+        let thumb = data.target.thumb();
         let mut out = Outcome {
             handled: true,
             ..Outcome::default()
         };
-        if self.ticks == gesture.restore_on_cancel {
+        if self.ticks == restore {
             return out;
         }
         match end {
             DragEnd::Commit => out.committed = Some(self.change(thumb)),
             DragEnd::Cancel => {
-                self.ticks = gesture.restore_on_cancel;
+                self.ticks = restore;
                 out.changed = Some(self.change(thumb));
             }
         }
@@ -873,7 +855,8 @@ impl Slider {
             return Err(ConfigError::ThumbCountChanged);
         }
         self.ticks = ticks;
-        self.interaction = Interaction::Idle;
+        self.drag.abort();
+        self.key_hold = None;
         Ok(())
     }
 
@@ -889,31 +872,35 @@ impl Slider {
     }
 
     fn cancel_drag(&mut self) -> Outcome {
-        match self.interaction {
-            Interaction::Drag(Gesture { id, .. }) => self.end_drag(id, DragEnd::Cancel),
-            Interaction::Idle | Interaction::Key { .. } => Outcome::default(),
+        match self.drag.id() {
+            Some(id) => self.end_drag(id, DragEnd::Cancel),
+            None => Outcome::default(),
         }
     }
 
+    fn holds_key(&self, thumb: ThumbId) -> bool {
+        self.key_hold
+            .as_ref()
+            .is_some_and(|held| held.thumb == thumb)
+    }
+
     fn commit_key(&mut self) -> Option<Change> {
-        let Interaction::Key { thumb, before } =
-            std::mem::replace(&mut self.interaction, Interaction::Idle)
-        else {
-            return None;
-        };
+        let KeyHold { thumb, before } = self.key_hold.take()?;
         (self.ticks != before).then(|| self.change(thumb.0))
     }
 
     fn interrupt(&mut self) -> Outcome {
-        match self.interaction {
-            Interaction::Drag(Gesture { id, .. }) => self.end_drag(id, DragEnd::Cancel),
-            Interaction::Key { .. } => Outcome {
+        if !self.drag.is_idle() {
+            return self.cancel_drag();
+        }
+        match self.key_hold {
+            Some(_) => Outcome {
                 handled: true,
                 changed: None,
                 committed: self.commit_key(),
                 focus: None,
             },
-            Interaction::Idle => Outcome::default(),
+            None => Outcome::default(),
         }
     }
 
@@ -923,8 +910,10 @@ impl Slider {
 
     fn view(&self, i: usize) -> Thumb {
         let (lower, upper) = self.bounds(i);
-        let active =
-            matches!(&self.interaction, Interaction::Drag(g) if g.target == Target::Thumb(i));
+        let active = self
+            .drag
+            .data()
+            .is_some_and(|gesture| gesture.target == Target::Thumb(i));
         Thumb {
             id: ThumbId(i),
             value: self.grid.value(self.ticks[i]),
@@ -965,22 +954,13 @@ impl Slider {
     }
 
     fn step_assistive(&mut self, i: usize, step: Step) -> Outcome {
-        let (restored, key_before) = match &self.interaction {
-            Interaction::Drag(_) => (self.cancel_drag().changed, None),
-            Interaction::Key { .. } => {
-                let Interaction::Key { thumb, before } =
-                    std::mem::replace(&mut self.interaction, Interaction::Idle)
-                else {
-                    unreachable!("matched a key gesture above");
-                };
-                (None, Some((thumb, before)))
-            }
-            Interaction::Idle => (None, None),
-        };
+        let restored = self.cancel_drag().changed;
+        let key_before = self.key_hold.take();
         let moved = self.apply_step(i, step);
         let committed = moved.clone().or_else(|| {
-            key_before
-                .and_then(|(thumb, before)| (self.ticks != before).then(|| self.change(thumb.0)))
+            key_before.and_then(|KeyHold { thumb, before }| {
+                (self.ticks != before).then(|| self.change(thumb.0))
+            })
         });
         Outcome {
             handled: true,

@@ -55,7 +55,9 @@
 
 mod collection;
 pub mod combobox;
+pub mod drag;
 mod effects;
+pub mod geometry;
 mod input;
 pub mod listbox;
 pub mod menu;
@@ -74,7 +76,9 @@ mod typeahead;
 
 pub use collection::{Collection, CollectionError, Item, audit};
 pub use combobox::Combobox;
+pub use drag::{DragEnd, DragId, DragSession};
 pub use effects::{Announcement, Effect, ListTarget};
+pub use geometry::{Point, Rect};
 pub use input::{Direction, KeyName, KeyPress, KeyRelease, LayoutDirection, Mods, Navigation};
 pub use listbox::{Edge, Listbox};
 pub use menu::{Menu, MenuCollection, MenuItem};
