@@ -32,6 +32,7 @@ On the web the side column makes a variant's report when the variant is first sh
 | Group | Story | Variants |
 | --- | --- | --- |
 | Navigation | Tabs | Automatic, Manual, Right to left, Vertical |
+| Navigation | Toolbar | Formatting, Right to left, Vertical |
 | Inputs | Slider | Volume, Price range, Right to left |
 | Inputs | Combobox | Strict, Inline completion |
 | Inputs | Select | Coffee, Sold out value |
