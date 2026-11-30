@@ -27,9 +27,28 @@ const CASES: &[Case] = &[
     Case { rule: "the query expires just past the timeout", rows: FRUIT, from: Some("Apple"), typed: &[("b", 0.5), ("c", 1.5625)], want: Some("Cherry") },
 ];
 
+#[rustfmt::skip]
+const KIND_CASES: &[Case] = &[
+    Case { rule: "a letter passes over a group header that starts with it", rows: "Apple, #Berries, Blueberry", from: Some("Apple"), typed: &[("b", 0.0)], want: Some("Blueberry") },
+    Case { rule: "a letter passes over a separator that starts with it", rows: "Apple, ~bar, Banana", from: Some("Apple"), typed: &[("b", 0.0)], want: Some("Banana") },
+    Case { rule: "a query only a group header matches is a miss", rows: "Apple, #Berries, Blueberry", from: Some("Apple"), typed: &[("b", 0.0), ("e", 0.1)], want: Some("Blueberry") },
+];
+
 #[test]
 fn typeahead_table() {
-    for case in CASES {
+    check(CASES);
+}
+
+#[test]
+fn typeahead_passes_over_group_headers_and_separators() {
+    check(KIND_CASES);
+    let rows = rows("Apple, #Berries, ~Bar, Blueberry");
+    assert_eq!(ui_behaviors::search(&rows, "ber", None), None);
+    assert_eq!(ui_behaviors::search(&rows, "b", None), Some(3));
+}
+
+fn check(cases: &[Case]) {
+    for case in cases {
         let rows = rows(case.rows);
         let mut lb = Listbox::single(false);
         if let Some(from) = case.from {

@@ -3,6 +3,7 @@
 use std::fmt::Debug;
 use std::hash::Hash;
 
+use crate::nav::{self, Policy};
 use crate::{
     Collection, Edge, Effect, KeyName, KeyPress, LayoutDirection, Mods, Orientation, Step,
 };
@@ -99,14 +100,14 @@ impl<K: Clone + Eq + Hash + Debug> Tabs<K> {
         self.picked
             .as_ref()
             .and_then(|key| rows.index_of(key))
-            .filter(|&i| !rows.disabled(i))
-            .or_else(|| (0..rows.len()).find(|&i| !rows.disabled(i)))
+            .filter(|&i| nav::pickable(rows, i))
+            .or_else(|| (0..rows.len()).find(|&i| nav::pickable(rows, i)))
     }
 
     /// A key that arrived on the focused tab `on`, in a window laid out in `dir`.
     ///
-    /// - An arrow along the axis, Home or End moves focus from `on` ([`Step::from_key`],
-    ///   [`Step::land`] with the strip's edge), disabled tabs included: `Focus` and `Reveal`
+    /// - An arrow along the axis, Home or End moves focus from `on` ([`Step::from_key`]), and
+    ///   the strip's edge decides the ends. Disabled tabs take focus too: `Focus` and `Reveal`
     ///   of the tab it lands on. Automatic: that tab is picked unless it is disabled. A move
     ///   that lands on `on` (clamped) is consumed with no effect.
     /// - Enter or Space picks `on` unless it is disabled. A repeat is consumed.
@@ -136,7 +137,8 @@ impl<K: Clone + Eq + Hash + Debug> Tabs<K> {
         match (keyed, at) {
             (Keyed::Activate, Some(at)) => self.pick(rows, at),
             (Keyed::Move(step), Some(at)) => {
-                if let Some(to) = step.land(at, rows.len(), self.edge).filter(|&to| to != at) {
+                let to = Policy::roving(self.edge).land(rows, Some(at), &step.navigation());
+                if let Some(to) = to.filter(|&to| to != at) {
                     let target = rows.key(to);
                     effects.push(Effect::Focus {
                         target: target.clone(),
@@ -159,10 +161,11 @@ impl<K: Clone + Eq + Hash + Debug> Tabs<K> {
 
     /// Selects the tab holding `key`: a press on it, an assistive-technology Click, or the
     /// app (a shortcut, a link, a restored session). A disabled or absent tab is refused, and
-    /// nothing changes. Otherwise `Reveal` of the tab, so a scrolling strip shows it, though
-    /// it was already selected: running it twice converges. Focus does not move.
+    /// so is a group header or a separator row: nothing changes. Otherwise `Reveal` of the
+    /// tab, so a scrolling strip shows it, though it was already selected: running it twice
+    /// converges. Focus does not move.
     pub fn select<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C, key: &K) -> Outcome<K> {
-        let Some(at) = rows.index_of(key).filter(|&i| !rows.disabled(i)) else {
+        let Some(at) = rows.index_of(key).filter(|&i| nav::pickable(rows, i)) else {
             return Outcome {
                 handled: false,
                 changed: None,
@@ -181,7 +184,7 @@ impl<K: Clone + Eq + Hash + Debug> Tabs<K> {
     }
 
     fn pick<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C, at: usize) {
-        if !rows.disabled(at) {
+        if nav::pickable(rows, at) {
             self.picked = Some(rows.key(at));
         }
     }

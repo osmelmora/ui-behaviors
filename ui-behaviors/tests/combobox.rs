@@ -6,7 +6,7 @@ use ui_behaviors::combobox::{
     ObservedEdit, Outcome, Value, ValueChange,
 };
 use ui_behaviors::popup::{self, Change, CloseReason, Opener, OpeningKey, Popup};
-use ui_behaviors::{Announcement, Effect, KeyName, ListTarget, Mods};
+use ui_behaviors::{Announcement, Effect, KeyName, ListTarget, Mods, RowKind};
 
 type Key = &'static str;
 
@@ -2164,4 +2164,71 @@ fn escape_and_tab_on_a_closed_list_are_not_the_comboboxes() {
         "Alt+Down on an open list is consumed and does nothing"
     );
     assert!(bench.open());
+}
+
+#[test]
+fn the_highlight_passes_over_group_headers_and_separators() {
+    let spec = "#Fruit, Apple, ~Line, Banana, #Nuts";
+    let mut bench = Bench::new(STRICT, spec, Value::Empty);
+    bench.all(&[DOWN]);
+    assert_eq!(bench.highlighted(), Some("Apple"));
+    bench.all(&[DOWN]);
+    assert_eq!(bench.highlighted(), Some("Banana"));
+    bench.all(&[DOWN]);
+    assert_eq!(
+        bench.highlighted(),
+        Some("Apple"),
+        "wraps past a trailing header"
+    );
+    bench.all(&[Hover("Line"), Hover("Fruit")]);
+    assert_eq!(bench.highlighted(), Some("Apple"), "a hover never takes it");
+
+    let mut bench = Bench::new(STRICT, spec, Value::Empty);
+    bench.all(&[ALT_DOWN, PAGE_UP]);
+    assert_eq!(bench.highlighted(), Some("Banana"));
+}
+
+#[test]
+fn a_group_header_or_a_separator_cannot_be_chosen() {
+    let mut bench = Bench::new(STRICT, "#Fruit, Apple, ~Line", Value::Empty);
+    bench.all(&[
+        ALT_DOWN,
+        Act(Action::Choose("Fruit")),
+        Act(Action::Choose("Line")),
+    ]);
+    assert_eq!(bench.value(), Value::Empty);
+    assert!(bench.open());
+
+    let mut bench = Bench::new(STRICT, "#Berries, Blueberry", Value::Empty);
+    bench.all(&[TypedTo("Berries"), ENTER]);
+    assert_eq!(
+        bench.value(),
+        Value::Empty,
+        "Enter on text that spells a header chooses nothing"
+    );
+}
+
+#[test]
+fn typing_highlights_and_completes_choices_only() {
+    let mut bench = Bench::new(AUTO, "#Apple pies, Apple, Apricot", Value::Empty);
+    bench.all(&[TypedTo("ap")]);
+    assert_eq!(bench.highlighted(), Some("Apple"));
+
+    let mut bench = Bench::new(INLINE, "#Berries, Blueberry, Bergamot", Value::Empty);
+    bench.all(&[TypedTo("ber")]);
+    assert_eq!(bench.field, ("ber", "gamot"));
+}
+
+#[test]
+fn a_chosen_option_that_becomes_a_group_header_or_a_separator_never_reads_as_selected() {
+    for kind in [RowKind::GroupHeader, RowKind::Separator] {
+        let mut bench = Bench::new(STRICT, "Apple, Banana", Value::Empty);
+        bench.all(&[ALT_DOWN, DOWN, ENTER]);
+        assert_eq!(bench.value(), Value::Option("Apple"));
+
+        bench.rows[0].kind = kind;
+        bench.all(&[ALT_DOWN]);
+        assert!(bench.open());
+        assert_eq!(bench.selected(), None, "{kind:?}");
+    }
 }

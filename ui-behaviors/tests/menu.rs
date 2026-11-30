@@ -1,9 +1,12 @@
 use std::num::NonZeroUsize;
 
-use ui_behaviors::menu::{CloseOnSelect, Input, Invocation, ItemKind, Level, Outcome, Target};
+use ui_behaviors::menu::{
+    CloseOnSelect, Input, Invocation, ItemKind, Level, Outcome, PointerInput, Target,
+};
 use ui_behaviors::popup::{Change, CloseReason, InitialFocus, Opener, OpeningKey, Popup};
 use ui_behaviors::{
-    Direction, Effect, Item, KeyName, KeyPress, LayoutDirection, Menu, MenuItem, Mods,
+    Direction, Effect, Item, KeyName, KeyPress, LayoutDirection, Menu, MenuItem, Mods, Point,
+    RowKind,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -18,6 +21,7 @@ struct Entry {
     kind: ItemKind<Group>,
     disabled: bool,
     close: CloseOnSelect,
+    row: RowKind,
 }
 
 impl Item for Entry {
@@ -30,6 +34,9 @@ impl Item for Entry {
     }
     fn disabled(&self) -> bool {
         self.disabled
+    }
+    fn row_kind(&self) -> RowKind {
+        self.row
     }
 }
 
@@ -51,6 +58,21 @@ fn entry(key: &'static str, kind: ItemKind<Group>, disabled: bool) -> Entry {
         kind,
         disabled,
         close: CloseOnSelect::ByKind,
+        row: RowKind::Choice,
+    }
+}
+
+fn header(key: &'static str) -> Entry {
+    Entry {
+        row: RowKind::GroupHeader,
+        ..entry(key, ItemKind::Action, false)
+    }
+}
+
+fn separator(key: &'static str) -> Entry {
+    Entry {
+        row: RowKind::Separator,
+        ..entry(key, ItemKind::Action, false)
     }
 }
 
@@ -909,4 +931,98 @@ fn keys_the_menu_does_not_own_pass_through() {
     assert_eq!(active(&m, &rows), Some("Cut"));
     assert!(!run(&mut m, &rows, Trigger(KeyName::Enter)).consume);
     assert!(!run(&mut m, &rows, Press("Gone")).consume);
+}
+
+fn grouped() -> Vec<Entry> {
+    vec![
+        header("Edit"),
+        entry("Cut", ItemKind::Action, false),
+        separator("Line"),
+        entry("Copy", ItemKind::Action, true),
+        entry("Erase", ItemKind::Action, false),
+        separator("End"),
+    ]
+}
+
+#[test]
+fn keys_pass_over_group_headers_and_separators_but_land_on_disabled_items() {
+    let rows = grouped();
+    let mut m = State::new();
+    let _ = run(&mut m, &rows, Open(ENTER));
+    assert_eq!(active(&m, &rows), Some("Cut"), "opens past the header");
+    let cases = [
+        (KeyName::Down, "Copy"),
+        (KeyName::Down, "Erase"),
+        (KeyName::Down, "Cut"),
+        (KeyName::Up, "Erase"),
+        (KeyName::Home, "Cut"),
+        (KeyName::End, "Erase"),
+        (KeyName::PageUp, "Copy"),
+        (KeyName::Text("e"), "Erase"),
+        (KeyName::Text("e"), "Erase"),
+    ];
+    for (key, want) in cases {
+        let _ = run(&mut m, &rows, Key(key));
+        assert_eq!(active(&m, &rows), Some(want), "{key:?}");
+    }
+
+    let mut m = State::new();
+    let _ = run(&mut m, &rows, Trigger(KeyName::Up));
+    assert_eq!(
+        active(&m, &rows),
+        Some("Erase"),
+        "Up opens on the last item, past a trailing separator"
+    );
+}
+
+#[test]
+fn a_group_header_or_a_separator_takes_no_highlight_and_invokes_nothing() {
+    let rows = grouped();
+    let mut m = State::new();
+    let _ = run(&mut m, &rows, Open(ENTER));
+    for key in ["Edit", "Line"] {
+        let out = run(&mut m, &rows, Press(key));
+        assert_eq!(out.invocation, None, "{key} invokes nothing");
+        assert!(m.popup().is_open(), "{key} leaves the menu open");
+        assert_eq!(active(&m, &rows), Some("Cut"));
+
+        let _ = step(&mut m, &rows, FocusWithoutKey(Some(key)));
+        assert_eq!(
+            active(&m, &rows),
+            Some("Cut"),
+            "focus on {key} is not followed"
+        );
+
+        let over = PointerInput::Over {
+            row: key,
+            at: Point::new(10.0, 10.0),
+        };
+        let out = m.menu.pointer(&rows, &mut m.popup, over, 0.0);
+        assert!(!out.changed && out.effects.is_empty(), "a hover on {key}");
+        assert_eq!(active(&m, &rows), Some("Cut"));
+    }
+}
+
+#[test]
+fn a_checked_item_that_becomes_a_group_header_or_a_separator_reads_no_check() {
+    for kind in [RowKind::GroupHeader, RowKind::Separator] {
+        let mut rows = rows();
+        let mut m = State::new();
+        let _ = m.apply(
+            &rows,
+            Input::SetChecked {
+                key: "Hidden",
+                checked: true,
+            },
+        );
+        let _ = m.apply(&rows, Input::SetRadio { key: "Name" });
+        assert_eq!(m.checked(&rows, 2), Some(true));
+        assert_eq!(m.radio(&rows, &Group::Sort), Some(&"Name"));
+
+        rows[2].row = kind;
+        rows[3].row = kind;
+        assert_eq!(m.checked(&rows, 2), None, "{kind:?}");
+        assert_eq!(m.checked(&rows, 3), None, "{kind:?}");
+        assert_eq!(m.radio(&rows, &Group::Sort), None, "{kind:?}");
+    }
 }

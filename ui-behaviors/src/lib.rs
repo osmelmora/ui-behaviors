@@ -63,6 +63,7 @@ pub mod input_history;
 pub mod listbox;
 pub mod menu;
 mod menu_tree;
+mod nav;
 pub mod overlay;
 pub mod popup;
 mod roving;
@@ -78,7 +79,7 @@ pub mod tree;
 mod typeahead;
 pub mod undo;
 
-pub use collection::{Collection, CollectionError, Item, audit};
+pub use collection::{Collection, CollectionError, Item, RowKind, audit};
 pub use combobox::Combobox;
 pub use drag::{DragEnd, DragId, DragSession};
 pub use effects::{Announcement, Effect, ListTarget};
