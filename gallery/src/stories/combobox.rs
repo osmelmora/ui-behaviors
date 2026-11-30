@@ -6,8 +6,8 @@ use rune_ui_behaviors::testing::{
     ComboboxFixture, ComboboxPattern, ExpectedOption, FilterCase, InlineCase, Pattern,
 };
 use rune_ui_behaviors::{Combobox, ComboboxState, Layer, Window, lens, window};
-use ui_behaviors::Overlays;
 use ui_behaviors::combobox::{Combobox as Machine, Config, Filter, Value};
+use ui_behaviors::{Overlays, RowKind};
 
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
@@ -17,6 +17,7 @@ use crate::story::{Def, Slot, Variant};
 pub struct Fruit {
     name: &'static str,
     enabled: bool,
+    kind: RowKind,
 }
 
 impl ui_behaviors::Item for Fruit {
@@ -30,7 +31,22 @@ impl ui_behaviors::Item for Fruit {
     fn disabled(&self) -> bool {
         !self.enabled
     }
+    fn row_kind(&self) -> RowKind {
+        self.kind
+    }
 }
+
+const GROUPED: [(&str, bool, RowKind); 9] = [
+    ("Pome fruit", true, RowKind::GroupHeader),
+    ("Apple", true, RowKind::Choice),
+    ("Quince", true, RowKind::Choice),
+    ("Pear", false, RowKind::Choice),
+    ("line", true, RowKind::Separator),
+    ("Berries", true, RowKind::GroupHeader),
+    ("Blueberry", true, RowKind::Choice),
+    ("rule", true, RowKind::Separator),
+    ("Banana", true, RowKind::Choice),
+];
 
 const FRUIT: [(&str, bool); 5] = [
     ("Apple", true),
@@ -63,7 +79,19 @@ const STRICT: Config = Config {
 };
 
 fn with(config: Config) -> ComboboxStory {
-    let fruits: Vec<Fruit> = FRUIT.map(|(name, enabled)| Fruit { name, enabled }).into();
+    let fruits = FRUIT.map(|(name, enabled)| (name, enabled, RowKind::Choice));
+    over(fruits.into(), config)
+}
+
+fn over(rows: Vec<(&'static str, bool, RowKind)>, config: Config) -> ComboboxStory {
+    let fruits: Vec<Fruit> = rows
+        .into_iter()
+        .map(|(name, enabled, kind)| Fruit {
+            name,
+            enabled,
+            kind,
+        })
+        .collect();
     let machine = Machine::new(&fruits, Value::Empty, config).expect("no value to find");
     ComboboxStory {
         overlays: Overlays::new(),
@@ -106,7 +134,8 @@ fn fruit(p: Pal) -> Combobox<ComboboxStory, Vec<Fruit>> {
                 .focus_within_ring(2.0, 0.0, p.accent)
         })
         .surface(move |_| look::surface(p).w(240.0))
-        .row(move |_, r| look::list_row(p, &r.label, r.selected, r.active, r.disabled))
+        .group(|_| look::surface_group())
+        .row(move |_, r| look::any_row(p, r.kind, &r.label, r.selected, r.active, r.disabled))
         .trigger_button(move |_, open| {
             row()
                 .w(28.0)
@@ -177,6 +206,45 @@ fn case(text: &str, listed: &[&str], announcement: Option<&str>) -> FilterCase {
     }
 }
 
+fn options(rows: &[Fruit]) -> Vec<ExpectedOption> {
+    let mut group = None;
+    let mut options = Vec::new();
+    for row in rows {
+        match row.kind {
+            RowKind::GroupHeader => group = Some(row.name.to_owned()),
+            RowKind::Separator => group = None,
+            RowKind::Choice => options.push(ExpectedOption {
+                name: row.name.into(),
+                enabled: row.enabled,
+                group: group.clone(),
+            }),
+        }
+    }
+    options
+}
+
+fn filtering_passes_over_headers(s: &ComboboxStory) -> Pattern {
+    let Pattern::Combobox(plain) = pattern(s) else {
+        unreachable!("the combobox's pattern")
+    };
+    Pattern::Combobox(Box::new(ComboboxPattern {
+        filtering: vec![
+            case("b", &["Blueberry", "Banana"], Some("2 results")),
+            case("an", &["Banana"], Some("1 result")),
+            case(
+                "e",
+                &["Apple", "Quince", "Pear", "Blueberry"],
+                Some("4 results"),
+            ),
+            case("ear", &["Pear"], Some("1 result")),
+            case("berr", &["Blueberry"], None),
+            case("pome", &[], Some("No results")),
+        ],
+        page_down_from_first: "Banana".into(),
+        ..*plain
+    }))
+}
+
 fn pattern(s: &ComboboxStory) -> Pattern {
     Pattern::Combobox(Box::new(ComboboxPattern {
         fixture: ComboboxFixture {
@@ -192,14 +260,7 @@ fn pattern(s: &ComboboxStory) -> Pattern {
             log_key: "log".into(),
             dialog: None,
         },
-        options: s
-            .fruits
-            .iter()
-            .map(|f| ExpectedOption {
-                name: f.name.into(),
-                enabled: f.enabled,
-            })
-            .collect(),
+        options: options(&s.fruits),
         allow_custom_value: s.config.allow_custom_value,
         auto_highlight: s.config.auto_highlight,
         // Contains, ignoring case; a count is said only when it differs from the last one said.
@@ -220,6 +281,7 @@ fn pattern(s: &ComboboxStory) -> Pattern {
             next_shown: "blueberry".into(),
         }),
         virtual_rows: false,
+        ranks_across_groups: matches!(s.config.filter, Filter::Fuzzy),
         page_down_from_first: "Cherry".into(),
     }))
 }
@@ -242,6 +304,24 @@ const INLINE: &[Step] = &[
     Step::key(Press::Text("l"), "bl completes the next"),
     Step::key(Press::Enter, "Enter commits the fruit the field spells"),
     Step::key(Press::Tab, "Tab leaves"),
+];
+
+const GROUPED_SCRIPT: &[Step] = &[
+    Step::key(Press::Tab, "Tab to the field"),
+    Step::key(Press::Down, "Down opens on Apple, under Pome fruit"),
+    Step::key(Press::Down, "Down to Quince"),
+    Step::key(
+        Press::Down,
+        "Down passes over the disabled Pear, the line and Berries to Blueberry",
+    ),
+    Step::key(Press::Escape, "Escape closes"),
+    Step::key(
+        Press::Text("b"),
+        "Typing b keeps Berries, and the rule before Banana",
+    ),
+    Step::key(Press::Text("e"), "be keeps only Blueberry and its header"),
+    Step::key(Press::Down, "Down highlights it"),
+    Step::key(Press::Enter, "Enter commits it"),
 ];
 
 pub static DEF: Def<ComboboxStory> = Def {
@@ -270,6 +350,13 @@ pub static DEF: Def<ComboboxStory> = Def {
             start: "before",
             script: INLINE,
             pattern: Some(pattern),
+        },
+        Variant {
+            name: "Grouped",
+            apply: |s| *s = over(GROUPED.into(), STRICT),
+            start: "before",
+            script: GROUPED_SCRIPT,
+            pattern: Some(filtering_passes_over_headers),
         },
     ],
 };

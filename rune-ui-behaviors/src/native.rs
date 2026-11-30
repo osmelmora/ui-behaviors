@@ -2,11 +2,11 @@ use std::fmt::{Debug, Display};
 use std::hash::Hash;
 
 use rune::{Cx, El, ScrollSpec, Tx};
-use ui_behaviors::Collection;
+use ui_behaviors::{Collection, RowKind};
 
 use crate::keys::Keys;
 use crate::lens::Lens;
-use crate::row::{self, Render, RowView};
+use crate::row::{self, Mounted, Places, Render, RowView};
 
 /// A native listbox's state: its selection only. Rune owns focus, so there is no active row
 /// to mirror, and the type cannot hold what core can't honour: multi-selection, clamping or
@@ -38,14 +38,15 @@ impl<K: Clone + Eq + Hash + Debug> NativeState<K> {
         })
     }
 
-    /// The selected row in `rows` now. A deleted or disabled row is not selected.
+    /// The selected row in `rows` now. A deleted or disabled row is not selected, nor is a
+    /// group header or a separator.
     pub fn selected<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Option<usize> {
         match &self.0 {
             Mode::None => None,
             Mode::Single { selected, .. } => selected
                 .as_ref()
                 .and_then(|key| rows.index_of(key))
-                .filter(|&i| !rows.disabled(i)),
+                .filter(|&i| rows.row_kind(i) == RowKind::Choice && !rows.disabled(i)),
         }
     }
 
@@ -70,10 +71,15 @@ impl<K: Clone + Eq + Hash + Debug> NativeState<K> {
 /// lists: Rune core handles arrows, Home/End, paging, wrapping, one-second type-select and
 /// Space/Return over mounted rows. The adapter registers no key handler; it marks the
 /// selected row and selects a row when core or the pointer presses it.
+///
+/// A group header's options sit in a `group` it names, and a separator is never read, as the
+/// [crate docs](crate#group-headers-and-separators) say. Neither takes focus, so core's keys and
+/// type-select pass over both.
 pub struct NativeListbox<S, C: Collection + ?Sized> {
     keys: Keys,
     lens: Lens<S, C, NativeState<C::Key>>,
     render: Render<S, C::Key>,
+    group: row::Group<S>,
 }
 
 impl<S: 'static, C> NativeListbox<S, C>
@@ -87,6 +93,7 @@ where
             keys: Keys::new(scope),
             lens,
             render: row::label_only(),
+            group: row::full_width(),
         }
     }
 
@@ -96,9 +103,24 @@ where
         self
     }
 
+    /// The kit's box around one group's header and options. Default: a column as wide as the
+    /// list. The adapter adds the group's key, role, name and rows, so the kit sets none of
+    /// those.
+    ///
+    /// A gap set on the `host` of [`view`](NativeListbox::view) doesn't reach the rows inside a
+    /// group, as a CSS flex gap doesn't reach inside a nested element. A kit that spaces its
+    /// rows with a gap sets the same gap here.
+    pub fn group(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
+        self.group = std::rc::Rc::new(render);
+        self
+    }
+
     /// The listbox element: `host` (the kit's sized container) as the scroll viewport core
     /// pages by, with the listbox's role, name, focus group and rows. `cx` pins `S` to the
     /// view's root state.
+    ///
+    /// A gap on `host` spaces its rows and groups. It doesn't reach the rows inside a group,
+    /// which take the gap of [`NativeListbox::group`].
     pub fn view(&self, s: &S, _cx: &Cx<S>, host: El, name: &str) -> El {
         let (rows, state) = (self.lens.read)(s);
         let (keys, lens) = (self.keys, self.lens);
@@ -117,23 +139,40 @@ where
         } else {
             host
         };
-        host.children((0..len).map(|i| {
+        let places = Places::of(len, |i| rows.row_kind(i));
+        let built = (0..len).map(|i| {
             let key = rows.key(i);
             let view = RowView {
                 index: i,
                 key: &key,
                 label: rows.label(i),
+                kind: rows.row_kind(i),
                 selected: selected == Some(i),
                 active: false,
                 disabled: rows.disabled(i),
             };
-            let option =
-                row::option((self.render)(s, &view), keys, &view, len).focusable(!view.disabled);
-            if view.disabled {
-                return option;
-            }
-            let key = key.clone();
-            option.on_press_tx(move |s: &mut S, _: &mut Tx| (lens.split)(s).1.select(key.clone()))
-        }))
+            let visuals = (self.render)(s, &view);
+            let row = match view.kind {
+                RowKind::Choice => row::option(visuals, keys, &view, &places),
+                RowKind::GroupHeader | RowKind::Separator => row::hidden(visuals, keys, &view),
+            };
+            let picks = view.kind == RowKind::Choice && !view.disabled;
+            let row = match picks {
+                true => {
+                    let picked = key.clone();
+                    // A header above the option that comes or goes moves it in or out of a group,
+                    // and Rune drops focus from an element that changes parent without this.
+                    row.focusable(true)
+                        .focus_return(keys.row(&key))
+                        .on_press_tx(move |s: &mut S, _: &mut Tx| {
+                            (lens.split)(s).1.select(picked.clone())
+                        })
+                }
+                false => row.focusable(false),
+            };
+            Mounted::of(view.kind, &key, &view.label, row)
+        });
+        let listed = row::in_groups(keys, || (self.group)(s), built.collect::<Vec<_>>());
+        host.children(listed)
     }
 }

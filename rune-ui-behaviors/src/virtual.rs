@@ -3,17 +3,18 @@ use std::fmt::{Debug, Display};
 use std::hash::Hash;
 use std::num::NonZeroUsize;
 use std::ops::Range;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rune::{Cx, El, GrowthSpec, KeyEvent, LiveRegion, ScrollSpec, Tx, col, el};
 use ui_behaviors::listbox::Input;
 use ui_behaviors::{
-    ActivationSelection, Announcement, Collection, Edge, Effect, ListTarget, Listbox,
+    ActivationSelection, Announcement, Collection, Edge, Effect, ListTarget, Listbox, RowKind,
     TypeaheadPolicy,
 };
 
 use crate::keys::{self, Keys};
 use crate::lens::Lens;
-use crate::row::{self, Render, RowView};
+use crate::row::{self, Places, Render, RowView};
 
 /// A fixed row height, the unit PageUp and PageDown move by.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,6 +55,64 @@ impl RowHeight {
 pub struct VirtualState<K> {
     list: Listbox<K>,
     in_view: InView,
+    places: PlacesCache,
+}
+
+#[derive(Debug, Default)]
+struct PlacesCache(Mutex<StampedPlaces>);
+
+#[derive(Clone, Debug, Default)]
+struct StampedPlaces {
+    stamp: Stamp,
+    places: Arc<Places>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Stamp {
+    #[default]
+    ReadEveryView,
+    Revision {
+        len: usize,
+        revision: u64,
+    },
+}
+
+impl Stamp {
+    fn of(len: usize, revision: Option<u64>) -> Self {
+        revision.map_or(Stamp::ReadEveryView, |revision| Stamp::Revision {
+            len,
+            revision,
+        })
+    }
+
+    fn still_holds_for(self, now: Stamp) -> bool {
+        self != Stamp::ReadEveryView && self == now
+    }
+}
+
+impl PlacesCache {
+    fn stamped(&self) -> MutexGuard<'_, StampedPlaces> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn places<C: Collection + ?Sized>(&self, rows: &C, revision: Option<u64>) -> Arc<Places> {
+        let stamp = Stamp::of(rows.len(), revision);
+        let mut cached = self.stamped();
+        if !cached.stamp.still_holds_for(stamp) {
+            let places = Places::of(rows.len(), |i| rows.row_kind(i));
+            *cached = StampedPlaces {
+                stamp,
+                places: Arc::new(places),
+            };
+        }
+        cached.places.clone()
+    }
+}
+
+impl Clone for PlacesCache {
+    fn clone(&self) -> Self {
+        PlacesCache(Mutex::new(self.stamped().clone()))
+    }
 }
 
 impl<K> VirtualState<K> {
@@ -64,6 +123,7 @@ impl<K> VirtualState<K> {
         VirtualState {
             list,
             in_view: InView::default(),
+            places: PlacesCache::default(),
         }
     }
 
@@ -132,6 +192,9 @@ impl<K> From<Listbox<K>> for VirtualState<K> {
 /// The listbox element is the one Tab stop and its own scroll viewport; rows are not
 /// focusable. Its `focus_group` exists only so Rune reports unselected rows as unselected:
 /// the focused node is the listbox itself, so core group navigation never runs.
+///
+/// A group header reads as a `heading` before its options, and a separator is never read, as
+/// the [crate docs](crate#group-headers-and-separators) say.
 pub struct VirtualListbox<S, C: Collection + ?Sized> {
     keys: Keys,
     lens: Lens<S, C, VirtualState<C::Key>>,
@@ -166,8 +229,11 @@ where
         self
     }
 
-    /// A number that changes whenever rows are reordered or replaced at the same length
-    /// (`El::virtual_rows_version`). Without it Rune reads every row's key each commit.
+    /// A number that changes whenever rows are reordered or replaced at the same length, or a
+    /// row's [`Collection::row_kind`] changes under the same key (`El::virtual_rows_version`). The
+    /// adapter counts each option's place among the options again only when the length or this
+    /// number changes. Without it Rune reads every row's key each commit, and the adapter every
+    /// row's kind.
     pub fn revision(mut self, revision: fn(&S) -> u64) -> Self {
         self.revision = Some(revision);
         self
@@ -190,12 +256,16 @@ where
                 keys.row(key)
             }
         });
+        let places = state
+            .places
+            .places(rows, self.revision.map(|revision| revision(s)));
         let option = option_builder(
             lens,
             keys,
             active.map(|(_, key)| key),
             self.render.clone(),
             height,
+            places,
         );
         let blank_row = out_of_view.as_ref().map(|(_, key)| key.clone());
         let pinned_option = out_of_view.map(|(i, key)| {
@@ -323,6 +393,7 @@ fn option_builder<S: 'static, C>(
     active: Option<C::Key>,
     render: Render<S, C::Key>,
     height: f32,
+    places: Arc<Places>,
 ) -> impl Fn(&S, usize) -> El + 'static
 where
     C: Collection + ?Sized + 'static,
@@ -335,14 +406,19 @@ where
             index: i,
             key: &key,
             label: rows.label(i),
+            kind: rows.row_kind(i),
             selected: state.list.is_selected(rows, i),
             active: active.as_ref() == Some(&key),
             disabled: rows.disabled(i),
         };
-        let option = row::option(render(s, &view), keys, &view, rows.len())
-            .focusable(false)
-            .h(height);
-        if view.disabled {
+        let visuals = render(s, &view);
+        let option = match view.kind {
+            RowKind::Choice => row::option(visuals, keys, &view, &places),
+            RowKind::GroupHeader => row::heading(visuals, keys, &view),
+            RowKind::Separator => row::hidden(visuals, keys, &view),
+        };
+        let option = option.focusable(false).h(height);
+        if view.kind != RowKind::Choice || view.disabled {
             return option;
         }
         let key = key.clone();

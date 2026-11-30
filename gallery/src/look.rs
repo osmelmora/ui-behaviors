@@ -4,6 +4,7 @@
 
 use rune::tok::TextStyle;
 use rune::{Color, Cx, El, KeyEvent, Tx, col, el, oklch, row, text};
+use ui_behaviors::RowKind;
 
 pub const BODY: TextStyle = TextStyle::new(13.0, 400.0);
 pub const STRONG: TextStyle = TextStyle::new(13.0, 600.0);
@@ -279,20 +280,55 @@ pub fn list_row(p: Pal, words: &str, selected: bool, active: bool, disabled: boo
     }
 }
 
+/// A row of a grouped list by its kind: an option as [`list_row`] draws it, a group header's
+/// words small and muted, or a separator's line, each one row tall.
+pub fn any_row(
+    p: Pal,
+    kind: RowKind,
+    words: &str,
+    selected: bool,
+    active: bool,
+    disabled: bool,
+) -> El {
+    match kind {
+        RowKind::Choice => list_row(p, words, selected, active, disabled),
+        RowKind::GroupHeader => row()
+            .w_full()
+            .h(ROW)
+            .px(8.0)
+            .center_y()
+            .child(text(words.to_owned()).font(SMALL_STRONG).color(p.faint)),
+        RowKind::Separator => row()
+            .w_full()
+            .h(ROW)
+            .px(8.0)
+            .center_y()
+            .child(el().w_full().h(1.0).fill(p.line)),
+    }
+}
+
 /// The fill Rune paints on a menu's or a select's focused row (`focus_highlight`).
 pub fn highlight(p: Pal) -> Color {
     p.accent.alpha(0.28)
 }
 
+/// The space between the rows on a [`surface`].
+const SURFACE_GAP: f32 = 1.0;
+
 /// A floating surface: a popup's panel or a dialog's card.
 pub fn surface(p: Pal) -> El {
     col()
         .padding(4.0)
-        .gap(1.0)
+        .gap(SURFACE_GAP)
         .radius(8.0)
         .fill(p.surface)
         .outline(1.0, 0.0, p.line)
         .shadow(4.0, 18.0, Color::BLACK.alpha(0.18))
+}
+
+/// The box around a group's rows on a [`surface`], spaced as the surface spaces its own rows.
+pub fn surface_group() -> El {
+    col().w_full().gap(SURFACE_GAP)
 }
 
 /// A line of fixture readouts under a story: counts the pattern check reads, which a person

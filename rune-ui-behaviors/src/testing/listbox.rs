@@ -9,8 +9,9 @@ use serde_json::Value;
 
 use super::overlay::{PLAIN, SHIFT};
 use super::{
-    ExpectedEdge, ExpectedOption, FRAME, LISTBOX, OPTION, PAUSE, PatternError, PatternReport,
-    SETTLE_FRAMES, all, bounds, middle, new_words, said, states, with_parents,
+    ExpectedEdge, ExpectedOption, FRAME, Headers, LISTBOX, OPTION, PAUSE, PatternError,
+    PatternReport, SETTLE_FRAMES, all, bounds, group_rows, middle, new_words, rows_at, said,
+    states, with_parents,
 };
 
 /// How the active option shows to assistive technology: by focus, or by `activeDescendant`.
@@ -53,8 +54,13 @@ pub struct ListboxPattern {
     /// Names must be unique, and few enough that the listbox mounts every one at once: the
     /// check reads them all from one accessibility snapshot. In multiple selection at least three
     /// are enabled, and the first two enabled ones show at the top of the listbox's view, where
-    /// the check presses them.
+    /// the check presses them. After every step each option reads its place among the options,
+    /// headers and separators left out, and their count, and each group header reads as
+    /// [`ListboxPattern::virtual_rows`] says.
     pub options: Vec<ExpectedOption>,
+    /// The listbox builds only the rows near its view, so a group header reads as a `heading`
+    /// before its options. Otherwise it reads as a `group` around them.
+    pub virtual_rows: bool,
     /// A move without a modifier selects the option it lands on, and only that one.
     pub follows_focus: bool,
     /// The option PageDown reaches from the first one: the host's geometry decides it.
@@ -247,6 +253,7 @@ impl<'a, S: 'static> Checker<'a, S> {
             }
             _ => None,
         };
+        self.rows(step, listbox)?;
         let active = active_node.and_then(|n| n["name"].as_str().map(String::from));
         let selected = options
             .iter()
@@ -262,6 +269,28 @@ impl<'a, S: 'static> Checker<'a, S> {
             selected,
             said: said(&tree),
         })
+    }
+
+    fn rows(&mut self, step: &str, listbox: &Value) -> Step {
+        let headers = match self.p.virtual_rows {
+            true => Headers::Headings,
+            false => Headers::Groups,
+        };
+        self.assertions += rows_at(step, group_rows(listbox, &self.p.options, headers))?;
+        let n = self.p.options.len() as u64;
+        for (option, parent) in with_parents(listbox, |n| n["role"] == OPTION) {
+            let name = option["name"].as_str().unwrap_or_default();
+            let place = self.index(name) as u64 + 1;
+            let read = option["position"].as_u64();
+            self.check(&format!("{step}: {name}: position"), Some(place), read)?;
+            let size = parent.and_then(|p| p["setSize"].as_u64());
+            self.check(
+                &format!("{step}: {name}: set size on its parent"),
+                Some(n),
+                size,
+            )?;
+        }
+        Ok(())
     }
 
     /// After a key or a press: focus in the listbox on `active`, the model's selection and, in

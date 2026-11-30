@@ -7,10 +7,10 @@ use rune_ui_behaviors::{
 use serde_json::Value as Json;
 use ui_behaviors::combobox::{Combobox as Machine, Config, Value};
 use ui_behaviors::popup::{CloseReason, Input};
-use ui_behaviors::{Item, Overlays};
+use ui_behaviors::{Item, Overlays, RowKind};
 
 use super::drive::{button, find, node, rect, states};
-use super::{FRUIT, Fruit};
+use super::{FRUIT, Fruit, GROUPED};
 
 pub const WINDOW: Window<App> = window!(App => overlays);
 
@@ -23,6 +23,7 @@ pub enum Place {
 pub struct Town {
     pub id: u32,
     pub name: String,
+    pub kind: RowKind,
 }
 
 impl Item for Town {
@@ -34,7 +35,10 @@ impl Item for Town {
         &self.name
     }
     fn disabled(&self) -> bool {
-        self.id % 10 == 3
+        self.kind == RowKind::Choice && self.id % 10 == 3
+    }
+    fn row_kind(&self) -> RowKind {
+        self.kind
     }
 }
 
@@ -44,6 +48,37 @@ pub const TOWNS_IN_VIEW: usize = 5;
 
 pub fn town_name(id: u32) -> String {
     format!("Town {id:03}")
+}
+
+pub fn grouped_towns() -> Vec<Town> {
+    let mut rows = Vec::new();
+    for block in 0..TOWNS / 100 {
+        if block > 0 {
+            let name = format!("Rule {block}");
+            let kind = RowKind::Separator;
+            rows.push(Town {
+                id: 2000 + block,
+                name,
+                kind,
+            });
+        }
+        let name = block_name(block);
+        let kind = RowKind::GroupHeader;
+        rows.push(Town {
+            id: 1000 + block,
+            name,
+            kind,
+        });
+        for id in block * 100..(block + 1) * 100 {
+            let (name, kind) = (town_name(id), RowKind::Choice);
+            rows.push(Town { id, name, kind });
+        }
+    }
+    rows
+}
+
+pub fn block_name(block: u32) -> String {
+    format!("Block {block}")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -75,7 +110,11 @@ pub struct App {
 }
 
 pub fn fruits() -> Vec<Fruit> {
-    FRUIT.map(|(name, enabled)| Fruit { name, enabled }).into()
+    FRUIT.map(Fruit::from).into()
+}
+
+pub fn grouped_fruits() -> Vec<Fruit> {
+    GROUPED.map(Fruit::from).into()
 }
 
 fn said<K: Display>(value: &Value<K>) -> String {
@@ -231,16 +270,14 @@ pub fn app(config: Config, value: Value<&'static str>) -> App {
     let fruits = fruits();
     let fruit = Machine::new(&fruits, value, config).expect("a value the rows hold");
     let cities: Vec<Fruit> = ["Lisbon", "London", "Lyon"]
-        .map(|name| Fruit {
-            name,
-            enabled: true,
-        })
+        .map(|name| Fruit::from((name, true)))
         .into();
     let city = Machine::new(&cities, Value::Empty, Config::default()).expect("no value");
     let towns: Vec<Town> = (0..TOWNS)
         .map(|id| Town {
             id,
             name: town_name(id),
+            kind: RowKind::Choice,
         })
         .collect();
     let town = Machine::new(&towns, Value::Empty, Config::default()).expect("no value");

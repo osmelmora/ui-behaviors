@@ -126,6 +126,21 @@ pub fn find<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
     v["children"].as_array()?.iter().find_map(|c| find(c, key))
 }
 
+pub fn named<'a>(v: &'a Value, name: &str) -> Vec<&'a Value> {
+    let children = v["children"].as_array().into_iter().flatten();
+    let mut found: Vec<&Value> = children.flat_map(|c| named(c, name)).collect();
+    if v["name"] == name {
+        found.insert(0, v);
+    }
+    found
+}
+
+pub fn drawn<S: 'static>(rt: &Runtime<S>, key: &str) -> bool {
+    rt.elements()
+        .into_iter()
+        .any(|e| e.key.as_deref() == Some(key) && !e.exiting && e.rect[3] > 0.0)
+}
+
 pub fn node<S: 'static>(rt: &Runtime<S>, key: &str) -> Value {
     find(&rt.accessibility_json(), key)
         .unwrap_or_else(|| panic!("no node keyed {key}"))

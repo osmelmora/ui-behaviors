@@ -2,8 +2,8 @@ use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::Value;
 
 use super::{
-    ExpectedOption, FRAME, LISTBOX, OPTION, PAUSE, PatternError, PatternReport, SETTLE_FRAMES,
-    TypeaheadStep, actions, all, named, states, with_parents,
+    ExpectedOption, FRAME, Headers, LISTBOX, OPTION, PAUSE, PatternError, PatternReport,
+    SETTLE_FRAMES, TypeaheadStep, actions, all, group_rows, named, rows_at, states, with_parents,
 };
 
 const COMBOBOX: &str = "combo-box";
@@ -60,7 +60,9 @@ pub struct PopupFixture {
 pub struct SelectPattern {
     /// The trigger and what sits around it.
     pub fixture: PopupFixture,
-    /// The options, in order.
+    /// The options, in order. Whenever the list is open each option reads its place among the
+    /// options, headers and separators left out, and their count, and each group header reads
+    /// as a `group` around its options.
     pub options: Vec<ExpectedOption>,
     /// The value at the start, by option name: the trigger's accessibility value. May name a
     /// disabled option.
@@ -613,6 +615,7 @@ impl<'a, S: 'static> SelectCheck<'a, S> {
     fn open(&mut self, step: &str, at: usize, ring: bool) -> Result<Value, PatternError> {
         let tree = self.d.open(step)?;
         self.d.focused_item(step, &tree, self.name(at), ring)?;
+        self.rows(step, self.d.popups(&tree)[0])?;
         let selected: Vec<&str> = all(self.d.popups(&tree)[0], |n| n["role"] == OPTION)
             .into_iter()
             .filter(|o| states(o).contains(&"selected"))
@@ -627,6 +630,26 @@ impl<'a, S: 'static> SelectCheck<'a, S> {
             selected,
         )?;
         Ok(tree)
+    }
+
+    fn rows(&mut self, step: &str, list: &Value) -> Result<(), PatternError> {
+        let held = group_rows(list, &self.p.options, Headers::Groups);
+        self.d.report.assertions += rows_at(step, held)?;
+        let n = self.p.options.len() as u64;
+        for (option, parent) in with_parents(list, |n| n["role"] == OPTION) {
+            let name = option["name"].as_str().unwrap_or_default();
+            let place = self.index(name) as u64 + 1;
+            let read = option["position"].as_u64();
+            self.d
+                .check(&format!("{step}: {name}: position"), Some(place), read)?;
+            let size = parent.and_then(|p| p["setSize"].as_u64());
+            self.d.check(
+                &format!("{step}: {name}: set size on its parent"),
+                Some(n),
+                size,
+            )?;
+        }
+        Ok(())
     }
 
     fn cannot_open(&mut self, closed: &Value) -> Result<(), PatternError> {

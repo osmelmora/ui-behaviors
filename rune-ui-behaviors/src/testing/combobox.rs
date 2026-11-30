@@ -3,7 +3,10 @@ use rune::{Ime, Key, KeyEvent, Mods, Runtime};
 use serde_json::Value;
 
 use super::overlay::{PLAIN, PatternRun, SHIFT};
-use super::{ExpectedOption, FRAME, LISTBOX, OPTION, PatternError, PatternReport, all, states};
+use super::{
+    ExpectedOption, FRAME, GROUP, HEADING, Headers, LISTBOX, OPTION, PatternError, PatternReport,
+    all, group_rows, rows_at, states,
+};
 
 const COMBOBOX: &str = "editable-combo-box";
 const DIALOG: &str = "dialog";
@@ -59,9 +62,11 @@ pub struct ComboboxDialog {
 pub struct FilterCase {
     /// Typed over the field's whole text, one character at a time.
     pub text: String,
-    /// The names of the options the list must show, in order.
+    /// The names of the options the list must show, in order. The group headers it shows are
+    /// those of these options' groups ([`ExpectedOption::group`]), and no other, or none when
+    /// [`ComboboxPattern::ranks_across_groups`] holds.
     pub listed: Vec<String>,
-    /// What the announcer must say, or `None` to stay silent.
+    /// What the announcer must say, or `None` to stay silent. A count counts options only.
     pub announcement: Option<String>,
 }
 
@@ -87,7 +92,9 @@ pub struct ComboboxPattern {
     /// The field and what sits around it.
     pub fixture: ComboboxFixture,
     /// Every option in order: at least three enabled ones, all names distinct, none
-    /// containing another's.
+    /// containing another's. Whenever the list is open, what reads in it is these options and
+    /// the headers of their groups, as [`ComboboxPattern::virtual_rows`] and
+    /// [`ComboboxPattern::ranks_across_groups`] say.
     pub options: Vec<ExpectedOption>,
     /// Text that is no option's becomes the value when the list closes.
     pub allow_custom_value: bool,
@@ -100,8 +107,13 @@ pub struct ComboboxPattern {
     /// Inline completion, `None` when the combobox doesn't complete inline. The field's
     /// `autoComplete` must read `both` with it, else `list`.
     pub inline: Option<InlineCase>,
-    /// The list builds only the options near its viewport.
+    /// The list builds only the options near its viewport, so a group header reads as a
+    /// `heading` before its options. Otherwise it reads as a `group` around them.
     pub virtual_rows: bool,
+    /// Text beyond spaces, typed since the list last closed, ranks the options across groups,
+    /// as [`Filter::Fuzzy`](ui_behaviors::combobox::Filter::Fuzzy) does: while the field holds
+    /// that text, the list reads no group header, and every option reads in no group.
+    pub ranks_across_groups: bool,
     /// The option PageDown reaches from the first enabled one: the host's geometry decides.
     pub page_down_from_first: String,
 }
@@ -115,6 +127,7 @@ pub(super) fn check<S: 'static>(
         p,
         committed: String::new(),
         log: Vec::new(),
+        typed_since_the_list_closed: false,
     };
     checker.enter_the_dialog()?;
     checker.structure_closed()?;
@@ -144,6 +157,7 @@ struct Checker<'a, S: 'static> {
     p: &'a ComboboxPattern,
     committed: String,
     log: Vec<String>,
+    typed_since_the_list_closed: bool,
 }
 
 type Step<T = ()> = Result<T, PatternError>;
@@ -196,15 +210,40 @@ impl<S: 'static> Checker<'_, S> {
     }
 
     fn key(&mut self, step: &str, key: Key) -> Step<Value> {
-        self.run.key(step, key, PLAIN)
+        let tree = self.run.key(step, key, PLAIN)?;
+        self.sees(&tree);
+        Ok(tree)
     }
 
     fn type_text(&mut self, step: &str, text: &str) -> Step<Value> {
         let mut tree = Value::Null;
         for c in text.chars() {
             tree = self.key(step, Key::Text(c.to_string()))?;
+            self.typed_since_the_list_closed |= self.list_is_open(&tree);
         }
         Ok(tree)
+    }
+
+    fn list_is_open(&self, tree: &Value) -> bool {
+        !all(tree, |n| n["key"] == self.p.fixture.list_key.as_str()).is_empty()
+    }
+
+    fn sees(&mut self, tree: &Value) {
+        self.typed_since_the_list_closed &= self.list_is_open(tree);
+    }
+
+    fn ranked(&mut self, step: &str, tree: &Value) -> Step<bool> {
+        let text = self.text(step, tree)?;
+        let typed = self.typed_since_the_list_closed && !text.trim().is_empty();
+        Ok(self.p.ranks_across_groups && typed)
+    }
+
+    fn options_as_read(&mut self, step: &str, tree: &Value) -> Step<Vec<ExpectedOption>> {
+        let mut options = self.p.options.clone();
+        if self.ranked(step, tree)? {
+            options.iter_mut().for_each(|option| option.group = None);
+        }
+        Ok(options)
     }
 
     fn retype(&mut self, step: &str, text: &str) -> Step<Value> {
@@ -255,6 +294,7 @@ impl<S: 'static> Checker<'_, S> {
     }
 
     fn open_state(&mut self, step: &str, tree: &Value, open: bool) -> Step {
+        self.sees(tree);
         let f = &self.p.fixture;
         let state = if open { "expanded" } else { "collapsed" };
         let node = self.run.keyed(step, tree, &f.field_key)?;
@@ -271,7 +311,22 @@ impl<S: 'static> Checker<'_, S> {
             self.check(&format!("{step}: the list's role"), LISTBOX, role)?;
             let name = list["name"].as_str().unwrap_or_default();
             self.check(&format!("{step}: the list's name"), f.name.as_str(), name)?;
+            self.rows(step, tree, list)?;
         }
+        Ok(())
+    }
+
+    fn headers(&self) -> Headers {
+        match self.p.virtual_rows {
+            true => Headers::Headings,
+            false => Headers::Groups,
+        }
+    }
+
+    fn rows(&mut self, step: &str, tree: &Value, list: &Value) -> Step {
+        let options = self.options_as_read(step, tree)?;
+        let held = group_rows(list, &options, self.headers());
+        self.run.report.assertions += rows_at(step, held)?;
         Ok(())
     }
 
@@ -347,6 +402,23 @@ impl<S: 'static> Checker<'_, S> {
                 &format!("{step}: every option is read"),
                 expected.len(),
                 options.len(),
+            )?;
+        }
+        let as_read = self.options_as_read(step, tree)?;
+        let groups: Vec<&str> = as_read
+            .iter()
+            .filter(|o| expected.contains(&o.name))
+            .filter_map(|o| o.group.as_deref())
+            .collect();
+        let headers = all(list, |n| {
+            (n["role"] == GROUP || n["role"] == HEADING) && n.get("name").is_some()
+        });
+        for header in headers {
+            let name = header["name"].as_str().unwrap_or_default();
+            self.check(
+                &format!("{step}: the header {name:?} has an option listed"),
+                true,
+                groups.contains(&name),
             )?;
         }
         let sizes: Vec<u64> = all(list, |n| n.get("setSize").is_some())
@@ -593,6 +665,7 @@ impl<S: 'static> Checker<'_, S> {
                 mods: PLAIN,
             });
         }
+        self.typed_since_the_list_closed = true;
         let tree = self.key(step, Key::Down)?;
         self.listed(step, &tree, &case.listed)?;
         let landed = [first, second.clone()][auto].clone();

@@ -6,9 +6,10 @@ pub mod menus;
 pub mod tree;
 
 use rune::{Cx, El, Env, Runtime, Transition, Tx, col, el, text};
+use rune_ui_behaviors::testing::ExpectedOption;
 use rune_ui_behaviors::{Layer, MenuButton, Select as RuneSelect, Window, lens, window};
 use ui_behaviors::menu::{CloseOnSelect, Input, Invocation, ItemKind};
-use ui_behaviors::{Item, Menu, MenuItem, Overlays, Select};
+use ui_behaviors::{Item, Menu, MenuItem, Overlays, RowKind, Select};
 
 pub const WINDOW: Window<App> = window!(App => overlays);
 
@@ -22,9 +23,68 @@ pub const FRUIT: [(&str, bool); 5] = [
     ("Cherry", true),
 ];
 
+pub const GROUPED: [(&str, bool, RowKind); 9] = [
+    ("Pome", true, RowKind::GroupHeader),
+    ("Apple", true, RowKind::Choice),
+    ("Quince", true, RowKind::Choice),
+    ("Pear", false, RowKind::Choice),
+    ("Line", true, RowKind::Separator),
+    ("Berries", true, RowKind::GroupHeader),
+    ("Blueberry", true, RowKind::Choice),
+    ("Rule", true, RowKind::Separator),
+    ("Banana", true, RowKind::Choice),
+];
+
+pub fn grouped_options() -> Vec<ExpectedOption> {
+    let mut group = None;
+    let mut options = Vec::new();
+    for (name, enabled, kind) in GROUPED {
+        match kind {
+            RowKind::GroupHeader => group = Some(name.to_owned()),
+            RowKind::Separator => group = None,
+            RowKind::Choice => options.push(ExpectedOption {
+                name: name.into(),
+                enabled,
+                group: group.clone(),
+            }),
+        }
+    }
+    options
+}
+
+pub fn grouped_with_headers_of_no_option() -> Vec<Fruit> {
+    let mut fruits: Vec<Fruit> = GROUPED.map(Fruit::from).into();
+    let berries = fruits.iter().position(|f| f.name == "Berries");
+    let header = |name| Fruit::from((name, true, RowKind::GroupHeader));
+    fruits.insert(berries.expect("a Berries header"), header("Citrus"));
+    fruits.push(header("Nuts"));
+    fruits
+}
+
 pub struct Fruit {
     pub name: &'static str,
     pub enabled: bool,
+    pub kind: RowKind,
+}
+
+impl From<(&'static str, bool)> for Fruit {
+    fn from((name, enabled): (&'static str, bool)) -> Self {
+        Fruit {
+            name,
+            enabled,
+            kind: RowKind::Choice,
+        }
+    }
+}
+
+impl From<(&'static str, bool, RowKind)> for Fruit {
+    fn from((name, enabled, kind): (&'static str, bool, RowKind)) -> Self {
+        Fruit {
+            name,
+            enabled,
+            kind,
+        }
+    }
 }
 
 impl Item for Fruit {
@@ -37,6 +97,9 @@ impl Item for Fruit {
     }
     fn disabled(&self) -> bool {
         !self.enabled
+    }
+    fn row_kind(&self) -> RowKind {
+        self.kind
     }
 }
 
@@ -190,7 +253,7 @@ pub fn app(show: Show, value: Option<&'static str>) -> App {
     App {
         overlays: Overlays::new(),
         show,
-        fruits: FRUIT.map(|(name, enabled)| Fruit { name, enabled }).into(),
+        fruits: FRUIT.map(Fruit::from).into(),
         fruit: Select::new(value),
         commands,
         edit,

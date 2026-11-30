@@ -195,7 +195,7 @@ fn breaking(shows: Shows, breaks: Break) -> Runtime<App> {
     let app = App {
         overlays: Overlays::new(),
         shows,
-        fruits: FRUIT.map(|(name, enabled)| Fruit { name, enabled }).into(),
+        fruits: FRUIT.map(Fruit::from).into(),
         fruit: Select::new(Some("Banana")),
         name: TextEdit::default(),
         mail: TextEdit::default(),
@@ -380,6 +380,7 @@ fn a_select_in_a_dialog_passes_the_nesting_pattern() {
             .map(|(name, enabled)| ExpectedOption {
                 name: name.into(),
                 enabled,
+                group: None,
             })
             .into(),
         after_select_key: "apply".into(),

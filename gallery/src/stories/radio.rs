@@ -258,6 +258,7 @@ fn pattern(s: &RadioStory) -> Pattern {
             .map(|&(name, enabled)| ExpectedOption {
                 name: name.into(),
                 enabled,
+                group: None,
             })
             .collect(),
         checked: s.checked_at_start.map(str::to_owned),

@@ -132,7 +132,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 fn runtime(content: Content, cancel_marks: usize) -> Runtime<App> {
     let app = App {
         overlays: Overlays::new(),
-        fruits: FRUIT.map(|(name, enabled)| Fruit { name, enabled }).into(),
+        fruits: FRUIT.map(Fruit::from).into(),
         fruit: Select::new(Some("Banana")),
         name: TextEdit::default(),
         note: TextEdit::default(),

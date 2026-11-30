@@ -137,7 +137,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 fn app() -> App {
     App {
         overlays: Overlays::new(),
-        fruits: FRUIT.map(|(name, enabled)| Fruit { name, enabled }).into(),
+        fruits: FRUIT.map(Fruit::from).into(),
         fruit: Select::new(Some("Banana")),
         commands: commands(),
         edit: Menu::new(),

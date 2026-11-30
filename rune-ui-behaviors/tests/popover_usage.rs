@@ -41,7 +41,7 @@ impl Default for App {
     fn default() -> Self {
         App {
             overlays: Overlays::new(),
-            fruits: FRUIT.map(|(name, enabled)| Fruit { name, enabled }).into(),
+            fruits: FRUIT.map(Fruit::from).into(),
             fruit: Select::new(Some("Banana")),
             name: TextEdit::default(),
             mail: TextEdit::default(),
@@ -858,7 +858,7 @@ mod widgets_inside_move_focus_inside {
             overlays: Overlays::new(),
             commands: commands(),
             edit: Menu::new(),
-            fruits: FRUIT.map(|(name, enabled)| Fruit { name, enabled }).into(),
+            fruits: FRUIT.map(Fruit::from).into(),
             fruit: Select::new(Some("Banana")),
             log: Vec::new(),
         };

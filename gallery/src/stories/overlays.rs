@@ -233,6 +233,7 @@ fn order_pattern(s: &DialogStory) -> Pattern {
             .map(|d| ExpectedOption {
                 name: d.name.into(),
                 enabled: d.enabled,
+                group: None,
             })
             .collect(),
         after_select_key: "apply".into(),

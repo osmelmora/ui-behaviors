@@ -1,10 +1,16 @@
 mod common;
 
-use common::{FRAME, FRUIT, Show, app, fruit, runtime};
+use common::drive::{drawn, focused, named, settle};
+use common::{
+    FRAME, FRUIT, Fruit, GROUPED, Show, app, fruit, grouped_options,
+    grouped_with_headers_of_no_option, runtime,
+};
+use rune::{Key, KeyEvent, Mods};
 use rune_ui_behaviors::testing::{
     ExpectedMenuItem, ExpectedMenuKind, ExpectedOption, MenuButtonPattern, Pattern, PatternError,
     PatternReport, PopupFixture, SelectPattern, TypeaheadStep, check_pattern,
 };
+use ui_behaviors::RowKind;
 use ui_behaviors::select::Input;
 
 fn fixture(trigger: &str, name: &str) -> PopupFixture {
@@ -34,6 +40,7 @@ fn select_pattern(value: &str) -> SelectPattern {
             .map(|&(name, enabled)| ExpectedOption {
                 name: name.into(),
                 enabled,
+                group: None,
             })
             .collect(),
         value: Some(value.into()),
@@ -176,4 +183,99 @@ fn a_behavior_failure_names_its_step() {
         step(check_pattern(&mut rt, Pattern::MenuButton(focusable))),
         "Enter opens the menu: Copy: disabled"
     );
+}
+
+#[test]
+fn a_grouped_select_passes_the_select_pattern() {
+    let mut grouped = app(Show::Select, Some("Banana"));
+    grouped.fruits = GROUPED.map(Fruit::from).into();
+    let mut rt = runtime(grouped);
+    let pattern = SelectPattern {
+        options: grouped_options(),
+        closed_typeahead: vec![
+            typed("b", false, "Blueberry"),
+            typed("b", false, "Banana"),
+            typed("q", true, "Quince"),
+            typed("p", true, "Quince"),
+        ],
+        open_typeahead: vec![
+            typed("b", false, "Blueberry"),
+            typed("b", false, "Banana"),
+            typed("p", true, "Banana"),
+            typed("q", true, "Quince"),
+        ],
+        ..select_pattern("Banana")
+    };
+    let report = passes(check_pattern(&mut rt, Pattern::Select(pattern)));
+    assert!(report.assertions > 300, "{} assertions", report.assertions);
+}
+
+#[test]
+fn a_select_header_with_no_option_after_it_is_drawn_and_reads_nothing() {
+    let mut grouped = app(Show::Select, Some("Banana"));
+    grouped.fruits = grouped_with_headers_of_no_option();
+    let mut rt = runtime(grouped);
+    rt.update(|_, tx| tx.focus("fruit", true));
+    rt.frame(FRAME);
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    let tree = rt.accessibility_json();
+    for group in ["Pome", "Berries"] {
+        assert_eq!(named(&tree, group)[0]["role"], "group", "{group}");
+    }
+    for empty in ["Citrus", "Nuts"] {
+        assert_eq!(
+            named(&tree, empty),
+            Vec::<&serde_json::Value>::new(),
+            "{empty}"
+        );
+        assert!(
+            drawn(&rt, &format!("fruit/row/{empty}")),
+            "{empty} is drawn"
+        );
+    }
+}
+
+fn key(rt: &mut rune::Runtime<common::App>, key: Key) {
+    rt.key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    });
+    settle(rt);
+}
+
+#[test]
+fn an_open_selects_focused_option_keeps_focus_as_it_moves_into_and_out_of_a_group() {
+    let mut grouped = app(Show::Select, Some("Blueberry"));
+    grouped.fruits = GROUPED.map(Fruit::from).into();
+    let mut rt = runtime(grouped);
+    rt.update(|_, tx| tx.focus("fruit", true));
+    rt.frame(FRAME);
+    key(&mut rt, Key::Down);
+    assert_eq!(focused(&rt), "fruit/row/Blueberry(ring)");
+
+    rt.update(|s, _| s.fruits.retain(|f| f.name != "Berries"));
+    settle(&mut rt);
+    assert_eq!(
+        focused(&rt),
+        "fruit/row/Blueberry(ring)",
+        "out of its group"
+    );
+    key(&mut rt, Key::Down);
+    assert_eq!(focused(&rt), "fruit/row/Banana(ring)");
+
+    rt.update(|s, _| {
+        let banana = s.fruits.iter().position(|f| f.name == "Banana").unwrap();
+        s.fruits.insert(
+            banana,
+            Fruit::from(("Tropical", true, RowKind::GroupHeader)),
+        );
+    });
+    settle(&mut rt);
+    assert_eq!(focused(&rt), "fruit/row/Banana(ring)", "into a new group");
+    key(&mut rt, Key::Up);
+    assert_eq!(focused(&rt), "fruit/row/Blueberry(ring)");
 }

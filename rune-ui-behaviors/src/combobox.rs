@@ -14,13 +14,13 @@ use ui_behaviors::combobox::{
 };
 use ui_behaviors::overlay::{PopupId, Within};
 use ui_behaviors::popup::Session;
-use ui_behaviors::{Announcement, Collection, Combobox as Machine, Effect, ListTarget};
+use ui_behaviors::{Announcement, Collection, Combobox as Machine, Effect, ListTarget, RowKind};
 
 use crate::keys::{self, Keys};
 use crate::layer::{Layer, OnKey, Window};
 use crate::lens::Lens;
 use crate::popup::{self, Placement, Spot};
-use crate::row::{self, Render, RowView};
+use crate::row::{self, Mounted, Places, Render, RowView};
 use crate::r#virtual::RowHeight;
 
 const PAGE: NonZeroUsize = NonZeroUsize::new(10).unwrap();
@@ -174,6 +174,12 @@ pub struct ComboboxParts {
 /// whenever it changes while the list is open. An open by a key, a press or an expand shows
 /// its count without saying it.
 ///
+/// A group header's options sit in a `group` it names, or after a `heading` with
+/// [`Combobox::virtual_rows`], and a separator is never read, as the
+/// [crate docs](crate#group-headers-and-separators) say. The filter reads options only: a header
+/// shows while an option of its group is listed, and a separator only between two listed rows
+/// ([`Filter`](ui_behaviors::combobox::Filter)). The count said leaves both out.
+///
 /// A press on the field's text opens the list on the next frame, once the editor has placed
 /// the caret and the field has focus. So does a press on the label or on the box's own
 /// padding, and each leaves an open list alone. The trigger toggles it, and assistive
@@ -186,6 +192,7 @@ pub struct Combobox<S, C: Collection + ?Sized> {
     field: Decorate<S>,
     surface: RenderPart<S>,
     render: Render<S, C::Key>,
+    group: row::Group<S>,
     trigger: RenderTrigger<S>,
     clear: (String, RenderPart<S>),
     rows: Mount,
@@ -254,6 +261,7 @@ where
             field: Rc::new(|_, field| field),
             surface: Rc::new(|_| col()),
             render: row::label_only(),
+            group: row::full_width(),
             trigger: Rc::new(|_, open| text(if open { "▴" } else { "▾" })),
             clear: ("Clear".to_owned(), Rc::new(|_| text("×"))),
             rows: Mount::All,
@@ -278,6 +286,9 @@ where
 
     /// The kit's list box (fill, shadow, padding, width, maximum height); the options go
     /// inside it and it scrolls. Default: a plain column.
+    ///
+    /// A gap on the box spaces its options and groups. It doesn't reach the options inside a
+    /// group, which take the gap of [`Combobox::group`].
     pub fn surface(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
         self.surface = Rc::new(render);
         self
@@ -287,6 +298,19 @@ where
     /// paints; `RowView::selected` is the value's option. Default: the label as text.
     pub fn row(mut self, render: impl Fn(&S, &RowView<'_, C::Key>) -> El + 'static) -> Self {
         self.render = Rc::new(render);
+        self
+    }
+
+    /// The kit's box around one group's header and options. Default: a column as wide as the
+    /// list. The adapter adds the group's key, role, name and options, so the kit sets none of
+    /// those. With [`virtual_rows`](Combobox::virtual_rows) the list builds no group and this
+    /// box goes unused.
+    ///
+    /// A gap set on the [`surface`](Combobox::surface) doesn't reach the options inside a
+    /// group, as a CSS flex gap doesn't reach inside a nested element. A kit that spaces its
+    /// options with a gap sets the same gap here.
+    pub fn group(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
+        self.group = Rc::new(render);
         self
     }
 
@@ -498,7 +522,7 @@ where
     }
 
     /// Sets the value from the app and writes the field. `on_change` is not called. A key no
-    /// row holds, and text when the combobox takes its value from the list only, are refused
+    /// option holds, and text when the combobox takes its value from the list only, are refused
     /// and nothing changes. What the user was typing is dropped.
     pub fn set_value(
         &self,
@@ -526,6 +550,7 @@ where
             self.render.clone(),
             view.clone(),
             within,
+            matches!(self.rows, Mount::Virtual(_)),
         );
         let Placement { side, align, gap } = self.placement;
         let surface = (self.surface)(s)
@@ -543,7 +568,16 @@ where
             })
             .anchored_fit(keys.part("box"), side, align, gap);
         let surface = match self.rows {
-            Mount::All => surface.children((0..len).map(|index| option(s, index))),
+            Mount::All => {
+                let (rows, _) = (self.wiring.lens.read)(s);
+                let built = (0..len).map(|index| {
+                    let label = rows.label(view.source_index(index));
+                    let (kind, key) = (view.row_kind(index), view.key(index));
+                    Mounted::of(kind, key, &label, option(s, index))
+                });
+                let listed = row::in_groups(keys, || (self.group)(s), built.collect::<Vec<_>>());
+                surface.children(listed)
+            }
             Mount::Virtual(height) => {
                 surface.child(virtual_rows_with_a_pinned_copy_of_the_highlight(
                     s,
@@ -604,11 +638,13 @@ fn option_builder<S: 'static, C>(
     render: Render<S, C::Key>,
     view: Rc<Presentation<C::Key>>,
     within: Within,
+    headings: bool,
 ) -> impl Fn(&S, usize) -> El + 'static
 where
     C: Collection + ?Sized + 'static,
     C::Key: Display + 'static,
 {
+    let places = Places::of(view.len(), |index| view.row_kind(index));
     move |s: &S, index: usize| {
         let (rows, _) = (wiring.lens.read)(s);
         let key = view.key(index);
@@ -616,12 +652,19 @@ where
             index,
             key,
             label: rows.label(view.source_index(index)),
+            kind: view.row_kind(index),
             selected: view.selected() == Some(index),
             active: view.highlighted() == Some(index),
             disabled: view.disabled(index),
         };
-        let option = row::option(render(s, &row), wiring.keys, &row, view.len()).focusable(false);
-        if row.disabled {
+        let visuals = render(s, &row);
+        let option = match row.kind {
+            RowKind::Choice => row::option(visuals, wiring.keys, &row, &places),
+            RowKind::GroupHeader if headings => row::heading(visuals, wiring.keys, &row),
+            RowKind::GroupHeader | RowKind::Separator => row::hidden(visuals, wiring.keys, &row),
+        };
+        let option = option.focusable(false);
+        if row.kind != RowKind::Choice || row.disabled {
             return option;
         }
         let (on_move, on_press) = (wiring.clone(), wiring.clone());

@@ -6,13 +6,13 @@ use rune::{Color, Cx, El, HasPopup, KeyEvent, Transition, Tx};
 use ui_behaviors::overlay::Within;
 use ui_behaviors::popup::{Opener, Popup};
 use ui_behaviors::select::{Input, Outcome, ValueChange};
-use ui_behaviors::{Collection, ListTarget, Select as State};
+use ui_behaviors::{Collection, ListTarget, RowKind, Select as State};
 
 use crate::keys::{self, Keys};
 use crate::layer::{Layer, Window};
 use crate::lens::Lens;
 use crate::popup::{self, Chrome, Placement, ReturnTo, Spot, TriggerView};
-use crate::row::{self, Render, RowView};
+use crate::row::{self, Mounted, Places, Render, RowView};
 use crate::tooltip::{self, Tooltip};
 
 const PAGE: NonZeroUsize = NonZeroUsize::new(10).unwrap();
@@ -32,10 +32,15 @@ type OnChange<S, K> = Rc<dyn Fn(&mut S, K, &mut Tx)>;
 ///
 /// While the list is open Rune's tree holds only the list, so the trigger and its `expanded`
 /// state are not exposed until it closes.
+///
+/// A group header's options sit in a `group` it names, and a separator is never read, as the
+/// [crate docs](crate#group-headers-and-separators) say. The trigger shows the value's own
+/// label, never its group's, as vercel's does.
 pub struct Select<S, C: Collection + ?Sized> {
     wiring: Wiring<S, C>,
     chrome: Chrome<S>,
     render: Render<S, C::Key>,
+    group: row::Group<S>,
 }
 
 struct Wiring<S, C: Collection + ?Sized> {
@@ -73,6 +78,7 @@ where
             },
             chrome: Chrome::default(),
             render: row::label_only(),
+            group: row::full_width(),
         }
     }
 
@@ -88,6 +94,9 @@ where
     /// Give it some area of its own, padding or a minimum height. Rune can't focus an element
     /// with no area, so a list with no options and no area gets no keys: Escape and a press
     /// outside still close it, but Tab stays trapped.
+    ///
+    /// A gap on the box spaces its options and groups. It doesn't reach the options inside a
+    /// group, which take the gap of [`Select::group`].
     pub fn surface(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
         self.chrome.surface = Rc::new(render);
         self
@@ -96,6 +105,18 @@ where
     /// The kit's visuals for one option. Default: the label as text.
     pub fn row(mut self, render: impl Fn(&S, &RowView<'_, C::Key>) -> El + 'static) -> Self {
         self.render = Rc::new(render);
+        self
+    }
+
+    /// The kit's box around one group's header and options. Default: a column as wide as the
+    /// list. The adapter adds the group's key, role, name and options, so the kit sets none of
+    /// those.
+    ///
+    /// A gap set on the [`surface`](Select::surface) doesn't reach the options inside a group,
+    /// as a CSS flex gap doesn't reach inside a nested element. A kit that spaces its options
+    /// with a gap sets the same gap here.
+    pub fn group(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
+        self.group = Rc::new(render);
         self
     }
 
@@ -200,32 +221,44 @@ where
             rows.len(),
         );
         let row_of = popup::row_of_element(rows, keys);
-        let options = (0..len).map(|i| {
+        let places = Places::of(len, |i| rows.row_kind(i));
+        let built = (0..len).map(|i| {
             let key = rows.key(i);
             let view = RowView {
                 index: i,
                 key: &key,
                 label: rows.label(i),
+                kind: rows.row_kind(i),
                 selected: value == Some(i),
                 active: active == Some(i),
                 disabled: rows.disabled(i),
             };
-            let option = row::option((self.render)(s, &view), keys, &view, len)
-                .focusable(!view.disabled)
-                .focus_highlight(highlight);
-            if view.disabled {
-                return option;
-            }
-            let wiring = wiring.clone();
-            option.on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                wiring.apply(s, within, Input::Choose(key.clone()), tx)
-            })
+            let visuals = (self.render)(s, &view);
+            let row = match view.kind {
+                RowKind::Choice => row::option(visuals, keys, &view, &places),
+                RowKind::GroupHeader | RowKind::Separator => row::hidden(visuals, keys, &view),
+            };
+            let row = match (view.kind, view.disabled) {
+                (RowKind::Choice, false) => {
+                    let (wiring, chosen) = (wiring.clone(), key.clone());
+                    row.focusable(true)
+                        .focus_return(keys.row(&key))
+                        .focus_highlight(highlight)
+                        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                            wiring.apply(s, within, Input::Choose(chosen.clone()), tx)
+                        })
+                }
+                (RowKind::Choice, true) => row.focusable(false).focus_highlight(highlight),
+                _ => row.focusable(false),
+            };
+            Mounted::of(view.kind, &key, &view.label, row)
         });
+        let listed = row::in_groups(keys, || (self.group)(s), built.collect::<Vec<_>>());
         let (on_key, on_dismiss) = (wiring.clone(), wiring.clone());
         let surface = self
             .chrome
             .surface(s, keys, "listbox")
-            .children(options)
+            .children(listed)
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
                 let Some(press) = keys::press(ev, tx) else {
                     return false;

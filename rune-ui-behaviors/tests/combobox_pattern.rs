@@ -1,7 +1,9 @@
 mod common;
 
-use common::FRUIT;
 use common::combobox::*;
+use common::drive::{drawn, named, settle};
+use common::{FRUIT, grouped_options, grouped_with_headers_of_no_option};
+use rune::{Key, KeyEvent, Mods};
 use rune_ui_behaviors::ComboboxState;
 use rune_ui_behaviors::testing::{
     ComboboxDialog, ComboboxFixture, ComboboxPattern, ExpectedOption, FilterCase, InlineCase,
@@ -61,6 +63,7 @@ fn fruit_pattern(config: Config, dialog: bool) -> ComboboxPattern {
             .map(|(name, enabled)| ExpectedOption {
                 name: name.into(),
                 enabled,
+                group: None,
             })
             .into(),
         allow_custom_value: config.allow_custom_value,
@@ -82,6 +85,7 @@ fn fruit_pattern(config: Config, dialog: bool) -> ComboboxPattern {
             next_shown: "blueberry".into(),
         }),
         virtual_rows: false,
+        ranks_across_groups: matches!(config.filter, Filter::Fuzzy),
         page_down_from_first: "Cherry".into(),
     }
 }
@@ -109,13 +113,8 @@ fn town_case(text: &str, announcement: Option<&str>) -> FilterCase {
     }
 }
 
-fn check_towns(config: Config) -> PatternReport {
-    let mut app = app(STRICT, Value::Empty);
-    let town = Machine::new(&app.towns, Value::Empty, config).expect("no value");
-    app.town = ComboboxState::new(town);
-    app.town_rows = Rows::Virtual;
-    let mut rt = runtime(app);
-    let pattern = ComboboxPattern {
+fn town_pattern(config: Config) -> ComboboxPattern {
+    ComboboxPattern {
         fixture: ComboboxFixture {
             field_key: "town".into(),
             list_key: "town-popup".into(),
@@ -133,6 +132,7 @@ fn check_towns(config: Config) -> PatternReport {
             .map(|id| ExpectedOption {
                 name: town_name(id),
                 enabled: id % 10 != 3,
+                group: None,
             })
             .collect(),
         allow_custom_value: config.allow_custom_value,
@@ -152,8 +152,18 @@ fn check_towns(config: Config) -> PatternReport {
             next_shown: "town 000".into(),
         }),
         virtual_rows: true,
+        ranks_across_groups: matches!(config.filter, Filter::Fuzzy),
         page_down_from_first: town_name(TOWNS_IN_VIEW as u32 - 1),
-    };
+    }
+}
+
+fn check_towns(config: Config) -> PatternReport {
+    let mut app = app(STRICT, Value::Empty);
+    let town = Machine::new(&app.towns, Value::Empty, config).expect("no value");
+    app.town = ComboboxState::new(town);
+    app.town_rows = Rows::Virtual;
+    let mut rt = runtime(app);
+    let pattern = town_pattern(config);
     assert_eq!(
         pattern.filtering[0].listed.len(),
         16,
@@ -236,6 +246,7 @@ fn the_checker_tells_a_combobox_from_what_its_fixture_claims() {
             p.options.push(ExpectedOption {
                 name: "Durian".into(),
                 enabled: true,
+                group: None,
             })
         }),
         ("a filter that lists another option", |p| {
@@ -265,4 +276,104 @@ fn the_checker_tells_a_combobox_from_what_its_fixture_claims() {
             "{name}: {result:?}"
         );
     }
+}
+
+#[test]
+fn a_filter_lists_a_header_only_with_its_options_and_never_for_its_own_words() {
+    let mut app = app(STRICT, Value::Empty);
+    app.fruits = grouped_fruits();
+    let machine = Machine::new(&app.fruits, Value::Empty, STRICT).expect("no value");
+    app.fruit = ComboboxState::new(machine);
+    let mut rt = runtime(app);
+    let pattern = ComboboxPattern {
+        options: grouped_options(),
+        filtering: vec![
+            case("b", &["Blueberry", "Banana"], Some("2 results")),
+            case("an", &["Banana"], Some("1 result")),
+            case(
+                "e",
+                &["Apple", "Quince", "Pear", "Blueberry"],
+                Some("4 results"),
+            ),
+            case("ear", &["Pear"], Some("1 result")),
+            case("berr", &["Blueberry"], None),
+            case("pome", &[], Some("No results")),
+        ],
+        page_down_from_first: "Banana".into(),
+        ..fruit_pattern(STRICT, false)
+    };
+    pinned(&passes(check_pattern(
+        &mut rt,
+        Pattern::Combobox(Box::new(pattern)),
+    )));
+}
+
+#[test]
+fn a_filter_over_virtual_rows_keeps_a_heading_while_its_group_lists_an_option() {
+    let mut app = app(STRICT, Value::Empty);
+    app.towns = grouped_towns();
+    let town = Machine::new(&app.towns, Value::Empty, STRICT).expect("no value");
+    app.town = ComboboxState::new(town);
+    let mut rt = runtime(app);
+    let mut pattern = town_pattern(STRICT);
+    for option in &mut pattern.options {
+        let id: u32 = option.name["Town ".len()..]
+            .parse()
+            .expect("a town's number");
+        option.group = Some(block_name(id / 100));
+    }
+    pinned(&passes(check_pattern(
+        &mut rt,
+        Pattern::Combobox(Box::new(pattern)),
+    )));
+}
+
+#[test]
+fn a_combobox_header_with_no_option_after_it_is_drawn_and_reads_nothing() {
+    let mut app = app(STRICT, Value::Empty);
+    app.fruits = grouped_with_headers_of_no_option();
+    let machine = Machine::new(&app.fruits, Value::Empty, STRICT).expect("no value");
+    app.fruit = ComboboxState::new(machine);
+    let mut rt = runtime(app);
+    rt.update(|_, tx| tx.focus("fruit", true));
+    rt.frame(1.0 / 60.0);
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    let tree = rt.accessibility_json();
+    for group in ["Pome", "Berries"] {
+        assert_eq!(named(&tree, group)[0]["role"], "group", "{group}");
+    }
+    for empty in ["Citrus", "Nuts"] {
+        assert_eq!(
+            named(&tree, empty),
+            Vec::<&serde_json::Value>::new(),
+            "{empty}"
+        );
+        assert!(
+            drawn(&rt, &format!("fruit/row/{empty}")),
+            "{empty} is drawn"
+        );
+    }
+}
+
+#[test]
+fn a_fuzzy_filter_ranks_options_across_groups_and_lists_no_header() {
+    let config = Config {
+        filter: Filter::Fuzzy,
+        ..STRICT
+    };
+    let mut app = app(config, Value::Empty);
+    app.fruits = grouped_fruits();
+    app.fruit = ComboboxState::new(Machine::new(&app.fruits, Value::Empty, config).unwrap());
+    let mut rt = runtime(app);
+    let pattern = ComboboxPattern {
+        options: grouped_options(),
+        filtering: vec![case("b", &["Banana", "Blueberry"], Some("2 results"))],
+        page_down_from_first: "Banana".into(),
+        ..fruit_pattern(config, false)
+    };
+    passes(check_pattern(&mut rt, Pattern::Combobox(Box::new(pattern))));
 }

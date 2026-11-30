@@ -66,6 +66,12 @@ pub struct ExpectedOption {
     pub name: String,
     /// `false` for an option that reads as disabled and can't be chosen.
     pub enabled: bool,
+    /// The label of the group header the option sits under, `None` for an option in no group.
+    /// The check holds an option to its group's label, so two groups may share a label. A
+    /// separator is never read, so the fixture doesn't state one, and its absence from what
+    /// assistive technology reads is checked by what may read under the list: only options,
+    /// and the groups or headings of their headers.
+    pub group: Option<String>,
 }
 
 /// A widget's WAI-ARIA pattern, with the fixture that describes it, for [`check_pattern`]. Each
@@ -335,6 +341,304 @@ const PAUSE: f64 = 1.5;
 
 const LISTBOX: &str = "list-box";
 const OPTION: &str = "list-box-option";
+const GROUP: &str = "group";
+const HEADING: &str = "heading";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Headers {
+    Groups,
+    Headings,
+}
+
+type Broken = (String, String, String);
+
+fn rows_at(step: &str, held: Result<usize, Broken>) -> Result<usize, PatternError> {
+    held.map_err(|(what, expected, observed)| PatternError::Assertion {
+        step: format!("{step}: {what}"),
+        expected,
+        observed,
+    })
+}
+
+#[derive(Default)]
+struct Held(usize);
+
+impl Held {
+    fn hold(&mut self, what: String, expected: String, read: String) -> Result<(), Broken> {
+        self.0 += 1;
+        match expected == read {
+            true => Ok(()),
+            false => Err((what, expected, read)),
+        }
+    }
+}
+
+struct Fixture<'o>(&'o [ExpectedOption]);
+
+impl Fixture<'_> {
+    fn option(&self, name: &str) -> Option<&ExpectedOption> {
+        self.0.iter().find(|o| o.name == name)
+    }
+
+    fn group_of(&self, name: &str) -> Option<&str> {
+        self.option(name).and_then(|o| o.group.as_deref())
+    }
+
+    fn names_a_group(&self, label: &str) -> bool {
+        self.0.iter().any(|o| o.group.as_deref() == Some(label))
+    }
+}
+
+struct Read<'t> {
+    node: &'t Value,
+    role: &'t str,
+    name: &'t str,
+    in_group: Option<&'t str>,
+}
+
+impl Read<'_> {
+    fn is_header(&self) -> bool {
+        (self.role == GROUP && !self.name.is_empty()) || self.role == HEADING
+    }
+}
+
+fn read_under(list: &Value) -> Vec<Read<'_>> {
+    fn walk<'t>(n: &'t Value, in_group: Option<&'t str>, out: &mut Vec<Read<'t>>) {
+        for node in n["children"].as_array().into_iter().flatten() {
+            let role = node["role"].as_str().unwrap_or_default();
+            let name = node["name"].as_str().unwrap_or_default();
+            out.push(Read {
+                node,
+                role,
+                name,
+                in_group,
+            });
+            if role != OPTION {
+                let named = (role == GROUP && !name.is_empty()).then_some(name);
+                walk(node, named.or(in_group), out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(list, None, &mut out);
+    out
+}
+
+fn group_rows(list: &Value, options: &[ExpectedOption], headers: Headers) -> Result<usize, Broken> {
+    let fixture = Fixture(options);
+    let mut held = Held::default();
+    let read = read_under(list);
+    for row in &read {
+        only_options_and_their_headers_read(&mut held, &fixture, row, headers)?;
+    }
+    for header in read.iter().filter(|row| row.is_header()) {
+        a_header_is_no_option(&mut held, header)?;
+    }
+    match headers {
+        Headers::Groups => {
+            for row in &read {
+                a_group_holds_options_and_no_group(&mut held, row)?;
+                an_option_reads_in_its_group(&mut held, &fixture, row)?;
+            }
+        }
+        Headers::Headings => {
+            let options: Vec<&str> = read
+                .iter()
+                .filter(|r| r.role == OPTION)
+                .map(|r| r.name)
+                .collect();
+            for siblings in all(list, |n| n["children"].is_array()) {
+                a_heading_heads_an_option_of_its_group(&mut held, &fixture, &options, siblings)?;
+                an_option_reads_under_its_groups_heading(&mut held, &fixture, siblings)?;
+            }
+        }
+    }
+    Ok(held.0)
+}
+
+fn only_options_and_their_headers_read(
+    held: &mut Held,
+    fixture: &Fixture,
+    row: &Read,
+    headers: Headers,
+) -> Result<(), Broken> {
+    let Read { role, name, .. } = *row;
+    match role {
+        GROUP if name.is_empty() => Ok(()),
+        OPTION => held.hold(
+            format!("{name} is an option of the fixture"),
+            "true".into(),
+            fixture.option(name).is_some().to_string(),
+        ),
+        GROUP | HEADING => {
+            let kind = match headers {
+                Headers::Groups => GROUP,
+                Headers::Headings => HEADING,
+            };
+            held.hold(
+                format!("the header {name:?} reads as"),
+                kind.into(),
+                role.into(),
+            )?;
+            held.hold(
+                format!("{role} {name:?} names a group of the fixture"),
+                "true".into(),
+                fixture.names_a_group(name).to_string(),
+            )
+        }
+        _ => held.hold(
+            format!("what reads under the list: {role} {name:?}"),
+            "an option, a group or a heading".into(),
+            role.into(),
+        ),
+    }
+}
+
+fn a_header_is_no_option(held: &mut Held, header: &Read) -> Result<(), Broken> {
+    let Read { node, name, .. } = *header;
+    let acts = actions(node);
+    let acts_as_option = acts.contains(&"focus") || acts.contains(&"click");
+    held.hold(
+        format!("the header {name:?} can be focused or pressed"),
+        "false".into(),
+        acts_as_option.to_string(),
+    )?;
+    held.hold(
+        format!("the header {name:?} reads selected"),
+        "false".into(),
+        states(node).contains(&"selected").to_string(),
+    )?;
+    held.hold(
+        format!("the header {name:?} has a place among the options"),
+        "false".into(),
+        node.get("position").is_some().to_string(),
+    )
+}
+
+fn a_group_holds_options_and_no_group(held: &mut Held, row: &Read) -> Result<(), Broken> {
+    let Read {
+        node,
+        role,
+        name,
+        in_group,
+    } = *row;
+    if role != GROUP || name.is_empty() {
+        return Ok(());
+    }
+    held.hold(
+        format!("the group {name:?} holds an option"),
+        "true".into(),
+        (!all(node, |n| n["role"] == OPTION).is_empty()).to_string(),
+    )?;
+    held.hold(
+        format!("the group {name:?} reads inside a group"),
+        format!("{:?}", None::<&str>),
+        format!("{in_group:?}"),
+    )
+}
+
+fn an_option_reads_in_its_group(
+    held: &mut Held,
+    fixture: &Fixture,
+    row: &Read,
+) -> Result<(), Broken> {
+    if row.role != OPTION {
+        return Ok(());
+    }
+    let name = row.name;
+    held.hold(
+        format!("{name}: the group it reads in"),
+        format!("{:?}", fixture.group_of(name)),
+        format!("{:?}", row.in_group),
+    )
+}
+
+fn a_heading_heads_an_option_of_its_group(
+    held: &mut Held,
+    fixture: &Fixture,
+    options: &[&str],
+    siblings: &Value,
+) -> Result<(), Broken> {
+    let children: Vec<&Value> = siblings["children"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .collect();
+    let here: Vec<&str> = children
+        .iter()
+        .filter(|c| c["role"] == OPTION)
+        .filter_map(|c| c["name"].as_str())
+        .collect();
+    // A virtual combobox reads its highlighted option from a copy outside the rows.
+    let read_elsewhere = |group: &str| {
+        options
+            .iter()
+            .any(|o| fixture.group_of(o) == Some(group) && !here.contains(o))
+    };
+    for (at, heading) in children.iter().enumerate() {
+        if heading["role"] != HEADING {
+            continue;
+        }
+        let name = heading["name"].as_str().unwrap_or_default();
+        let after = children[at + 1..].iter();
+        let headed = after.filter(|c| c["role"] == OPTION || c["role"] == HEADING);
+        match headed
+            .map(|c| (c["role"].as_str(), c["name"].as_str()))
+            .next()
+        {
+            Some((Some(OPTION), Some(option))) => {
+                let headed = match fixture.group_of(option) {
+                    None if read_elsewhere(name) => Some(name),
+                    group => group,
+                };
+                held.hold(
+                    format!("the heading {name:?} heads {option}: its group"),
+                    format!("{:?}", Some(name)),
+                    format!("{headed:?}"),
+                )?
+            }
+            Some((_, next)) => held.hold(
+                format!("the heading {name:?} heads an option"),
+                "an option".into(),
+                format!("the heading {next:?}"),
+            )?,
+            None => {}
+        }
+    }
+    Ok(())
+}
+
+fn an_option_reads_under_its_groups_heading(
+    held: &mut Held,
+    fixture: &Fixture,
+    siblings: &Value,
+) -> Result<(), Broken> {
+    let children = siblings["children"].as_array().into_iter().flatten();
+    let read = children.filter(|c| c["role"] == OPTION || c["role"] == HEADING);
+    let read: Vec<(bool, &str)> = read
+        .map(|c| (c["role"] == HEADING, c["name"].as_str().unwrap_or_default()))
+        .collect();
+    let above_the_rows_built = match read.first() {
+        Some(&(false, first_option)) => fixture.group_of(first_option),
+        _ => None,
+    };
+    let (mut heading_above, mut group_above) = (above_the_rows_built, above_the_rows_built);
+    for (is_heading, name) in read {
+        if is_heading {
+            (heading_above, group_above) = (Some(name), Some(name));
+            continue;
+        }
+        let group = fixture.group_of(name);
+        let expected = group.or(group_above);
+        held.hold(
+            format!("{name}: the heading it reads under"),
+            format!("{expected:?}"),
+            format!("{heading_above:?}"),
+        )?;
+        group_above = group.or(group_above);
+    }
+    Ok(())
+}
 
 /// What the announcer last said: the text of Rune's own status node, which has no key.
 fn said(tree: &Value) -> String {
@@ -422,4 +726,50 @@ fn with_parents(
     let mut out = Vec::new();
     walk(root, None, pred, &mut out);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn town(name: &str, group: Option<&str>) -> ExpectedOption {
+        ExpectedOption {
+            name: name.into(),
+            enabled: true,
+            group: group.map(str::to_owned),
+        }
+    }
+
+    fn virtual_rows_and(pinned: Option<Value>) -> Value {
+        let rows = json!({
+            "role": GROUP,
+            "name": "",
+            "children": [
+                {"role": HEADING, "name": "Block 0"},
+                {"role": OPTION, "name": "Town 001"},
+                {"role": OPTION, "name": "Town 002"},
+            ],
+        });
+        let children: Vec<Value> = [rows].into_iter().chain(pinned).collect();
+        json!({"role": "list-box", "children": children})
+    }
+
+    #[test]
+    fn a_heading_whose_only_option_reads_as_the_pinned_highlight_heads_the_ungrouped_rows() {
+        let options = [
+            town("Town 000", Some("Block 0")),
+            town("Town 001", None),
+            town("Town 002", None),
+        ];
+        let pinned = json!({"role": OPTION, "name": "Town 000"});
+        let list = virtual_rows_and(Some(pinned));
+        assert!(group_rows(&list, &options, Headers::Headings).is_ok());
+        let list = virtual_rows_and(None);
+        assert_eq!(
+            group_rows(&list, &options, Headers::Headings).map_err(|broken| broken.0),
+            Err("the heading \"Block 0\" heads Town 001: its group".into()),
+            "with Town 000 read nowhere, Block 0 heads no option of its group"
+        );
+    }
 }

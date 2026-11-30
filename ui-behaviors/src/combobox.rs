@@ -82,14 +82,22 @@ impl<K: Clone> ValueRef<'_, K> {
 /// Which rows are listed for the typed text. Until something is typed every row is listed,
 /// whatever the filter, and a close, a choice, a clear and a value the app sets each start
 /// that over.
+///
+/// The filter reads options only. While it filters, a group header is listed only when an
+/// option of its group is, and a separator only between two listed rows, the last one of any
+/// run, as vercel's `filterData` keeps them: no group shows empty, and no separator leads,
+/// trails or doubles. Vercel hides a separator written as markup whenever the list filters;
+/// a [`Collection`] has no markup, so every separator follows the rule for data. Vercel also
+/// lists every row as written while the typed text is only spaces; here that text filters as
+/// any other does.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub enum Filter {
     /// The label contains the trimmed text, ignoring case by `char::to_lowercase`. Accents
     /// are not folded.
     Contains,
-    /// The app's matcher over a label and the typed text, for accent folding or prefix
-    /// matching.
+    /// The app's matcher over an option's label and the typed text, for accent folding or
+    /// prefix matching.
     Custom(fn(label: &str, query: &str) -> bool),
     /// The label holds the typed text's characters in order, ignoring case as
     /// [`Filter::Contains`] does. Listed options are ranked by [`fuzzy::score`], best first,
@@ -97,7 +105,8 @@ pub enum Filter {
     /// spaces, no group header or separator is listed. Vercel keeps the groups instead. It ranks
     /// the options within each group, and the groups by their best option.
     Fuzzy,
-    /// The app filters its own rows from [`Combobox::filter_query`]: every row is listed.
+    /// The app filters its own rows from [`Combobox::filter_query`]: every row is listed, its
+    /// group headers and separators as the app leaves them.
     Off,
 }
 
@@ -134,7 +143,8 @@ impl Default for Config {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum InvalidValue<K> {
-    /// No row holds this key.
+    /// No option holds this key: no row does, or the row that does is a group header or a
+    /// separator.
     MissingOption(K),
     /// Text for a combobox whose value comes from the list only.
     CustomNotAllowed,
@@ -427,7 +437,10 @@ impl<K: Clone + Eq + Hash + Debug> Committed<K> {
     ) -> Result<Self, InvalidValue<K>> {
         let stored = match value {
             Value::Empty => Stored::Empty,
-            Value::Option(key) => match rows.index_of(&key) {
+            Value::Option(key) => match rows
+                .index_of(&key)
+                .filter(|&i| nav::takes(Disabled::Focus, rows, i))
+            {
                 Some(index) => Stored::Choice(Choice {
                     label_when_chosen: rows.label(index).into_owned(),
                     key,
@@ -597,8 +610,9 @@ struct Listed<K> {
     kind: RowKind,
 }
 
-/// The options listed for the text as it stands, in the app's order or ranked by
-/// [`Filter::Fuzzy`], read off the rows once for one view or one input.
+/// The rows listed for the text as it stands, read off the rows once for one view or one input:
+/// the options [`Filter`] keeps, in the app's order with the group headers and separators that
+/// go with them, or ranked by [`Filter::Fuzzy`].
 #[derive(Clone, Debug)]
 pub struct Presentation<K> {
     listed: Vec<Listed<K>>,
@@ -614,33 +628,38 @@ impl<K: Clone + Eq + Hash + Debug> Presentation<K> {
         self.open
     }
 
-    /// How many options are listed. None while closed.
+    /// How many rows are listed, group headers and separators included. None while closed.
     pub fn len(&self) -> usize {
         self.listed.len()
     }
 
-    /// Whether no option is listed, as while closed.
+    /// Whether no row is listed, as while closed.
     pub fn is_empty(&self) -> bool {
         self.listed.is_empty()
     }
 
-    /// The row of the app's collection that listed option `index` shows.
+    /// The row of the app's collection that listed row `index` shows.
     pub fn source_index(&self, index: usize) -> usize {
         self.listed[index].source
     }
 
-    /// The key of listed option `index`.
+    /// The key of listed row `index`.
     pub fn key(&self, index: usize) -> &K {
         &self.listed[index].key
     }
 
-    /// Whether listed option `index` is disabled. It is listed, but it can't be highlighted or
+    /// What listed row `index` is: an option, a group header or a separator.
+    pub fn row_kind(&self, index: usize) -> RowKind {
+        self.listed[index].kind
+    }
+
+    /// Whether listed row `index` is disabled. It is listed, but it can't be highlighted or
     /// chosen.
     pub fn disabled(&self, index: usize) -> bool {
         self.listed[index].disabled
     }
 
-    /// Where the option holding `key` is listed.
+    /// Where the row holding `key` is listed.
     pub fn index_of(&self, key: &K) -> Option<usize> {
         self.by_key.get(key).copied()
     }
@@ -654,6 +673,11 @@ impl<K: Clone + Eq + Hash + Debug> Presentation<K> {
     /// never a group header or a separator.
     pub fn selected(&self) -> Option<usize> {
         self.selected
+    }
+
+    fn options(&self) -> usize {
+        let kinds = self.listed.iter().map(|row| row.kind);
+        kinds.filter(|&kind| kind == RowKind::Choice).count()
     }
 
     fn enabled(&self, key: &K) -> Option<usize> {
@@ -708,7 +732,7 @@ impl<C: Collection + ?Sized> Collection for Projected<'_, C> {
 }
 
 impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
-    /// A combobox holding `value`. A disabled option is a valid value; a key no row holds,
+    /// A combobox holding `value`. A disabled option is a valid value; a key no option holds,
     /// and text when `config` allows none, are not. Empty custom text is no value.
     pub fn new<C: Collection<Key = K> + ?Sized>(
         rows: &C,
@@ -1231,9 +1255,10 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
             .get_or_insert_with(|| OneOpen::fresh(popup.session()));
         let highlight_moved = open.settle_highlight(&view, resting, query_changed);
         out.effects.extend(open.reveal_a_moved_highlight(&view));
-        let count = open.show_count(view.len(), reading);
+        let options = view.options();
+        let count = open.show_count(options, reading);
         if count.is_said() {
-            out.effects.push(count_announcement(view.len()));
+            out.effects.push(count_announcement(options));
         }
         out.changed = query_changed || count == CountShown::Changed || highlight_moved;
         out
@@ -1283,33 +1308,47 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
     fn scan<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Presentation<K> {
         let query = self.filter_query();
         let folded = fold(query.trim());
-        let rank = |source: usize| {
-            let label = rows.label(source);
-            match self.filter {
-                _ if query.is_empty() => Some(1.0),
-                Filter::Contains => fold(&label).contains(&folded).then_some(1.0),
-                Filter::Custom(matches) => matches(&label, query).then_some(1.0),
-                Filter::Fuzzy if folded.is_empty() => Some(1.0),
-                Filter::Fuzzy => match rows.row_kind(source) {
-                    RowKind::Choice => fuzzy::score(&label, query),
-                    RowKind::GroupHeader | RowKind::Separator => None,
-                },
-                Filter::Off => Some(1.0),
-            }
+        let lists = |label: &str| match self.filter {
+            Filter::Contains => fold(label).contains(&folded),
+            Filter::Custom(matches) => matches(label, query),
+            Filter::Fuzzy | Filter::Off => true,
         };
-        let mut ranked: Vec<(f64, usize)> = (0..rows.len())
-            .filter_map(|source| Some((rank(source)?, source)))
-            .collect();
-        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let listed: Vec<Listed<K>> = ranked
-            .into_iter()
-            .map(|(_, source)| Listed {
-                source,
-                key: rows.key(source),
-                disabled: rows.disabled(source),
-                kind: rows.row_kind(source),
-            })
-            .collect();
+        let row = |source| Listed {
+            source,
+            key: rows.key(source),
+            disabled: rows.disabled(source),
+            kind: rows.row_kind(source),
+        };
+        let listed: Vec<Listed<K>> = if matches!(self.filter, Filter::Fuzzy) && !folded.is_empty() {
+            let mut ranked: Vec<(f64, usize)> = (0..rows.len())
+                .filter(|&source| rows.row_kind(source) == RowKind::Choice)
+                .filter_map(|source| Some((fuzzy::score(&rows.label(source), query)?, source)))
+                .collect();
+            ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+            ranked.into_iter().map(|(_, source)| row(source)).collect()
+        } else {
+            let filters = !query.is_empty() && !matches!(self.filter, Filter::Fuzzy | Filter::Off);
+            let mut listed = Vec::new();
+            let (mut header_awaiting_option, mut separator_awaiting_option) = (None, None);
+            for source in 0..rows.len() {
+                match rows.row_kind(source) {
+                    _ if !filters => listed.push(row(source)),
+                    RowKind::Separator => {
+                        header_awaiting_option = None;
+                        separator_awaiting_option = Some(source);
+                    }
+                    RowKind::GroupHeader => header_awaiting_option = Some(source),
+                    RowKind::Choice if lists(&rows.label(source)) => {
+                        let separator = separator_awaiting_option.take();
+                        let separator = separator.filter(|_| !listed.is_empty());
+                        let header = header_awaiting_option.take();
+                        listed.extend(separator.into_iter().chain(header).chain([source]).map(row));
+                    }
+                    RowKind::Choice => {}
+                }
+            }
+            listed
+        };
         let by_key = listed
             .iter()
             .enumerate()

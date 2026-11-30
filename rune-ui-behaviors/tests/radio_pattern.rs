@@ -209,6 +209,7 @@ fn pattern(config: Config) -> RadioGroupPattern {
             .map(|(name, enabled)| ExpectedOption {
                 name: name.into(),
                 enabled,
+                group: None,
             })
             .into(),
         checked: config.checked.map(str::to_owned),
