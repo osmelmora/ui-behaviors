@@ -82,7 +82,7 @@ use std::num::NonZeroUsize;
 use crate::nav::{self, Disabled, PageWithNoRow, Policy};
 use crate::{
     Collection, Cursor, Direction, Edge, KeyName, KeyPress, LayoutDirection, Mods, Navigation,
-    NavigationSelection, RangeMode, Rectangular, RowKind, Selection,
+    RangeMode, Rectangular, RowKind, Selection,
 };
 
 const MOVES: Policy = Policy {
@@ -241,7 +241,8 @@ impl<K: Clone + Eq + Hash + Debug> Grid<K> {
     }
 
     /// The selected cells in `cells` now: the enabled cells of the rectangle between the
-    /// range's corners. None without a range or after the app removed a corner. Read them with [`Selection::is_selected`] and
+    /// range's corners, whatever the corner cells themselves are now. None without a range or
+    /// after the app removed a corner. Read them with [`Selection::is_selected`] and
     /// [`Selection::selected_keys`], passing the same cells. [`Selection::none`] for
     /// [`Grid::none`]. Two [`Collection::index_of`] for the corners, plus O(cells the rectangle
     /// covers).
@@ -254,12 +255,7 @@ impl<K: Clone + Eq + Hash + Debug> Grid<K> {
         }
         let mut selection = Selection::multi(false);
         if let Some((anchor, far_corner)) = self.corners(cells) {
-            selection.navigate_at(
-                cells,
-                Some(anchor),
-                far_corner,
-                NavigationSelection::Extend(RangeMode::Replace),
-            );
+            selection.extend_between(cells, anchor, far_corner, RangeMode::Replace);
         }
         selection
     }

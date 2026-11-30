@@ -566,6 +566,18 @@ impl<K: Clone + Eq + Hash> Selection<K> {
         )
     }
 
+    /// Selects the rows between `from` and `to` that can be selected, with `mode`, whatever
+    /// row `to` is. For a range whose far corner stays put when its row stops being a choice.
+    pub(crate) fn extend_between<R: RangeOrder<Key = K> + ?Sized>(
+        &mut self,
+        order: &R,
+        from: usize,
+        to: usize,
+        mode: RangeMode,
+    ) -> bool {
+        self.extend(order, || Some(from), to, mode)
+    }
+
     pub(crate) fn navigate_at<R: RangeOrder<Key = K> + ?Sized>(
         &mut self,
         order: &R,

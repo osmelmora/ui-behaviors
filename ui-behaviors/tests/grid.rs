@@ -2,7 +2,7 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 
 use ui_behaviors::grid::{Bounds, Changes, Outcome};
-use ui_behaviors::{Grid, Item, KeyName, KeyPress, LayoutDirection, Mods, Rectangular};
+use ui_behaviors::{Grid, Item, KeyName, KeyPress, LayoutDirection, Mods, Rectangular, RowKind};
 
 use KeyName::*;
 use LayoutDirection::{LeftToRight as Ltr, RightToLeft as Rtl};
@@ -10,6 +10,7 @@ use LayoutDirection::{LeftToRight as Ltr, RightToLeft as Rtl};
 struct Cell {
     name: &'static str,
     disabled: bool,
+    kind: RowKind,
 }
 
 impl Item for Cell {
@@ -22,6 +23,9 @@ impl Item for Cell {
     }
     fn disabled(&self) -> bool {
         self.disabled
+    }
+    fn row_kind(&self) -> RowKind {
+        self.kind
     }
 }
 
@@ -40,10 +44,12 @@ fn sheet(spec: &'static str) -> Sheet {
             Some(name) => Cell {
                 name,
                 disabled: true,
+                kind: RowKind::Choice,
             },
             None => Cell {
                 name: word,
                 disabled: false,
+                kind: RowKind::Choice,
             },
         })
         .collect();
@@ -63,6 +69,7 @@ fn numbered(enabled: Range<usize>) -> Sheet {
             .map(|i| Cell {
                 name: NAMES[i],
                 disabled: !enabled.contains(&i),
+                kind: RowKind::Choice,
             })
             .collect(),
         columns: NonZeroUsize::new(3).unwrap(),
@@ -701,6 +708,7 @@ fn remove(s: &mut Sheet, index: usize) {
     s.cells[index] = Cell {
         name: "new",
         disabled: false,
+        kind: RowKind::Choice,
     };
 }
 
@@ -721,6 +729,24 @@ fn a_range_whose_far_corner_the_app_removes_selects_nothing() {
         (out.announce, active(&grid, &s)),
         (Some(bounds(0, 0, 0, 1)), "a1"),
         "the next Shift key starts a new range at the active cell"
+    );
+}
+
+#[test]
+fn a_range_whose_corner_cells_stop_being_selectable_keeps_the_rest_of_its_rectangle() {
+    let (grid, mut s) = a1_to_b2(THREE_BY_THREE);
+    s.cells[4].kind = RowKind::Separator;
+    assert_eq!(
+        range_of(&grid, &s),
+        (Some(bounds(0, 0, 1, 1)), vec!["a1", "b1", "a2"]),
+        "b2 still bounds the rectangle"
+    );
+    s.cells[4].kind = RowKind::Choice;
+    s.cells[0].disabled = true;
+    assert_eq!(
+        range_of(&grid, &s),
+        (Some(bounds(0, 0, 1, 1)), vec!["b1", "a2", "b2"]),
+        "a1 still bounds the rectangle"
     );
 }
 
