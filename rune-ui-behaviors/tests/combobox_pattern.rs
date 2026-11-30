@@ -85,7 +85,6 @@ fn fruit_pattern(config: Config, dialog: bool) -> ComboboxPattern {
             next_shown: "blueberry".into(),
         }),
         virtual_rows: false,
-        ranks_across_groups: matches!(config.filter, Filter::Fuzzy),
         page_down_from_first: "Cherry".into(),
     }
 }
@@ -152,7 +151,6 @@ fn town_pattern(config: Config) -> ComboboxPattern {
             next_shown: "town 000".into(),
         }),
         virtual_rows: true,
-        ranks_across_groups: matches!(config.filter, Filter::Fuzzy),
         page_down_from_first: town_name(TOWNS_IN_VIEW as u32 - 1),
     }
 }
@@ -308,20 +306,59 @@ fn a_filter_lists_a_header_only_with_its_options_and_never_for_its_own_words() {
     )));
 }
 
-#[test]
-fn a_filter_over_virtual_rows_keeps_a_heading_while_its_group_lists_an_option() {
+fn grouped_towns_app(config: Config) -> App {
     let mut app = app(STRICT, Value::Empty);
     app.towns = grouped_towns();
-    let town = Machine::new(&app.towns, Value::Empty, STRICT).expect("no value");
+    let town = Machine::new(&app.towns, Value::Empty, config).expect("no value");
     app.town = ComboboxState::new(town);
-    let mut rt = runtime(app);
-    let mut pattern = town_pattern(STRICT);
+    app
+}
+
+fn grouped_town_pattern(config: Config) -> ComboboxPattern {
+    let mut pattern = town_pattern(config);
     for option in &mut pattern.options {
         let id: u32 = option.name["Town ".len()..]
             .parse()
             .expect("a town's number");
         option.group = Some(block_name(id / 100));
     }
+    pattern
+}
+
+#[test]
+fn a_filter_over_virtual_rows_keeps_a_heading_while_its_group_lists_an_option() {
+    let mut rt = runtime(grouped_towns_app(STRICT));
+    let pattern = grouped_town_pattern(STRICT);
+    pinned(&passes(check_pattern(
+        &mut rt,
+        Pattern::Combobox(Box::new(pattern)),
+    )));
+}
+
+#[test]
+fn a_fuzzy_filter_over_virtual_rows_that_highlights_its_only_match_passes() {
+    let config = Config {
+        auto_highlight: true,
+        filter: Filter::Fuzzy,
+        ..STRICT
+    };
+    let mut rt = runtime(grouped_towns_app(config));
+    // "59" starting a word beats "59" inside one, which beats a 5 and a 9 apart, so Block 5
+    // ranks first and the other blocks keep their order.
+    let ranked = (590..600)
+        .chain([559, 509, 519, 529, 539, 549, 569, 579, 589])
+        .chain([59, 159, 259, 359, 459]);
+    let pattern = ComboboxPattern {
+        filtering: vec![
+            FilterCase {
+                text: "59".into(),
+                listed: ranked.map(town_name).collect(),
+                announcement: Some("24 results".into()),
+            },
+            town_case("599", Some("1 result")),
+        ],
+        ..grouped_town_pattern(config)
+    };
     pinned(&passes(check_pattern(
         &mut rt,
         Pattern::Combobox(Box::new(pattern)),
@@ -360,7 +397,7 @@ fn a_combobox_header_with_no_option_after_it_is_drawn_and_reads_nothing() {
 }
 
 #[test]
-fn a_fuzzy_filter_ranks_options_across_groups_and_lists_no_header() {
+fn a_fuzzy_filter_ranks_options_within_their_groups_as_vercel_does() {
     let config = Config {
         filter: Filter::Fuzzy,
         ..STRICT
@@ -371,9 +408,25 @@ fn a_fuzzy_filter_ranks_options_across_groups_and_lists_no_header() {
     let mut rt = runtime(app);
     let pattern = ComboboxPattern {
         options: grouped_options(),
-        filtering: vec![case("b", &["Banana", "Blueberry"], Some("2 results"))],
+        filtering: vec![
+            case("b", &["Banana", "Blueberry"], Some("2 results")),
+            case("an", &["Banana"], Some("1 result")),
+            case("ue", &["Blueberry", "Quince"], Some("2 results")),
+            case(
+                "e",
+                &["Pear", "Apple", "Quince", "Blueberry"],
+                Some("4 results"),
+            ),
+            case("pe", &["Pear", "Apple"], Some("2 results")),
+            case("berr", &["Blueberry"], Some("1 result")),
+            case("berry", &["Blueberry"], None),
+            case("pome", &[], Some("No results")),
+        ],
         page_down_from_first: "Banana".into(),
         ..fruit_pattern(config, false)
     };
-    passes(check_pattern(&mut rt, Pattern::Combobox(Box::new(pattern))));
+    pinned(&passes(check_pattern(
+        &mut rt,
+        Pattern::Combobox(Box::new(pattern)),
+    )));
 }

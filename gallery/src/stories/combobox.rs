@@ -281,7 +281,6 @@ fn pattern(s: &ComboboxStory) -> Pattern {
             next_shown: "blueberry".into(),
         }),
         virtual_rows: false,
-        ranks_across_groups: matches!(s.config.filter, Filter::Fuzzy),
         page_down_from_first: "Cherry".into(),
     }))
 }
