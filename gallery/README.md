@@ -37,7 +37,7 @@ On the web the side column makes a variant's report when the variant is first sh
 | Inputs | Select | Coffee, Sold out value |
 | Lists | Native listbox | Single, Banana selected |
 | Lists | Virtual listbox | Single, Multiple |
-| Lists | Tree | Single, Multiple, Right to left, Ten thousand rows |
+| Lists | Tree | Single, Multiple, Right to left, Checkboxes, Ten thousand rows |
 | Menus | Menu button | Left to right, Right to left |
 | Menus | Context menu | Over an area |
 | Overlays | Dialog | Dialog, Alert dialog, Select inside |

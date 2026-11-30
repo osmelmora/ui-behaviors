@@ -45,6 +45,7 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Lists/Tree", "Single", Pass),
     ("Lists/Tree", "Multiple", Pass),
     ("Lists/Tree", "Right to left", Pass),
+    ("Lists/Tree", "Checkboxes", Pass),
     ("Lists/Tree", "Ten thousand rows", Pass),
     ("Menus/Menu button", "Left to right", Pass),
     ("Menus/Menu button", "Right to left", Pass),
