@@ -11,6 +11,7 @@
 mod combobox;
 mod listbox;
 mod menus;
+mod number_input;
 mod overlay;
 mod popup;
 mod slider;
@@ -20,6 +21,7 @@ mod tree;
 pub use combobox::{ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase};
 pub use listbox::{FocusModel, ListboxPattern, TypeaheadStep};
 pub use menus::{ContextMenuPattern, SubmenuPattern};
+pub use number_input::NumberInputPattern;
 pub use overlay::{
     DialogPattern, OverlayFixture, PopoverPattern, SelectInDialogPattern, TooltipPattern,
 };
@@ -145,6 +147,19 @@ pub enum Pattern {
     /// and set size among its siblings, its own set size else its container's, and the tree
     /// says `multiselectable` exactly in multiple mode.
     Tree(Box<TreePattern>),
+    /// A number input: a `spinbutton` text field and two stepper buttons. The field is the one
+    /// Tab stop, Up and Down step by one, Shift with them and the Page keys by the large step,
+    /// Home and End go to the ends, and Up or Down with Command or Control, Left and Right step
+    /// nothing. Typed text changes the value while it reads as a number in range and reads
+    /// invalid while it doesn't, a letter can't be typed, Enter and a blur commit, and Escape
+    /// puts back an uncommitted edit. A stepper press steps, repeats from 400 ms only while the
+    /// pointer is on it, stops at its end and puts focus in the field without the ring. Escape
+    /// while a stepper is held puts back the value from before the press and commits nothing.
+    /// Assistive technology's Increment, Decrement, set value and Click on a stepper move no
+    /// focus. After every step it reads the field's role, name, text, range, step, invalid and
+    /// disabled states, each stepper's role, name, `controls` and disabled state at its end, the
+    /// callback counts and the value of the last commit.
+    NumberInput(Box<NumberInputPattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -231,6 +246,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Tabs(p) => tabs::check(rt, &p),
         Pattern::Slider(p) => slider::check(rt, &p),
         Pattern::Tree(p) => tree::check(rt, &p),
+        Pattern::NumberInput(p) => number_input::check(rt, &p),
     }
 }
 
