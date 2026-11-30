@@ -74,6 +74,7 @@ mod token;
 pub mod tooltip;
 pub mod tree;
 mod typeahead;
+pub mod undo;
 
 pub use collection::{Collection, CollectionError, Item, audit};
 pub use combobox::Combobox;
@@ -91,3 +92,4 @@ pub use slider::Slider;
 pub use tabs::Tabs;
 pub use tree::{Outline, Tree};
 pub use typeahead::{TypeaheadPolicy, search};
+pub use undo::UndoStack;
