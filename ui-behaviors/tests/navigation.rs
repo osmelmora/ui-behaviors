@@ -245,6 +245,41 @@ fn a_clamped_down_on_the_last_row_reads_no_more_rows_on_a_long_list_than_on_a_sh
 }
 
 #[test]
+fn a_selecting_down_reads_no_more_keys_on_a_long_list_than_on_a_short_one() {
+    use ui_behaviors::listbox::Input;
+    use ui_behaviors::{Navigation, NavigationSelection};
+
+    let reads_for_down_onto_the_last_row = |len: usize| {
+        let rows = CountedKeys::new(len);
+        let mut lb = Listbox::single(true);
+        let onto_the_row_before = lb.apply(
+            &rows,
+            Input::Navigate {
+                to: Navigation::To(len - 2),
+                selection: NavigationSelection::Policy,
+            },
+        );
+        assert!(
+            onto_the_row_before.changes.selection,
+            "selected the row before the last"
+        );
+        rows.key_reads.set(0);
+        let out = lb.on_key(&rows, &press(KeyName::Down, PLAIN, 0.0), PAGE);
+        let reads = rows.key_reads.get();
+        assert!(
+            out.handled && out.changes.active && out.changes.selection,
+            "down moves to the last row and selects it"
+        );
+        assert_eq!(lb.selected(&rows), [len - 1]);
+        reads
+    };
+    assert_eq!(
+        reads_for_down_onto_the_last_row(4096),
+        reads_for_down_onto_the_last_row(64)
+    );
+}
+
+#[test]
 fn a_move_to_a_group_header_or_a_separator_is_refused() {
     use ui_behaviors::listbox::Input;
     use ui_behaviors::{ActivationSelection, Navigation, NavigationSelection};

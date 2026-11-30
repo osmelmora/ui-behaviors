@@ -6,11 +6,11 @@ use std::hash::Hash;
 use std::num::NonZeroUsize;
 
 use crate::nav::{self, Disabled, Policy};
-use crate::selection::Selection;
 use crate::typeahead::{Typeahead, search};
 use crate::{
-    ActivationSelection, Announcement, Collection, Direction, Effect, KeyName, KeyPress,
-    ListTarget, Mods, Navigation, NavigationSelection, RangeMode, TypeaheadPolicy,
+    ActivationSelection, Announcement, Collection, Cursor, Direction, Effect, KeyName, KeyPress,
+    ListTarget, Mods, Navigation, NavigationSelection, Ordered, RangeMode, Selection,
+    TypeaheadPolicy,
 };
 
 /// What a relative move does past the last enabled row or before the first.
@@ -99,16 +99,10 @@ impl<K> Outcome<K> {
 /// are now and resolves its keys against them.
 #[derive(Clone, Debug)]
 pub struct Listbox<K> {
-    active: Option<Active<K>>,
+    active: Option<Cursor<K>>,
     selection: Selection<K>,
     typeahead: Option<Typeahead>,
     edge: Edge,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct Active<K> {
-    key: K,
-    at: usize,
 }
 
 enum Keyed<K> {
@@ -133,27 +127,19 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
 
     /// No selection: a list of actions.
     pub fn none() -> Self {
-        Listbox::new(Selection::None)
+        Listbox::new(Selection::none())
     }
 
     /// At most one selected row. With `follows_focus`, moving selects the row moved to.
     pub fn single(follows_focus: bool) -> Self {
-        Listbox::new(Selection::Single {
-            selected: None,
-            follows_focus,
-        })
+        Listbox::new(Selection::single(follows_focus))
     }
 
     /// Any number of selected rows. Space, Enter and a press toggle a row, Shift adds the range
     /// from the anchor to what was selected, and ⌘A selects every enabled row, then none: the
     /// tree's rules. With `follows_focus`, a move without a modifier selects only the row moved to.
     pub fn multi(follows_focus: bool) -> Self {
-        Listbox::new(Selection::Multi {
-            selected: Default::default(),
-            anchor: None,
-            range: None,
-            follows_focus,
-        })
+        Listbox::new(Selection::multi(follows_focus))
     }
 
     /// What a move to the next or previous row does at the ends: [`Edge::Wrap`] by default.
@@ -210,21 +196,14 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
     /// active row onto the row it resolves to so later inserts, removals or selection changes
     /// can't move it again. Idempotent. Whether the stored active row changed.
     pub fn settle<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C) -> bool {
-        match self.active(rows) {
-            Some(at) => {
-                let key = rows.key(at);
-                if self
-                    .active
-                    .as_ref()
-                    .is_some_and(|a| a.key == key && a.at == at)
-                {
-                    return false;
-                }
-                self.active = Some(Active { key, at });
-                true
-            }
-            None => self.active.take().is_some(),
+        let settled = self
+            .active(rows)
+            .map(|at| Cursor::from_trusted_index(rows, at));
+        if self.active == settled {
+            return false;
         }
+        self.active = settled;
+        true
     }
 
     /// Whether row `index` reads as selected. A disabled row never does.
@@ -291,7 +270,8 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
                 Some(i) => {
                     self.set_active(rows, i);
                     changes.selection =
-                        self.selection.activate(rows, from.unwrap_or(i), i, gesture);
+                        self.selection
+                            .activate_at(&Ordered::new(rows), from, i, gesture);
                     true
                 }
             },
@@ -349,8 +329,8 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
     }
 
     pub(crate) fn observe_active<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C, key: &K) {
-        if let Some(at) = rows.index_of(key).filter(|&i| nav::pickable(rows, i)) {
-            self.set_active(rows, at);
+        if let Some(cursor) = Cursor::at(rows, key, Disabled::Skip) {
+            self.active = Some(cursor);
         }
     }
 
@@ -365,10 +345,7 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
     }
 
     fn set_active<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C, at: usize) {
-        self.active = Some(Active {
-            key: rows.key(at),
-            at,
-        });
+        self.active = Some(Cursor::from_trusted_index(rows, at));
     }
 
     fn move_to<C: Collection<Key = K> + ?Sized>(
@@ -380,12 +357,11 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
     ) -> bool {
         self.set_active(rows, to);
         self.selection
-            .navigate(rows, from.unwrap_or(to), to, selection)
+            .navigate_at(&Ordered::new(rows), from, to, selection)
     }
 
     fn resolve<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Option<usize> {
-        let active = self.active.as_ref()?;
-        nav::recover(Disabled::Skip, rows, &active.key, active.at)
+        self.active.as_ref()?.index_in(rows, Disabled::Skip)
     }
 }
 
