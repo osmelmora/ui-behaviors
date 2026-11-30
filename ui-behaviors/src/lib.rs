@@ -59,6 +59,7 @@ pub mod drag;
 mod effects;
 pub mod geometry;
 mod input;
+pub mod input_history;
 pub mod listbox;
 pub mod menu;
 mod menu_tree;
