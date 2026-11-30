@@ -10,10 +10,8 @@ use std::num::NonZeroU32;
 pub use crate::drag::{DragEnd, DragId};
 use crate::drag::{DragMove, DragOutcome, DragSession};
 use crate::geometry::Point;
+use crate::number::{self, Arrows, GridError, Move, Size, Tick};
 use crate::{KeyName, KeyPress, KeyRelease, LayoutDirection, Orientation};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Tick(u32);
 
 /// A number of grid steps, such as the minimum gap between neighbouring thumbs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -97,19 +95,6 @@ impl Axis {
         }
     }
 
-    fn arrow(self, key: KeyName<'_>) -> Option<i64> {
-        let reversed = self == Axis::Horizontal(LayoutDirection::RightToLeft);
-        match key {
-            KeyName::Up => Some(1),
-            KeyName::Down => Some(-1),
-            KeyName::Right if reversed => Some(-1),
-            KeyName::Left if reversed => Some(1),
-            KeyName::Right => Some(1),
-            KeyName::Left => Some(-1),
-            _ => None,
-        }
-    }
-
     /// A physical fraction of the track (from its left edge across, or from its top edge
     /// down) as a [`PointerPosition`] toward `max`. `None` if it isn't finite.
     pub fn pointer(self, physical: f64) -> Option<PointerPosition> {
@@ -177,45 +162,15 @@ impl std::fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
-/// `mantissa × 10^exponent`: an `f64`'s shortest decimal form, the digits it was written
-/// with, so `0.1` is `1 × 10^-1` rather than the binary fraction nearest it.
-#[derive(Clone, Copy, Debug)]
-struct Decimal {
-    mantissa: i128,
-    exponent: i32,
-}
-
-impl Decimal {
-    fn of(x: f64) -> Self {
-        let text = format!("{x:e}");
-        let (digits, exponent) = text.split_once('e').expect("`{:e}` writes an exponent");
-        let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
-        let mantissa = format!("{whole}{fraction}")
-            .parse()
-            .expect("at most 17 decimal digits");
-        let exponent: i32 = exponent.parse().expect("a decimal exponent");
-        Decimal {
-            mantissa,
-            exponent: exponent - fraction.len() as i32,
-        }
-    }
-
-    fn in_units_of(self, power: i32) -> Option<i128> {
-        if self.mantissa == 0 {
-            return Some(0);
-        }
-        let shift = u32::try_from(self.exponent - power).ok()?;
-        self.mantissa.checked_mul(10i128.checked_pow(shift)?)
-    }
-
-    fn floor_in_units_of(self, power: i32) -> i128 {
-        if self.exponent >= power {
-            let shift = (self.exponent - power) as u32;
-            return self.mantissa.saturating_mul(10i128.saturating_pow(shift));
-        }
-        match 10i128.checked_pow((power - self.exponent) as u32) {
-            Some(divisor) => self.mantissa.div_euclid(divisor),
-            None => self.mantissa.signum().min(0),
+impl From<GridError> for ConfigError {
+    fn from(error: GridError) -> Self {
+        match error {
+            GridError::NonFinite => ConfigError::NonFinite,
+            GridError::ReversedRange => ConfigError::ReversedRange,
+            GridError::NonPositiveStep => ConfigError::NonPositiveStep,
+            GridError::TooManySteps => ConfigError::TooManySteps,
+            GridError::UnresolvableStep => ConfigError::UnresolvableStep,
+            GridError::StepBelowPrecision => ConfigError::StepBelowPrecision,
         }
     }
 }
@@ -224,136 +179,70 @@ impl Decimal {
 /// fit at or below `max`. `max` is reachable only when the grid lands on it: `1..10` by `2`
 /// ends at 9. The track still spans `min` to `max`, as the app asked, so 9 sits at 8/9 of it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Grid {
-    min: f64,
-    max: f64,
-    step: f64,
-    base: i128,
-    unit: i128,
-    /// One decimal finer than the bounds and the step need, so half a step is whole too.
-    exponent: i32,
-    last: Tick,
-    decimals: usize,
-}
+pub struct Grid(number::Grid);
 
 impl Grid {
     /// The grid from `min` by `step` up to `max`, or the [`ConfigError`] that refuses it.
     pub fn new(min: f64, max: f64, step: f64) -> Result<Self, ConfigError> {
-        if !(min.is_finite() && max.is_finite() && step.is_finite() && (max - min).is_finite()) {
-            return Err(ConfigError::NonFinite);
-        }
-        if step <= 0.0 {
-            return Err(ConfigError::NonPositiveStep);
-        }
-        if max < min {
-            return Err(ConfigError::ReversedRange);
-        }
-        let parts = [Decimal::of(min), Decimal::of(max), Decimal::of(step)];
-        let exponent = parts
-            .iter()
-            .filter(|d| d.mantissa != 0)
-            .map(|d| d.exponent)
-            .min()
-            .expect("the step is not zero")
-            - 1;
-        let (Some(base), Some(top), Some(unit)) = (
-            parts[0].in_units_of(exponent),
-            parts[1].in_units_of(exponent),
-            parts[2].in_units_of(exponent),
-        ) else {
-            return Err(ConfigError::UnresolvableStep);
-        };
-        let span = top
-            .checked_sub(base)
-            .filter(|span| span.checked_add(unit).is_some())
-            .ok_or(ConfigError::UnresolvableStep)?;
-        let count = span / unit;
-        let last = u32::try_from(count)
-            .ok()
-            .filter(|&n| i32::try_from(n).is_ok())
-            .ok_or(ConfigError::TooManySteps)?;
-        let places = |d: Decimal| if d.mantissa == 0 { 0 } else { -d.exponent };
-        let decimals = places(parts[0]).max(places(parts[2])).max(0) as usize;
-        let grid = Grid {
-            min,
-            max,
-            step,
-            base,
-            unit,
-            exponent,
-            last: Tick(last),
-            decimals,
-        };
-        // Two values a step apart can round to one `f64` only when the step is at most the
-        // spacing there, which is widest at the largest magnitude.
-        let top = min.abs().max(grid.end().abs());
-        if last > 0 && step <= top.next_up() - top {
-            return Err(ConfigError::StepBelowPrecision);
-        }
-        Ok(grid)
+        Ok(Grid(number::Grid::new(min, max, step)?))
     }
 
     /// The lowest value, where the grid and the track start.
     pub fn min(&self) -> f64 {
-        self.min
+        self.0.min()
     }
 
     /// The `max` the app gave, which the track's far end stands for.
     pub fn max(&self) -> f64 {
-        self.max
+        self.0.max()
     }
 
     /// The distance between two adjacent values.
     pub fn step(&self) -> f64 {
-        self.step
+        self.0.step()
     }
 
     /// The highest value on the grid, at or below [`Grid::max`].
     pub fn end(&self) -> f64 {
-        self.value(self.last)
+        self.0.end()
     }
 
     /// How many steps the grid has: values run from `min` to `min + steps × step`.
     pub fn steps(&self) -> u32 {
-        self.last.0
+        self.0.steps()
     }
 
     /// The decimal places `min` and `step` are written with, which every grid value needs:
     /// one for a step of `0.1`. A view formats values with this many, so the float a value
     /// derives to never shows its noise.
     pub fn decimals(&self) -> usize {
-        self.decimals
+        self.0.decimals()
+    }
+
+    fn last(&self) -> Tick {
+        Tick(self.0.steps())
     }
 
     fn value(&self, tick: Tick) -> f64 {
-        let n = self.base + i128::from(tick.0) * self.unit;
-        format!("{n}e{}", self.exponent)
-            .parse()
-            .expect("a decimal within the finite bounds")
+        self.0.value(tick)
     }
 
     fn snap(&self, value: f64) -> Tick {
-        if value <= self.min {
-            return Tick(0);
-        }
-        if value >= self.max {
-            return self.last;
-        }
-        let v = Decimal::of(value).floor_in_units_of(self.exponent);
-        let k = (v - self.base + self.unit / 2).div_euclid(self.unit);
-        Tick(k.clamp(0, i128::from(self.last.0)) as u32)
+        self.0.nearest(value)
     }
 
     fn fraction(&self, tick: Tick) -> f64 {
-        if self.max > self.min {
-            (self.value(tick) - self.min) / (self.max - self.min)
+        let (min, max) = (self.min(), self.max());
+        if max > min {
+            (self.value(tick) - min) / (max - min)
         } else {
             0.0
         }
     }
 
     fn at_fraction(&self, fraction: f64) -> Tick {
-        self.snap(self.min + fraction * (self.max - self.min))
+        let (min, max) = (self.min(), self.max());
+        self.snap(min + fraction * (max - min))
     }
 }
 
@@ -528,7 +417,7 @@ impl Slider {
         self.ticks = spread(
             self.ticks.iter().map(|t| t.0).collect(),
             gap,
-            self.grid.last,
+            self.grid.last(),
         )?;
         self.gap = gap;
         self.drag.abort();
@@ -614,20 +503,19 @@ impl Slider {
         let Some(i) = self.enabled(thumb) else {
             return Outcome::default();
         };
-        if key.mods.primary || key.mods.secondary {
-            return Outcome::default();
-        }
         let large = i64::from(self.large_step.get());
-        let step = match key.key {
-            KeyName::Home => Step::ToLower,
-            KeyName::End => Step::ToUpper,
-            KeyName::PageUp => Step::By(large),
-            KeyName::PageDown => Step::By(-large),
-            other => match self.axis(dir).arrow(other) {
-                Some(sign) if key.mods.shift => Step::By(sign * large),
-                Some(sign) => Step::By(sign),
-                None => return Outcome::default(),
-            },
+        let arrows = Arrows::All {
+            orientation: self.orientation,
+            dir,
+        };
+        let step = match number::step_from_key(key, arrows) {
+            Some(Move::Min) => Step::ToLower,
+            Some(Move::Max) => Step::ToUpper,
+            Some(Move::Up(Size::Large)) => Step::By(large),
+            Some(Move::Down(Size::Large)) => Step::By(-large),
+            Some(Move::Up(Size::Step | Size::Small)) => Step::By(1),
+            Some(Move::Down(Size::Step | Size::Small)) => Step::By(-1),
+            None => return Outcome::default(),
         };
         let restored = self.cancel_drag().changed;
         let prev_commit = match &self.key_hold {
@@ -931,7 +819,7 @@ impl Slider {
         };
         let upper = match self.ticks.get(i + 1) {
             Some(after) => Tick(after.0 - self.gap.0),
-            None => self.grid.last,
+            None => self.grid.last(),
         };
         (lower, upper)
     }
@@ -1029,7 +917,7 @@ fn normalize(
     if ticks.is_empty() {
         return Err(ConfigError::EmptyValues);
     }
-    spread(ticks, gap, grid.last)
+    spread(ticks, gap, grid.last())
 }
 
 fn spread(mut ticks: Vec<u32>, gap: Steps, last: Tick) -> Result<Box<[Tick]>, ConfigError> {

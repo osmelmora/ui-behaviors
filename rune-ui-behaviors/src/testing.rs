@@ -34,7 +34,10 @@ pub use splitter::{ExpectedHandle, ExpectedPane, SplitterPattern};
 pub use tabs::{
     AppSelect, ExpectedActivation, ExpectedOrientation, ExpectedPanel, ExpectedTab, TabsPattern,
 };
-pub use tree::{AppCollapse, ExpectedTreeItem, ExpectedTreeSelection, LazyBranch, TreePattern};
+pub use tree::{
+    AppCollapse, CheckboxMarks, CheckboxTreePattern, ExpectedTreeItem, ExpectedTreeSelection,
+    LazyBranch, TreePattern,
+};
 
 use rune::Runtime;
 use serde_json::Value;
@@ -160,8 +163,17 @@ pub enum Pattern {
     /// collapses around the active row, a lazy branch busy, failing then loading, a load that lands
     /// while focus is elsewhere taking none, and the keys it passes on. Each row reads its position
     /// and set size among its siblings, its own set size else its container's, and the tree
-    /// says `multiselectable` exactly in multiple mode.
+    /// says `multiselectable` exactly in multiple mode. No row reads a checked state.
     Tree(Box<TreePattern>),
+    /// A tree view whose rows carry tri-state checkboxes, in none selection: every check of
+    /// [`Pattern::Tree`], with each row reading `checked`, `unchecked` or `mixed` after every
+    /// step, and its checkbox drawing that state's mark and hidden from assistive technology.
+    /// Then Space and a press on the checkbox check a collapsed branch and its hidden
+    /// leaves, a leaf inside it, and a branch whose disabled leaf keeps it mixed, then uncheck
+    /// them. A disabled row checks nothing and a checkbox press selects and runs nothing. A
+    /// lazy branch checked before it loads stands for its children once they show. Rows are
+    /// checked after each key's press and release and each pointer's press and release.
+    CheckboxTree(Box<CheckboxTreePattern>),
     /// An accordion, or with one section and no heading level a collapsible's disclosure
     /// button: every header a named `button` with its `expanded` state, in a heading of the
     /// fixture's level, reading as disabled when it is or when it is the expanded section single
@@ -262,6 +274,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Slider(p) => slider::check(rt, &p),
         Pattern::Splitter(p) => splitter::check(rt, &p),
         Pattern::Tree(p) => tree::check(rt, &p),
+        Pattern::CheckboxTree(p) => tree::check_checkboxes(rt, &p),
         Pattern::Accordion(p) => accordion::check(rt, &p),
     }
 }
