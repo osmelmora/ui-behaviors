@@ -126,6 +126,47 @@ fn steps_add_exactly_however_many_are_taken() {
 }
 
 #[test]
+fn every_value_the_grid_makes_reads_back_as_its_own_step() {
+    let fifths = grid(1e15, 1e15 + 1.0, 0.2);
+    let ticks = [
+        1e15,
+        1e15 + 0.25,
+        1e15 + 0.375,
+        1e15 + 0.625,
+        1e15 + 0.75,
+        1e15 + 1.0,
+    ];
+    for (k, &tick) in ticks.iter().enumerate() {
+        assert_eq!(
+            fifths.step_by(fifths.min(), k as i64),
+            tick,
+            "the f64 nearest 1e15 + 0.2 × {k}"
+        );
+        assert_eq!(fifths.snap(tick), tick, "{tick} snaps to itself");
+        assert_eq!(fifths.step_by(tick, 0), tick, "{tick} by 0");
+        assert_eq!(
+            fifths.step_by(tick, -1),
+            ticks[k.saturating_sub(1)],
+            "{tick} by -1"
+        );
+        assert_eq!(
+            fifths.step_by(tick, 1),
+            ticks[(k + 1).min(5)],
+            "{tick} by 1"
+        );
+    }
+}
+
+#[test]
+fn a_grid_from_zero_to_the_largest_f64_has_its_two_values() {
+    let whole = grid(0.0, f64::MAX, f64::MAX);
+    assert_eq!((whole.steps(), whole.end()), (1, f64::MAX));
+    assert_eq!(whole.step_by(0.0, 1), f64::MAX);
+    assert_eq!(whole.snap(1e308), f64::MAX);
+    assert_eq!(grid(-f64::MAX, 0.0, f64::MAX).step_by(0.0, -1), -f64::MAX);
+}
+
+#[test]
 fn a_value_off_the_grid_takes_its_first_step_to_the_grid_value_beside_it() {
     let ones = grid(0.0, 10.0, 1.0);
     for (value, steps, landed) in [

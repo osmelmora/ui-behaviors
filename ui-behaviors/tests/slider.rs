@@ -204,6 +204,18 @@ fn values_from_outside_snap_to_the_nearest_step_a_half_step_rounding_up() {
 }
 
 #[test]
+fn a_value_the_grid_made_stays_on_its_step() {
+    let one_up = 1e15 + 0.25;
+    let mut s = slider(1e15, 1e15 + 1.0, 0.2, &[one_up]);
+    assert_eq!(s.values(), [one_up], "the f64 nearest 1e15 + 0.2");
+    let thumb = id(&s, 0);
+    let _ = s.on_key(thumb, &plain(KeyName::Down), LTR);
+    assert_eq!(s.values(), [1e15]);
+    let _ = s.set_to(thumb, one_up);
+    assert_eq!(s.values(), [one_up]);
+}
+
+#[test]
 fn a_slider_needs_finite_values_and_sorts_them() {
     let g = || grid(0.0, 100.0, 1.0);
     assert_eq!(Slider::new(g(), []).err(), Some(ConfigError::EmptyValues));

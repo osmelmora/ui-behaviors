@@ -213,7 +213,14 @@ impl Grid {
             decimals: low.places().max(by.places()),
         };
         let largest = min.abs().max(grid.end().abs());
-        if last > 0 && step <= largest.next_up() - largest {
+        // `f64::MAX` has no `f64` above it, and isn't a power of two, so the gap below it is as
+        // wide.
+        let spacing = if largest < f64::MAX {
+            largest.next_up() - largest
+        } else {
+            largest - largest.next_down()
+        };
+        if last > 0 && step <= spacing {
             return Err(GridError::StepBelowPrecision);
         }
         Ok(grid)
@@ -316,9 +323,19 @@ impl Grid {
             }
         };
         let scale = 10i128.pow(zeros);
-        whole
+        let by_digits = whole
             .saturating_add((self.unit / 2 - self.base).div_euclid(scale))
-            .div_euclid(self.unit / scale)
+            .div_euclid(self.unit / scale);
+        // A tick's `f64` can have shortest digits nearer the next tick, so a value equal to a
+        // tick's `f64` reads as that tick.
+        [
+            by_digits,
+            by_digits.saturating_sub(1),
+            by_digits.saturating_add(1),
+        ]
+        .into_iter()
+        .find(|&k| (0..=i128::from(self.last.0)).contains(&k) && self.value_at(k) == Some(value))
+        .unwrap_or(by_digits)
     }
 
     fn value_at(&self, count: i128) -> Option<f64> {
