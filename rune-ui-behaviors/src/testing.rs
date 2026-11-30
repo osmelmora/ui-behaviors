@@ -8,6 +8,7 @@
 //! report: how many assertions passed, and each missing property. A caller pins that list, so
 //! a Rune that gains one shows up as a test diff.
 
+mod accordion;
 mod combobox;
 mod listbox;
 mod menus;
@@ -18,6 +19,7 @@ mod splitter;
 mod tabs;
 mod tree;
 
+pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
 pub use combobox::{ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase};
 pub use listbox::{FocusModel, ListboxPattern, TypeaheadStep};
 pub use menus::{ContextMenuPattern, SubmenuPattern};
@@ -172,6 +174,19 @@ pub enum Pattern {
     /// lazy branch checked before it loads stands for its children once they show. Rows are
     /// checked after each key's press and release and each pointer's press and release.
     CheckboxTree(Box<CheckboxTreePattern>),
+    /// An accordion, or with one section and no heading level a collapsible's disclosure
+    /// button: every header a named `button` with its `expanded` state, in a heading of the
+    /// fixture's level, reading as disabled when it is or when it is the expanded section single
+    /// mode can't collapse, controlling its panel while expanded, and that panel a `region` named
+    /// by its header, mounted only while expanded. Every header is a Tab stop, disabled ones
+    /// included, and Tab reaches an expanded panel's first control after its header. Enter,
+    /// Space, a pointer press, and assistive technology's Click, Expand and Collapse turn a
+    /// section by the fixture's mode, a held key acting once and a release or a pointer down
+    /// changing nothing, and never press the default button. The arrows, Home, End, typed text
+    /// and Enter or Space with a modifier reach the app. Every section is checked after every
+    /// step, with the change callbacks and, where the fixture says so, "Expanded" or
+    /// "Collapsed" said.
+    Accordion(Box<AccordionPattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -260,6 +275,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Splitter(p) => splitter::check(rt, &p),
         Pattern::Tree(p) => tree::check(rt, &p),
         Pattern::CheckboxTree(p) => tree::check_checkboxes(rt, &p),
+        Pattern::Accordion(p) => accordion::check(rt, &p),
     }
 }
 

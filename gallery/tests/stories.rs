@@ -62,6 +62,10 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Layout/Splitter", "Editor", Pass),
     ("Layout/Splitter", "Right to left", Pass),
     ("Layout/Splitter", "Stacked", Pass),
+    ("Disclosure/Accordion", "Single", Pass),
+    ("Disclosure/Accordion", "Multiple", Pass),
+    ("Disclosure/Accordion", "One always open", Pass),
+    ("Disclosure/Collapsible", "Order details", Pass),
 ];
 
 /// The kinds of missing property, each once, in the order first met.
