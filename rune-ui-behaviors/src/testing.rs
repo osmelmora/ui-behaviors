@@ -15,6 +15,7 @@ mod overlay;
 mod popup;
 mod radio;
 mod slider;
+mod splitter;
 mod tabs;
 mod tree;
 
@@ -29,6 +30,7 @@ pub use popup::{
 };
 pub use radio::{AppCheck, RadioGroupPattern};
 pub use slider::{ExpectedThumb, SliderPattern};
+pub use splitter::{ExpectedHandle, ExpectedPane, SplitterPattern};
 pub use tabs::{
     AppSelect, ExpectedActivation, ExpectedOrientation, ExpectedPanel, ExpectedTab, TabsPattern,
 };
@@ -135,6 +137,19 @@ pub enum Pattern {
     /// disabled, each thumb a Tab stop, and each thumb's role, name, own range, step and value
     /// text and orientation, with the callback counts after every step.
     Slider(Box<SliderPattern>),
+    /// A window splitter of two or more panels, horizontal or vertical, left to right or right
+    /// to left: each handle a focusable splitter with its name, running across the group and
+    /// controlling the panel before it, also while that panel is collapsed, whose drawn size is
+    /// its value, with its range (after every step, the reach the fixture's bounds give from the
+    /// current sizes), step and value text; each handle a Tab stop; the arrows along the group
+    /// by the step and Shift with them by the large step, while the arrows across it, the Page
+    /// keys and keys with Alt, ⌘ or Control change nothing; a held key committing once on
+    /// release and a blur committing; Enter collapsing and restoring; Home and End to the
+    /// advertised range; assistive technology's Increment, Decrement and set value moving no
+    /// focus; a drag by the pointer's travel that takes no focus, Escape and a window blur
+    /// cancelling it; a double-click on every handle collapsing and restoring; disabled; with
+    /// the callback counts after every step.
+    Splitter(Box<SplitterPattern>),
     /// A tree view in none, single (manual or automatic) or multiple selection, left to right or
     /// right to left: rows as the tree's direct children with their level, `expanded` on branches
     /// only and selected state, one Tab stop entering on the first selected row, Up and Down
@@ -243,6 +258,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Combobox(p) => combobox::check(rt, &p),
         Pattern::Tabs(p) => tabs::check(rt, &p),
         Pattern::Slider(p) => slider::check(rt, &p),
+        Pattern::Splitter(p) => splitter::check(rt, &p),
         Pattern::Tree(p) => tree::check(rt, &p),
         Pattern::RadioGroup(p) => radio::check(rt, &p),
     }
