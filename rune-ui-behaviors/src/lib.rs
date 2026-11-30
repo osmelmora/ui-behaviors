@@ -33,6 +33,8 @@
 //!   page-level widget, like [`Tabs`]; the app also runs [`Tree::poll`] from its `poll`.
 //! - [`Accordion`]: headers that expand and collapse their panels. One section is a collapsible.
 //! - [`Toolbar`]: controls with one Tab stop, each taking real focus. A page-level widget.
+//! - [`RadioGroup`]: radios behind one Tab stop, each taking real focus, and a segmented control
+//!   drawn as segments. `ui-behaviors` owns the arrows and Space. A page-level widget.
 //!
 //! Every popup's open phase lives in the app's [`ui_behaviors::Overlays`], one per window, reached
 //! through a [`Window`]. The app returns [`Layer::mount`] as its view root and calls
@@ -130,6 +132,7 @@ mod menu;
 mod native;
 mod popover;
 mod popup;
+mod radio;
 mod row;
 mod select;
 mod slider;
@@ -151,6 +154,7 @@ pub use menu::{MenuButton, MenuItemView};
 pub use native::{NativeListbox, NativeState};
 pub use popover::Popover;
 pub use popup::{Placement, TriggerView};
+pub use radio::{RadioGroup, RadioView};
 pub use row::RowView;
 pub use select::Select;
 pub use slider::{InvalidThumbSize, Slider, SliderState, ThumbSize, ThumbView};

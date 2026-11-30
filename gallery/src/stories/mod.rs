@@ -5,6 +5,7 @@ mod combobox;
 mod listbox;
 mod menus;
 mod overlays;
+mod radio;
 mod select;
 mod slider;
 mod splitter;
@@ -22,6 +23,8 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &slider::DEF,
         &combobox::DEF,
         &select::DEF,
+        &radio::RADIO_GROUP,
+        &radio::SEGMENTED_CONTROL,
         &listbox::NATIVE,
         &listbox::VIRTUAL,
         &tree::DEF,

@@ -14,6 +14,7 @@ mod listbox;
 mod menus;
 mod overlay;
 mod popup;
+mod radio;
 mod slider;
 mod splitter;
 mod tabs;
@@ -30,6 +31,7 @@ pub use overlay::{
 pub use popup::{
     ExpectedMenuItem, ExpectedMenuKind, MenuButtonPattern, PopupFixture, SelectPattern,
 };
+pub use radio::{AppCheck, RadioGroupPattern};
 pub use slider::{ExpectedThumb, SliderPattern};
 pub use splitter::{ExpectedHandle, ExpectedPane, SplitterPattern};
 pub use tabs::{
@@ -191,6 +193,17 @@ pub enum Pattern {
     /// step, with the change callbacks and, where the fixture says so, "Expanded" or
     /// "Collapsed" said.
     Accordion(Box<AccordionPattern>),
+    /// A radio group or a segmented control, left to right or right to left, wrapping or not:
+    /// the group's role, name, set size, `required` and orientation, and each radio's name,
+    /// position, disabled and checked state and whether it takes focus and a Click, after every
+    /// key press and release and every pointer press and release. One Tab stop entered on the
+    /// checked radio, else the first enabled one, from either side, and left from the focused
+    /// radio. Every arrow moving to the next or previous enabled radio and checking it, Space
+    /// checking the focused radio once, Enter checking nothing and pressing the default button,
+    /// Home, End, the page keys, typed text and keys with a modifier moving and checking
+    /// nothing, a press checking and focusing, an assistive Click checking without focusing,
+    /// disabled radios never focused or checked, and an app-made check calling no callback.
+    RadioGroup(Box<RadioGroupPattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -281,6 +294,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Tree(p) => tree::check(rt, &p),
         Pattern::CheckboxTree(p) => tree::check_checkboxes(rt, &p),
         Pattern::Accordion(p) => accordion::check(rt, &p),
+        Pattern::RadioGroup(p) => radio::check(rt, &p),
     }
 }
 
