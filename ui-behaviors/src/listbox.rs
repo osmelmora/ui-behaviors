@@ -5,6 +5,7 @@ use std::fmt::Debug;
 use std::hash::Hash;
 use std::num::NonZeroUsize;
 
+use crate::nav::Policy;
 use crate::selection::Selection;
 use crate::typeahead::{Typeahead, search};
 use crate::{
@@ -278,7 +279,7 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
         let handled = match input {
             Input::Navigate { to, selection } => {
                 changes.typeahead = self.typeahead.as_mut().is_some_and(Typeahead::clear);
-                if let Some(to) = resolve_move(rows, from, &to, self.edge) {
+                if let Some(to) = Policy::listbox(self.edge).land(rows, from, &to) {
                     changes.selection = self.move_to(rows, from, to, selection);
                 }
                 true
@@ -403,68 +404,6 @@ fn nearest_enabled<C: Collection + ?Sized>(rows: &C, index: usize) -> Option<usi
     (i..n)
         .find(|&j| !rows.disabled(j))
         .or_else(|| (0..i).rev().find(|&j| !rows.disabled(j)))
-}
-
-pub(crate) fn resolve_move<C: Collection + ?Sized>(
-    rows: &C,
-    from: Option<usize>,
-    to: &Navigation<C::Key>,
-    next_and_previous_at_an_end: Edge,
-) -> Option<usize> {
-    let n = rows.len();
-    let enabled = |i: &usize| !rows.disabled(*i);
-    let first = || (0..n).find(enabled);
-    let last = || (0..n).rev().find(enabled);
-    let Some(i) = from else {
-        return match to {
-            Navigation::Last | Navigation::Previous => last(),
-            Navigation::To(key) => rows.index_of(key).filter(enabled),
-            _ => first(),
-        };
-    };
-    match to {
-        Navigation::First => first(),
-        Navigation::Last => last(),
-        Navigation::Next => {
-            (i + 1..n)
-                .find(enabled)
-                .or_else(|| match next_and_previous_at_an_end {
-                    Edge::Wrap => first(),
-                    Edge::Clamp => Some(i),
-                })
-        }
-        Navigation::Previous => {
-            (0..i)
-                .rev()
-                .find(enabled)
-                .or_else(|| match next_and_previous_at_an_end {
-                    Edge::Wrap => last(),
-                    Edge::Clamp => Some(i),
-                })
-        }
-        Navigation::Page {
-            direction: Direction::Forward,
-            stride,
-        } => {
-            let t = i.saturating_add(stride.get()).min(n - 1);
-            (i + 1..=t)
-                .rev()
-                .find(enabled)
-                .or_else(|| (t + 1..n).find(enabled))
-                .or(Some(i))
-        }
-        Navigation::Page {
-            direction: Direction::Backward,
-            stride,
-        } => {
-            let t = i.saturating_sub(stride.get());
-            (t..i)
-                .find(enabled)
-                .or_else(|| (0..t).rev().find(enabled))
-                .or(Some(i))
-        }
-        Navigation::To(key) => rows.index_of(key).filter(enabled),
-    }
 }
 
 fn keymap<K>(

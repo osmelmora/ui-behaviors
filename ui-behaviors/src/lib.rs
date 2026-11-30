@@ -62,6 +62,7 @@ mod input;
 pub mod listbox;
 pub mod menu;
 mod menu_tree;
+mod nav;
 pub mod overlay;
 pub mod popup;
 mod roving;

@@ -3,6 +3,7 @@
 use std::fmt::Debug;
 use std::hash::Hash;
 
+use crate::nav::Policy;
 use crate::{
     Collection, Edge, Effect, KeyName, KeyPress, LayoutDirection, Mods, Orientation, Step,
 };
@@ -105,8 +106,8 @@ impl<K: Clone + Eq + Hash + Debug> Tabs<K> {
 
     /// A key that arrived on the focused tab `on`, in a window laid out in `dir`.
     ///
-    /// - An arrow along the axis, Home or End moves focus from `on` ([`Step::from_key`],
-    ///   [`Step::land`] with the strip's edge), disabled tabs included: `Focus` and `Reveal`
+    /// - An arrow along the axis, Home or End moves focus from `on` ([`Step::from_key`]), and
+    ///   the strip's edge decides the ends. Disabled tabs take focus too: `Focus` and `Reveal`
     ///   of the tab it lands on. Automatic: that tab is picked unless it is disabled. A move
     ///   that lands on `on` (clamped) is consumed with no effect.
     /// - Enter or Space picks `on` unless it is disabled. A repeat is consumed.
@@ -136,7 +137,8 @@ impl<K: Clone + Eq + Hash + Debug> Tabs<K> {
         match (keyed, at) {
             (Keyed::Activate, Some(at)) => self.pick(rows, at),
             (Keyed::Move(step), Some(at)) => {
-                if let Some(to) = step.land(at, rows.len(), self.edge).filter(|&to| to != at) {
+                let to = Policy::roving(self.edge).land(rows, Some(at), &step.navigation());
+                if let Some(to) = to.filter(|&to| to != at) {
                     let target = rows.key(to);
                     effects.push(Effect::Focus {
                         target: target.clone(),

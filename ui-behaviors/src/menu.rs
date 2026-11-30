@@ -14,7 +14,6 @@
 //! timers are the menu's: the host asks [`Menu::next_wake`] after each input and calls
 //! [`Menu::tick`] when that time comes.
 
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::hash::Hash;
@@ -22,13 +21,16 @@ use std::num::NonZeroUsize;
 
 use crate::geometry::{Point, Rect};
 use crate::menu_tree::{Cursor, Highlight, LevelState, Opened, OverRow, Tree};
+use crate::nav::Policy;
 use crate::overlay::PopupId;
 use crate::popup::{
     self, Change, CloseReason, InitialFocus, Opener, OpeningKey, OutsideTarget, Popup, PopupKind,
     PopupPolicy, Scoped,
 };
-use crate::typeahead::search;
-use crate::{Collection, Direction, Effect, Item, KeyName, KeyPress, LayoutDirection, Mods};
+use crate::typeahead::find;
+use crate::{
+    Collection, Direction, Effect, Item, KeyName, KeyPress, LayoutDirection, Mods, Navigation,
+};
 
 /// What kind of item a menu row is: what activating it does, and whether it has a checked
 /// state.
@@ -685,29 +687,24 @@ where
                 let Some(text) = press.typed() else {
                     return Outcome::passed();
                 };
-                let to = search(
-                    &EveryItemTakesCursor(rows),
-                    state.typeahead.push(text, press.now),
-                    at,
-                );
+                let query = state.typeahead.push(text, press.now);
+                let to = find(rows, query, at, Policy::MENU.disabled);
                 Outcome {
                     effects: self.move_to(rows, popup, depth, to, true),
                     ..Outcome::taken()
                 }
             }
-            key if plain && is_navigation(key) => {
-                state.typeahead.clear();
-                Outcome {
-                    effects: self.move_to(
-                        rows,
-                        popup,
-                        depth,
-                        step(key, at, rows.len(), page),
-                        true,
-                    ),
-                    ..Outcome::taken()
+            key if plain => match navigation(key, page) {
+                Some(to) => {
+                    state.typeahead.clear();
+                    let to = Policy::MENU.land(rows, at, &to);
+                    Outcome {
+                        effects: self.move_to(rows, popup, depth, to, true),
+                        ..Outcome::taken()
+                    }
                 }
-            }
+                None => Outcome::passed(),
+            },
             _ => Outcome::passed(),
         }
     }
@@ -1262,45 +1259,18 @@ fn find_in_whole_tree<'a, C: MenuCollection + ?Sized>(
         .find_map(|submenu| find_in_whole_tree(submenu, key))
 }
 
-fn is_navigation(key: KeyName<'_>) -> bool {
-    matches!(
-        key,
-        KeyName::Up
-            | KeyName::Down
-            | KeyName::Home
-            | KeyName::End
-            | KeyName::PageUp
-            | KeyName::PageDown
-    )
-}
-
-fn step(key: KeyName<'_>, at: Option<usize>, n: usize, page: NonZeroUsize) -> Option<usize> {
-    let last = n.checked_sub(1)?;
-    Some(match (key, at) {
-        (KeyName::Home, _) | (KeyName::Down | KeyName::PageDown, None) => 0,
-        (KeyName::End, _) | (KeyName::Up | KeyName::PageUp, None) => last,
-        (KeyName::Down, Some(i)) => (i + 1) % n,
-        (KeyName::Up, Some(i)) => (i + last) % n,
-        (KeyName::PageDown, Some(i)) => (i + page.get()).min(last),
-        (KeyName::PageUp, Some(i)) => i.saturating_sub(page.get()),
+fn navigation<K>(key: KeyName<'_>, page: NonZeroUsize) -> Option<Navigation<K>> {
+    let page = |direction| Navigation::Page {
+        direction,
+        stride: page,
+    };
+    Some(match key {
+        KeyName::Up => Navigation::Previous,
+        KeyName::Down => Navigation::Next,
+        KeyName::Home => Navigation::First,
+        KeyName::End => Navigation::Last,
+        KeyName::PageUp => page(Direction::Backward),
+        KeyName::PageDown => page(Direction::Forward),
         _ => return None,
     })
-}
-
-struct EveryItemTakesCursor<'a, C: ?Sized>(&'a C);
-
-impl<C: Collection + ?Sized> Collection for EveryItemTakesCursor<'_, C> {
-    type Key = C::Key;
-
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    fn key(&self, index: usize) -> C::Key {
-        self.0.key(index)
-    }
-
-    fn label(&self, index: usize) -> Cow<'_, str> {
-        self.0.label(index)
-    }
 }

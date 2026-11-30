@@ -16,7 +16,7 @@ use std::hash::Hash;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use crate::listbox::{self, Edge};
+use crate::nav::Policy;
 use crate::popup::{
     self, Change, CloseReason, Opener, OpeningKey, Popup, PopupKind, PopupPolicy, Session,
 };
@@ -1008,15 +1008,8 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
     ) -> Outcome<K> {
         let view = self.presentation(rows, popup);
         let from = view.highlighted();
-        let to = match (from, to) {
-            (None, Navigation::Page { direction, .. }) => match direction {
-                Direction::Forward => Navigation::First,
-                Direction::Backward => Navigation::Last,
-            },
-            (_, to) => to,
-        };
         let listed = Projected { rows, view: &view };
-        let target = listbox::resolve_move(&listed, from, &to, Edge::Wrap);
+        let target = Policy::COMBOBOX.land(&listed, from, &to);
         let mut out = Outcome::new(true);
         let (Some(index), Some(open)) = (target, self.one_open.as_mut()) else {
             return out;

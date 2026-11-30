@@ -156,3 +156,65 @@ fn navigating_to_the_fallback_row_reports_that_the_cursor_was_stored() {
     );
     assert!(second.handled && !second.changes.active);
 }
+
+#[test]
+fn a_clamped_down_on_the_last_row_reads_no_more_rows_on_a_long_list_than_on_a_short_one() {
+    use std::borrow::Cow;
+    use std::cell::Cell;
+    use ui_behaviors::listbox::Input;
+    use ui_behaviors::{Collection, Navigation, NavigationSelection};
+
+    struct OnlyTheLastEnabled {
+        len: usize,
+        disabled_reads: Cell<usize>,
+    }
+
+    impl Collection for OnlyTheLastEnabled {
+        type Key = usize;
+        fn len(&self) -> usize {
+            self.len
+        }
+        fn key(&self, index: usize) -> usize {
+            index
+        }
+        fn label(&self, _: usize) -> Cow<'_, str> {
+            Cow::Borrowed("row")
+        }
+        fn disabled(&self, index: usize) -> bool {
+            self.disabled_reads.set(self.disabled_reads.get() + 1);
+            index + 1 < self.len
+        }
+        fn index_of(&self, key: &usize) -> Option<usize> {
+            (*key < self.len).then_some(*key)
+        }
+    }
+
+    let reads_for_down_on_the_last_row = |len: usize| {
+        let rows = OnlyTheLastEnabled {
+            len,
+            disabled_reads: Cell::new(0),
+        };
+        let mut lb = Listbox::none().with_edge(Edge::Clamp);
+        let to_the_end = lb.apply(
+            &rows,
+            Input::Navigate {
+                to: Navigation::To(len - 1),
+                selection: NavigationSelection::Preserve,
+            },
+        );
+        assert!(to_the_end.handled, "moved to the last row");
+        rows.disabled_reads.set(0);
+        let out = lb.on_key(&rows, &press(KeyName::Down, PLAIN, 0.0), PAGE);
+        let reads = rows.disabled_reads.get();
+        assert!(
+            out.handled && !out.changes.any(),
+            "down stays on the last row"
+        );
+        assert_eq!(lb.active(&rows), Some(len - 1));
+        reads
+    };
+    assert_eq!(
+        reads_for_down_on_the_last_row(4096),
+        reads_for_down_on_the_last_row(64)
+    );
+}
