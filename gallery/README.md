@@ -32,18 +32,25 @@ On the web the side column makes a variant's report when the variant is first sh
 | Group | Story | Variants |
 | --- | --- | --- |
 | Navigation | Tabs | Automatic, Manual, Right to left, Vertical |
+| Navigation | Toolbar | Formatting, Right to left, Vertical |
 | Inputs | Slider | Volume, Price range, Right to left |
+| Inputs | Number input | Quantity, Amount, German amount |
 | Inputs | Combobox | Strict, Inline completion |
 | Inputs | Select | Coffee, Sold out value |
+| Inputs | Radio group | Delivery, Right to left |
+| Inputs | Segmented control | Horizontal, Vertical |
 | Lists | Native listbox | Single, Banana selected |
 | Lists | Virtual listbox | Single, Multiple |
 | Lists | Tree | Single, Multiple, Right to left, Checkboxes, Ten thousand rows |
+| Lists | Data grid | Sheet, Seats, Right to left |
 | Menus | Menu button | Left to right, Right to left |
 | Menus | Context menu | Over an area |
 | Overlays | Dialog | Dialog, Alert dialog, Select inside |
 | Overlays | Popover | Flow |
 | Overlays | Tooltip | Two triggers |
 | Layout | Splitter | Editor, Right to left, Stacked |
+| Disclosure | Accordion | Single, Multiple, One always open |
+| Disclosure | Collapsible | Order details |
 
 A story starts on its first variant. The tree's shared drive loads its files about a second after it opens, and its Finish, Fail and Unload buttons drive the load by hand.
 

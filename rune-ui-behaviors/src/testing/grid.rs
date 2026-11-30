@@ -1,0 +1,1195 @@
+use rune::{Key, Mods, PhysicalInput, Runtime};
+use serde_json::Value;
+
+use super::overlay::PatternRun;
+use super::{PatternError, PatternReport, actions, bounds, middle, new_words, states};
+
+/// A data grid between two focusable sentinels, checked through the keyboard, the pointer and
+/// the accessibility tree. Expected values come from the fixture's cells and the rules of the
+/// WAI-ARIA grid pattern, with vercel's keys for the rectangle selection; never from
+/// `ui-behaviors`.
+///
+/// After every key press and release, and every pointer press and release, the check reads the
+/// whole grid: its role, name, counts and `multiselectable`, which element has focus, each row's
+/// role and row index, its cells laid out in the layout direction, and each cell's role, name,
+/// row and column index, disabled state, selected state, Click action, that it reads as one
+/// node, and whether it is the active descendant. After a key that moves the active cell or the
+/// range's far corner, that cell shows inside the grid's view.
+#[derive(Clone, Debug)]
+pub struct GridPattern {
+    /// The `grid` element, the one Tab stop. It scrolls and shows fewer rows than it has, with
+    /// every column showing, so the check sees each key reveal the cell it lands on. The check
+    /// turns the wheel over it before it presses a cell out of view.
+    pub grid_key: String,
+    /// The grid's accessible name.
+    pub name: String,
+    /// A focusable control before the grid, where the check starts.
+    pub before_key: String,
+    /// The control after the grid, where Tab out of it lands.
+    pub after_key: String,
+    /// The cells at first, row by row. Every row has the same number of cells, at least two
+    /// rows of at least two. Names are unique, and nothing starts selected. The check needs at
+    /// least two enabled cells, at least one disabled cell, a column with no disabled cell for
+    /// the Page keys, and an enabled cell with a cell after it in its row and one below it in
+    /// its column for the selection.
+    pub rows: Vec<Vec<ExpectedCell>>,
+    /// How cells are selected.
+    pub selection: ExpectedGridSelection,
+    /// Laid out right to left: Left goes toward the last column.
+    pub rtl: bool,
+    /// How many rows Page Up and Page Down move. At least one.
+    pub page_rows: usize,
+    /// Named by how many keys reached the app's key handler around the grid: the keys the grid
+    /// passed on.
+    pub app_keys_key: String,
+}
+
+/// One cell as the user should meet it.
+#[derive(Clone, Debug)]
+pub struct ExpectedCell {
+    /// The cell's accessible name.
+    pub name: String,
+    /// `false` for a cell that reads as disabled, takes no focus and is never selected.
+    pub enabled: bool,
+}
+
+impl ExpectedCell {
+    /// An enabled cell.
+    pub fn new(name: &str) -> Self {
+        ExpectedCell {
+            name: name.to_owned(),
+            enabled: true,
+        }
+    }
+
+    /// The same cell, disabled.
+    pub fn disabled(mut self) -> Self {
+        self.enabled = false;
+        self
+    }
+}
+
+/// How the user selects cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExpectedGridSelection {
+    /// Cells carry no selected state, and Shift with a key moves as the key alone does.
+    None,
+    /// A rectangle by Shift with the keys and a press, and the grid says `multiselectable`.
+    Rectangle,
+}
+
+const FRAME: f64 = 1.0 / 60.0;
+const PLAIN: Mods = Mods {
+    shift: false,
+    ctrl: false,
+    alt: false,
+    cmd: false,
+    logo: false,
+};
+const SHIFT: Mods = Mods {
+    shift: true,
+    ..PLAIN
+};
+const ALT: Mods = Mods { alt: true, ..PLAIN };
+/// Control on macOS, which Rune sends without `cmd`.
+const CONTROL: Mods = Mods {
+    ctrl: true,
+    ..PLAIN
+};
+const PRIMARY: Mods = Mods {
+    cmd: true,
+    logo: cfg!(target_os = "macos"),
+    ..PLAIN
+};
+const SHIFT_PRIMARY: Mods = Mods {
+    shift: true,
+    ..PRIMARY
+};
+const SHIFT_CONTROL: Mods = Mods {
+    shift: true,
+    ..CONTROL
+};
+const EDGE_SLACK: f32 = 1.0;
+const WHEEL_TURNS: usize = 12;
+
+type Step<T = ()> = Result<T, PatternError>;
+type At = (usize, usize);
+
+pub(super) fn check<S: 'static>(rt: &mut Runtime<S>, p: &GridPattern) -> Step<PatternReport> {
+    let mut c = GridCheck::new(rt, p);
+    c.start()?;
+    c.tab_stop()?;
+    c.arrows()?;
+    c.grid_ends()?;
+    c.pointer()?;
+    c.pages()?;
+    match p.selection {
+        ExpectedGridSelection::Rectangle => c.rectangle()?,
+        ExpectedGridSelection::None => c.no_selection()?,
+    }
+    c.passes()?;
+    c.run.report.result()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Toward {
+    Up,
+    Down,
+    PreviousColumn,
+    NextColumn,
+}
+
+impl Toward {
+    fn rows_and_columns(self) -> (isize, isize) {
+        match self {
+            Toward::Up => (-1, 0),
+            Toward::Down => (1, 0),
+            Toward::PreviousColumn => (0, -1),
+            Toward::NextColumn => (0, 1),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Goal {
+    Step(Toward),
+    Edge(Toward),
+    RowStart,
+    RowEnd,
+    First,
+    Last,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Corners {
+    anchor: At,
+    far_corner: At,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AppHandler {
+    SeesKey,
+    SeesNothing,
+}
+
+struct Model {
+    cells: Vec<Vec<ExpectedCell>>,
+    rtl: bool,
+    active: At,
+    range: Option<Corners>,
+}
+
+impl Model {
+    fn rows(&self) -> usize {
+        self.cells.len()
+    }
+
+    fn columns(&self) -> usize {
+        self.cells[0].len()
+    }
+
+    fn enabled(&self, (r, c): At) -> bool {
+        self.cells[r][c].enabled
+    }
+
+    fn name(&self, (r, c): At) -> &str {
+        &self.cells[r][c].name
+    }
+
+    fn all(&self) -> Vec<At> {
+        (0..self.rows())
+            .flat_map(|r| (0..self.columns()).map(move |c| (r, c)))
+            .collect()
+    }
+
+    fn first(&self) -> At {
+        self.all()
+            .into_iter()
+            .find(|&at| self.enabled(at))
+            .expect("an enabled cell")
+    }
+
+    fn last(&self) -> At {
+        self.all()
+            .into_iter()
+            .rev()
+            .find(|&at| self.enabled(at))
+            .expect("an enabled cell")
+    }
+
+    fn toward(&self, key: &Key) -> Toward {
+        match (key, self.rtl) {
+            (Key::Right, false) | (Key::Left, true) => Toward::NextColumn,
+            _ => Toward::PreviousColumn,
+        }
+    }
+
+    fn inside(&self, r: isize, c: isize) -> bool {
+        (0..self.rows() as isize).contains(&r) && (0..self.columns() as isize).contains(&c)
+    }
+
+    fn moved(&self, goal: Goal) -> At {
+        let (r, c) = self.active;
+        let row_ends = |from: isize, step: isize| {
+            let mut at = from;
+            let mut found = None;
+            while (0..self.columns() as isize).contains(&at) {
+                if self.enabled((r, at as usize)) {
+                    found = Some((r, at as usize));
+                    break;
+                }
+                at += step;
+            }
+            found.unwrap_or(self.active)
+        };
+        match goal {
+            Goal::Step(toward) | Goal::Edge(toward) => {
+                let (dr, dc) = toward.rows_and_columns();
+                let (mut nr, mut nc) = (r as isize + dr, c as isize + dc);
+                while self.inside(nr, nc) {
+                    if self.enabled((nr as usize, nc as usize)) {
+                        return (nr as usize, nc as usize);
+                    }
+                    nr += dr;
+                    nc += dc;
+                }
+                self.active
+            }
+            Goal::RowStart => row_ends(0, 1),
+            Goal::RowEnd => row_ends(self.columns() as isize - 1, -1),
+            Goal::First => self.first(),
+            Goal::Last => self.last(),
+        }
+    }
+
+    fn by_place_including_disabled(&self, goal: Goal) -> At {
+        let (r, c) = self.range.map_or(self.active, |range| range.far_corner);
+        let (last_r, last_c) = (self.rows() - 1, self.columns() - 1);
+        let clamp = |v: isize, last: usize| v.clamp(0, last as isize) as usize;
+        match goal {
+            Goal::Step(toward) => {
+                let (dr, dc) = toward.rows_and_columns();
+                (
+                    clamp(r as isize + dr, last_r),
+                    clamp(c as isize + dc, last_c),
+                )
+            }
+            Goal::Edge(Toward::Up) => (0, c),
+            Goal::Edge(Toward::Down) => (last_r, c),
+            Goal::Edge(Toward::PreviousColumn) => (r, 0),
+            Goal::Edge(Toward::NextColumn) => (r, last_c),
+            Goal::RowStart => (r, 0),
+            Goal::RowEnd => (r, last_c),
+            Goal::First => (0, 0),
+            Goal::Last => (last_r, last_c),
+        }
+    }
+
+    fn selected(&self, (r, c): At) -> bool {
+        let Some(Corners {
+            anchor: (r1, c1),
+            far_corner: (r2, c2),
+        }) = self.range
+        else {
+            return false;
+        };
+        (r1.min(r2)..=r1.max(r2)).contains(&r)
+            && (c1.min(c2)..=c1.max(c2)).contains(&c)
+            && self.enabled((r, c))
+    }
+
+    fn rows_and_columns_selected_or_active_cell(&self) -> (usize, usize, usize, usize) {
+        let selected: Vec<At> = self
+            .all()
+            .into_iter()
+            .filter(|&at| self.selected(at))
+            .collect();
+        if selected.is_empty() {
+            let (r, c) = self.active;
+            return (r, c, r, c);
+        }
+        let rows = selected.iter().map(|&(r, _)| r);
+        let columns = selected.iter().map(|&(_, c)| c);
+        (
+            rows.clone().min().unwrap_or_default(),
+            columns.clone().min().unwrap_or_default(),
+            rows.max().unwrap_or_default(),
+            columns.max().unwrap_or_default(),
+        )
+    }
+
+    fn words(&self) -> String {
+        let (top, left, bottom, right) = self.rows_and_columns_selected_or_active_cell();
+        let (rows, columns) = (bottom - top + 1, right - left + 1);
+        let plural = |n: usize, one: &str| match n {
+            1 => format!("1 {one}"),
+            n => format!("{n} {one}s"),
+        };
+        match (rows, columns) {
+            (1, 1) => "1 cell selected".to_owned(),
+            _ => format!(
+                "{} by {} selected",
+                plural(rows, "row"),
+                plural(columns, "column")
+            ),
+        }
+    }
+}
+
+struct GridCheck<'a, 'p, S: 'static> {
+    run: PatternRun<'a, S>,
+    p: &'p GridPattern,
+    model: Model,
+    app_keys: u64,
+}
+
+impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
+    fn new(rt: &'a mut Runtime<S>, p: &'p GridPattern) -> Self {
+        let columns = p.rows.first().map_or(0, Vec::len);
+        assert!(
+            p.rows.len() >= 2 && columns >= 2,
+            "the fixture has at least two rows of at least two cells"
+        );
+        assert!(
+            p.rows.iter().all(|r| r.len() == columns),
+            "every row of the fixture has {columns} cells"
+        );
+        let mut names = std::collections::HashSet::new();
+        for cell in p.rows.iter().flatten() {
+            assert!(
+                names.insert(&cell.name),
+                "the fixture names {} twice",
+                cell.name
+            );
+        }
+        assert!(p.page_rows >= 1, "the fixture's page is at least one row");
+        let mut model = Model {
+            cells: p.rows.clone(),
+            rtl: p.rtl,
+            active: (0, 0),
+            range: None,
+        };
+        model.active = model.first();
+        GridCheck {
+            run: PatternRun::new(rt),
+            p,
+            model,
+            app_keys: 0,
+        }
+    }
+
+    fn rectangle_mode(&self) -> bool {
+        self.p.selection == ExpectedGridSelection::Rectangle
+    }
+
+    fn check_whole_grid_returning_said(
+        &mut self,
+        step: &str,
+        tree: &Value,
+        focus: &str,
+        said: Option<String>,
+        before: &str,
+    ) -> Step<String> {
+        let grid = self.run.keyed(step, tree, &self.p.grid_key)?.clone();
+        let m = &self.model;
+        let header = (
+            grid["role"].as_str().unwrap_or_default().to_owned(),
+            grid["name"].as_str().unwrap_or_default().to_owned(),
+            grid["rowCount"].as_u64(),
+            grid["columnCount"].as_u64(),
+            states(&grid).contains(&"multiselectable"),
+        );
+        let want = (
+            "grid".to_owned(),
+            self.p.name.clone(),
+            Some(m.rows() as u64),
+            Some(m.columns() as u64),
+            self.rectangle_mode(),
+        );
+        self.run.check(
+            &format!("{step}: the grid's role, name, row and column count, multiselectable"),
+            want,
+            header,
+        )?;
+        let focused: Vec<Option<String>> = self
+            .run
+            .rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.focused)
+            .map(|e| e.key)
+            .collect();
+        self.run.check(
+            &format!("{step}: focus"),
+            vec![Some(focus.to_owned())],
+            focused,
+        )?;
+        let rows: Vec<Value> = grid["children"].as_array().cloned().unwrap_or_default();
+        self.run.check(
+            &format!("{step}: the grid's rows are its children"),
+            m.rows(),
+            rows.len(),
+        )?;
+        let mut active_key = None;
+        for (r, line) in rows.iter().enumerate() {
+            let row_state = (
+                line["role"].as_str().unwrap_or_default().to_owned(),
+                line["rowIndex"].as_u64(),
+                states(line).iter().any(|s| s.contains("selected")),
+            );
+            self.run.check(
+                &format!("{step}: row {}: role, row index, no selected state", r + 1),
+                ("row".to_owned(), Some(r as u64 + 1), false),
+                row_state,
+            )?;
+            let cells: Vec<Value> = line["children"].as_array().cloned().unwrap_or_default();
+            self.run.check(
+                &format!("{step}: row {}: its cells", r + 1),
+                self.model.columns(),
+                cells.len(),
+            )?;
+            let lefts: Vec<f32> = cells.iter().map(|cell| bounds(cell)[0]).collect();
+            let laid_out = lefts.windows(2).all(|pair| match self.p.rtl {
+                false => pair[0] < pair[1],
+                true => pair[0] > pair[1],
+            });
+            self.run.check(
+                &format!(
+                    "{step}: row {}: its cells laid out {}",
+                    r + 1,
+                    if self.p.rtl {
+                        "right to left"
+                    } else {
+                        "left to right"
+                    }
+                ),
+                true,
+                laid_out,
+            )?;
+            for (c, cell) in cells.iter().enumerate() {
+                let m = &self.model;
+                let at = (r, c);
+                let st = states(cell);
+                let selected = match self.p.selection {
+                    ExpectedGridSelection::None => (false, false),
+                    ExpectedGridSelection::Rectangle => (m.selected(at), !m.selected(at)),
+                };
+                let want = (
+                    "grid-cell".to_owned(),
+                    m.name(at).to_owned(),
+                    Some(r as u64 + 1),
+                    Some(c as u64 + 1),
+                    !m.enabled(at),
+                    selected,
+                    m.enabled(at),
+                    0,
+                );
+                let seen = (
+                    cell["role"].as_str().unwrap_or_default().to_owned(),
+                    cell["name"].as_str().unwrap_or_default().to_owned(),
+                    cell["rowIndex"].as_u64(),
+                    cell["columnIndex"].as_u64(),
+                    st.contains(&"disabled"),
+                    (st.contains(&"selected"), st.contains(&"unselected")),
+                    actions(cell).contains(&"click"),
+                    cell["children"].as_array().map_or(0, Vec::len),
+                );
+                self.run.check(
+                    &format!(
+                        "{step}: {}: role, name, row and column index, disabled, selected and \
+                         unselected, Click, no child nodes",
+                        m.name(at)
+                    ),
+                    want,
+                    seen,
+                )?;
+                if at == self.model.active {
+                    active_key = cell["key"].as_str().map(str::to_owned);
+                }
+            }
+        }
+        self.run.check(
+            &format!(
+                "{step}: the active descendant is {}",
+                self.model.name(self.model.active)
+            ),
+            active_key,
+            grid["activeDescendant"].as_str().map(str::to_owned),
+        )?;
+        let app_keys = self.run.presses(step, tree, &self.p.app_keys_key)?;
+        self.run.check(
+            &format!("{step}: keys that reached the app"),
+            self.app_keys,
+            app_keys,
+        )?;
+        let now = super::said(tree);
+        let new = new_words(now.clone(), before);
+        self.run
+            .check(&format!("{step}: what was said"), said, new)?;
+        Ok(now)
+    }
+
+    fn said_now(&mut self, step: &str) -> Step<String> {
+        Ok(super::said(&self.run.settle(step)?))
+    }
+
+    fn key(
+        &mut self,
+        step: &str,
+        key: Key,
+        mods: Mods,
+        said: Option<String>,
+        app: AppHandler,
+    ) -> Step {
+        let focus = self.focus_key();
+        let before = self.said_now(step)?;
+        let tree = self.run.key(step, key.clone(), mods)?;
+        if app == AppHandler::SeesKey {
+            self.app_keys += 1;
+        }
+        let focus = self.focus_after(&focus, &key, mods);
+        let before = self.check_whole_grid_returning_said(
+            &format!("{step}: press"),
+            &tree,
+            &focus,
+            said,
+            &before,
+        )?;
+        let tree = self.run.key_up(step, key, mods)?;
+        self.check_whole_grid_returning_said(
+            &format!("{step}: release"),
+            &tree,
+            &focus,
+            None,
+            &before,
+        )?;
+        Ok(())
+    }
+
+    fn focus_key(&self) -> String {
+        self.run
+            .rt
+            .elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key)
+            .unwrap_or_default()
+    }
+
+    fn focus_after(&self, from: &str, key: &Key, mods: Mods) -> String {
+        let grid = self.p.grid_key.as_str();
+        match (key, from, mods.shift) {
+            (Key::Tab, f, false) if f == self.p.before_key => grid.to_owned(),
+            (Key::Tab, f, false) if f == grid => self.p.after_key.clone(),
+            (Key::Tab, f, true) if f == self.p.after_key => grid.to_owned(),
+            (Key::Tab, f, true) if f == grid => self.p.before_key.clone(),
+            _ => from.to_owned(),
+        }
+    }
+
+    fn go(&mut self, step: &str, key: Key, mods: Mods, goal: Goal) -> Step {
+        self.model.active = self.model.moved(goal);
+        self.model.range = None;
+        self.key(step, key, mods, None, AppHandler::SeesNothing)?;
+        self.shows(step, self.model.active)
+    }
+
+    fn extend(&mut self, step: &str, key: Key, mods: Mods, goal: Goal) -> Step {
+        let before = self.model.range;
+        let anchor = before.map_or(self.model.active, |range| range.anchor);
+        let to = self.model.by_place_including_disabled(goal);
+        self.model.range = (to != anchor).then_some(Corners {
+            anchor,
+            far_corner: to,
+        });
+        let said = (self.model.range != before).then(|| self.model.words());
+        self.key(step, key, mods, said, AppHandler::SeesNothing)?;
+        self.shows(step, to)
+    }
+
+    fn span(&mut self, step: &str, key: Key, mods: Mods, range: Corners) -> Step {
+        let before = self.model.range;
+        self.model.range = Some(range);
+        let said = (self.model.range != before).then(|| self.model.words());
+        self.key(step, key, mods, said, AppHandler::SeesNothing)
+    }
+
+    fn view_and_cell(&mut self, step: &str, at: At) -> Step<(Value, [f32; 4], [f32; 4])> {
+        let tree = self.run.settle(step)?;
+        let grid = self.run.keyed(step, &tree, &self.p.grid_key)?.clone();
+        let name = self.model.name(at).to_owned();
+        let found = super::all(&grid, |n| {
+            n["role"] == "grid-cell" && n["name"] == name.as_str()
+        });
+        self.run
+            .check(&format!("{step}: one cell named {name}"), 1, found.len())?;
+        let cell = bounds(found[0]);
+        Ok((tree, bounds(&grid), cell))
+    }
+
+    fn inside([_, top, _, height]: [f32; 4], [_, y, _, h]: [f32; 4]) -> bool {
+        y >= top - EDGE_SLACK && y + h <= top + height + EDGE_SLACK
+    }
+
+    fn shows(&mut self, step: &str, at: At) -> Step {
+        let (_, view, cell) = self.view_and_cell(step, at)?;
+        self.run.check(
+            &format!(
+                "{step}: {} shows inside the grid's view at {view:?}, at {cell:?}",
+                self.model.name(at)
+            ),
+            true,
+            Self::inside(view, cell),
+        )
+    }
+
+    fn wheel_into_view(&mut self, step: &str, at: At) -> Step<(Value, [f32; 4])> {
+        for _ in 0..WHEEL_TURNS {
+            let (tree, view, cell) = self.view_and_cell(step, at)?;
+            if Self::inside(view, cell) {
+                return Ok((tree, cell));
+            }
+            let (x, y) = middle(view);
+            let (_, aim) = middle(cell);
+            self.run.rt.wheel(x, y, y - aim);
+            self.run.rt.frame(FRAME);
+        }
+        let (tree, view, cell) = self.view_and_cell(step, at)?;
+        self.run.check(
+            &format!(
+                "{step}: the wheel brings {} inside the grid's view at {view:?}",
+                self.model.name(at)
+            ),
+            true,
+            Self::inside(view, cell),
+        )?;
+        Ok((tree, cell))
+    }
+
+    /// Pointer down focuses the grid, and the press runs on release, so the active cell and the
+    /// range change only then, to `active` and `range`.
+    fn click(
+        &mut self,
+        step: &str,
+        at: At,
+        held: Mods,
+        active: At,
+        range: Option<Corners>,
+    ) -> Step {
+        let (tree, cell) = self.wheel_into_view(step, at)?;
+        let (x, y) = middle(cell);
+        let before = super::said(&tree);
+        let rt = &mut *self.run.rt;
+        rt.physical_input(PhysicalInput::Modifiers(held));
+        rt.frame(FRAME);
+        rt.pointer_move(x, y);
+        rt.frame(FRAME);
+        rt.pointer_down(x, y);
+        rt.frame(FRAME);
+        let grid = self.p.grid_key.clone();
+        let tree = self.run.settle(step)?;
+        let before = self.check_whole_grid_returning_said(
+            &format!("{step}: pointer down"),
+            &tree,
+            &grid,
+            None,
+            &before,
+        )?;
+        self.model.active = active;
+        self.model.range = range;
+        self.run.rt.pointer_up(x, y);
+        self.run.rt.frame(FRAME);
+        let tree = self.run.settle(step)?;
+        self.check_whole_grid_returning_said(
+            &format!("{step}: pointer up"),
+            &tree,
+            &grid,
+            None,
+            &before,
+        )?;
+        self.run.rt.physical_input(PhysicalInput::Modifiers(PLAIN));
+        self.run.rt.frame(FRAME);
+        self.run
+            .focused(&format!("{step}: a press shows no ring"), &grid, false)
+    }
+
+    fn start(&mut self) -> Step {
+        let step = "start";
+        let tree = self.run.focus(step, &self.p.before_key)?;
+        let before = super::said(&tree);
+        self.check_whole_grid_returning_said(
+            &format!("{step}: the first enabled cell is the active descendant"),
+            &tree,
+            &self.p.before_key,
+            None,
+            &before,
+        )?;
+        let last_row = (self.model.rows() - 1, 0);
+        let (_, view, cell) = self.view_and_cell(step, last_row)?;
+        self.run.check(
+            &format!("{step}: the fixture's grid scrolls, its last row below its view"),
+            true,
+            !Self::inside(view, cell),
+        )
+    }
+
+    fn tab_stop(&mut self) -> Step {
+        let step = "tab_stop";
+        self.key(
+            &format!("{step}: Tab enters the grid"),
+            Key::Tab,
+            PLAIN,
+            None,
+            AppHandler::SeesNothing,
+        )?;
+        self.run.focused(
+            &format!("{step}: Tab shows the ring"),
+            &self.p.grid_key,
+            true,
+        )?;
+        let ahead = if self.p.rtl { Key::Left } else { Key::Right };
+        let first = self.model.active;
+        let (name, key, mods, goal) = [
+            ("Down", Key::Down, PLAIN, Goal::Step(Toward::Down)),
+            ("ahead", ahead, PLAIN, Goal::Step(Toward::NextColumn)),
+            ("⌘+End", Key::End, PRIMARY, Goal::Last),
+        ]
+        .into_iter()
+        .find(|&(.., goal)| self.model.moved(goal) != first)
+        .expect("two enabled cells");
+        self.go(
+            &format!("{step}: {name} leaves the first cell"),
+            key,
+            mods,
+            goal,
+        )?;
+        self.key(
+            &format!("{step}: Tab leaves: one Tab stop"),
+            Key::Tab,
+            PLAIN,
+            None,
+            AppHandler::SeesKey,
+        )?;
+        self.key(
+            &format!("{step}: Shift+Tab comes back"),
+            Key::Tab,
+            SHIFT,
+            None,
+            AppHandler::SeesNothing,
+        )?;
+        self.key(
+            &format!("{step}: Shift+Tab leaves"),
+            Key::Tab,
+            SHIFT,
+            None,
+            AppHandler::SeesKey,
+        )?;
+        self.key(
+            &format!("{step}: Tab comes back to the cell it left"),
+            Key::Tab,
+            PLAIN,
+            None,
+            AppHandler::SeesNothing,
+        )
+    }
+
+    fn arrows(&mut self) -> Step {
+        let step = "arrows";
+        let (rows, columns) = (self.model.rows(), self.model.columns());
+        self.go(&format!("{step}: End"), Key::End, PLAIN, Goal::RowEnd)?;
+        self.go(&format!("{step}: Home"), Key::Home, PLAIN, Goal::RowStart)?;
+        for key in [Key::Right, Key::Left] {
+            for _ in 0..columns {
+                let toward = self.model.toward(&key);
+                self.go(
+                    &format!("{step}: {key:?}"),
+                    key.clone(),
+                    PLAIN,
+                    Goal::Step(toward),
+                )?;
+            }
+        }
+        for (key, toward) in [(Key::Down, Toward::Down), (Key::Up, Toward::Up)] {
+            for _ in 0..rows {
+                self.go(
+                    &format!("{step}: {key:?}"),
+                    key.clone(),
+                    PLAIN,
+                    Goal::Step(toward),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn grid_ends(&mut self) -> Step {
+        let step = "grid_ends";
+        let keys = [
+            (Key::End, Goal::Last, "End"),
+            (Key::Home, Goal::First, "Home"),
+        ];
+        let mut modifiers = vec![("⌘", PRIMARY)];
+        if cfg!(target_os = "macos") {
+            modifiers.push(("Control", CONTROL));
+        }
+        for (modifier, held) in modifiers {
+            let order = if self.model.active == self.model.first() {
+                [0, 1]
+            } else {
+                [1, 0]
+            };
+            for i in order.into_iter().chain(order) {
+                let (key, goal, name) = keys[i].clone();
+                self.go(&format!("{step}: {modifier}+{name}"), key, held, goal)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn pointer(&mut self) -> Step {
+        let step = "pointer";
+        let before_key = self.p.before_key.clone();
+        self.run.focus(step, &before_key)?;
+        let target = self
+            .model
+            .all()
+            .into_iter()
+            .rev()
+            .find(|&at| self.model.enabled(at) && at != self.model.active)
+            .expect("two enabled cells");
+        self.click(
+            &format!("{step}: a press from outside"),
+            target,
+            PLAIN,
+            target,
+            None,
+        )?;
+        let disabled = self
+            .model
+            .all()
+            .into_iter()
+            .find(|&at| !self.model.enabled(at))
+            .expect("the fixture has a disabled cell");
+        self.click(
+            &format!("{step}: a press on a disabled cell changes no cell state"),
+            disabled,
+            PLAIN,
+            target,
+            None,
+        )?;
+        let other = self.model.first();
+        let (active, range) = match self.rectangle_mode() {
+            true => (
+                target,
+                Some(Corners {
+                    anchor: target,
+                    far_corner: other,
+                }),
+            ),
+            false => (other, None),
+        };
+        self.click(
+            &format!(
+                "{step}: Shift+press selects from the active cell, or moves without selection"
+            ),
+            other,
+            SHIFT,
+            active,
+            range,
+        )?;
+        let last = if self.rectangle_mode() { other } else { target };
+        self.click(&format!("{step}: a plain press"), last, PLAIN, last, None)
+    }
+
+    fn pages(&mut self) -> Step {
+        let step = "pages";
+        let column = (0..self.model.columns())
+            .find(|&c| (0..self.model.rows()).all(|r| self.model.enabled((r, c))))
+            .expect("the fixture has a column with no disabled cell");
+        let top = (0, column);
+        self.click(
+            &format!("{step}: press the column's top"),
+            top,
+            PLAIN,
+            top,
+            None,
+        )?;
+        let last = self.model.rows() - 1;
+        let page = self.p.page_rows;
+        for (key, down) in [(Key::PageDown, true), (Key::PageUp, false)] {
+            let walks = last.div_ceil(page) + 1;
+            for _ in 0..walks {
+                let (r, c) = self.model.active;
+                let to = if down {
+                    (r + page).min(last)
+                } else {
+                    r.saturating_sub(page)
+                };
+                self.model.active = (to, c);
+                let step = format!("{step}: {key:?} to row {}", to + 1);
+                self.key(&step, key.clone(), PLAIN, None, AppHandler::SeesNothing)?;
+                self.shows(&step, (to, c))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn rectangle(&mut self) -> Step {
+        let step = "rectangle";
+        let m = &self.model;
+        let start = m
+            .all()
+            .into_iter()
+            .find(|&(r, c)| m.enabled((r, c)) && r + 1 < m.rows() && c + 1 < m.columns())
+            .expect("an enabled cell with a cell after it and one below it");
+        self.click(
+            &format!("{step}: press the start"),
+            start,
+            PLAIN,
+            start,
+            None,
+        )?;
+        let (ahead, back) = if self.p.rtl {
+            (Key::Left, Key::Right)
+        } else {
+            (Key::Right, Key::Left)
+        };
+        let mut extends = vec![
+            (
+                format!("Shift+{ahead:?}"),
+                ahead.clone(),
+                SHIFT,
+                Goal::Step(Toward::NextColumn),
+            ),
+            (
+                format!("Shift+{back:?} back onto the anchor"),
+                back.clone(),
+                SHIFT,
+                Goal::Step(Toward::PreviousColumn),
+            ),
+            (
+                format!("Shift+{ahead:?} again"),
+                ahead.clone(),
+                SHIFT,
+                Goal::Step(Toward::NextColumn),
+            ),
+            (
+                "Shift+Down".into(),
+                Key::Down,
+                SHIFT,
+                Goal::Step(Toward::Down),
+            ),
+            (
+                format!("Shift+{back:?}"),
+                back.clone(),
+                SHIFT,
+                Goal::Step(Toward::PreviousColumn),
+            ),
+            (
+                format!("Shift+{back:?}"),
+                back.clone(),
+                SHIFT,
+                Goal::Step(Toward::PreviousColumn),
+            ),
+            ("Shift+Up".into(), Key::Up, SHIFT, Goal::Step(Toward::Up)),
+            (
+                "⌘+Shift+Down".into(),
+                Key::Down,
+                SHIFT_PRIMARY,
+                Goal::Edge(Toward::Down),
+            ),
+            (
+                format!("⌘+Shift+{ahead:?}"),
+                ahead.clone(),
+                SHIFT_PRIMARY,
+                Goal::Edge(Toward::NextColumn),
+            ),
+            (
+                "⌘+Shift+Up".into(),
+                Key::Up,
+                SHIFT_PRIMARY,
+                Goal::Edge(Toward::Up),
+            ),
+            (
+                format!("⌘+Shift+{back:?}"),
+                back.clone(),
+                SHIFT_PRIMARY,
+                Goal::Edge(Toward::PreviousColumn),
+            ),
+        ];
+        if cfg!(target_os = "macos") {
+            extends.push((
+                "Control+Shift+Down".into(),
+                Key::Down,
+                SHIFT_CONTROL,
+                Goal::Edge(Toward::Down),
+            ));
+        }
+        extends.extend([
+            ("Shift+Home".into(), Key::Home, SHIFT, Goal::RowStart),
+            ("⌘+Shift+Home".into(), Key::Home, SHIFT_PRIMARY, Goal::First),
+            ("Shift+End".into(), Key::End, SHIFT, Goal::RowEnd),
+            ("⌘+Shift+End".into(), Key::End, SHIFT_PRIMARY, Goal::Last),
+        ]);
+        for (name, key, mods, goal) in extends {
+            self.extend(&format!("{step}: {name}"), key, mods, goal)?;
+        }
+        self.model.range = None;
+        let said = Some(self.model.words());
+        self.key(
+            &format!("{step}: Escape selects nothing"),
+            Key::Escape,
+            PLAIN,
+            said,
+            AppHandler::SeesNothing,
+        )?;
+        self.key(
+            &format!("{step}: Escape again passes"),
+            Key::Escape,
+            PLAIN,
+            None,
+            AppHandler::SeesKey,
+        )?;
+        let (last_r, last_c) = (self.model.rows() - 1, self.model.columns() - 1);
+        let rows = |top: usize, bottom: usize| Corners {
+            anchor: (top, 0),
+            far_corner: (bottom, last_c),
+        };
+        let column = |c: usize| Corners {
+            anchor: (0, c),
+            far_corner: (last_r, c),
+        };
+        let (r, _) = self.model.active;
+        self.span(
+            &format!("{step}: Shift+Space selects the row"),
+            Key::Text(" ".into()),
+            SHIFT,
+            rows(r, r),
+        )?;
+        self.extend(
+            &format!("{step}: Shift+Down"),
+            Key::Down,
+            SHIFT,
+            Goal::Step(Toward::Down),
+        )?;
+        let (top, _, bottom, _) = self.model.rows_and_columns_selected_or_active_cell();
+        self.span(
+            &format!("{step}: Shift+Space keeps the range's rows"),
+            Key::Text(" ".into()),
+            SHIFT,
+            rows(top, bottom),
+        )?;
+        self.go(
+            &format!("{step}: a move selects nothing"),
+            Key::Up,
+            PLAIN,
+            Goal::Step(Toward::Up),
+        )?;
+        let (_, c) = self.model.active;
+        self.span(
+            &format!("{step}: ⌘+Space selects the column"),
+            Key::Command(' '),
+            PRIMARY,
+            column(c),
+        )?;
+        let mut all = vec![("⌘A", Key::Command('a'), PRIMARY)];
+        if cfg!(target_os = "macos") {
+            all.push(("Control+A", Key::Text("a".into()), CONTROL));
+            self.go(
+                &format!("{step}: a move selects nothing"),
+                Key::Down,
+                PLAIN,
+                Goal::Step(Toward::Down),
+            )?;
+            let (_, c) = self.model.active;
+            self.span(
+                &format!("{step}: Control+Space selects the column"),
+                Key::Text(" ".into()),
+                CONTROL,
+                column(c),
+            )?;
+        }
+        for (name, key, mods) in all {
+            self.go(
+                &format!("{step}: a move before {name}"),
+                Key::Down,
+                PLAIN,
+                Goal::Step(Toward::Down),
+            )?;
+            self.span(
+                &format!("{step}: {name} selects every cell"),
+                key,
+                mods,
+                Corners {
+                    anchor: (0, 0),
+                    far_corner: (last_r, last_c),
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    fn no_selection(&mut self) -> Step {
+        let step = "no_selection";
+        let (ahead, back) = if self.p.rtl {
+            (Key::Left, Key::Right)
+        } else {
+            (Key::Right, Key::Left)
+        };
+        self.go(
+            &format!("{step}: Shift+{ahead:?} moves"),
+            ahead,
+            SHIFT,
+            Goal::Step(Toward::NextColumn),
+        )?;
+        self.go(
+            &format!("{step}: Shift+{back:?} moves"),
+            back,
+            SHIFT,
+            Goal::Step(Toward::PreviousColumn),
+        )?;
+        self.go(
+            &format!("{step}: Shift+End moves"),
+            Key::End,
+            SHIFT,
+            Goal::RowEnd,
+        )?;
+        for (name, key, mods) in [
+            ("Shift+Space", Key::Text(" ".into()), SHIFT),
+            ("⌘+Space", Key::Command(' '), PRIMARY),
+            ("⌘A", Key::Command('a'), PRIMARY),
+            ("Escape", Key::Escape, PLAIN),
+        ] {
+            self.key(
+                &format!("{step}: {name} passes"),
+                key,
+                mods,
+                None,
+                AppHandler::SeesKey,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn passes(&mut self) -> Step {
+        let step = "passes";
+        for (name, key, mods) in [
+            ("Enter", Key::Enter, PLAIN),
+            ("Space", Key::Text(" ".into()), PLAIN),
+            ("F2", Key::Function(2), PLAIN),
+            ("a letter", Key::Text("x".into()), PLAIN),
+            ("⌘+Right", Key::Right, PRIMARY),
+            ("⌘+Page Down", Key::PageDown, PRIMARY),
+            ("Alt+Down", Key::Down, ALT),
+        ] {
+            self.key(
+                &format!("{step}: {name} reaches the app"),
+                key,
+                mods,
+                None,
+                AppHandler::SeesKey,
+            )?;
+        }
+        Ok(())
+    }
+}

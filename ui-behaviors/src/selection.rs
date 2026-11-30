@@ -194,6 +194,17 @@ impl<'a, C: Collection + ?Sized> Rectangular<'a, C> {
             }),
         }
     }
+
+    /// How many cells each row has.
+    pub fn columns(&self) -> NonZeroUsize {
+        self.columns
+    }
+
+    /// How many rows the cells fill now. A short last row, left when the cells shrank after
+    /// [`Rectangular::new`], counts as a row.
+    pub fn rows(&self) -> usize {
+        self.cells.len().div_ceil(self.columns.get())
+    }
 }
 
 impl<C: Collection + ?Sized> Collection for Rectangular<'_, C> {
@@ -553,6 +564,18 @@ impl<K: Clone + Eq + Hash> Selection<K> {
             || order.index_of(to),
             gesture,
         )
+    }
+
+    /// Selects the rows between `from` and `to` that can be selected, with `mode`, whatever
+    /// row `to` is. For a range whose far corner stays put when its row stops being a choice.
+    pub(crate) fn extend_between<R: RangeOrder<Key = K> + ?Sized>(
+        &mut self,
+        order: &R,
+        from: usize,
+        to: usize,
+        mode: RangeMode,
+    ) -> bool {
+        self.extend(order, || Some(from), to, mode)
     }
 
     pub(crate) fn navigate_at<R: RangeOrder<Key = K> + ?Sized>(

@@ -53,6 +53,7 @@
 
 #![warn(missing_docs)]
 
+pub mod accordion;
 mod collection;
 pub mod combobox;
 mod cursor;
@@ -60,14 +61,18 @@ pub mod drag;
 mod effects;
 pub mod fuzzy;
 pub mod geometry;
+pub mod grid;
 mod input;
 pub mod input_history;
 pub mod listbox;
 pub mod menu;
 mod menu_tree;
 mod nav;
+pub mod number;
+pub mod number_input;
 pub mod overlay;
 pub mod popup;
+pub mod radio;
 mod roving;
 pub mod safe_area;
 pub mod select;
@@ -76,22 +81,27 @@ pub mod slider;
 pub mod splitter;
 pub mod tabs;
 mod token;
+pub mod toolbar;
 pub mod tooltip;
 pub mod tree;
 mod typeahead;
 pub mod undo;
 
+pub use accordion::Accordion;
 pub use collection::{Collection, CollectionError, Item, RowKind, audit};
 pub use combobox::Combobox;
 pub use cursor::Cursor;
 pub use drag::{DragEnd, DragId, DragSession};
 pub use effects::{Announcement, Effect, ListTarget};
 pub use geometry::{Point, Rect};
+pub use grid::Grid;
 pub use input::{Direction, KeyName, KeyPress, KeyRelease, LayoutDirection, Mods, Navigation};
 pub use listbox::{Edge, Listbox};
 pub use menu::{Menu, MenuCollection, MenuItem};
 pub use nav::Disabled;
+pub use number_input::NumberInput;
 pub use overlay::{Overlays, PopupId, Within};
+pub use radio::RadioGroup;
 pub use roving::{Orientation, Step};
 pub use select::Select;
 pub use selection::{ActivationSelection, Coverage, NavigationSelection, RangeMode, Selection};
@@ -99,6 +109,7 @@ pub use selection::{Ordered, OutlineOrder, RangeOrder, RectangleError, Rectangul
 pub use slider::Slider;
 pub use splitter::Splitter;
 pub use tabs::Tabs;
+pub use toolbar::Toolbar;
 pub use tree::{Outline, Tree};
 pub use typeahead::{TypeaheadPolicy, search};
 pub use undo::UndoStack;
