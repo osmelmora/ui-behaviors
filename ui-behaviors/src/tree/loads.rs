@@ -1,8 +1,5 @@
 use std::collections::HashMap;
 use std::hash::Hash;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static NEXT_LOAD_ID: AtomicU64 = AtomicU64::new(1);
 
 /// One load of a branch's children, minted when an expand finds the branch
 /// [`Kind::Unloaded`](super::Kind::Unloaded). Only the tree mints one, and only the newest load
@@ -132,7 +129,7 @@ impl<K: Clone + Eq + Hash> Loads<K> {
             load.open = load.open.join(open);
             return None;
         }
-        let id = LoadId(NEXT_LOAD_ID.fetch_add(1, Ordering::Relaxed));
+        let id = LoadId(crate::token::mint());
         self.branches
             .insert(key.clone(), Branch::InFlight(InFlight { id, open }));
         Some(LoadRequest {

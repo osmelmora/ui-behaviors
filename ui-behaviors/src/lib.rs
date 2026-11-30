@@ -70,6 +70,7 @@ pub mod select;
 mod selection;
 pub mod slider;
 pub mod tabs;
+mod token;
 pub mod tooltip;
 pub mod tree;
 mod typeahead;
