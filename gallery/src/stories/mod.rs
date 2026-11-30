@@ -1,13 +1,17 @@
 //! One story per widget family, in the order the playground lists them.
 
+mod accordion;
 mod combobox;
 mod listbox;
 mod menus;
 mod number_input;
 mod overlays;
+mod radio;
 mod select;
 mod slider;
+mod splitter;
 mod tabs;
+mod toolbar;
 mod tree;
 
 use crate::story::Entry;
@@ -16,10 +20,13 @@ use crate::story::Entry;
 pub fn all() -> Vec<&'static dyn Entry> {
     vec![
         &tabs::DEF,
+        &toolbar::DEF,
         &slider::DEF,
         &number_input::DEF,
         &combobox::DEF,
         &select::DEF,
+        &radio::RADIO_GROUP,
+        &radio::SEGMENTED_CONTROL,
         &listbox::NATIVE,
         &listbox::VIRTUAL,
         &tree::DEF,
@@ -28,5 +35,8 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &overlays::DIALOG,
         &overlays::POPOVER,
         &overlays::TOOLTIP,
+        &splitter::DEF,
+        &accordion::ACCORDION,
+        &accordion::COLLAPSIBLE,
     ]
 }

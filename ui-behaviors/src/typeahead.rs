@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use crate::Collection;
+use crate::nav::{self, Disabled};
 
 /// Whether text typed in a listbox or a tree moves to a row whose label starts with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +97,15 @@ impl Typeahead {
 /// query picks the first enabled row from the top whose label starts with it. `None` when
 /// nothing matches.
 pub fn search<C: Collection + ?Sized>(rows: &C, query: &str, from: Option<usize>) -> Option<usize> {
+    find(rows, query, from, Disabled::Skip)
+}
+
+pub(crate) fn find<C: Collection + ?Sized>(
+    rows: &C,
+    query: &str,
+    from: Option<usize>,
+    disabled: Disabled,
+) -> Option<usize> {
     let query = query.to_lowercase();
     let first = query.chars().next()?;
     let n = rows.len();
@@ -109,6 +119,6 @@ pub fn search<C: Collection + ?Sized>(rows: &C, query: &str, from: Option<usize>
     };
     (0..n)
         .map(|k| (start + k) % n)
-        .filter(|&i| !rows.disabled(i))
+        .filter(|&i| nav::takes(disabled, rows, i))
         .find(|&i| rows.label(i).to_lowercase().starts_with(prefix))
 }

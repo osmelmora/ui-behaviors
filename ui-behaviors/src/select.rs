@@ -4,6 +4,7 @@ use std::fmt::Debug;
 use std::hash::Hash;
 use std::num::NonZeroUsize;
 
+use crate::nav::{self, Disabled};
 use crate::popup::{
     self, Change, CloseReason, InitialFocus, Opener, OpeningKey, Phase, Popup, PopupKind,
     PopupPolicy, Scoped, Session,
@@ -109,13 +110,17 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
         self.value.as_ref()
     }
 
-    /// The row holding the value now, a disabled one too. `None` with no value, or when no row
-    /// holds it.
+    /// The row holding the value now, a disabled one too. `None` with no value, when no row
+    /// holds it, or when the row holding it is a group header or a separator.
     pub fn value_index<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Option<usize> {
-        self.value.as_ref().and_then(|key| rows.index_of(key))
+        self.value
+            .as_ref()
+            .and_then(|key| rows.index_of(key))
+            .filter(|&i| nav::takes(Disabled::Focus, rows, i))
     }
 
-    /// Whether row `index` holds the value. True for a disabled row too.
+    /// Whether row `index` holds the value. True for a disabled row too, and never for a group
+    /// header or a separator.
     pub fn is_value<C: Collection<Key = K> + ?Sized>(&self, rows: &C, index: usize) -> bool {
         self.value_index(rows) == Some(index)
     }
@@ -316,7 +321,7 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
         }
         match rows.index_of(&key) {
             None => Outcome::new(false),
-            Some(i) if rows.disabled(i) => Outcome::new(true),
+            Some(i) if !nav::pickable(rows, i) => Outcome::new(true),
             Some(_) => {
                 let value = self.commit(Some(key), ValueChange::User);
                 Outcome {
@@ -358,7 +363,7 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
         focus: InitialFocus,
     ) {
         let mut list = Listbox::none();
-        let enabled_value = self.value_index(rows).filter(|&i| !rows.disabled(i));
+        let enabled_value = self.value_index(rows).filter(|&i| nav::pickable(rows, i));
         let to = match (focus, enabled_value) {
             (InitialFocus::Last, _) => Navigation::Last,
             (InitialFocus::SelectedOrFirst, Some(i)) => Navigation::To(rows.key(i)),

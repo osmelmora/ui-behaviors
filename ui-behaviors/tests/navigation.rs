@@ -41,9 +41,34 @@ const CASES: &[Case] = &[
     Case { rule: "page down from the fixture's first row lands on Banana", rows: FRUIT, edge: WRAP, from: Some("Apple"), keys: &[KeyName::PageDown], want: Some("Banana") },
 ];
 
+#[rustfmt::skip]
+const KIND_CASES: &[Case] = &[
+    Case { rule: "down passes over a separator", rows: "Apple, ~Line, Banana", edge: WRAP, from: Some("Apple"), keys: &[KeyName::Down], want: Some("Banana") },
+    Case { rule: "up passes over a group header and wraps", rows: "#Fruit, Apple, Banana", edge: WRAP, from: Some("Apple"), keys: &[KeyName::Up], want: Some("Banana") },
+    Case { rule: "up under a group header stays put when clamped", rows: "#Fruit, Apple, Banana", edge: CLAMP, from: Some("Apple"), keys: &[KeyName::Up], want: Some("Apple") },
+    Case { rule: "down wraps past a trailing separator", rows: "Apple, Banana, ~Line", edge: WRAP, from: Some("Banana"), keys: &[KeyName::Down], want: Some("Apple") },
+    Case { rule: "home goes to the first choice, not its header", rows: "#Fruit, Apple, Banana", edge: WRAP, from: Some("Banana"), keys: &[KeyName::Home], want: Some("Apple") },
+    Case { rule: "end goes to the last choice, not a trailing separator", rows: "Apple, Banana, ~Line", edge: WRAP, from: Some("Apple"), keys: &[KeyName::End], want: Some("Banana") },
+    Case { rule: "an untouched list is active on its first choice", rows: "#Fruit, Apple, Banana", edge: WRAP, from: None, keys: &[], want: Some("Apple") },
+    Case { rule: "down from an untouched list moves past the first choice", rows: "#Fruit, ~Line, Apple, Banana", edge: WRAP, from: None, keys: &[KeyName::Down], want: Some("Banana") },
+    Case { rule: "page down onto a separator takes the farthest choice within the stride", rows: "a, b, ~c, d", edge: WRAP, from: Some("a"), keys: &[KeyName::PageDown], want: Some("b") },
+    Case { rule: "page up onto a group header takes the farthest choice within the stride", rows: "a, b, #c, d", edge: WRAP, from: Some("d"), keys: &[KeyName::PageUp], want: Some("b") },
+    Case { rule: "page down with no choice within the stride takes the next one past it", rows: "a, #b, ~c, d", edge: WRAP, from: Some("a"), keys: &[KeyName::PageDown], want: Some("d") },
+    Case { rule: "headers and separators only: nothing is active", rows: "#Fruit, ~Line", edge: WRAP, from: None, keys: &[KeyName::Down, KeyName::End], want: None },
+];
+
 #[test]
 fn navigation_table() {
-    for case in CASES {
+    check(CASES);
+}
+
+#[test]
+fn group_headers_and_separators_never_take_the_active_row() {
+    check(KIND_CASES);
+}
+
+fn check(cases: &[Case]) {
+    for case in cases {
         let rows = rows(case.rows);
         let mut lb = Listbox::single(false).with_edge(case.edge);
         if let Some(from) = case.from {
@@ -155,4 +180,143 @@ fn navigating_to_the_fallback_row_reports_that_the_cursor_was_stored() {
         },
     );
     assert!(second.handled && !second.changes.active);
+}
+
+#[test]
+fn a_clamped_down_on_the_last_row_reads_no_more_rows_on_a_long_list_than_on_a_short_one() {
+    use std::borrow::Cow;
+    use std::cell::Cell;
+    use ui_behaviors::listbox::Input;
+    use ui_behaviors::{Collection, Navigation, NavigationSelection};
+
+    struct OnlyTheLastEnabled {
+        len: usize,
+        disabled_reads: Cell<usize>,
+    }
+
+    impl Collection for OnlyTheLastEnabled {
+        type Key = usize;
+        fn len(&self) -> usize {
+            self.len
+        }
+        fn key(&self, index: usize) -> usize {
+            index
+        }
+        fn label(&self, _: usize) -> Cow<'_, str> {
+            Cow::Borrowed("row")
+        }
+        fn disabled(&self, index: usize) -> bool {
+            self.disabled_reads.set(self.disabled_reads.get() + 1);
+            index + 1 < self.len
+        }
+        fn index_of(&self, key: &usize) -> Option<usize> {
+            (*key < self.len).then_some(*key)
+        }
+    }
+
+    let reads_for_down_on_the_last_row = |len: usize| {
+        let rows = OnlyTheLastEnabled {
+            len,
+            disabled_reads: Cell::new(0),
+        };
+        let mut lb = Listbox::none().with_edge(Edge::Clamp);
+        let to_the_end = lb.apply(
+            &rows,
+            Input::Navigate {
+                to: Navigation::To(len - 1),
+                selection: NavigationSelection::Preserve,
+            },
+        );
+        assert!(to_the_end.handled, "moved to the last row");
+        rows.disabled_reads.set(0);
+        let out = lb.on_key(&rows, &press(KeyName::Down, PLAIN, 0.0), PAGE);
+        let reads = rows.disabled_reads.get();
+        assert!(
+            out.handled && !out.changes.any(),
+            "down stays on the last row"
+        );
+        assert_eq!(lb.active(&rows), Some(len - 1));
+        reads
+    };
+    assert_eq!(
+        reads_for_down_on_the_last_row(4096),
+        reads_for_down_on_the_last_row(64)
+    );
+}
+
+#[test]
+fn a_selecting_down_reads_no_more_keys_on_a_long_list_than_on_a_short_one() {
+    use ui_behaviors::listbox::Input;
+    use ui_behaviors::{Navigation, NavigationSelection};
+
+    let reads_for_down_onto_the_last_row = |len: usize| {
+        let rows = CountedKeys::new(len);
+        let mut lb = Listbox::single(true);
+        let onto_the_row_before = lb.apply(
+            &rows,
+            Input::Navigate {
+                to: Navigation::To(len - 2),
+                selection: NavigationSelection::Policy,
+            },
+        );
+        assert!(
+            onto_the_row_before.changes.selection,
+            "selected the row before the last"
+        );
+        rows.key_reads.set(0);
+        let out = lb.on_key(&rows, &press(KeyName::Down, PLAIN, 0.0), PAGE);
+        let reads = rows.key_reads.get();
+        assert!(
+            out.handled && out.changes.active && out.changes.selection,
+            "down moves to the last row and selects it"
+        );
+        assert_eq!(lb.selected(&rows), [len - 1]);
+        reads
+    };
+    assert_eq!(
+        reads_for_down_onto_the_last_row(4096),
+        reads_for_down_onto_the_last_row(64)
+    );
+}
+
+#[test]
+fn a_move_to_a_group_header_or_a_separator_is_refused() {
+    use ui_behaviors::listbox::Input;
+    use ui_behaviors::{ActivationSelection, Navigation, NavigationSelection};
+
+    let rows = rows("#Fruit, Apple, ~Line, Banana");
+    let mut lb = Listbox::single(true);
+    let _ = lb.apply(
+        &rows,
+        Input::Activate {
+            key: "Banana",
+            gesture: ActivationSelection::Replace,
+        },
+    );
+    for key in ["Fruit", "Line"] {
+        let out = lb.apply(
+            &rows,
+            Input::Navigate {
+                to: Navigation::To(key),
+                selection: NavigationSelection::Policy,
+            },
+        );
+        assert!(out.handled && !out.changes.active, "{key} is refused");
+        assert_eq!(active(&lb, &rows), Some("Banana"));
+        assert_eq!(selected(&lb, &rows), ["Banana"]);
+    }
+}
+
+#[test]
+fn an_active_row_that_becomes_a_header_or_separator_hands_over_to_the_next_choice() {
+    let before = rows("Apple, Banana, Cherry");
+    let mut lb = Listbox::single(false);
+    go(&mut lb, &before, "Banana");
+    assert_eq!(active(&lb, &rows("Apple, #Banana, Cherry")), Some("Cherry"));
+    assert_eq!(active(&lb, &rows("Apple, ~Banana, Cherry")), Some("Cherry"));
+    assert_eq!(
+        active(&lb, &rows("Apple, ~Banana, #Cherry")),
+        Some("Apple"),
+        "else the choice before it"
+    );
 }

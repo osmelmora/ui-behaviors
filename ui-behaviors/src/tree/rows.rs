@@ -5,7 +5,7 @@ use std::hash::Hash;
 use super::Outline;
 use super::loads::Load;
 use super::outline::Kind;
-use crate::Collection;
+use crate::{Collection, Coverage};
 
 /// A row's disclosure, as a view draws it and assistive technology reads it. Only branches
 /// have one that opens, so "expanded on a leaf" can't be said.
@@ -51,6 +51,7 @@ pub struct Row<K> {
     disclosure: Disclosure,
     disabled: bool,
     selected: bool,
+    checked: Option<Coverage>,
 }
 
 impl<K> Row<K> {
@@ -92,6 +93,16 @@ impl<K> Row<K> {
     /// Never true for a disabled row.
     pub fn selected(&self) -> bool {
         self.selected
+    }
+
+    /// The row's checkbox, `None` when the tree has none ([`Tree::with_checkboxes`]). It reads
+    /// [`Coverage::All`] (checked) when every leaf under the row is checked, [`Coverage::None`]
+    /// (unchecked) when none is, and [`Coverage::Partial`] (mixed) otherwise. A row with no
+    /// children listed is its own one leaf. A disabled row reads its state too.
+    ///
+    /// [`Tree::with_checkboxes`]: crate::Tree::with_checkboxes
+    pub fn checked(&self) -> Option<Coverage> {
+        self.checked
     }
 }
 
@@ -166,6 +177,17 @@ impl<K: Eq + Hash> Rows<K> {
         self.active = active;
         self
     }
+
+    pub(crate) fn with_checks(
+        mut self,
+        mut coverage: impl FnMut(&K, Option<Coverage>) -> Coverage,
+    ) -> Self {
+        for i in 0..self.rows.len() {
+            let parent_row = self.rows[i].parent.and_then(|p| self.rows[p].checked);
+            self.rows[i].checked = Some(coverage(&self.rows[i].key, parent_row));
+        }
+        self
+    }
 }
 
 struct Frame<'o, K> {
@@ -218,6 +240,7 @@ pub(crate) fn walk<O: Outline + ?Sized>(
             disclosure,
             disabled,
             selected: !disabled && selected(key),
+            checked: None,
         });
         at.insert(key.clone(), index);
         if disclosure == Disclosure::Expanded {
@@ -268,28 +291,6 @@ impl<O: Outline + ?Sized> Collection for Visible<'_, O> {
 
     fn index_of(&self, key: &O::Key) -> Option<usize> {
         self.rows.index_of(key)
-    }
-}
-
-pub(crate) struct DisabledRowsMatch<'a, C: ?Sized>(pub &'a C);
-
-impl<C: Collection + ?Sized> Collection for DisabledRowsMatch<'_, C> {
-    type Key = C::Key;
-
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    fn key(&self, index: usize) -> C::Key {
-        self.0.key(index)
-    }
-
-    fn label(&self, index: usize) -> Cow<'_, str> {
-        self.0.label(index)
-    }
-
-    fn index_of(&self, key: &C::Key) -> Option<usize> {
-        self.0.index_of(key)
     }
 }
 

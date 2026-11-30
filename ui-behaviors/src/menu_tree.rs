@@ -1,4 +1,4 @@
-use crate::collection::Collection;
+use crate::Cursor;
 use crate::menu::Anchor;
 use crate::safe_area::{Point, Rect, SafeArea, Verdict};
 use crate::typeahead::Typeahead;
@@ -56,25 +56,6 @@ pub(crate) struct Opened<K> {
     pub(crate) cursor: Cursor<K>,
     pub(crate) child: LevelState<K>,
     pub(crate) crossing: Option<SafeArea>,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct Cursor<K> {
-    pub(crate) key: K,
-    pub(crate) last_index: usize,
-}
-
-impl<K: Clone + Eq> Cursor<K> {
-    pub(crate) fn index_in<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Option<usize> {
-        let last = rows.len().checked_sub(1)?;
-        if self.last_index <= last && rows.key(self.last_index) == self.key {
-            return Some(self.last_index);
-        }
-        Some(
-            rows.index_of(&self.key)
-                .unwrap_or(self.last_index.min(last)),
-        )
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -146,8 +127,10 @@ impl<K: Clone + Eq> LevelState<K> {
 
     pub(crate) fn highlight(&mut self, cursor: Cursor<K>) {
         match &mut self.highlight {
-            Highlight::Open(opened) if opened.cursor.key == cursor.key => opened.cursor = cursor,
-            Highlight::Row(row) if row.cursor.key == cursor.key => row.cursor = cursor,
+            Highlight::Open(opened) if opened.cursor.key() == cursor.key() => {
+                opened.cursor = cursor
+            }
+            Highlight::Row(row) if row.cursor.key() == cursor.key() => row.cursor = cursor,
             highlight => {
                 *highlight = Highlight::Row(Row {
                     cursor,
@@ -165,7 +148,9 @@ impl<K: Clone + Eq> LevelState<K> {
 
     pub(crate) fn open_child(&mut self, cursor: Cursor<K>) {
         match &mut self.highlight {
-            Highlight::Open(opened) if opened.cursor.key == cursor.key => opened.cursor = cursor,
+            Highlight::Open(opened) if opened.cursor.key() == cursor.key() => {
+                opened.cursor = cursor
+            }
             highlight => {
                 *highlight = Highlight::Open(Box::new(Opened {
                     cursor,
@@ -222,7 +207,7 @@ impl<K: Clone + Eq> Tree<K> {
             .position(|level| {
                 level
                     .opened()
-                    .is_some_and(|opened| opened.cursor.key == *trigger)
+                    .is_some_and(|opened| opened.cursor.key() == trigger)
             })
             .map(|parent| parent + 1)
     }
@@ -235,7 +220,7 @@ impl<K: Clone + Eq> Tree<K> {
         self.pointer.at = Some(at);
         let mut level = Some(&mut self.root);
         while let Some(opened) = level.and_then(LevelState::opened_mut) {
-            let arrived = submenu_of(&opened.cursor.key).is_some_and(|rect| rect.contains(at));
+            let arrived = submenu_of(opened.cursor.key()).is_some_and(|rect| rect.contains(at));
             if arrived {
                 opened.crossing = None;
             }

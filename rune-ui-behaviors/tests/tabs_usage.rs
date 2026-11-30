@@ -8,7 +8,7 @@ use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, ScrollSpec, Tx, col, el, r
 use rune_ui_behaviors::{Layer, Panel, Select, Tabs, Window, lens, window};
 use serde_json::Value;
 use ui_behaviors::tabs::Activation;
-use ui_behaviors::{Edge, Item, LayoutDirection, Orientation, Overlays};
+use ui_behaviors::{Edge, Item, LayoutDirection, Orientation, Overlays, RowKind};
 
 fn stop<S: 'static>(key: &'static str) -> El {
     el().key(key)
@@ -423,6 +423,7 @@ fn an_open_select_closes_when_its_panel_unmounts_and_stays_closed_when_it_return
 struct Tab {
     name: String,
     enabled: bool,
+    kind: RowKind,
 }
 
 impl Item for Tab {
@@ -435,6 +436,9 @@ impl Item for Tab {
     }
     fn disabled(&self) -> bool {
         !self.enabled
+    }
+    fn row_kind(&self) -> RowKind {
+        self.kind
     }
 }
 
@@ -534,6 +538,7 @@ fn four_tabs_beta_disabled() -> Vec<Tab> {
         .map(|name| Tab {
             name: name.to_owned(),
             enabled: name != "Beta",
+            kind: RowKind::Choice,
         })
         .into()
 }
@@ -569,6 +574,7 @@ fn numbered(n: usize) -> Vec<Tab> {
         .map(|i| Tab {
             name: format!("Tab{i:02}"),
             enabled: true,
+            kind: RowKind::Choice,
         })
         .collect()
 }
@@ -988,6 +994,7 @@ fn with_no_enabled_tab_no_panel_mounts_and_the_tabs_still_take_focus() {
     let disabled = |name: &str| Tab {
         name: name.to_owned(),
         enabled: false,
+        kind: RowKind::Choice,
     };
     let mut rt = app(
         vec![disabled("Alpha"), disabled("Beta")],
@@ -1022,4 +1029,31 @@ fn removing_the_selected_tab_falls_back_to_the_first_enabled_one_without_a_chang
         ["Gamma"],
         "the app removed it: no on_change"
     );
+}
+
+#[test]
+fn arrows_pass_over_a_separator_row_and_never_select_it() {
+    let tabs = [
+        ("Alpha", RowKind::Choice),
+        ("Rule", RowKind::Separator),
+        ("Gamma", RowKind::Choice),
+    ]
+    .map(|(name, kind)| Tab {
+        name: name.to_owned(),
+        enabled: true,
+        kind,
+    })
+    .into();
+    let mut rt = app(tabs, Some("Rule"), Config::default());
+    assert_eq!(
+        selected(&rt, "tabs"),
+        ["Alpha"],
+        "a separator is never the selected tab"
+    );
+    tab_from_before(&mut rt);
+    plain(&mut rt, Key::Right);
+    assert_eq!(focused(&rt), "tabs/tab/Gamma(ring)");
+    assert_eq!(selected(&rt, "tabs"), ["Gamma"]);
+    plain(&mut rt, Key::Left);
+    assert_eq!(focused(&rt), "tabs/tab/Alpha(ring)");
 }

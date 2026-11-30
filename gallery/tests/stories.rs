@@ -31,6 +31,9 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Navigation/Tabs", "Manual", Pass),
     ("Navigation/Tabs", "Right to left", Pass),
     ("Navigation/Tabs", "Vertical", Pass),
+    ("Navigation/Toolbar", "Formatting", Pass),
+    ("Navigation/Toolbar", "Right to left", Pass),
+    ("Navigation/Toolbar", "Vertical", Pass),
     ("Inputs/Slider", "Volume", Pass),
     ("Inputs/Slider", "Price range", Pass),
     ("Inputs/Slider", "Right to left", Pass),
@@ -41,6 +44,10 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Inputs/Combobox", "Inline completion", Pass),
     ("Inputs/Select", "Coffee", Pass),
     ("Inputs/Select", "Sold out value", Pass),
+    ("Inputs/Radio group", "Delivery", Pass),
+    ("Inputs/Radio group", "Right to left", Pass),
+    ("Inputs/Segmented control", "Horizontal", Pass),
+    ("Inputs/Segmented control", "Vertical", Pass),
     ("Lists/Native listbox", "Single", Pass),
     ("Lists/Native listbox", "Banana selected", Pass),
     ("Lists/Virtual listbox", "Single", Pass),
@@ -48,6 +55,7 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Lists/Tree", "Single", Pass),
     ("Lists/Tree", "Multiple", Pass),
     ("Lists/Tree", "Right to left", Pass),
+    ("Lists/Tree", "Checkboxes", Pass),
     ("Lists/Tree", "Ten thousand rows", Pass),
     ("Menus/Menu button", "Left to right", Pass),
     ("Menus/Menu button", "Right to left", Pass),
@@ -61,6 +69,13 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
         "Two triggers",
         Missing(&[TooltipReadOnce]),
     ),
+    ("Layout/Splitter", "Editor", Pass),
+    ("Layout/Splitter", "Right to left", Pass),
+    ("Layout/Splitter", "Stacked", Pass),
+    ("Disclosure/Accordion", "Single", Pass),
+    ("Disclosure/Accordion", "Multiple", Pass),
+    ("Disclosure/Accordion", "One always open", Pass),
+    ("Disclosure/Collapsible", "Order details", Pass),
 ];
 
 /// The kinds of missing property, each once, in the order first met.
@@ -213,4 +228,43 @@ fn variant_without_pattern_reports_no_pattern_and_still_replays() {
             .and_then(|h| h.key.as_deref()),
         Some("second")
     );
+}
+
+#[test]
+fn each_splitter_handle_is_named_after_the_pane_before_it() {
+    let entry = gallery::stories::all()
+        .into_iter()
+        .find(|entry| entry.path() == "Layout/Splitter")
+        .expect("the splitter story");
+    let side_by_side = [
+        ("split/handle/0", "Resize files"),
+        ("split/handle/1", "Resize editor"),
+    ];
+    let names: [(&str, &[(&str, &str)]); 3] = [
+        ("Editor", &side_by_side),
+        ("Right to left", &side_by_side),
+        ("Stacked", &[("split/handle/0", "Resize inbox")]),
+    ];
+    for (i, variant) in entry.variant_names().into_iter().enumerate() {
+        let expected = names
+            .iter()
+            .find(|(name, _)| *name == variant)
+            .unwrap_or_else(|| panic!("{variant}: no expected names"))
+            .1;
+        let report = entry.report(i);
+        let mut heard: Vec<(String, String)> = report
+            .lines
+            .iter()
+            .filter_map(|line| line.heard.as_ref())
+            .filter_map(|h| Some((h.key.clone()?, h.name.clone()?)))
+            .filter(|(key, _)| key.starts_with("split/handle/"))
+            .collect();
+        heard.sort();
+        heard.dedup();
+        let expected: Vec<(String, String)> = expected
+            .iter()
+            .map(|&(key, name)| (key.to_owned(), name.to_owned()))
+            .collect();
+        assert_eq!(heard, expected, "{variant}");
+    }
 }

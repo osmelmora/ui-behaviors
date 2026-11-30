@@ -8,16 +8,21 @@
 //! report: how many assertions passed, and each missing property. A caller pins that list, so
 //! a Rune that gains one shows up as a test diff.
 
+mod accordion;
 mod combobox;
 mod listbox;
 mod menus;
 mod number_input;
 mod overlay;
 mod popup;
+mod radio;
 mod slider;
+mod splitter;
 mod tabs;
+mod toolbar;
 mod tree;
 
+pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
 pub use combobox::{ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase};
 pub use listbox::{FocusModel, ListboxPattern, TypeaheadStep};
 pub use menus::{ContextMenuPattern, SubmenuPattern};
@@ -28,11 +33,17 @@ pub use overlay::{
 pub use popup::{
     ExpectedMenuItem, ExpectedMenuKind, MenuButtonPattern, PopupFixture, SelectPattern,
 };
+pub use radio::{AppCheck, RadioGroupPattern};
 pub use slider::{ExpectedThumb, SliderPattern};
+pub use splitter::{ExpectedHandle, ExpectedPane, SplitterPattern};
 pub use tabs::{
     AppSelect, ExpectedActivation, ExpectedOrientation, ExpectedPanel, ExpectedTab, TabsPattern,
 };
-pub use tree::{AppCollapse, ExpectedTreeItem, ExpectedTreeSelection, LazyBranch, TreePattern};
+pub use toolbar::{ExpectedDisabledItems, ExpectedToolbarItem, ToolbarPattern};
+pub use tree::{
+    AppCollapse, CheckboxMarks, CheckboxTreePattern, ExpectedTreeItem, ExpectedTreeSelection,
+    LazyBranch, TreePattern,
+};
 
 use rune::Runtime;
 use serde_json::Value;
@@ -126,6 +137,8 @@ pub enum Pattern {
     /// one Tab stop, Tab into and out of the panel, the panel's name, the pointer, an app-made
     /// selection, the selected tab controlling its panel, and the list's orientation.
     Tabs(Box<TabsPattern>),
+    /// A toolbar of buttons: one Tab stop, the arrows, Home and End, disabled items and presses.
+    Toolbar(Box<ToolbarPattern>),
     /// A slider of one or more thumbs, horizontal or vertical, left to right or right to left:
     /// every arrow stepping by one (right to left reversing Left and Right only when
     /// horizontal), Shift with an arrow and the Page keys taking the large step, Home and End
@@ -135,6 +148,19 @@ pub enum Pattern {
     /// disabled, each thumb a Tab stop, and each thumb's role, name, own range, step and value
     /// text and orientation, with the callback counts after every step.
     Slider(Box<SliderPattern>),
+    /// A window splitter of two or more panels, horizontal or vertical, left to right or right
+    /// to left: each handle a focusable splitter with its name, running across the group and
+    /// controlling the panel before it, also while that panel is collapsed, whose drawn size is
+    /// its value, with its range (after every step, the reach the fixture's bounds give from the
+    /// current sizes), step and value text; each handle a Tab stop; the arrows along the group
+    /// by the step and Shift with them by the large step, while the arrows across it, the Page
+    /// keys and keys with Alt, ⌘ or Control change nothing; a held key committing once on
+    /// release and a blur committing; Enter collapsing and restoring; Home and End to the
+    /// advertised range; assistive technology's Increment, Decrement and set value moving no
+    /// focus; a drag by the pointer's travel that takes no focus, Escape and a window blur
+    /// cancelling it; a double-click on every handle collapsing and restoring; disabled; with
+    /// the callback counts after every step.
+    Splitter(Box<SplitterPattern>),
     /// A tree view in none, single (manual or automatic) or multiple selection, left to right or
     /// right to left: rows as the tree's direct children with their level, `expanded` on branches
     /// only and selected state, one Tab stop entering on the first selected row, Up and Down
@@ -145,8 +171,41 @@ pub enum Pattern {
     /// collapses around the active row, a lazy branch busy, failing then loading, a load that lands
     /// while focus is elsewhere taking none, and the keys it passes on. Each row reads its position
     /// and set size among its siblings, its own set size else its container's, and the tree
-    /// says `multiselectable` exactly in multiple mode.
+    /// says `multiselectable` exactly in multiple mode. No row reads a checked state.
     Tree(Box<TreePattern>),
+    /// A tree view whose rows carry tri-state checkboxes, in none selection: every check of
+    /// [`Pattern::Tree`], with each row reading `checked`, `unchecked` or `mixed` after every
+    /// step, and its checkbox drawing that state's mark and hidden from assistive technology.
+    /// Then Space and a press on the checkbox check a collapsed branch and its hidden
+    /// leaves, a leaf inside it, and a branch whose disabled leaf keeps it mixed, then uncheck
+    /// them. A disabled row checks nothing and a checkbox press selects and runs nothing. A
+    /// lazy branch checked before it loads stands for its children once they show. Rows are
+    /// checked after each key's press and release and each pointer's press and release.
+    CheckboxTree(Box<CheckboxTreePattern>),
+    /// An accordion, or with one section and no heading level a collapsible's disclosure
+    /// button: every header a named `button` with its `expanded` state, in a heading of the
+    /// fixture's level, reading as disabled when it is or when it is the expanded section single
+    /// mode can't collapse, controlling its panel while expanded, and that panel a `region` named
+    /// by its header, mounted only while expanded. Every header is a Tab stop, disabled ones
+    /// included, and Tab reaches an expanded panel's first control after its header. Enter,
+    /// Space, a pointer press, and assistive technology's Click, Expand and Collapse turn a
+    /// section by the fixture's mode, a held key acting once and a release or a pointer down
+    /// changing nothing, and never press the default button. The arrows, Home, End, typed text
+    /// and Enter or Space with a modifier reach the app. Every section is checked after every
+    /// step, with the change callbacks and, where the fixture says so, "Expanded" or
+    /// "Collapsed" said.
+    Accordion(Box<AccordionPattern>),
+    /// A radio group or a segmented control, left to right or right to left, wrapping or not:
+    /// the group's role, name, set size, `required` and orientation, and each radio's name,
+    /// position, disabled and checked state and whether it takes focus and a Click, after every
+    /// key press and release and every pointer press and release. One Tab stop entered on the
+    /// checked radio, else the first enabled one, from either side, and left from the focused
+    /// radio. Every arrow moving to the next or previous enabled radio and checking it, Space
+    /// checking the focused radio once, Enter checking nothing and pressing the default button,
+    /// Home, End, the page keys, typed text and keys with a modifier moving and checking
+    /// nothing, a press checking and focusing, an assistive Click checking without focusing,
+    /// disabled radios never focused or checked, and an app-made check calling no callback.
+    RadioGroup(Box<RadioGroupPattern>),
     /// A number input: a `spinbutton` text field and two stepper buttons. The field is the one
     /// Tab stop, Up and Down step by one, Shift with them and the Page keys by the large step,
     /// Home and End go to the ends, and Up or Down with Command or Control, Left and Right step
@@ -244,8 +303,13 @@ pub fn check_pattern<S: 'static>(
         Pattern::ContextMenu(p) => menus::check_context_menu(rt, &p),
         Pattern::Combobox(p) => combobox::check(rt, &p),
         Pattern::Tabs(p) => tabs::check(rt, &p),
+        Pattern::Toolbar(p) => toolbar::check(rt, &p),
         Pattern::Slider(p) => slider::check(rt, &p),
+        Pattern::Splitter(p) => splitter::check(rt, &p),
         Pattern::Tree(p) => tree::check(rt, &p),
+        Pattern::CheckboxTree(p) => tree::check_checkboxes(rt, &p),
+        Pattern::Accordion(p) => accordion::check(rt, &p),
+        Pattern::RadioGroup(p) => radio::check(rt, &p),
         Pattern::NumberInput(p) => number_input::check(rt, &p),
     }
 }

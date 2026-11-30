@@ -2,10 +2,14 @@
 
 pub mod outline;
 
+use std::borrow::Cow;
+use std::cell::Cell;
 use std::num::NonZeroUsize;
 
 use ui_behaviors::listbox::{Input, Outcome};
-use ui_behaviors::{Item, KeyName, KeyPress, Listbox, Mods, Navigation, NavigationSelection};
+use ui_behaviors::{
+    Collection, Item, KeyName, KeyPress, Listbox, Mods, Navigation, NavigationSelection, RowKind,
+};
 
 pub const FRUIT: &str = "Apple, !Apricot, Banana, Blueberry, Cherry";
 
@@ -15,6 +19,7 @@ pub const PAGE: NonZeroUsize = NonZeroUsize::new(2).unwrap();
 pub struct Row {
     pub label: &'static str,
     pub disabled: bool,
+    pub kind: RowKind,
 }
 
 impl Item for Row {
@@ -28,21 +33,63 @@ impl Item for Row {
     fn disabled(&self) -> bool {
         self.disabled
     }
+    fn row_kind(&self) -> RowKind {
+        self.kind
+    }
+}
+
+/// `len` enabled rows, each keyed by its index, that count how often a key is read. It keeps
+/// the default `index_of`, which reads every key up to the one it finds.
+pub struct CountedKeys {
+    pub len: usize,
+    pub key_reads: Cell<usize>,
+}
+
+impl CountedKeys {
+    pub fn new(len: usize) -> Self {
+        CountedKeys {
+            len,
+            key_reads: Cell::new(0),
+        }
+    }
+}
+
+impl Collection for CountedKeys {
+    type Key = usize;
+    fn len(&self) -> usize {
+        self.len
+    }
+    fn key(&self, index: usize) -> usize {
+        self.key_reads.set(self.key_reads.get() + 1);
+        index
+    }
+    fn label(&self, _: usize) -> Cow<'_, str> {
+        Cow::Borrowed("row")
+    }
 }
 
 pub fn rows(spec: &'static str) -> Vec<Row> {
     spec.split(',')
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|s| match s.strip_prefix('!') {
-            Some(label) => Row {
-                label,
-                disabled: true,
-            },
-            None => Row {
-                label: s,
-                disabled: false,
-            },
+        .map(|s| {
+            let (kind, s) = match (s.strip_prefix('#'), s.strip_prefix('~')) {
+                (Some(label), _) => (RowKind::GroupHeader, label),
+                (_, Some(label)) => (RowKind::Separator, label),
+                _ => (RowKind::Choice, s),
+            };
+            match s.strip_prefix('!') {
+                Some(label) => Row {
+                    label,
+                    disabled: true,
+                    kind,
+                },
+                None => Row {
+                    label: s,
+                    disabled: false,
+                    kind,
+                },
+            }
         })
         .collect()
 }

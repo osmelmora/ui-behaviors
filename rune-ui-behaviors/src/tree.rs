@@ -8,8 +8,9 @@ use ui_behaviors::tree::{
     Announce, Disclosure, Input, LoadId, LoadRequest, Loaded, Outcome, Outline, PressedBy, Refused,
     Rows, Tree as State,
 };
-use ui_behaviors::{LayoutDirection, TypeaheadPolicy};
+use ui_behaviors::{Coverage, LayoutDirection, TypeaheadPolicy};
 
+use crate::disclosure;
 use crate::keys::{self, Keys, rune_dir};
 use crate::lens::Lens;
 use crate::r#virtual::{InView, RowHeight};
@@ -67,9 +68,9 @@ impl<K> From<State<K>> for TreeState<K> {
 }
 
 /// One row, for the kit's row renderer. The kit returns the row's visuals (indent by `level`,
-/// a chevron, an icon, the label); the adapter puts them on the row's pointer surface inside
-/// the accessible row, which carries key, role, name, level, expanded, selected, disabled and
-/// busy, so the kit sets none of those.
+/// a chevron, a checkbox, an icon, the label); the adapter puts them on the row's pointer
+/// surface inside the accessible row, which carries key, role, name, level, expanded,
+/// selected, checked, disabled and busy, so the kit sets none of those.
 #[non_exhaustive]
 pub struct TreeRowView<'a, K> {
     /// The row's place among the rows that show, from 0.
@@ -88,7 +89,11 @@ pub struct TreeRowView<'a, K> {
     pub active: bool,
     /// The outline disables it: it takes focus, and nothing selects, expands or activates it.
     pub disabled: bool,
+    /// Its checkbox, `None` without [`ui_behaviors::Tree::with_checkboxes`]. Draw
+    /// [`Coverage::All`] checked, [`Coverage::Partial`] mixed and [`Coverage::None`] unchecked.
+    pub checked: Option<Coverage>,
     indicator: &'a dyn Fn(El) -> El,
+    checkbox: &'a dyn Fn(El) -> El,
 }
 
 impl<K> TreeRowView<'_, K> {
@@ -98,6 +103,14 @@ impl<K> TreeRowView<'_, K> {
     /// row's press.
     pub fn indicator(&self, look: El) -> El {
         (self.indicator)(look)
+    }
+
+    /// Wires the kit's checkbox. A press on it makes the row active, focuses the tree, and
+    /// checks or unchecks the row and every leaf under it. It selects nothing and runs no
+    /// action. Assistive technology reads `checked` on the row and never meets the box. In a
+    /// tree without checkboxes it adds no press of its own, and a press there is the row's.
+    pub fn checkbox(&self, look: El) -> El {
+        (self.checkbox)(look)
     }
 }
 
@@ -115,7 +128,8 @@ type OnAction<S, K> = Rc<dyn Fn(&mut S, K, &mut Tx)>;
 /// included, reads its place among its siblings and their count. AccessKit's macOS adapter
 /// passes no set size on, so VoiceOver doesn't say it; Rune's Windows and Linux adapters do. A
 /// press with ⌘ toggles a row's selection on macOS, where Control-click is the context menu's
-/// gesture; elsewhere a press with Control does.
+/// gesture; elsewhere a press with Control does. With checkboxes each row carries `checked`,
+/// `unchecked` or `mixed`. AccessKit's macOS adapter reports a mixed row's value as checked.
 pub struct Tree<S, O: Outline + ?Sized> {
     wiring: Wiring<S, O>,
     row_height: RowHeight,
@@ -159,7 +173,7 @@ where
                 lens,
                 on_load: None,
                 on_action: None,
-                says_disclosure: cfg!(target_os = "macos"),
+                says_disclosure: disclosure::SAID_BY_DEFAULT,
             },
             row_height,
             render: Rc::new(|_, row| rune::text(row.label.to_string())),
@@ -384,6 +398,18 @@ where
             })
         }
     };
+    let checkbox = {
+        let (wiring, key, checkable) = (wiring.clone(), key.clone(), row.checked().is_some());
+        move |look: El| {
+            if !checkable {
+                return look;
+            }
+            let (wiring, key) = (wiring.clone(), key.clone());
+            look.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                wiring.apply(s, Input::Check(key.clone()), tx);
+            })
+        }
+    };
     let label = outline.label(&key);
     let view = TreeRowView {
         index,
@@ -394,7 +420,9 @@ where
         selected: row.selected(),
         active: rows.active() == Some(index),
         disabled: row.disabled(),
+        checked: row.checked(),
         indicator: &indicator,
+        checkbox: &checkbox,
     };
     let look = render(s, &view);
     let surface = {
@@ -443,6 +471,11 @@ where
     if selects {
         item = item.focus_selected(row.selected());
     }
+    item = match row.checked() {
+        Some(Coverage::Partial) => item.checked_mixed(),
+        Some(state) => item.checked(state == Coverage::All),
+        None => item,
+    };
     if disclosure.busy() {
         item = item.busy(true);
     }
@@ -536,8 +569,10 @@ where
         let (outline, _) = (self.lens.read)(s);
         match said {
             Announce::SelectedCount(n) => Some(format!("{n} selected")),
-            Announce::Expanded(_) => self.says_disclosure.then(|| "Expanded".to_owned()),
-            Announce::Collapsed(_) => self.says_disclosure.then(|| "Collapsed".to_owned()),
+            Announce::Expanded(_) => self.says_disclosure.then(|| disclosure::words(true).into()),
+            Announce::Collapsed(_) => self
+                .says_disclosure
+                .then(|| disclosure::words(false).into()),
             Announce::Loading(_) => Some("Loading".to_owned()),
             Announce::LoadFailed(key) => Some(format!("Couldn't load {}", outline.label(key))),
             _ => None,

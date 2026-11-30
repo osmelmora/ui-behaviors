@@ -6,7 +6,7 @@ use ui_behaviors::combobox::{
     ObservedEdit, Outcome, Value, ValueChange,
 };
 use ui_behaviors::popup::{self, Change, CloseReason, Opener, OpeningKey, Popup};
-use ui_behaviors::{Announcement, Effect, KeyName, ListTarget, Mods};
+use ui_behaviors::{Announcement, Effect, KeyName, ListTarget, Mods, RowKind};
 
 type Key = &'static str;
 
@@ -2164,4 +2164,187 @@ fn escape_and_tab_on_a_closed_list_are_not_the_comboboxes() {
         "Alt+Down on an open list is consumed and does nothing"
     );
     assert!(bench.open());
+}
+
+#[test]
+fn the_highlight_passes_over_group_headers_and_separators() {
+    let spec = "#Fruit, Apple, ~Line, Banana, #Nuts";
+    let mut bench = Bench::new(STRICT, spec, Value::Empty);
+    bench.all(&[DOWN]);
+    assert_eq!(bench.highlighted(), Some("Apple"));
+    bench.all(&[DOWN]);
+    assert_eq!(bench.highlighted(), Some("Banana"));
+    bench.all(&[DOWN]);
+    assert_eq!(
+        bench.highlighted(),
+        Some("Apple"),
+        "wraps past a trailing header"
+    );
+    bench.all(&[Hover("Line"), Hover("Fruit")]);
+    assert_eq!(bench.highlighted(), Some("Apple"), "a hover never takes it");
+
+    let mut bench = Bench::new(STRICT, spec, Value::Empty);
+    bench.all(&[ALT_DOWN, PAGE_UP]);
+    assert_eq!(bench.highlighted(), Some("Banana"));
+}
+
+#[test]
+fn a_group_header_or_a_separator_cannot_be_chosen() {
+    let mut bench = Bench::new(STRICT, "#Fruit, Apple, ~Line", Value::Empty);
+    bench.all(&[
+        ALT_DOWN,
+        Act(Action::Choose("Fruit")),
+        Act(Action::Choose("Line")),
+    ]);
+    assert_eq!(bench.value(), Value::Empty);
+    assert!(bench.open());
+
+    let mut bench = Bench::new(STRICT, "#Berries, Blueberry", Value::Empty);
+    bench.all(&[TypedTo("Berries"), ENTER]);
+    assert_eq!(
+        bench.value(),
+        Value::Empty,
+        "Enter on text that spells a header chooses nothing"
+    );
+}
+
+#[test]
+fn typing_highlights_and_completes_choices_only() {
+    let mut bench = Bench::new(AUTO, "#Apple pies, Apple, Apricot", Value::Empty);
+    bench.all(&[TypedTo("ap")]);
+    assert_eq!(bench.highlighted(), Some("Apple"));
+
+    let mut bench = Bench::new(INLINE, "#Berries, Blueberry, Bergamot", Value::Empty);
+    bench.all(&[TypedTo("ber")]);
+    assert_eq!(bench.field, ("ber", "gamot"));
+}
+
+#[test]
+fn a_chosen_option_that_becomes_a_group_header_or_a_separator_never_reads_as_selected() {
+    for kind in [RowKind::GroupHeader, RowKind::Separator] {
+        let mut bench = Bench::new(STRICT, "Apple, Banana", Value::Empty);
+        bench.all(&[ALT_DOWN, DOWN, ENTER]);
+        assert_eq!(bench.value(), Value::Option("Apple"));
+
+        bench.rows[0].kind = kind;
+        bench.all(&[ALT_DOWN]);
+        assert!(bench.open());
+        assert_eq!(bench.selected(), None, "{kind:?}");
+    }
+}
+
+const FUZZY: Config = Config {
+    filter: Filter::Fuzzy,
+    ..STRICT
+};
+
+#[test]
+fn fuzzy_filtering_lists_the_best_match_first() {
+    let mut bench = Bench::new(FUZZY, "JavaScript, Lava, Java", Value::Empty);
+    bench.all(&[TypedTo("java")]);
+    assert_eq!(
+        bench.listed(),
+        ["Java", "JavaScript"],
+        "vercel: the same text, then a prefix, and Lava has no j"
+    );
+
+    let mut bench = Bench::new(STRICT, "JavaScript, Lava, Java", Value::Empty);
+    bench.all(&[TypedTo("java")]);
+    assert_eq!(
+        bench.listed(),
+        ["JavaScript", "Java"],
+        "vercel: contains keeps the app's order"
+    );
+}
+
+#[test]
+fn fuzzy_filtering_ranks_across_groups_and_lists_no_group_header_or_separator() {
+    const COMMANDS: &str = "#Suggestions, Calendar, Search Emoji, !Calculator, ~Separator, \
+        #Settings menu, Profile, Change theme…, Settings";
+    let mut bench = Bench::new(FUZZY, COMMANDS, Value::Empty);
+    bench.all(&[TypedTo("se")]);
+    assert_eq!(
+        bench.listed(),
+        ["Settings", "Search Emoji"],
+        "vercel's command data: the shorter prefix first, and no header or separator though \
+         each label matches"
+    );
+}
+
+#[test]
+fn fuzzy_matches_that_score_the_same_keep_the_apps_order() {
+    for (spec, listed) in [
+        ("Cab, Bar, Cad", ["Cab", "Cad"]),
+        ("Cad, Bar, Cab", ["Cad", "Cab"]),
+    ] {
+        let mut bench = Bench::new(FUZZY, spec, Value::Empty);
+        bench.all(&[TypedTo("ca")]);
+        assert_eq!(bench.listed(), listed, "{spec}");
+    }
+}
+
+#[test]
+fn fuzzy_text_of_only_spaces_lists_every_row_in_the_apps_order() {
+    let mut bench = Bench::new(FUZZY, "#Fruit, Fig, ~Fence, Banana", Value::Empty);
+    bench.all(&[TypedTo("  ")]);
+    assert_eq!(bench.listed(), ["Fruit", "Fig", "Fence", "Banana"]);
+    bench.all(&[TypedTo("  f")]);
+    assert_eq!(bench.listed(), ["Fig"]);
+    bench.all(&[DeletedTo("")]);
+    assert_eq!(bench.listed(), ["Fruit", "Fig", "Fence", "Banana"]);
+}
+
+#[test]
+fn fuzzy_auto_highlight_and_the_arrows_follow_the_ranking() {
+    let config = Config {
+        auto_highlight: true,
+        ..FUZZY
+    };
+    let mut bench = Bench::new(config, "Grep, Git push, Gap", Value::Empty);
+    bench.all(&[TypedTo("gp")]);
+    assert_eq!(
+        bench.listed(),
+        ["Git push", "Grep", "Gap"],
+        "two word starts, then one each, in the app's order"
+    );
+    assert_eq!(bench.highlighted(), Some("Git push"));
+    bench.all(&[DOWN]);
+    assert_eq!(bench.highlighted(), Some("Grep"));
+    bench.all(&[ENTER]);
+    assert_eq!(bench.value(), Value::Option("Grep"));
+    bench.all(&[ALT_DOWN]);
+    assert_eq!(
+        bench.listed(),
+        ["Grep", "Git push", "Gap"],
+        "a reopened list is in the app's order"
+    );
+
+    let mut bench = Bench::new(config, "Grep, !Git push", Value::Empty);
+    bench.all(&[TypedTo("gp")]);
+    assert_eq!(bench.listed(), ["Git push", "Grep"]);
+    assert_eq!(
+        bench.highlighted(),
+        Some("Grep"),
+        "the best match is disabled"
+    );
+}
+
+#[test]
+fn an_option_the_typed_text_spells_completes_nothing_and_enter_commits_it() {
+    for (config, spec) in [(FUZZY, "Settings, Set"), (STRICT, "Set, Settings")] {
+        let config = Config {
+            inline: true,
+            auto_highlight: true,
+            ..config
+        };
+        let mut bench = Bench::new(config, spec, Value::Empty);
+        bench.all(&[TypedTo("set")]);
+        assert_eq!(bench.highlighted(), Some("Set"), "{spec}");
+        assert_eq!(
+            bench.field.completion, "",
+            "{spec}: the text spells Set already"
+        );
+        bench.all(&[ENTER]);
+        assert_eq!(bench.value(), Value::Option("Set"), "{spec}");
+    }
 }

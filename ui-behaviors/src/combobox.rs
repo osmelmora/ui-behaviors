@@ -16,13 +16,15 @@ use std::hash::Hash;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use crate::listbox::{self, Edge};
+use crate::fuzzy;
+use crate::nav::{self, Disabled, Policy};
 use crate::popup::{
     self, Change, CloseReason, Opener, OpeningKey, Popup, PopupKind, PopupPolicy, Session,
 };
 pub use crate::select::ValueChange;
 use crate::{
     Announcement, Collection, Direction, Effect, KeyName, KeyPress, ListTarget, Mods, Navigation,
+    RowKind,
 };
 
 /// A combobox's value, as the app sets and receives it.
@@ -89,6 +91,12 @@ pub enum Filter {
     /// The app's matcher over a label and the typed text, for accent folding or prefix
     /// matching.
     Custom(fn(label: &str, query: &str) -> bool),
+    /// The label holds the typed text's characters in order, ignoring case as
+    /// [`Filter::Contains`] does. Listed options are ranked by [`fuzzy::score`], best first,
+    /// and options that score the same keep the app's order. While the text holds more than
+    /// spaces, no group header or separator is listed. Vercel keeps the groups instead. It ranks
+    /// the options within each group, and the groups by their best option.
+    Fuzzy,
     /// The app filters its own rows from [`Combobox::filter_query`]: every row is listed.
     Off,
 }
@@ -101,8 +109,9 @@ pub struct Config {
     /// Typed text that is no option's label becomes the value when the list closes. A
     /// completion shown after it is part of that text, unless Escape closed the list.
     pub allow_custom_value: bool,
-    /// Typing at the end of the text completes the first option that starts with it, the
-    /// added part selected. Enter then commits the option the field spells.
+    /// Typing at the end of the text completes the first listed option that starts with it, the
+    /// added part selected. When that option's label is the text itself, nothing is added.
+    /// Enter then commits the option the field spells.
     pub inline: bool,
     /// Typing highlights the first listed option.
     pub auto_highlight: bool,
@@ -585,10 +594,11 @@ struct Listed<K> {
     source: usize,
     key: K,
     disabled: bool,
+    kind: RowKind,
 }
 
-/// The options listed for the text as it stands, in the app's order, read off the rows once
-/// for one view or one input.
+/// The options listed for the text as it stands, in the app's order or ranked by
+/// [`Filter::Fuzzy`], read off the rows once for one view or one input.
 #[derive(Clone, Debug)]
 pub struct Presentation<K> {
     listed: Vec<Listed<K>>,
@@ -640,19 +650,25 @@ impl<K: Clone + Eq + Hash + Debug> Presentation<K> {
         self.highlighted
     }
 
-    /// The option holding the committed value, when it is listed. True for a disabled one.
+    /// The option holding the committed value, when it is listed. True for a disabled one, and
+    /// never a group header or a separator.
     pub fn selected(&self) -> Option<usize> {
         self.selected
     }
 
     fn enabled(&self, key: &K) -> Option<usize> {
-        self.index_of(key).filter(|&index| !self.disabled(index))
+        self.index_of(key).filter(|&index| self.takes(index))
+    }
+
+    fn takes(&self, index: usize) -> bool {
+        let row = &self.listed[index];
+        nav::takes_row(Disabled::Skip, row.kind, || row.disabled)
     }
 
     fn resolve(&self, highlight: &Highlight<K>) -> Option<usize> {
         match highlight {
             Highlight::None => None,
-            Highlight::FirstEnabled => (0..self.len()).find(|&index| !self.disabled(index)),
+            Highlight::FirstEnabled => (0..self.len()).find(|&index| self.takes(index)),
             Highlight::User(key) => self.enabled(key),
         }
     }
@@ -680,6 +696,10 @@ impl<C: Collection + ?Sized> Collection for Projected<'_, C> {
 
     fn disabled(&self, index: usize) -> bool {
         self.view.disabled(index)
+    }
+
+    fn row_kind(&self, index: usize) -> RowKind {
+        self.view.listed[index].kind
     }
 
     fn index_of(&self, key: &Self::Key) -> Option<usize> {
@@ -771,7 +791,9 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         view.open = true;
         let open = self.one_open.as_ref();
         view.highlighted = open.and_then(|open| view.resolve(&open.highlight));
-        view.selected = self.committed.choice().and_then(|key| view.index_of(key));
+        let chosen = self.committed.choice().and_then(|key| view.index_of(key));
+        view.selected =
+            chosen.filter(|&i| nav::takes(Disabled::Focus, &Projected { rows, view: &view }, i));
         view
     }
 
@@ -1008,15 +1030,8 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
     ) -> Outcome<K> {
         let view = self.presentation(rows, popup);
         let from = view.highlighted();
-        let to = match (from, to) {
-            (None, Navigation::Page { direction, .. }) => match direction {
-                Direction::Forward => Navigation::First,
-                Direction::Backward => Navigation::Last,
-            },
-            (_, to) => to,
-        };
         let listed = Projected { rows, view: &view };
-        let target = listbox::resolve_move(&listed, from, &to, Edge::Wrap);
+        let target = Policy::COMBOBOX.land(&listed, from, &to);
         let mut out = Outcome::new(true);
         let (Some(index), Some(open)) = (target, self.one_open.as_mut()) else {
             return out;
@@ -1045,7 +1060,7 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         };
         let shown = shown.trim();
         let spelled = (0..view.len()).find(|&index| {
-            !view.disabled(index) && same_label(&rows.label(view.source_index(index)), shown)
+            view.takes(index) && same_label(&rows.label(view.source_index(index)), shown)
         });
         if let Some(index) = spelled {
             return self.choose(rows, popup, &view, index);
@@ -1252,8 +1267,12 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
             return None;
         }
         let suffix = (0..view.len())
-            .filter(|&index| !view.disabled(index))
+            .filter(|&index| view.takes(index))
             .find_map(|index| completion_suffix(&rows.label(view.source_index(index)), query))?;
+        if suffix.is_empty() {
+            *completion = None;
+            return None;
+        }
         *completion = Some(suffix.clone());
         Some(EditorWrite::Draft {
             typed: query.clone(),
@@ -1264,18 +1283,31 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
     fn scan<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Presentation<K> {
         let query = self.filter_query();
         let folded = fold(query.trim());
-        let lists = |label: &str| match self.filter {
-            _ if query.is_empty() => true,
-            Filter::Contains => fold(label).contains(&folded),
-            Filter::Custom(matches) => matches(label, query),
-            Filter::Off => true,
+        let rank = |source: usize| {
+            let label = rows.label(source);
+            match self.filter {
+                _ if query.is_empty() => Some(1.0),
+                Filter::Contains => fold(&label).contains(&folded).then_some(1.0),
+                Filter::Custom(matches) => matches(&label, query).then_some(1.0),
+                Filter::Fuzzy if folded.is_empty() => Some(1.0),
+                Filter::Fuzzy => match rows.row_kind(source) {
+                    RowKind::Choice => fuzzy::score(&label, query),
+                    RowKind::GroupHeader | RowKind::Separator => None,
+                },
+                Filter::Off => Some(1.0),
+            }
         };
-        let listed: Vec<Listed<K>> = (0..rows.len())
-            .filter(|&source| lists(&rows.label(source)))
-            .map(|source| Listed {
+        let mut ranked: Vec<(f64, usize)> = (0..rows.len())
+            .filter_map(|source| Some((rank(source)?, source)))
+            .collect();
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let listed: Vec<Listed<K>> = ranked
+            .into_iter()
+            .map(|(_, source)| Listed {
                 source,
                 key: rows.key(source),
                 disabled: rows.disabled(source),
+                kind: rows.row_kind(source),
             })
             .collect();
         let by_key = listed
@@ -1310,7 +1342,7 @@ fn completion_suffix(label: &str, typed: &str) -> Option<String> {
     let mut rest = label.char_indices();
     let at = loop {
         if typed.peek().is_none() {
-            break rest.next()?.0;
+            break rest.next().map_or(label.len(), |(at, _)| at);
         }
         let (_, c) = rest.next()?;
         if !c.to_lowercase().all(|lower| typed.next() == Some(lower)) {
