@@ -90,7 +90,7 @@ pub use overlay::{Overlays, PopupId, Within};
 pub use roving::{Orientation, Step};
 pub use select::Select;
 pub use selection::{ActivationSelection, NavigationSelection, RangeMode, Selection};
-pub use selection::{Ordered, OutlineOrder, RangeOrder, StoredKeys};
+pub use selection::{Ordered, OutlineOrder, RangeOrder, RectangleError, Rectangular, StoredKeys};
 pub use slider::Slider;
 pub use tabs::Tabs;
 pub use tree::{Outline, Tree};

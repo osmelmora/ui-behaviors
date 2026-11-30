@@ -1,6 +1,8 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, hash_set};
+use std::fmt;
 use std::hash::Hash;
+use std::num::NonZeroUsize;
 
 use crate::nav;
 use crate::tree::{Kind, Outline};
@@ -57,9 +59,9 @@ pub enum RangeMode {
 /// A [`Collection`] that says which rows a range between two of its rows covers.
 /// [`Selection::navigate`] and [`Selection::activate`] read Shift ranges through it.
 ///
-/// [`Ordered`] covers the rows between the two ends of a list, and [`OutlineOrder`] the nodes
-/// between two nodes of an outline in preorder. Implement it for another layout, such as a grid
-/// with merged cells.
+/// [`Ordered`] covers the rows between the two ends of a list, [`OutlineOrder`] the nodes
+/// between two nodes of an outline in preorder, and [`Rectangular`] the cells of a grid between
+/// two corners. Implement it for another layout, such as a grid with merged cells.
 pub trait RangeOrder: Collection {
     /// Calls `visit` once with each index the range from row `anchor` to row `extent` covers,
     /// both ends included. Each index is below `len()`. It visits disabled rows, group headers
@@ -127,6 +129,118 @@ impl<C: Collection + ?Sized> Collection for Ordered<'_, C> {
 impl<C: Collection + ?Sized> RangeOrder for Ordered<'_, C> {
     fn visit_range(&self, anchor: usize, extent: usize, visit: impl FnMut(usize)) {
         (anchor.min(extent)..=anchor.max(extent)).for_each(visit);
+    }
+}
+
+/// A grid's cells in row-major order, as a [`RangeOrder`]. A range covers the rectangle whose
+/// opposite corners are its two ends.
+///
+/// The cells form whole rows of `columns` cells, so the cell at row `r` and column `c` is at
+/// index `r * columns + c`. [`Rectangular::new`] checks that the cell count fills whole rows.
+/// When the count changes after that and leaves a short last row, a range leaves out the places
+/// past the last cell. Each cell keeps its own key, and its disabled state and row kind decide
+/// whether a range selects it. A grid's header row is no part of the cells unless the app lists
+/// it as cells. A grid with merged cells, or with rows of different lengths, implements
+/// [`RangeOrder`] itself.
+///
+/// It borrows the cells and copies none of them.
+#[derive(Debug)]
+pub struct Rectangular<'a, C: ?Sized> {
+    cells: &'a C,
+    columns: NonZeroUsize,
+}
+
+impl<C: ?Sized> Clone for Rectangular<'_, C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<C: ?Sized> Copy for Rectangular<'_, C> {}
+
+/// Why [`Rectangular::new`] refused a grid. Its cells don't fill whole rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RectangleError {
+    /// How many cells the grid has.
+    pub cells: usize,
+    /// How many cells each row was to have.
+    pub columns: NonZeroUsize,
+}
+
+impl fmt::Display for RectangleError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} cells don't fill whole rows of {} columns",
+            self.cells, self.columns
+        )
+    }
+}
+
+impl std::error::Error for RectangleError {}
+
+impl<'a, C: Collection + ?Sized> Rectangular<'a, C> {
+    /// `cells` as rows of `columns` cells each. Refused when the cell count isn't a multiple of
+    /// `columns`. No cells is a grid with no rows.
+    pub fn new(cells: &'a C, columns: NonZeroUsize) -> Result<Self, RectangleError> {
+        match cells.len() % columns {
+            0 => Ok(Rectangular { cells, columns }),
+            _ => Err(RectangleError {
+                cells: cells.len(),
+                columns,
+            }),
+        }
+    }
+}
+
+impl<C: Collection + ?Sized> Collection for Rectangular<'_, C> {
+    type Key = C::Key;
+
+    fn len(&self) -> usize {
+        self.cells.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.cells.is_empty()
+    }
+
+    fn key(&self, index: usize) -> C::Key {
+        self.cells.key(index)
+    }
+
+    fn label(&self, index: usize) -> Cow<'_, str> {
+        self.cells.label(index)
+    }
+
+    fn disabled(&self, index: usize) -> bool {
+        self.cells.disabled(index)
+    }
+
+    fn row_kind(&self, index: usize) -> RowKind {
+        self.cells.row_kind(index)
+    }
+
+    fn index_of(&self, key: &C::Key) -> Option<usize> {
+        self.cells.index_of(key)
+    }
+}
+
+impl<C: Collection + ?Sized> RangeOrder for Rectangular<'_, C> {
+    fn visit_range(&self, anchor: usize, extent: usize, mut visit: impl FnMut(usize)) {
+        let (columns, len) = (self.columns.get(), self.cells.len());
+        let between = |a: usize, b: usize| a.min(b)..=a.max(b);
+        for row in between(anchor / columns, extent / columns) {
+            for col in between(anchor % columns, extent % columns) {
+                match row
+                    .checked_mul(columns)
+                    .and_then(|start| start.checked_add(col))
+                {
+                    Some(at) if at < len => visit(at),
+                    _ => {}
+                }
+            }
+        }
     }
 }
 
