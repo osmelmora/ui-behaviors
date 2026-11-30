@@ -28,6 +28,9 @@
 //!   One Tab stop with `active_descendant`, as in [`VirtualListbox`]; `ui-behaviors` owns every
 //!   key, and a branch whose children load asks the app through [`Tree::on_load`]. A
 //!   page-level widget, like [`Tabs`]; the app also runs [`Tree::poll`] from its `poll`.
+//! - [`Grid`]: a data grid of cells in rows, every cell mounted. One Tab stop with
+//!   `active_descendant`, as in [`Tree`]; `ui-behaviors` owns every key. A page-level widget,
+//!   like [`Tabs`].
 //!
 //! Every popup's open phase lives in the app's [`ui_behaviors::Overlays`], one per window, reached
 //! through a [`Window`]. The app returns [`Layer::mount`] as its view root and calls
@@ -116,6 +119,7 @@ pub use ui_behaviors;
 mod combobox;
 mod context_menu;
 mod dialog;
+mod grid;
 mod keys;
 mod layer;
 mod lens;
@@ -135,6 +139,7 @@ mod r#virtual;
 pub use combobox::{Combobox, ComboboxParts, ComboboxState};
 pub use context_menu::ContextMenu;
 pub use dialog::Dialog;
+pub use grid::{CellView, Grid};
 pub use layer::{Layer, LayerError, PartKey, Poll, Window};
 pub use lens::Lens;
 pub use menu::{MenuButton, MenuItemView};
