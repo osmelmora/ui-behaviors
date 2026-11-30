@@ -380,6 +380,7 @@ fn a_select_in_a_dialog_passes_the_nesting_pattern() {
             .map(|(name, enabled)| ExpectedOption {
                 name: name.into(),
                 enabled,
+                group: None,
             })
             .into(),
         after_select_key: "apply".into(),

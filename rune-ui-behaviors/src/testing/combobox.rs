@@ -3,7 +3,10 @@ use rune::{Ime, Key, KeyEvent, Mods, Runtime};
 use serde_json::Value;
 
 use super::overlay::{PLAIN, PatternRun, SHIFT};
-use super::{ExpectedOption, FRAME, LISTBOX, OPTION, PatternError, PatternReport, all, states};
+use super::{
+    ExpectedOption, FRAME, GROUP, HEADING, Headers, LISTBOX, OPTION, PatternError, PatternReport,
+    all, group_rows, rows_at, states,
+};
 
 const COMBOBOX: &str = "editable-combo-box";
 const DIALOG: &str = "dialog";
@@ -59,9 +62,10 @@ pub struct ComboboxDialog {
 pub struct FilterCase {
     /// Typed over the field's whole text, one character at a time.
     pub text: String,
-    /// The names of the options the list must show, in order.
+    /// The names of the options the list must show, in order. The group headers it shows are
+    /// those of these options' groups ([`ExpectedOption::group`]), and no other.
     pub listed: Vec<String>,
-    /// What the announcer must say, or `None` to stay silent.
+    /// What the announcer must say, or `None` to stay silent. A count counts options only.
     pub announcement: Option<String>,
 }
 
@@ -87,7 +91,8 @@ pub struct ComboboxPattern {
     /// The field and what sits around it.
     pub fixture: ComboboxFixture,
     /// Every option in order: at least three enabled ones, all names distinct, none
-    /// containing another's.
+    /// containing another's. Whenever the list is open, what reads in it is these options and
+    /// the headers of their groups, as [`ComboboxPattern::virtual_rows`] says.
     pub options: Vec<ExpectedOption>,
     /// Text that is no option's becomes the value when the list closes.
     pub allow_custom_value: bool,
@@ -100,7 +105,8 @@ pub struct ComboboxPattern {
     /// Inline completion, `None` when the combobox doesn't complete inline. The field's
     /// `autoComplete` must read `both` with it, else `list`.
     pub inline: Option<InlineCase>,
-    /// The list builds only the options near its viewport.
+    /// The list builds only the options near its viewport, so a group header reads as a
+    /// `heading` before its options. Otherwise it reads as a `group` around them.
     pub virtual_rows: bool,
     /// The option PageDown reaches from the first enabled one: the host's geometry decides.
     pub page_down_from_first: String,
@@ -271,7 +277,22 @@ impl<S: 'static> Checker<'_, S> {
             self.check(&format!("{step}: the list's role"), LISTBOX, role)?;
             let name = list["name"].as_str().unwrap_or_default();
             self.check(&format!("{step}: the list's name"), f.name.as_str(), name)?;
+            self.rows(step, list)?;
         }
+        Ok(())
+    }
+
+    fn headers(&self) -> Headers {
+        match self.p.virtual_rows {
+            true => Headers::Headings,
+            false => Headers::Groups,
+        }
+    }
+
+    /// What reads in the open list: options of the fixture and their groups' headers.
+    fn rows(&mut self, step: &str, list: &Value) -> Step {
+        let held = group_rows(list, &self.p.options, self.headers());
+        self.run.report.assertions += rows_at(step, held)?;
         Ok(())
     }
 
@@ -347,6 +368,24 @@ impl<S: 'static> Checker<'_, S> {
                 &format!("{step}: every option is read"),
                 expected.len(),
                 options.len(),
+            )?;
+        }
+        let groups: Vec<&str> = self
+            .p
+            .options
+            .iter()
+            .filter(|o| expected.contains(&o.name))
+            .filter_map(|o| o.group.as_deref())
+            .collect();
+        let headers = all(list, |n| {
+            (n["role"] == GROUP || n["role"] == HEADING) && n.get("name").is_some()
+        });
+        for header in headers {
+            let name = header["name"].as_str().unwrap_or_default();
+            self.check(
+                &format!("{step}: the header {name:?} has an option listed"),
+                true,
+                groups.contains(&name),
             )?;
         }
         let sizes: Vec<u64> = all(list, |n| n.get("setSize").is_some())

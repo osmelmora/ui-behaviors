@@ -131,6 +131,7 @@ fn pattern(s: &SelectStory) -> Pattern {
             .map(|d| ExpectedOption {
                 name: d.name.into(),
                 enabled: d.enabled,
+                group: None,
             })
             .collect(),
         value: s.value.map(str::to_owned),

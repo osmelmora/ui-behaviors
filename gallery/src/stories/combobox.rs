@@ -198,6 +198,7 @@ fn pattern(s: &ComboboxStory) -> Pattern {
             .map(|f| ExpectedOption {
                 name: f.name.into(),
                 enabled: f.enabled,
+                group: None,
             })
             .collect(),
         allow_custom_value: s.config.allow_custom_value,

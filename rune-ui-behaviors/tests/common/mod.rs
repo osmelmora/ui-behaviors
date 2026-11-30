@@ -8,7 +8,7 @@ pub mod tree;
 use rune::{Cx, El, Env, Runtime, Transition, Tx, col, el, text};
 use rune_ui_behaviors::{Layer, MenuButton, Select as RuneSelect, Window, lens, window};
 use ui_behaviors::menu::{CloseOnSelect, Input, Invocation, ItemKind};
-use ui_behaviors::{Item, Menu, MenuItem, Overlays, Select};
+use ui_behaviors::{Item, Menu, MenuItem, Overlays, RowKind, Select};
 
 pub const WINDOW: Window<App> = window!(App => overlays);
 
@@ -21,6 +21,29 @@ pub const FRUIT: [(&str, bool); 5] = [
     ("Blueberry", true),
     ("Cherry", true),
 ];
+
+/// Fruit in two groups, and Banana in none after them. The rows [`row_kind`] names are a
+/// group header or a separator.
+pub const GROUPED: [(&str, bool); 9] = [
+    ("Pome", true),
+    ("Apple", true),
+    ("Quince", true),
+    ("Pear", false),
+    ("Line", true),
+    ("Berries", true),
+    ("Blueberry", true),
+    ("Rule", true),
+    ("Banana", true),
+];
+
+/// What the row named `name` is: no row of [`FRUIT`] is a header or a separator.
+pub fn row_kind(name: &str) -> RowKind {
+    match name {
+        "Pome" | "Berries" => RowKind::GroupHeader,
+        "Line" | "Rule" => RowKind::Separator,
+        _ => RowKind::Choice,
+    }
+}
 
 pub struct Fruit {
     pub name: &'static str,
@@ -37,6 +60,9 @@ impl Item for Fruit {
     }
     fn disabled(&self) -> bool {
         !self.enabled
+    }
+    fn row_kind(&self) -> RowKind {
+        row_kind(self.name)
     }
 }
 

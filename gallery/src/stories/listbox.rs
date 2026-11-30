@@ -90,8 +90,10 @@ fn listbox(rows: &[Fruit], focus: FocusModel) -> ListboxPattern {
             .map(|f| ExpectedOption {
                 name: f.name.into(),
                 enabled: f.enabled,
+                group: None,
             })
             .collect(),
+        virtual_rows: focus == FocusModel::ActiveDescendant,
         follows_focus: false,
         // A page is the rows shown less one.
         page_down_from_first_name: Some("Blueberry".into()),

@@ -1,12 +1,13 @@
 mod common;
 
-use common::FRUIT;
 use common::combobox::*;
+use common::{FRUIT, row_kind};
 use rune_ui_behaviors::ComboboxState;
 use rune_ui_behaviors::testing::{
     ComboboxDialog, ComboboxFixture, ComboboxPattern, ExpectedOption, FilterCase, InlineCase,
     Pattern, PatternError, PatternReport, check_pattern,
 };
+use ui_behaviors::RowKind;
 use ui_behaviors::combobox::{Combobox as Machine, Config, Filter, Value};
 
 const STRICT: Config = Config {
@@ -61,6 +62,7 @@ fn fruit_pattern(config: Config, dialog: bool) -> ComboboxPattern {
             .map(|(name, enabled)| ExpectedOption {
                 name: name.into(),
                 enabled,
+                group: None,
             })
             .into(),
         allow_custom_value: config.allow_custom_value,
@@ -109,13 +111,8 @@ fn town_case(text: &str, announcement: Option<&str>) -> FilterCase {
     }
 }
 
-fn check_towns(config: Config) -> PatternReport {
-    let mut app = app(STRICT, Value::Empty);
-    let town = Machine::new(&app.towns, Value::Empty, config).expect("no value");
-    app.town = ComboboxState::new(town);
-    app.town_rows = Rows::Virtual;
-    let mut rt = runtime(app);
-    let pattern = ComboboxPattern {
+fn town_pattern(config: Config) -> ComboboxPattern {
+    ComboboxPattern {
         fixture: ComboboxFixture {
             field_key: "town".into(),
             list_key: "town-popup".into(),
@@ -133,6 +130,7 @@ fn check_towns(config: Config) -> PatternReport {
             .map(|id| ExpectedOption {
                 name: town_name(id),
                 enabled: id % 10 != 3,
+                group: None,
             })
             .collect(),
         allow_custom_value: config.allow_custom_value,
@@ -153,7 +151,16 @@ fn check_towns(config: Config) -> PatternReport {
         }),
         virtual_rows: true,
         page_down_from_first: town_name(TOWNS_IN_VIEW as u32 - 1),
-    };
+    }
+}
+
+fn check_towns(config: Config) -> PatternReport {
+    let mut app = app(STRICT, Value::Empty);
+    let town = Machine::new(&app.towns, Value::Empty, config).expect("no value");
+    app.town = ComboboxState::new(town);
+    app.town_rows = Rows::Virtual;
+    let mut rt = runtime(app);
+    let pattern = town_pattern(config);
     assert_eq!(
         pattern.filtering[0].listed.len(),
         16,
@@ -236,6 +243,7 @@ fn the_checker_tells_a_combobox_from_what_its_fixture_claims() {
             p.options.push(ExpectedOption {
                 name: "Durian".into(),
                 enabled: true,
+                group: None,
             })
         }),
         ("a filter that lists another option", |p| {
@@ -265,4 +273,77 @@ fn the_checker_tells_a_combobox_from_what_its_fixture_claims() {
             "{name}: {result:?}"
         );
     }
+}
+
+/// The options of the grouped fruit, each in the group of the header above it, up to a
+/// separator.
+fn grouped_options() -> Vec<ExpectedOption> {
+    let mut group = None;
+    let mut options = Vec::new();
+    for fruit in grouped_fruits() {
+        match row_kind(fruit.name) {
+            RowKind::GroupHeader => group = Some(fruit.name.to_owned()),
+            RowKind::Separator => group = None,
+            RowKind::Choice => options.push(ExpectedOption {
+                name: fruit.name.into(),
+                enabled: fruit.enabled,
+                group: group.clone(),
+            }),
+        }
+    }
+    options
+}
+
+/// Vercel's `filterData`: a header shows with an option of its group, its own label never
+/// matches, and the count said counts options only.
+#[test]
+fn a_grouped_combobox_passes_the_combobox_pattern() {
+    let mut app = app(STRICT, Value::Empty);
+    app.fruits = grouped_fruits();
+    let machine = Machine::new(&app.fruits, Value::Empty, STRICT).expect("no value");
+    app.fruit = ComboboxState::new(machine);
+    let mut rt = runtime(app);
+    let pattern = ComboboxPattern {
+        options: grouped_options(),
+        filtering: vec![
+            case("b", &["Blueberry", "Banana"], Some("2 results")),
+            case("an", &["Banana"], Some("1 result")),
+            case(
+                "e",
+                &["Apple", "Quince", "Pear", "Blueberry"],
+                Some("4 results"),
+            ),
+            case("ear", &["Pear"], Some("1 result")),
+            case("berr", &["Blueberry"], None),
+            case("pome", &[], Some("No results")),
+        ],
+        page_down_from_first: "Banana".into(),
+        ..fruit_pattern(STRICT, false)
+    };
+    pinned(&passes(check_pattern(
+        &mut rt,
+        Pattern::Combobox(Box::new(pattern)),
+    )));
+}
+
+/// The towns in blocks under headers: a filter keeps a block's header while one of its towns
+/// is listed, and the count said counts towns only.
+#[test]
+fn a_grouped_combobox_over_a_virtual_list_passes() {
+    let mut app = app(STRICT, Value::Empty);
+    app.towns = grouped_towns();
+    let town = Machine::new(&app.towns, Value::Empty, STRICT).expect("no value");
+    app.town = ComboboxState::new(town);
+    let mut rt = runtime(app);
+    let mut pattern = town_pattern(STRICT);
+    for option in &mut pattern.options {
+        let id: u32 = option.name["Town ".len()..]
+            .parse()
+            .expect("a town's number");
+        option.group = Some(block_name(id / 100));
+    }
+    pinned(&passes(check_pattern(
+        &mut rt,
+        Pattern::Combobox(Box::new(pattern)),
+    )));
 }

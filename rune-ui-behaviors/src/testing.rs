@@ -51,6 +51,12 @@ pub struct ExpectedOption {
     pub name: String,
     /// `false` for an option that reads as disabled and can't be chosen.
     pub enabled: bool,
+    /// The label of the group header the option sits under, `None` for an option in no group.
+    /// The options of one group are neighbors, and two neighboring groups have different
+    /// labels. A separator is never read, so the fixture doesn't state one, and its absence
+    /// from what assistive technology reads is checked by what may read under the list: only
+    /// options, and the groups or headings of their headers.
+    pub group: Option<String>,
 }
 
 /// A widget's WAI-ARIA pattern, with the fixture that describes it, for [`check_pattern`]. Each
@@ -241,6 +247,171 @@ const PAUSE: f64 = 1.5;
 
 const LISTBOX: &str = "list-box";
 const OPTION: &str = "list-box-option";
+const GROUP: &str = "group";
+const HEADING: &str = "heading";
+
+/// How a list's group headers read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Headers {
+    /// A list that mounts every row: a `group` named by the header holds its options.
+    Groups,
+    /// A list that builds only the rows near its view: a `heading` named by the header reads
+    /// before its options, since no row can hold other rows.
+    Headings,
+}
+
+/// One broken rule of what reads under a list: the rule in words, what was expected and what
+/// was read.
+type Broken = (String, String, String);
+
+/// [`group_rows`] at `step`: how many assertions held, or the first that didn't.
+fn rows_at(step: &str, held: Result<usize, Broken>) -> Result<usize, PatternError> {
+    held.map_err(|(what, expected, observed)| PatternError::Assertion {
+        step: format!("{step}: {what}"),
+        expected,
+        observed,
+    })
+}
+
+/// What may read under `list` for a fixture whose options are `options`, whatever the list
+/// shows now, and how many assertions held. Every node is an option of the fixture, a
+/// container with no name, or a header named for a group of the fixture: a `group` that holds
+/// each option of its group that reads and at least one, or a `heading` above them. A header
+/// reads once and is never focusable, selected or placed among the options. Nothing else
+/// reads, so neither does a separator. In a list of headings an option in no group can't be
+/// told from one in the group above it, so only grouped options are held to their heading.
+fn group_rows(list: &Value, options: &[ExpectedOption], headers: Headers) -> Result<usize, Broken> {
+    let group_of = |name: &str| {
+        options
+            .iter()
+            .find(|o| o.name == name)
+            .map(|o| o.group.as_deref())
+    };
+    let mut held = 0;
+    let mut hold = |what: String, expected: String, read: String| {
+        held += 1;
+        match expected == read {
+            true => Ok(()),
+            false => Err((what, expected, read)),
+        }
+    };
+    let mut headers_read: Vec<String> = Vec::new();
+    fn walk<'t>(n: &'t Value, group: Option<&'t str>, out: &mut Vec<(&'t Value, Option<&'t str>)>) {
+        for child in n["children"].as_array().into_iter().flatten() {
+            out.push((child, group));
+            if child["role"] == OPTION {
+                continue;
+            }
+            let named = (child["role"] == GROUP)
+                .then(|| child["name"].as_str())
+                .flatten();
+            walk(child, named.or(group), out);
+        }
+    }
+    let mut nodes = Vec::new();
+    walk(list, None, &mut nodes);
+    for &(node, group) in &nodes {
+        let role = node["role"].as_str().unwrap_or_default();
+        let name = node["name"].as_str().unwrap_or_default();
+        match role {
+            GROUP if name.is_empty() => {}
+            OPTION => {
+                let expected = group_of(name);
+                hold(
+                    format!("{name} is an option of the fixture"),
+                    "true".into(),
+                    expected.is_some().to_string(),
+                )?;
+                if headers == Headers::Groups {
+                    let expected = expected.flatten();
+                    hold(
+                        format!("{name}: the group it reads in"),
+                        format!("{expected:?}"),
+                        format!("{group:?}"),
+                    )?;
+                }
+            }
+            GROUP | HEADING => {
+                let kind = match headers {
+                    Headers::Groups => GROUP,
+                    Headers::Headings => HEADING,
+                };
+                hold(
+                    format!("the header {name:?} reads as"),
+                    kind.into(),
+                    role.into(),
+                )?;
+                let names_a_group = options.iter().any(|o| o.group.as_deref() == Some(name));
+                hold(
+                    format!("{role} {name:?} names a group of the fixture"),
+                    "true".into(),
+                    names_a_group.to_string(),
+                )?;
+                let once = !headers_read.iter().any(|read| read == name);
+                hold(
+                    format!("the header {name:?} reads once"),
+                    "true".into(),
+                    once.to_string(),
+                )?;
+                headers_read.push(name.to_owned());
+                let focusable = actions(node).contains(&"focus");
+                hold(
+                    format!("the header {name:?} is focusable"),
+                    "false".into(),
+                    focusable.to_string(),
+                )?;
+                let selected = states(node).contains(&"selected");
+                hold(
+                    format!("the header {name:?} reads selected"),
+                    "false".into(),
+                    selected.to_string(),
+                )?;
+                let placed = node.get("position").is_some();
+                hold(
+                    format!("the header {name:?} has a place among the options"),
+                    "false".into(),
+                    placed.to_string(),
+                )?;
+                if role == GROUP {
+                    let held_options = all(node, |n| n["role"] == OPTION).len();
+                    hold(
+                        format!("the group {name:?} holds an option"),
+                        "true".into(),
+                        (held_options > 0).to_string(),
+                    )?;
+                }
+            }
+            _ => hold(
+                format!("what reads under the list: {role} {name:?}"),
+                "an option, a group or a heading".into(),
+                role.into(),
+            )?,
+        }
+    }
+    if headers == Headers::Headings {
+        for siblings in all(list, |n| n["children"].is_array()) {
+            let mut heading: Option<&str> = None;
+            for child in siblings["children"].as_array().into_iter().flatten() {
+                if child["role"] == HEADING {
+                    heading = child["name"].as_str();
+                    continue;
+                }
+                let name = child["name"].as_str().unwrap_or_default();
+                let expected = group_of(name).flatten();
+                if child["role"] == OPTION
+                    && let (Some(expected), Some(read)) = (expected, heading)
+                {
+                    hold(
+                        format!("{name}: the heading it reads under"),
+                        expected.into(),
+                        read.into(),
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(held)
+}
 
 /// What the announcer last said: the text of Rune's own status node, which has no key.
 fn said(tree: &Value) -> String {

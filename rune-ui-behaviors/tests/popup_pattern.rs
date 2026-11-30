@@ -1,10 +1,11 @@
 mod common;
 
-use common::{FRAME, FRUIT, Show, app, fruit, runtime};
+use common::{FRAME, FRUIT, Fruit, GROUPED, Show, app, fruit, row_kind, runtime};
 use rune_ui_behaviors::testing::{
     ExpectedMenuItem, ExpectedMenuKind, ExpectedOption, MenuButtonPattern, Pattern, PatternError,
     PatternReport, PopupFixture, SelectPattern, TypeaheadStep, check_pattern,
 };
+use ui_behaviors::RowKind;
 use ui_behaviors::select::Input;
 
 fn fixture(trigger: &str, name: &str) -> PopupFixture {
@@ -34,6 +35,7 @@ fn select_pattern(value: &str) -> SelectPattern {
             .map(|&(name, enabled)| ExpectedOption {
                 name: name.into(),
                 enabled,
+                group: None,
             })
             .collect(),
         value: Some(value.into()),
@@ -176,4 +178,49 @@ fn a_behavior_failure_names_its_step() {
         step(check_pattern(&mut rt, Pattern::MenuButton(focusable))),
         "Enter opens the menu: Copy: disabled"
     );
+}
+
+/// The options of [`GROUPED`], each in the group of the header above it, up to a separator.
+fn grouped_options() -> Vec<ExpectedOption> {
+    let mut group = None;
+    let mut options = Vec::new();
+    for (name, enabled) in GROUPED {
+        match row_kind(name) {
+            RowKind::GroupHeader => group = Some(name.to_owned()),
+            RowKind::Separator => group = None,
+            RowKind::Choice => options.push(ExpectedOption {
+                name: name.into(),
+                enabled,
+                group: group.clone(),
+            }),
+        }
+    }
+    options
+}
+
+#[test]
+fn a_grouped_select_passes_the_select_pattern() {
+    let mut grouped = app(Show::Select, Some("Banana"));
+    grouped.fruits = GROUPED
+        .map(|(name, enabled)| Fruit { name, enabled })
+        .into();
+    let mut rt = runtime(grouped);
+    let pattern = SelectPattern {
+        options: grouped_options(),
+        closed_typeahead: vec![
+            typed("b", false, "Blueberry"),
+            typed("b", false, "Banana"),
+            typed("q", true, "Quince"),
+            typed("p", true, "Quince"),
+        ],
+        open_typeahead: vec![
+            typed("b", false, "Blueberry"),
+            typed("b", false, "Banana"),
+            typed("p", true, "Banana"),
+            typed("q", true, "Quince"),
+        ],
+        ..select_pattern("Banana")
+    };
+    let report = passes(check_pattern(&mut rt, Pattern::Select(pattern)));
+    assert!(report.assertions > 300, "{} assertions", report.assertions);
 }

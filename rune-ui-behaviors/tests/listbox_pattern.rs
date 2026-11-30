@@ -6,7 +6,7 @@ use rune_ui_behaviors::testing::{
 use rune_ui_behaviors::{
     NativeListbox, NativeState, RowHeight, VirtualListbox, VirtualState, lens,
 };
-use ui_behaviors::{Item, Listbox};
+use ui_behaviors::{Item, Listbox, RowKind};
 
 const ROW_HEIGHT: f32 = 28.0;
 
@@ -18,9 +18,14 @@ const FRUIT: [(&str, bool); 5] = [
     ("Cherry", true),
 ];
 
+/// Pome and berries in groups, and Banana in none after them. A header's or a separator's
+/// first letter is one typeahead would find.
+const GROUPED: &str = "#Pome, Apple, Quince, !Pear, ~Line, #Berries, Blueberry, ~Rule, Banana";
+
 struct Fruit {
     name: &'static str,
     enabled: bool,
+    kind: RowKind,
 }
 
 impl Item for Fruit {
@@ -34,6 +39,55 @@ impl Item for Fruit {
     fn disabled(&self) -> bool {
         !self.enabled
     }
+    fn row_kind(&self) -> RowKind {
+        self.kind
+    }
+}
+
+fn fruit() -> Vec<Fruit> {
+    FRUIT
+        .map(|(name, enabled)| Fruit {
+            name,
+            enabled,
+            kind: RowKind::Choice,
+        })
+        .into()
+}
+
+/// `#` starts a group header, `~` a separator and `!` a disabled option.
+fn grouped() -> Vec<Fruit> {
+    GROUPED
+        .split(", ")
+        .map(|spec| match spec.split_at(1) {
+            ("#", name) => (name, true, RowKind::GroupHeader),
+            ("~", name) => (name, true, RowKind::Separator),
+            ("!", name) => (name, false, RowKind::Choice),
+            _ => (spec, true, RowKind::Choice),
+        })
+        .map(|(name, enabled, kind)| Fruit {
+            name,
+            enabled,
+            kind,
+        })
+        .collect()
+}
+
+/// The options of `rows`, each in the group of the header above it, up to a separator.
+fn expected(rows: &[Fruit]) -> Vec<ExpectedOption> {
+    let mut group = None;
+    let mut options = Vec::new();
+    for row in rows {
+        match row.kind {
+            RowKind::GroupHeader => group = Some(row.name.to_owned()),
+            RowKind::Separator => group = None,
+            RowKind::Choice => options.push(ExpectedOption {
+                name: row.name.into(),
+                enabled: row.enabled,
+                group: group.clone(),
+            }),
+        }
+    }
+    options
 }
 
 #[derive(Clone, Copy)]
@@ -93,7 +147,10 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
 }
 
 fn fixture(mode: Mode) -> Runtime<App> {
-    let rows = FRUIT.map(|(name, enabled)| Fruit { name, enabled }).into();
+    fixture_of(mode, fruit())
+}
+
+fn fixture_of(mode: Mode, rows: Vec<Fruit>) -> Runtime<App> {
     let app = App {
         rows,
         mounted: NativeState::single(None, false),
@@ -127,13 +184,8 @@ fn pattern(focus: FocusModel) -> ListboxPattern {
         name: "Fruit".into(),
         focus,
         edge: ExpectedEdge::Wrap,
-        options: FRUIT
-            .iter()
-            .map(|&(name, enabled)| ExpectedOption {
-                name: name.into(),
-                enabled,
-            })
-            .collect(),
+        options: expected(&fruit()),
+        virtual_rows: focus == FocusModel::ActiveDescendant,
         follows_focus: false,
         page_down_from_first_name: Some("Banana".into()),
         typeahead: vec![
@@ -219,4 +271,46 @@ fn the_single_pattern_fails_a_multi_select_listbox() {
         matches!(&err, PatternError::Assertion { step, .. } if step == "listbox: multiselectable"),
         "{err:?}"
     );
+}
+
+/// The grouped fixture: Up and Down pass over the headers and the separators, and typeahead
+/// never lands on a header, though "Berries" starts like two options. "p" finds nothing: Pear
+/// is disabled and "Pome" is a header.
+fn grouped_pattern(focus: FocusModel) -> ListboxPattern {
+    ListboxPattern {
+        options: expected(&grouped()),
+        page_down_from_first_name: None,
+        typeahead: vec![
+            typed("b", false, "Blueberry"),
+            typed("b", false, "Banana"),
+            typed("p", true, "Banana"),
+            typed("q", true, "Quince"),
+            typed("a", true, "Apple"),
+        ],
+        ..pattern(focus)
+    }
+}
+
+#[test]
+fn a_grouped_native_listbox_passes_the_single_listbox_pattern() {
+    let mut rt = fixture_of(Mode::Native, grouped());
+    let pattern = Pattern::SingleListbox(grouped_pattern(FocusModel::RovingItems));
+    let report = check_pattern(&mut rt, pattern).unwrap();
+    assert!(report.assertions > 100, "{} assertions", report.assertions);
+}
+
+#[test]
+fn a_grouped_virtual_listbox_passes_the_single_listbox_pattern() {
+    let mut rt = fixture_of(Mode::Virtual, grouped());
+    let pattern = Pattern::SingleListbox(grouped_pattern(FocusModel::ActiveDescendant));
+    let report = check_pattern(&mut rt, pattern).unwrap();
+    assert!(report.assertions > 100, "{} assertions", report.assertions);
+}
+
+#[test]
+fn a_grouped_virtual_listbox_passes_the_multi_listbox_pattern() {
+    let mut rt = fixture_of(Mode::VirtualMulti, grouped());
+    let pattern = Pattern::MultiListbox(grouped_pattern(FocusModel::ActiveDescendant));
+    let report = check_pattern(&mut rt, pattern).unwrap();
+    assert!(report.assertions > 200, "{} assertions", report.assertions);
 }
