@@ -109,8 +109,9 @@ pub struct Config {
     /// Typed text that is no option's label becomes the value when the list closes. A
     /// completion shown after it is part of that text, unless Escape closed the list.
     pub allow_custom_value: bool,
-    /// Typing at the end of the text completes the first option that starts with it, the
-    /// added part selected. Enter then commits the option the field spells.
+    /// Typing at the end of the text completes the first listed option that starts with it, the
+    /// added part selected. When that option's label is the text itself, nothing is added.
+    /// Enter then commits the option the field spells.
     pub inline: bool,
     /// Typing highlights the first listed option.
     pub auto_highlight: bool,
@@ -1268,6 +1269,10 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         let suffix = (0..view.len())
             .filter(|&index| view.takes(index))
             .find_map(|index| completion_suffix(&rows.label(view.source_index(index)), query))?;
+        if suffix.is_empty() {
+            *completion = None;
+            return None;
+        }
         *completion = Some(suffix.clone());
         Some(EditorWrite::Draft {
             typed: query.clone(),
@@ -1337,7 +1342,7 @@ fn completion_suffix(label: &str, typed: &str) -> Option<String> {
     let mut rest = label.char_indices();
     let at = loop {
         if typed.peek().is_none() {
-            break rest.next()?.0;
+            break rest.next().map_or(label.len(), |(at, _)| at);
         }
         let (_, c) = rest.next()?;
         if !c.to_lowercase().all(|lower| typed.next() == Some(lower)) {

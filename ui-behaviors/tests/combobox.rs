@@ -2328,3 +2328,23 @@ fn fuzzy_auto_highlight_and_the_arrows_follow_the_ranking() {
         "the best match is disabled"
     );
 }
+
+#[test]
+fn an_option_the_typed_text_spells_completes_nothing_and_enter_commits_it() {
+    for (config, spec) in [(FUZZY, "Settings, Set"), (STRICT, "Set, Settings")] {
+        let config = Config {
+            inline: true,
+            auto_highlight: true,
+            ..config
+        };
+        let mut bench = Bench::new(config, spec, Value::Empty);
+        bench.all(&[TypedTo("set")]);
+        assert_eq!(bench.highlighted(), Some("Set"), "{spec}");
+        assert_eq!(
+            bench.field.completion, "",
+            "{spec}: the text spells Set already"
+        );
+        bench.all(&[ENTER]);
+        assert_eq!(bench.value(), Value::Option("Set"), "{spec}");
+    }
+}
