@@ -24,7 +24,9 @@ mod toolbar;
 mod tree;
 
 pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
-pub use combobox::{ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase};
+pub use combobox::{
+    AsyncComboboxPattern, ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase,
+};
 pub use grid::{ExpectedCell, ExpectedGridSelection, GridPattern};
 pub use listbox::{FocusModel, ListboxPattern, TypeaheadStep};
 pub use menus::{ContextMenuPattern, SubmenuPattern};
@@ -138,6 +140,10 @@ pub enum Pattern {
     /// and the field as the combobox, with its `hasPopup`, its `autoComplete` (`list`, or
     /// `both` with inline completion) and, while open, its `controls`.
     Combobox(Box<ComboboxPattern>),
+    /// An editable combobox whose options the app loads for the typed text: every check of
+    /// `Combobox`, each read waiting for the loads to land, with the list's status and empty
+    /// messages read as polite `status` regions in it.
+    AsyncCombobox(Box<AsyncComboboxPattern>),
     /// A tab strip and its panel, automatic or manual, horizontal or vertical, left to right
     /// or right to left, wrapping or not: the arrows along the axis only, disabled tabs
     /// focused and never selected, no typeahead, keys with a modifier left to the app, Enter
@@ -321,6 +327,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Submenu(p) => menus::check_submenu(rt, &p),
         Pattern::ContextMenu(p) => menus::check_context_menu(rt, &p),
         Pattern::Combobox(p) => combobox::check(rt, &p),
+        Pattern::AsyncCombobox(p) => combobox::check_loads(rt, &p),
         Pattern::Tabs(p) => tabs::check(rt, &p),
         Pattern::Toolbar(p) => toolbar::check(rt, &p),
         Pattern::Slider(p) => slider::check(rt, &p),

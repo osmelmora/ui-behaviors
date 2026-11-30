@@ -118,13 +118,62 @@ pub struct ComboboxPattern {
     pub page_down_from_first: String,
 }
 
+/// An editable combobox whose options the app loads for the typed text, as vercel's async
+/// options load them. A load starts once typing pauses, the list keeps its options and reads
+/// busy while the next ones load, and a load an edit replaced never lists its options.
+///
+/// Every read of the tree first waits the pause, the answer and six frames, so a key typed in
+/// the same frame as text is not checked.
+#[derive(Clone, Debug)]
+pub struct AsyncComboboxPattern {
+    /// The combobox, its options those a load for no text brings. Every typed text's options
+    /// are those its load brings. With a status message, each [`FilterCase::announcement`] is
+    /// `None`. Without one, it is the count said once the options land, even an unchanged
+    /// count.
+    pub combobox: ComboboxPattern,
+    /// Seconds typing must pause before a load starts, the app's
+    /// [`Config::debounce`](ui_behaviors::async_options::Config::debounce). The load starts on
+    /// the first frame this long after the frame the app hears the text on, and on a later
+    /// frame even at 0.
+    pub pause: f64,
+    /// Seconds the app's server takes to answer a load, the same for every load. The answer
+    /// lands on the first frame this long after the frame its load starts on, and on a later
+    /// frame even at 0, so an edit can replace a running load. Its answer to a load an edit
+    /// replaced still arrives.
+    pub answer: f64,
+    /// The list's status message, which reads as a polite `status` in the open list. The
+    /// announcer then says no count.
+    pub status_key: Option<String>,
+    /// The list's empty message, which reads as a polite `status` in the open list while it
+    /// lists no option, and only then. The announcer then says no "No results".
+    pub empty_key: Option<String>,
+}
+
 pub(super) fn check<S: 'static>(
     rt: &mut Runtime<S>,
     p: &ComboboxPattern,
 ) -> Result<PatternReport, PatternError> {
+    check_with(rt, p, None)
+}
+
+pub(super) fn check_loads<S: 'static>(
+    rt: &mut Runtime<S>,
+    p: &AsyncComboboxPattern,
+) -> Result<PatternReport, PatternError> {
+    check_with(rt, &p.combobox, Some(p))
+}
+
+fn check_with<S: 'static>(
+    rt: &mut Runtime<S>,
+    p: &ComboboxPattern,
+    loads: Option<&AsyncComboboxPattern>,
+) -> Result<PatternReport, PatternError> {
+    let mut run = PatternRun::new(rt);
+    run.settle_waits_first = loads.map_or(0.0, |loads| loads.pause + loads.answer + 6.0 * FRAME);
     let mut checker = Checker {
-        run: PatternRun::new(rt),
+        run,
         p,
+        loads,
         committed: String::new(),
         log: Vec::new(),
         typed_since_the_list_closed: false,
@@ -135,6 +184,8 @@ pub(super) fn check<S: 'static>(
     checker.opening_keys()?;
     checker.navigation()?;
     checker.filtering()?;
+    checker.loads_once_typing_pauses()?;
+    checker.a_result_for_replaced_text_never_lists()?;
     checker.a_moved_highlight_holds_while_its_option_is_listed()?;
     checker.commit_by_enter()?;
     checker.commit_by_press()?;
@@ -155,6 +206,7 @@ pub(super) fn check<S: 'static>(
 struct Checker<'a, S: 'static> {
     run: PatternRun<'a, S>,
     p: &'a ComboboxPattern,
+    loads: Option<&'a AsyncComboboxPattern>,
     committed: String,
     log: Vec<String>,
     typed_since_the_list_closed: bool,
@@ -182,6 +234,21 @@ impl Shown {
             selected: whole[typed.len()..].to_owned(),
         }
     }
+}
+
+/// Frames until the clock reaches `seconds` after a frame, one at least. A frame within a
+/// microsecond of a time reaches it, as a load of `ui-behaviors` starts.
+fn frames_reaching(seconds: f64) -> usize {
+    (((seconds - 1e-6) / FRAME).ceil() as usize).max(1)
+}
+
+/// Frames the check waits for an answer after the first frame it can land on. The app may hear
+/// text a frame after its key, and the clock and the answer's due time each round.
+const LATE_FRAMES: usize = 6;
+
+fn and_its_last_char(text: &str) -> (&str, &str) {
+    let at = text.char_indices().next_back().map_or(0, |(at, _)| at);
+    text.split_at(at)
 }
 
 fn without_repeat_marker(announcement: &str) -> &str {
@@ -312,6 +379,39 @@ impl<S: 'static> Checker<'_, S> {
             let name = list["name"].as_str().unwrap_or_default();
             self.check(&format!("{step}: the list's name"), f.name.as_str(), name)?;
             self.rows(step, tree, list)?;
+            let status = self.loads.and_then(|loads| loads.status_key.clone());
+            if let Some(key) = status {
+                self.polite_status(step, list, &key, true)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn without_messages(&self, list: &Value) -> Value {
+        let mut list = list.clone();
+        let loads = self.loads.into_iter();
+        let keys: Vec<&str> = loads
+            .flat_map(|loads| [&loads.status_key, &loads.empty_key])
+            .filter_map(|key| key.as_deref())
+            .collect();
+        if let Some(children) = list["children"].as_array_mut() {
+            children.retain(|child| !keys.iter().any(|key| child["key"] == *key));
+        }
+        list
+    }
+
+    fn polite_status(&mut self, step: &str, list: &Value, key: &str, shown: bool) -> Step {
+        let found = all(list, |n| n["key"] == key);
+        self.check(
+            &format!("{step}: {key} in the list"),
+            shown,
+            !found.is_empty(),
+        )?;
+        if let Some(message) = found.first() {
+            let role = message["role"].as_str().unwrap_or_default();
+            self.check(&format!("{step}: {key}'s role"), STATUS, role)?;
+            let polite = states(message).contains(&"live-polite");
+            self.check(&format!("{step}: {key} is polite"), true, polite)?;
         }
         Ok(())
     }
@@ -325,7 +425,8 @@ impl<S: 'static> Checker<'_, S> {
 
     fn rows(&mut self, step: &str, tree: &Value, list: &Value) -> Step {
         let options = self.options_as_read(step, tree)?;
-        let held = group_rows(list, &options, self.headers());
+        let list = self.without_messages(list);
+        let held = group_rows(&list, &options, self.headers());
         self.run.report.assertions += rows_at(step, held)?;
         Ok(())
     }
@@ -360,6 +461,10 @@ impl<S: 'static> Checker<'_, S> {
 
     fn listed(&mut self, step: &str, tree: &Value, expected: &[String]) -> Step {
         let list = self.run.keyed(step, tree, &self.p.fixture.list_key)?;
+        let empty = self.loads.and_then(|loads| loads.empty_key.clone());
+        if let Some(key) = empty {
+            self.polite_status(step, list, &key, expected.is_empty())?;
+        }
         let options = all(list, |n| n["role"] == OPTION);
         let mut places = Vec::new();
         for option in &options {
@@ -618,9 +723,14 @@ impl<S: 'static> Checker<'_, S> {
         let cases = self.p.filtering.clone();
         for case in &cases {
             let step = format!("type {:?}", case.text);
-            let tree = self.run.settle(&step)?;
-            let before = self.announcer(&step, &tree)?;
-            let tree = self.retype(&step, &case.text)?;
+            let (before, tree) = match self.loads {
+                Some(loads) => self.retype_watching_the_last_load(&step, &case.text, loads)?,
+                None => {
+                    let tree = self.run.settle(&step)?;
+                    let before = self.announcer(&step, &tree)?;
+                    (before, self.retype(&step, &case.text)?)
+                }
+            };
             self.open_state(&step, &tree, true)?;
             self.listed(&step, &tree, &case.listed)?;
             self.said(&step, &before, &tree, case.announcement.as_deref())?;
@@ -646,6 +756,151 @@ impl<S: 'static> Checker<'_, S> {
         self.empty_then_escape("empty the field and close after filtering")
     }
 
+    /// What the announcer reads after the last key, and the tree once that key's load lands.
+    fn retype_watching_the_last_load(
+        &mut self,
+        step: &str,
+        text: &str,
+        loads: &AsyncComboboxPattern,
+    ) -> Step<(String, Value)> {
+        let (first_part, last) = and_its_last_char(text);
+        let mut tree = self.key(step, Key::Command('a'))?;
+        if !first_part.is_empty() {
+            tree = self.type_text(step, first_part)?;
+        }
+        let before = self.announcer(step, &tree)?;
+        self.type_without_waiting(last);
+        let tree = self.frames(2);
+        let loading = loads.status_key.is_none().then_some("Loading");
+        self.said(&format!("{step}: its last key"), &before, &tree, loading)?;
+        let said = self.announcer(step, &tree)?;
+        Ok((said, self.run.settle(step)?))
+    }
+
+    fn type_without_waiting(&mut self, text: &str) {
+        for c in text.chars() {
+            self.run.rt.key(KeyEvent {
+                key: Key::Text(c.to_string()),
+                mods: PLAIN,
+            });
+            self.run.rt.frame(FRAME);
+        }
+        self.typed_since_the_list_closed = true;
+    }
+
+    fn frames(&mut self, count: usize) -> Value {
+        for _ in 0..count {
+            self.run.rt.frame(FRAME);
+        }
+        self.run.rt.accessibility_json()
+    }
+
+    fn list_busy(&mut self, step: &str, expected: bool) -> Step {
+        let key = self.p.fixture.list_key.as_str();
+        let tree = self.run.rt.accessibility_tree();
+        let mut nodes = tree.nodes.iter().map(|(_, node)| node);
+        let busy = nodes.any(|node| node.author_id() == Some(key) && node.is_busy());
+        self.check(&format!("{step}: the list reads busy"), expected, busy)
+    }
+
+    fn loads_once_typing_pauses(&mut self) -> Step {
+        let Some(loads) = self.loads else {
+            return Ok(());
+        };
+        let case = self.p.filtering[0].clone();
+        let names = self.names();
+        let step = format!("type {:?}: the old options while its load waits", case.text);
+        self.focus_field(&step)?;
+        self.type_without_waiting(&case.text);
+        let tree = self.frames(2);
+        self.open_state(&step, &tree, true)?;
+        self.listed(&step, &tree, &names)?;
+        self.list_busy(&step, true)?;
+
+        let step = format!(
+            "type {:?}: no options sooner than the pause and the answer",
+            case.text
+        );
+        let soonest = ((loads.pause + loads.answer) / FRAME).floor() as usize;
+        let tree = self.frames(soonest.saturating_sub(4));
+        self.listed(&step, &tree, &names)?;
+        self.list_busy(&step, true)?;
+
+        let step = format!("type {:?}: its options land", case.text);
+        let tree = self.run.settle(&step)?;
+        self.listed(&step, &tree, &case.listed)?;
+        self.list_busy(&step, false)?;
+        self.empty_then_escape("empty the field and close after a load")
+    }
+
+    fn a_result_for_replaced_text_never_lists(&mut self) -> Step {
+        let Some(loads) = self.loads else {
+            return Ok(());
+        };
+        let longer = self
+            .p
+            .filtering
+            .iter()
+            .find(|case| case.text.chars().count() > 1);
+        let Some(case) = longer.cloned() else {
+            return Ok(());
+        };
+        let step = format!(
+            "type {:?} while the load for its first part runs",
+            case.text
+        );
+        self.focus_field(&step)?;
+        // Open first. A key that opens the list draws it a frame late, and the check may read
+        // the frame after the first part's key.
+        let tree = self.run.key(&step, Key::Down, ALT)?;
+        self.open_state(&step, &tree, true)?;
+        let (first_part, last) = and_its_last_char(&case.text);
+        let (starts, answers) = (frames_reaching(loads.pause), frames_reaching(loads.answer));
+        self.type_without_waiting(first_part);
+        // The app hears the last key while the first part's load runs. When the answer outlasts
+        // the pause, it hears it soon enough that the replaced answer arrives while the last
+        // key's own load runs, where only that load's token rejects it. The key comes midway
+        // between the first and last frames that allow this, so a load a frame off still does.
+        let latest = match answers > starts {
+            true => answers - 1,
+            false => starts + answers - 1,
+        };
+        let tree = self.frames(starts + (latest - starts) / 2 - 1);
+        let held = self.names_listed(&step, &tree)?;
+        self.type_without_waiting(last);
+        let step_while_replaced =
+            format!("{step}: the options before its last key while the replaced load answers");
+        let own_answer_soonest = 1 + starts + answers;
+        let mut tree = self.run.rt.accessibility_json();
+        for frame in 1..=own_answer_soonest + LATE_FRAMES {
+            if frame >= own_answer_soonest && self.names_listed(&step, &tree)? != held {
+                break;
+            }
+            self.listed(
+                &format!("{step_while_replaced}, frame {frame}"),
+                &tree,
+                &held,
+            )?;
+            tree = self.frames(1);
+        }
+        self.listed(&format!("{step}: its own options"), &tree, &case.listed)?;
+        self.empty_then_escape("empty the field and close after a replaced load")
+    }
+
+    fn names_listed(&mut self, step: &str, tree: &Value) -> Step<Vec<String>> {
+        let list = self.run.keyed(step, tree, &self.p.fixture.list_key)?;
+        let mut placed: Vec<(u64, String)> = all(list, |n| n["role"] == OPTION)
+            .iter()
+            .map(|option| {
+                let place = option["position"].as_u64().unwrap_or_default();
+                let name = option["name"].as_str().unwrap_or_default();
+                (place, name.to_owned())
+            })
+            .collect();
+        placed.sort();
+        Ok(placed.into_iter().map(|(_, name)| name).collect())
+    }
+
     fn a_moved_highlight_holds_while_its_option_is_listed(&mut self) -> Step {
         let case = self.p.filtering[0].clone();
         let enabled: Vec<String> = case
@@ -657,13 +912,20 @@ impl<S: 'static> Checker<'_, S> {
         let (first, second) = (enabled[0].clone(), enabled[1].clone());
         let auto = usize::from(self.p.auto_highlight);
 
-        let step = "a key that follows typing in the same frame";
+        let step = match self.loads {
+            Some(_) => "a key once the typed text's options land",
+            None => "a key that follows typing in the same frame",
+        };
         self.focus_field(step)?;
-        for c in case.text.chars() {
-            self.run.rt.key(KeyEvent {
-                key: Key::Text(c.to_string()),
-                mods: PLAIN,
-            });
+        if self.loads.is_some() {
+            self.type_text(step, &case.text)?;
+        } else {
+            for c in case.text.chars() {
+                self.run.rt.key(KeyEvent {
+                    key: Key::Text(c.to_string()),
+                    mods: PLAIN,
+                });
+            }
         }
         self.typed_since_the_list_closed = true;
         let tree = self.key(step, Key::Down)?;
@@ -770,7 +1032,12 @@ impl<S: 'static> Checker<'_, S> {
         let before = self.announcer(step, &tree)?;
         let tree = self.retype(step, &no_match)?;
         self.listed(step, &tree, &[])?;
-        self.said(step, &before, &tree, Some("No results"))?;
+        let messages = self.loads.into_iter();
+        let said_by_a_message = messages
+            .flat_map(|loads| [&loads.status_key, &loads.empty_key])
+            .any(Option::is_some);
+        let no_results = (!said_by_a_message).then_some("No results");
+        self.said(step, &before, &tree, no_results)?;
         self.highlight(step, &tree, None)?;
         let step = "Enter on text no option contains";
         let tree = self.key(step, Key::Enter)?;

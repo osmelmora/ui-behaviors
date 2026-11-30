@@ -127,6 +127,7 @@ pub struct SelectInDialogPattern {
 pub(super) struct PatternRun<'a, S: 'static> {
     pub(super) rt: &'a mut Runtime<S>,
     pub(super) report: PatternReport,
+    pub(super) settle_waits_first: f64,
 }
 
 impl<'a, S: 'static> PatternRun<'a, S> {
@@ -137,6 +138,7 @@ impl<'a, S: 'static> PatternRun<'a, S> {
                 assertions: 0,
                 unsupported: Vec::new(),
             },
+            settle_waits_first: 0.0,
         }
     }
 
@@ -166,6 +168,9 @@ impl<'a, S: 'static> PatternRun<'a, S> {
     }
 
     pub(super) fn settle(&mut self, step: &str) -> Result<Value, PatternError> {
+        for _ in 0..(self.settle_waits_first / FRAME).ceil() as usize {
+            self.rt.frame(FRAME);
+        }
         let mut tree = self.rt.accessibility_json();
         for _ in 0..SETTLE_FRAMES {
             self.rt.frame(FRAME);
