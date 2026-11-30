@@ -1,5 +1,6 @@
 use crate::collection::Collection;
 use crate::menu::Anchor;
+use crate::nav::{self, Policy};
 use crate::safe_area::{Point, Rect, SafeArea, Verdict};
 use crate::typeahead::Typeahead;
 
@@ -66,14 +67,7 @@ pub(crate) struct Cursor<K> {
 
 impl<K: Clone + Eq> Cursor<K> {
     pub(crate) fn index_in<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Option<usize> {
-        let last = rows.len().checked_sub(1)?;
-        if self.last_index <= last && rows.key(self.last_index) == self.key {
-            return Some(self.last_index);
-        }
-        Some(
-            rows.index_of(&self.key)
-                .unwrap_or(self.last_index.min(last)),
-        )
+        nav::recover(Policy::MENU.disabled, rows, &self.key, self.last_index)
     }
 }
 

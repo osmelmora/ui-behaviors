@@ -365,3 +365,51 @@ fn in_single_selection_any_press_selects_the_row() {
         assert_eq!(selected(&lb, &rows), [label], "{label} {mods:?}");
     }
 }
+
+#[test]
+fn a_group_header_or_a_separator_cannot_be_picked() {
+    let rows = rows("#Fruit, Apple, ~Line, Banana");
+    let mut lb = Listbox::multi(false);
+    for key in ["Fruit", "Line"] {
+        let out = lb.apply(
+            &rows,
+            Input::Activate {
+                key,
+                gesture: ActivationSelection::Toggle,
+            },
+        );
+        assert!(out.handled && !out.changes.any(), "{key} is refused");
+    }
+    assert!(selected(&lb, &rows).is_empty());
+    assert_eq!(active(&lb, &rows), Some("Apple"));
+}
+
+#[test]
+fn select_all_and_ranges_pass_over_group_headers_and_separators() {
+    let rows = rows("#Fruit, Apple, ~Line, Banana, #Nuts, Cashew");
+    let mut lb = Listbox::multi(false);
+    let out = lb.apply(&rows, Input::SelectAll);
+    assert_eq!(selected(&lb, &rows), ["Apple", "Banana", "Cashew"]);
+    assert_eq!(
+        out.effects,
+        [Effect::Announce(Announcement::SelectedCount(3))]
+    );
+
+    let mut lb = Listbox::multi(false);
+    let _ = key(&mut lb, &rows, Space, PLAIN);
+    let _ = key(&mut lb, &rows, Down, SHIFT);
+    let _ = key(&mut lb, &rows, Down, SHIFT);
+    assert_eq!(active(&lb, &rows), Some("Cashew"));
+    assert_eq!(selected(&lb, &rows), ["Apple", "Banana", "Cashew"]);
+}
+
+#[test]
+fn a_selected_row_that_becomes_a_group_header_no_longer_reads_as_selected() {
+    let before = rows("Apple, Banana");
+    let mut lb = Listbox::single(true);
+    let _ = key(&mut lb, &before, Down, PLAIN);
+    assert_eq!(selected(&lb, &before), ["Banana"]);
+    let after = rows("Apple, #Banana");
+    assert!(selected(&lb, &after).is_empty());
+    assert!(!lb.is_selected(&after, 1));
+}

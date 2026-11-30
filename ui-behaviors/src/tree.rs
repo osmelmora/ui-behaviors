@@ -33,16 +33,19 @@ use std::fmt::Debug;
 use std::hash::Hash;
 
 use loads::{Landed, Loads, Open};
-use rows::{DisabledRowsMatch, Visible};
+use rows::Visible;
 
+use crate::nav::Policy;
 use crate::selection::Selection;
-use crate::typeahead::{Typeahead, search};
+use crate::typeahead::{Typeahead, find};
 use crate::{
     ActivationSelection, Edge, KeyName, KeyPress, LayoutDirection, Mods, NavigationSelection,
     Orientation, RangeMode, Step, TypeaheadPolicy,
 };
 
 const CYCLE_STOP_DEPTH: usize = u16::MAX as usize;
+
+const NAV: Policy = Policy::roving(Edge::Clamp);
 
 /// Who pressed a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -717,7 +720,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         let outline = view.outline;
         match keyed {
             Keyed::Move { step, shift } => {
-                let to = step.land(at, view.rows.len(), Edge::Clamp).unwrap_or(at);
+                let to = NAV.land(view, Some(at), &step.navigation()).unwrap_or(at);
                 if let Some(t) = &mut self.typeahead {
                     t.clear();
                 }
@@ -802,7 +805,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
                     return Acted::pass();
                 };
                 let query = typeahead.push(text, now).to_owned();
-                let Some(to) = search(&DisabledRowsMatch(view), &query, Some(at)) else {
+                let Some(to) = find(view, &query, Some(at), NAV.disabled) else {
                     return Acted::pass();
                 };
                 self.make_active(view, to);

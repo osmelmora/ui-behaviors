@@ -271,28 +271,6 @@ impl<O: Outline + ?Sized> Collection for Visible<'_, O> {
     }
 }
 
-pub(crate) struct DisabledRowsMatch<'a, C: ?Sized>(pub &'a C);
-
-impl<C: Collection + ?Sized> Collection for DisabledRowsMatch<'_, C> {
-    type Key = C::Key;
-
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    fn key(&self, index: usize) -> C::Key {
-        self.0.key(index)
-    }
-
-    fn label(&self, index: usize) -> Cow<'_, str> {
-        self.0.label(index)
-    }
-
-    fn index_of(&self, key: &C::Key) -> Option<usize> {
-        self.0.index_of(key)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

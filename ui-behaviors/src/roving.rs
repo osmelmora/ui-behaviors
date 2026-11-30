@@ -1,4 +1,4 @@
-use crate::{Direction, Edge, KeyName, LayoutDirection};
+use crate::{Direction, KeyName, LayoutDirection, Navigation};
 
 /// The axis a group's items run along. Only the arrows along it move; a widget decides what
 /// the other two do.
@@ -15,9 +15,9 @@ pub enum Orientation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Step {
-    /// Back one item. Before the first it wraps or stays put, by the [`Edge`].
+    /// Back one item. Before the first it wraps or stays put, by the [`Edge`](crate::Edge).
     Previous,
-    /// On one item. Past the last it wraps or stays put, by the [`Edge`].
+    /// On one item. Past the last it wraps or stays put, by the [`Edge`](crate::Edge).
     Next,
     /// To the first item.
     First,
@@ -56,21 +56,13 @@ impl Step {
         }
     }
 
-    /// The item this step lands on from item `at` of `len` items that all take focus. `Next`
-    /// past the last item and `Previous` before the first wrap or stay put, by `edge`; `First`
-    /// and `Last` ignore it. An `at` past the end counts as the last item. `None` only when
-    /// `len` is 0. Landing where it started (`Some(at)`) is a move that changes nothing.
-    pub fn land(self, at: usize, len: usize, edge: Edge) -> Option<usize> {
-        let last = len.checked_sub(1)?;
-        let at = at.min(last);
-        Some(match (self, edge) {
-            (Step::First, _) => 0,
-            (Step::Last, _) => last,
-            (Step::Next, Edge::Wrap) => (at + 1) % len,
-            (Step::Next, Edge::Clamp) => (at + 1).min(last),
-            (Step::Previous, Edge::Wrap) => (at + last) % len,
-            (Step::Previous, Edge::Clamp) => at.saturating_sub(1),
-        })
+    pub(crate) fn navigation<K>(self) -> Navigation<K> {
+        match self {
+            Step::Previous => Navigation::Previous,
+            Step::Next => Navigation::Next,
+            Step::First => Navigation::First,
+            Step::Last => Navigation::Last,
+        }
     }
 }
 
@@ -160,41 +152,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn next_and_previous_wrap_at_the_ends() {
-        assert_eq!(Step::Next.land(3, 4, Edge::Wrap), Some(0));
-        assert_eq!(Step::Previous.land(0, 4, Edge::Wrap), Some(3));
-        assert_eq!(Step::Next.land(1, 4, Edge::Wrap), Some(2));
-        assert_eq!(Step::Previous.land(2, 4, Edge::Wrap), Some(1));
-        assert_eq!(Step::Next.land(0, 1, Edge::Wrap), Some(0));
-        assert_eq!(Step::Previous.land(0, 1, Edge::Wrap), Some(0));
-    }
-
-    #[test]
-    fn next_and_previous_stop_at_the_ends_when_clamped() {
-        assert_eq!(Step::Next.land(3, 4, Edge::Clamp), Some(3));
-        assert_eq!(Step::Previous.land(0, 4, Edge::Clamp), Some(0));
-        assert_eq!(Step::Next.land(1, 4, Edge::Clamp), Some(2));
-        assert_eq!(Step::Previous.land(2, 4, Edge::Clamp), Some(1));
-    }
-
-    #[test]
-    fn first_and_last_ignore_the_edge() {
-        for edge in [Edge::Wrap, Edge::Clamp] {
-            assert_eq!(Step::First.land(2, 4, edge), Some(0));
-            assert_eq!(Step::Last.land(1, 4, edge), Some(3));
-        }
-    }
-
-    #[test]
-    fn no_items_is_no_landing_and_past_the_end_counts_as_last() {
-        for step in [Step::Previous, Step::Next, Step::First, Step::Last] {
-            assert_eq!(step.land(0, 0, Edge::Wrap), None);
-        }
-        assert_eq!(Step::Next.land(9, 4, Edge::Clamp), Some(3));
-        assert_eq!(Step::Next.land(9, 4, Edge::Wrap), Some(0));
-        assert_eq!(Step::Previous.land(9, 4, Edge::Wrap), Some(2));
     }
 }
