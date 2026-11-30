@@ -1,11 +1,12 @@
 //! Inputs/Select: a select-only combobox whose list opens as a modal popup, through the layer.
+//! One variant groups the drinks under headers, with a separator between the groups.
 
 use rune::{Cx, El, Transition, Tx, row, text};
 use rune_ui_behaviors::testing::{
     ExpectedOption, Pattern, PopupFixture, SelectPattern, TypeaheadStep,
 };
 use rune_ui_behaviors::{Layer, Select, Window, lens, window};
-use ui_behaviors::{Item, Overlays};
+use ui_behaviors::{Item, Overlays, RowKind};
 
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
@@ -15,11 +16,43 @@ use crate::story::{Def, Slot, Variant};
 pub struct Drink {
     pub(crate) name: &'static str,
     pub(crate) enabled: bool,
+    kind: RowKind,
 }
 
 /// The drinks, as rows.
 pub(crate) fn drinks() -> Vec<Drink> {
-    DRINKS.map(|(name, enabled)| Drink { name, enabled }).into()
+    DRINKS
+        .map(|(name, enabled)| Drink {
+            name,
+            enabled,
+            kind: RowKind::Choice,
+        })
+        .into()
+}
+
+/// The drinks under two headers, each of which starts like a drink, and a separator between
+/// them.
+const GROUPED: [(&str, bool, RowKind); 10] = [
+    ("Espresso drinks", true, RowKind::GroupHeader),
+    ("Americano", true, RowKind::Choice),
+    ("Cortado", false, RowKind::Choice),
+    ("Espresso", true, RowKind::Choice),
+    ("Macchiato", true, RowKind::Choice),
+    ("line", true, RowKind::Separator),
+    ("Milk drinks", true, RowKind::GroupHeader),
+    ("Cappuccino", true, RowKind::Choice),
+    ("Latte", true, RowKind::Choice),
+    ("Mocha", true, RowKind::Choice),
+];
+
+fn grouped() -> Vec<Drink> {
+    GROUPED
+        .map(|(name, enabled, kind)| Drink {
+            name,
+            enabled,
+            kind,
+        })
+        .into()
 }
 
 impl Item for Drink {
@@ -32,6 +65,9 @@ impl Item for Drink {
     }
     fn disabled(&self) -> bool {
         !self.enabled
+    }
+    fn row_kind(&self) -> RowKind {
+        self.kind
     }
 }
 
@@ -86,7 +122,7 @@ fn coffee(p: Pal) -> Select<SelectStory, Vec<Drink>> {
             look::trigger(p, t.value.as_deref().unwrap_or("Pick one"), t.open, 200.0)
         })
         .surface(move |_| look::surface(p).w(200.0))
-        .row(move |_, r| look::list_row(p, &r.label, r.selected, false, r.disabled))
+        .row(move |_, r| look::any_row(p, r.kind, &r.label, r.selected, false, r.disabled))
         .highlight(look::highlight(p))
         .transition(Transition::none())
         .on_change(|s: &mut SelectStory, value, _: &mut Tx| s.log.push(value))
@@ -115,6 +151,47 @@ fn typed(text: &str, after_pause: bool, expect: &str) -> TypeaheadStep {
     }
 }
 
+/// The options of `rows`, each in the group of the header above it, up to a separator.
+pub(crate) fn options(rows: &[Drink]) -> Vec<ExpectedOption> {
+    let mut group = None;
+    let mut options = Vec::new();
+    for row in rows {
+        match row.kind {
+            RowKind::GroupHeader => group = Some(row.name.to_owned()),
+            RowKind::Separator => group = None,
+            RowKind::Choice => options.push(ExpectedOption {
+                name: row.name.into(),
+                enabled: row.enabled,
+                group: group.clone(),
+            }),
+        }
+    }
+    options
+}
+
+/// Typing passes over the headers: "e" finds Espresso, never "Espresso drinks", and "m" never
+/// finds "Milk drinks".
+fn grouped_pattern(s: &SelectStory) -> Pattern {
+    let Pattern::Select(plain) = pattern(s) else {
+        unreachable!("the select's pattern")
+    };
+    Pattern::Select(SelectPattern {
+        closed_typeahead: vec![
+            typed("m", false, "Mocha"),
+            typed("m", false, "Macchiato"),
+            typed("e", true, "Espresso"),
+            typed("a", true, "Americano"),
+        ],
+        open_typeahead: vec![
+            typed("c", false, "Cappuccino"),
+            typed("e", true, "Espresso"),
+            typed("m", true, "Macchiato"),
+            typed("m", false, "Mocha"),
+        ],
+        ..plain
+    })
+}
+
 fn pattern(s: &SelectStory) -> Pattern {
     Pattern::Select(SelectPattern {
         fixture: PopupFixture {
@@ -125,15 +202,7 @@ fn pattern(s: &SelectStory) -> Pattern {
             outside_key: "outside".into(),
             log_key: "log".into(),
         },
-        options: s
-            .drinks
-            .iter()
-            .map(|d| ExpectedOption {
-                name: d.name.into(),
-                enabled: d.enabled,
-                group: None,
-            })
-            .collect(),
+        options: options(&s.drinks),
         value: s.value.map(str::to_owned),
         disabled: false,
         closed_typeahead: vec![
@@ -162,6 +231,25 @@ const SCRIPT: &[Step] = &[
     Step::key(Press::Down, "Next option"),
     Step::key(Press::Down, "Down skips the sold out Cortado"),
     Step::key(Press::Escape, "Escape cancels, focus goes back"),
+];
+
+const GROUPED_SCRIPT: &[Step] = &[
+    Step::key(Press::Tab, "Tab to the trigger"),
+    Step::key(
+        Press::Enter,
+        "Enter opens the list on Latte, under Milk drinks",
+    ),
+    Step::key(Press::Up, "Up to Cappuccino"),
+    Step::key(
+        Press::Up,
+        "Up passes over the Milk drinks header and the line to Macchiato",
+    ),
+    Step::key(Press::Home, "Home goes to Americano, past the first header"),
+    Step::key(Press::Down, "Down skips the sold out Cortado"),
+    Step::key(
+        Press::Enter,
+        "Enter chooses Espresso; the trigger shows its own label",
+    ),
 ];
 
 const SOLD_OUT: &[Step] = &[
@@ -196,6 +284,13 @@ pub static DEF: Def<SelectStory> = Def {
             start: "before",
             script: SOLD_OUT,
             pattern: Some(pattern),
+        },
+        Variant {
+            name: "Grouped",
+            apply: |s| s.drinks = grouped(),
+            start: "before",
+            script: GROUPED_SCRIPT,
+            pattern: Some(grouped_pattern),
         },
     ],
 };

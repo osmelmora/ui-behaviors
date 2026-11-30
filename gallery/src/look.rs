@@ -4,6 +4,7 @@
 
 use rune::tok::TextStyle;
 use rune::{Color, Cx, El, KeyEvent, Tx, col, el, oklch, row, text};
+use ui_behaviors::RowKind;
 
 pub const BODY: TextStyle = TextStyle::new(13.0, 400.0);
 pub const STRONG: TextStyle = TextStyle::new(13.0, 600.0);
@@ -276,6 +277,33 @@ pub fn list_row(p: Pal, words: &str, selected: bool, active: bool, disabled: boo
         base.outline(2.0, -2.0, p.accent)
     } else {
         base
+    }
+}
+
+/// A row of a grouped list by its kind: an option as [`list_row`] draws it, a group header's
+/// words small and muted, or a separator's line, each one row tall.
+pub fn any_row(
+    p: Pal,
+    kind: RowKind,
+    words: &str,
+    selected: bool,
+    active: bool,
+    disabled: bool,
+) -> El {
+    match kind {
+        RowKind::Choice => list_row(p, words, selected, active, disabled),
+        RowKind::GroupHeader => row()
+            .w_full()
+            .h(ROW)
+            .px(8.0)
+            .center_y()
+            .child(text(words.to_owned()).font(SMALL_STRONG).color(p.faint)),
+        RowKind::Separator => row()
+            .w_full()
+            .h(ROW)
+            .px(8.0)
+            .center_y()
+            .child(el().w_full().h(1.0).fill(p.line)),
     }
 }
 

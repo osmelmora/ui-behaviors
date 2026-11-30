@@ -1,5 +1,6 @@
 //! Lists/Native listbox and Lists/Virtual listbox: the same fruit, every row mounted with real
-//! focus on it, or one Tab stop over virtual rows with an active descendant.
+//! focus on it, or one Tab stop over virtual rows with an active descendant. Each also shows
+//! the fruit in groups under headers, with separators between them.
 
 use rune::{Cx, El, Tx, col, row};
 use rune_ui_behaviors::testing::{
@@ -8,7 +9,7 @@ use rune_ui_behaviors::testing::{
 use rune_ui_behaviors::{
     NativeListbox, NativeState, RowHeight, RowView, VirtualListbox, VirtualState, lens,
 };
-use ui_behaviors::{Item, Listbox};
+use ui_behaviors::{Item, Listbox, RowKind};
 
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
@@ -18,6 +19,7 @@ use crate::story::{Def, Slot, Variant};
 pub struct Fruit {
     name: &'static str,
     enabled: bool,
+    kind: RowKind,
 }
 
 impl Item for Fruit {
@@ -30,6 +32,9 @@ impl Item for Fruit {
     }
     fn disabled(&self) -> bool {
         !self.enabled
+    }
+    fn row_kind(&self) -> RowKind {
+        self.kind
     }
 }
 
@@ -47,8 +52,56 @@ const FRUIT: [(&str, bool); 8] = [
 /// Rows the list shows at once.
 const SHOWN: f32 = 4.0;
 
+/// Pome fruit and berries under headers, and Banana in no group after them. The separators
+/// are drawn and never read.
+const GROUPED: [(&str, bool, RowKind); 9] = [
+    ("Pome fruit", true, RowKind::GroupHeader),
+    ("Apple", true, RowKind::Choice),
+    ("Quince", true, RowKind::Choice),
+    ("Pear", false, RowKind::Choice),
+    ("line", true, RowKind::Separator),
+    ("Berries", true, RowKind::GroupHeader),
+    ("Blueberry", true, RowKind::Choice),
+    ("rule", true, RowKind::Separator),
+    ("Banana", true, RowKind::Choice),
+];
+
 fn fruit() -> Vec<Fruit> {
-    FRUIT.map(|(name, enabled)| Fruit { name, enabled }).into()
+    FRUIT
+        .map(|(name, enabled)| Fruit {
+            name,
+            enabled,
+            kind: RowKind::Choice,
+        })
+        .into()
+}
+
+fn grouped() -> Vec<Fruit> {
+    GROUPED
+        .map(|(name, enabled, kind)| Fruit {
+            name,
+            enabled,
+            kind,
+        })
+        .into()
+}
+
+/// The options of `rows`, each in the group of the header above it, up to a separator.
+fn options(rows: &[Fruit]) -> Vec<ExpectedOption> {
+    let mut group = None;
+    let mut options = Vec::new();
+    for row in rows {
+        match row.kind {
+            RowKind::GroupHeader => group = Some(row.name.to_owned()),
+            RowKind::Separator => group = None,
+            RowKind::Choice => options.push(ExpectedOption {
+                name: row.name.into(),
+                enabled: row.enabled,
+                group: group.clone(),
+            }),
+        }
+    }
+    options
 }
 
 fn host(p: Pal) -> El {
@@ -85,14 +138,7 @@ fn listbox(rows: &[Fruit], focus: FocusModel) -> ListboxPattern {
         name: "Fruit".into(),
         focus,
         edge: ExpectedEdge::Wrap,
-        options: rows
-            .iter()
-            .map(|f| ExpectedOption {
-                name: f.name.into(),
-                enabled: f.enabled,
-                group: None,
-            })
-            .collect(),
+        options: options(rows),
         virtual_rows: focus == FocusModel::ActiveDescendant,
         follows_focus: false,
         // A page is the rows shown less one.
@@ -113,6 +159,27 @@ fn pattern(rows: &[Fruit], focus: FocusModel) -> Pattern {
     Pattern::SingleListbox(listbox(rows, focus))
 }
 
+/// Typeahead passes over the headers: "Berries" starts like two options, and "p" finds
+/// nothing, since Pear is disabled and "Pome fruit" is a header.
+fn grouped_pattern(rows: &[Fruit], focus: FocusModel) -> Pattern {
+    Pattern::SingleListbox(ListboxPattern {
+        // The rows shown less one from Apple lands past the disabled Pear and the line on
+        // Quince. Rune core pages a native listbox by its own geometry, which the check skips.
+        page_down_from_first_name: match focus {
+            FocusModel::ActiveDescendant => Some("Quince".into()),
+            FocusModel::RovingItems => None,
+        },
+        typeahead: vec![
+            typed("b", false, "Blueberry"),
+            typed("b", false, "Banana"),
+            typed("p", true, "Banana"),
+            typed("q", true, "Quince"),
+            typed("a", true, "Apple"),
+        ],
+        ..listbox(rows, focus)
+    })
+}
+
 const SCRIPT: &[Step] = &[
     Step::key(Press::Tab, "Tab into the list"),
     Step::key(Press::Down, "Down skips the disabled Apricot"),
@@ -130,6 +197,26 @@ const FROM_A_SELECTION: &[Step] = &[
     Step::key(Press::Up, "Up skips the disabled Apricot"),
     Step::key(Press::Tab, "Tab leaves"),
     Step::key(Press::Tab, "Shift Tab comes back to the selected row").shift(),
+];
+
+const GROUPED_SCRIPT: &[Step] = &[
+    Step::key(Press::Tab, "Tab into the list, on Apple under Pome fruit"),
+    Step::key(Press::Down, "Down to Quince"),
+    Step::key(
+        Press::Down,
+        "Down skips the disabled Pear, the line and the Berries header",
+    ),
+    Step::key(
+        Press::Text("b"),
+        "Typing b goes to Banana, never to Berries",
+    ),
+    Step::key(Press::Space, "Space selects it"),
+    Step::key(
+        Press::Down,
+        "Down wraps past the Pome fruit header to Apple",
+    ),
+    Step::key(Press::Up, "Up wraps back to Banana"),
+    Step::key(Press::Tab, "Tab leaves: one Tab stop"),
 ];
 
 const MULTIPLE: &[Step] = &[
@@ -153,7 +240,7 @@ fn native(p: Pal) -> NativeListbox<NativeStory, Vec<Fruit>> {
     NativeListbox::new("fruit", lens!(NativeStory => rows, state)).row(
         move |_, r: &RowView<'_, &'static str>| {
             // Rune draws no ring on a listbox's rows: the fill shows which one has keyboard focus.
-            look::list_row(p, &r.label, r.selected, false, r.disabled)
+            look::any_row(p, r.kind, &r.label, r.selected, false, r.disabled)
                 .focus_fill(look::highlight(p))
         },
     )
@@ -196,6 +283,13 @@ pub static NATIVE: Def<NativeStory> = Def {
             script: FROM_A_SELECTION,
             pattern: Some(|s| pattern(&s.rows, FocusModel::RovingItems)),
         },
+        Variant {
+            name: "Grouped",
+            apply: |s| s.rows = grouped(),
+            start: "before",
+            script: GROUPED_SCRIPT,
+            pattern: Some(|s| grouped_pattern(&s.rows, FocusModel::RovingItems)),
+        },
     ],
 };
 
@@ -214,7 +308,7 @@ fn virtualized(p: Pal) -> VirtualListbox<VirtualStory, Vec<Fruit>> {
         RowHeight::fixed(look::ROW).expect("a row height"),
     )
     .row(move |_, r: &RowView<'_, &'static str>| {
-        look::list_row(p, &r.label, r.selected, r.active, r.disabled)
+        look::any_row(p, r.kind, &r.label, r.selected, r.active, r.disabled)
     })
 }
 
@@ -265,6 +359,13 @@ pub static VIRTUAL: Def<VirtualStory> = Def {
             pattern: Some(|s| {
                 Pattern::MultiListbox(listbox(&s.rows, FocusModel::ActiveDescendant))
             }),
+        },
+        Variant {
+            name: "Grouped",
+            apply: |s| s.rows = grouped(),
+            start: "before",
+            script: GROUPED_SCRIPT,
+            pattern: Some(|s| grouped_pattern(&s.rows, FocusModel::ActiveDescendant)),
         },
     ],
 };
