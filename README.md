@@ -33,6 +33,7 @@ browser with WebGPU.
 | `Tooltip` | A hint beside a trigger, on hover and keyboard focus. |
 | `Tabs` | A strip of tabs and the selected tab's panel, with automatic or manual activation. |
 | `Slider` | A track with one or more thumbs. |
+| `Splitter` | Panels in a row or a column, resized by a handle between each two, which can collapse a panel and restore it. |
 | `Tree` | An outline of rows that expand and collapse, of any size, whose branches can load their children. |
 | `Grid` | A data grid of cells in rows, with one Tab stop, keys in two dimensions and a rectangle selection. |
 

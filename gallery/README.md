@@ -37,13 +37,14 @@ On the web the side column makes a variant's report when the variant is first sh
 | Inputs | Select | Coffee, Sold out value |
 | Lists | Native listbox | Single, Banana selected |
 | Lists | Virtual listbox | Single, Multiple |
-| Lists | Tree | Single, Multiple, Right to left, Ten thousand rows |
+| Lists | Tree | Single, Multiple, Right to left, Checkboxes, Ten thousand rows |
 | Lists | Data grid | Sheet, Seats, Right to left |
 | Menus | Menu button | Left to right, Right to left |
 | Menus | Context menu | Over an area |
 | Overlays | Dialog | Dialog, Alert dialog, Select inside |
 | Overlays | Popover | Flow |
 | Overlays | Tooltip | Two triggers |
+| Layout | Splitter | Editor, Right to left, Stacked |
 
 A story starts on its first variant. The tree's shared drive loads its files about a second after it opens, and its Finish, Fail and Unload buttons drive the load by hand.
 

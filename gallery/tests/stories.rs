@@ -45,6 +45,7 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Lists/Tree", "Single", Pass),
     ("Lists/Tree", "Multiple", Pass),
     ("Lists/Tree", "Right to left", Pass),
+    ("Lists/Tree", "Checkboxes", Pass),
     ("Lists/Tree", "Ten thousand rows", Pass),
     ("Lists/Data grid", "Sheet", Pass),
     ("Lists/Data grid", "Seats", Pass),
@@ -61,6 +62,9 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
         "Two triggers",
         Missing(&[TooltipReadOnce]),
     ),
+    ("Layout/Splitter", "Editor", Pass),
+    ("Layout/Splitter", "Right to left", Pass),
+    ("Layout/Splitter", "Stacked", Pass),
 ];
 
 /// The kinds of missing property, each once, in the order first met.
@@ -213,4 +217,43 @@ fn variant_without_pattern_reports_no_pattern_and_still_replays() {
             .and_then(|h| h.key.as_deref()),
         Some("second")
     );
+}
+
+#[test]
+fn each_splitter_handle_is_named_after_the_pane_before_it() {
+    let entry = gallery::stories::all()
+        .into_iter()
+        .find(|entry| entry.path() == "Layout/Splitter")
+        .expect("the splitter story");
+    let side_by_side = [
+        ("split/handle/0", "Resize files"),
+        ("split/handle/1", "Resize editor"),
+    ];
+    let names: [(&str, &[(&str, &str)]); 3] = [
+        ("Editor", &side_by_side),
+        ("Right to left", &side_by_side),
+        ("Stacked", &[("split/handle/0", "Resize inbox")]),
+    ];
+    for (i, variant) in entry.variant_names().into_iter().enumerate() {
+        let expected = names
+            .iter()
+            .find(|(name, _)| *name == variant)
+            .unwrap_or_else(|| panic!("{variant}: no expected names"))
+            .1;
+        let report = entry.report(i);
+        let mut heard: Vec<(String, String)> = report
+            .lines
+            .iter()
+            .filter_map(|line| line.heard.as_ref())
+            .filter_map(|h| Some((h.key.clone()?, h.name.clone()?)))
+            .filter(|(key, _)| key.starts_with("split/handle/"))
+            .collect();
+        heard.sort();
+        heard.dedup();
+        let expected: Vec<(String, String)> = expected
+            .iter()
+            .map(|&(key, name)| (key.to_owned(), name.to_owned()))
+            .collect();
+        assert_eq!(heard, expected, "{variant}");
+    }
 }
