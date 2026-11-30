@@ -1,7 +1,9 @@
 mod common;
 
 use common::*;
-use ui_behaviors::{ActivationSelection, NavigationSelection, Ordered, RangeMode, Selection};
+use ui_behaviors::{
+    ActivationSelection, Coverage, NavigationSelection, Ordered, RangeMode, Selection,
+};
 
 type Keys = Selection<&'static str>;
 
@@ -366,5 +368,101 @@ fn end_range_keeps_what_the_range_added() {
         shown(&s, &rows),
         ["Apple", "Banana", "Cherry", "Date"],
         "Cherry and Date stay: the new range began after them"
+    );
+}
+
+#[test]
+fn coverage_counts_only_enabled_choice_rows() {
+    let mut rows = rows("#Fruit, Apple, !Apricot, Banana, ~Line");
+    let mut s = Keys::multi(false);
+    assert_eq!(s.coverage(&rows[..]), Coverage::None);
+    s.set(&rows[..], ["Apple"]);
+    assert_eq!(s.coverage(&rows[..]), Coverage::Partial);
+    s.set(&rows[..], ["Apple", "Banana"]);
+    assert_eq!(
+        s.coverage(&rows[..]),
+        Coverage::All,
+        "the disabled Apricot and the header and separator don't count"
+    );
+    s.set(&rows[..], ["Apple"]);
+    rows[1].disabled = true;
+    assert_eq!(
+        s.coverage(&rows[..]),
+        Coverage::None,
+        "Apple is stored, but its row is disabled now"
+    );
+    assert_eq!(s.coverage(&rows[..0]), Coverage::None, "no rows");
+    let mut single = Keys::single(false);
+    single.set(&rows[..], ["Banana"]);
+    assert_eq!(single.coverage(&rows[3..4]), Coverage::All);
+}
+
+#[test]
+fn select_all_with_replace_drops_keys_outside_the_rows_and_with_add_keeps_them() {
+    let rows = rows("Apple, Banana, Cherry, !Date, Elder");
+    let tail = &rows[2..];
+    let mut s = Keys::multi(false);
+    s.set(&rows[..], ["Apple"]);
+    assert!(s.select_all(tail, RangeMode::Add));
+    assert_eq!(stored(&s), ["Apple", "Cherry", "Elder"], "Date is disabled");
+    assert!(
+        !s.select_all(tail, RangeMode::Add),
+        "a second time changes nothing"
+    );
+    assert!(s.select_all(tail, RangeMode::Replace));
+    assert_eq!(stored(&s), ["Cherry", "Elder"]);
+    assert!(!Keys::single(false).select_all(&rows[..], RangeMode::Add));
+    assert!(!Keys::none().select_all(&rows[..], RangeMode::Replace));
+}
+
+#[test]
+fn select_all_ends_the_range_and_keeps_the_anchor() {
+    let rows = rows("Apple, Banana, Cherry, Date");
+    let mut s = Keys::multi(false);
+    pick(&mut s, &rows, None, "Apple", ActivationSelection::Toggle);
+    assert!(s.select_all(&rows[2..3], RangeMode::Add));
+    assert!(pick(&mut s, &rows, Some("Date"), "Banana", ADD));
+    assert_eq!(
+        shown(&s, &rows),
+        ["Apple", "Banana", "Cherry"],
+        "the range runs from the anchor Apple, not from Date"
+    );
+}
+
+#[test]
+fn toggle_all_with_replace_clears_every_key_and_with_add_only_its_rows() {
+    let rows = rows("Apple, Banana, Cherry, Date");
+    let tail = &rows[2..];
+    let mut s = Keys::multi(false);
+    s.set(&rows[..], ["Apple"]);
+    assert!(s.toggle_all(tail, RangeMode::Add));
+    assert_eq!(stored(&s), ["Apple", "Cherry", "Date"]);
+    assert!(s.toggle_all(tail, RangeMode::Add));
+    assert_eq!(stored(&s), ["Apple"], "only the tail's keys go");
+    assert!(s.toggle_all(&rows[..], RangeMode::Replace));
+    assert_eq!(stored(&s), ["Apple", "Banana", "Cherry", "Date"]);
+    assert!(s.toggle_all(&rows[..], RangeMode::Replace));
+    assert_eq!(s.stored_keys().len(), 0);
+    assert!(pick(&mut s, &rows, Some("Cherry"), "Date", ADD));
+    assert_eq!(
+        shown(&s, &rows),
+        ["Cherry", "Date"],
+        "the anchor went with the keys"
+    );
+    assert!(!Keys::single(false).toggle_all(&rows[..], RangeMode::Replace));
+}
+
+#[test]
+fn toggle_all_with_add_keeps_the_anchor() {
+    let rows = rows("Apple, Banana, Cherry, Date");
+    let mut s = Keys::multi(false);
+    pick(&mut s, &rows, None, "Apple", ActivationSelection::Toggle);
+    s.toggle_all(&rows[2..], RangeMode::Add);
+    assert!(s.toggle_all(&rows[2..], RangeMode::Add));
+    assert!(pick(&mut s, &rows, Some("Date"), "Banana", ADD));
+    assert_eq!(
+        shown(&s, &rows),
+        ["Apple", "Banana"],
+        "from the anchor Apple"
     );
 }

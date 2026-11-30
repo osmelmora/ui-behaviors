@@ -772,7 +772,9 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
                     }
                 }
             }
-            Keyed::ToggleAll => acted.selection = self.selection.toggle_all(view),
+            Keyed::ToggleAll => {
+                acted.selection = self.selection.toggle_all(view, RangeMode::Replace)
+            }
             Keyed::Press { extend } => {
                 if !disabled {
                     let gesture = match (self.is_multiple(), extend) {

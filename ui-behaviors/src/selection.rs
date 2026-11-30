@@ -45,14 +45,16 @@ impl ActivationSelection {
     }
 }
 
-/// What a range gesture keeps from the selection it started on.
+/// What a range gesture keeps from the selection it started on, and what
+/// [`Selection::select_all`] and [`Selection::toggle_all`] keep of the keys outside their rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RangeMode {
-    /// The range alone. No key or press asks for it; an app's own input can.
+    /// The range alone. In a range, no key or press asks for it, and an app's own input can.
+    /// ⌘A in a listbox and a tree selects all with it, and drops the keys outside the rows.
     Replace,
-    /// The selection at the gesture's start plus the range: Shift, with ⌘ or without, in a
-    /// listbox and a tree.
+    /// The selection at the gesture's start plus the range. Shift asks for it in a listbox and
+    /// a tree, with ⌘ or without. A select-all with it keeps the keys outside the rows.
     Add,
 }
 
@@ -327,6 +329,19 @@ impl<O: Outline + ?Sized> RangeOrder for OutlineOrder<'_, O> {
     fn visit_range(&self, anchor: usize, extent: usize, visit: impl FnMut(usize)) {
         (anchor.min(extent)..=anchor.max(extent)).for_each(visit);
     }
+}
+
+/// How much of a collection's selectable rows a [`Selection`] holds, from
+/// [`Selection::coverage`]. A "select all" checkbox reads checked for [`Coverage::All`] and
+/// mixed for [`Coverage::Partial`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Coverage {
+    /// No selectable row is selected, or no row is selectable.
+    None,
+    /// Some selectable rows are selected, and some aren't.
+    Partial,
+    /// Every selectable row is selected, and there is at least one.
+    All,
 }
 
 /// Which keys are selected, and in multiple selection the anchor a Shift range runs from.
@@ -714,35 +729,89 @@ impl<K: Clone + Eq + Hash> Selection<K> {
         }
     }
 
-    pub(crate) fn select_all<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C) -> bool {
+    /// How much of `rows` reads as selected. Only enabled choice rows count, so a stored key
+    /// whose row is gone, disabled, a group header or a separator counts for nothing. O(rows).
+    pub fn coverage<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Coverage {
+        let (mut held, mut selectable) = (0, 0);
+        for i in (0..rows.len()).filter(|&i| nav::pickable(rows, i)) {
+            selectable += 1;
+            held += usize::from(self.stored_contains(&rows.key(i)));
+        }
+        match held {
+            0 => Coverage::None,
+            _ if held == selectable => Coverage::All,
+            _ => Coverage::Partial,
+        }
+    }
+
+    /// Selects every enabled choice row of `rows`, in multiple selection only. It ends the
+    /// range and keeps the anchor.
+    ///
+    /// - [`RangeMode::Replace`] keeps those keys alone, as ⌘A does in a listbox and a tree.
+    /// - [`RangeMode::Add`] adds them to what is selected, as a grid's "select this row" does,
+    ///   or a branch's checkbox over the branch's rows.
+    pub fn select_all<C: Collection<Key = K> + ?Sized>(
+        &mut self,
+        rows: &C,
+        mode: RangeMode,
+    ) -> bool {
         let State::Multi {
             selected, range, ..
         } = &mut self.state
         else {
             return false;
         };
-        let all: HashSet<K> = (0..rows.len())
+        let rows = (0..rows.len())
             .filter(|&i| nav::pickable(rows, i))
-            .map(|i| rows.key(i))
-            .collect();
+            .map(|i| rows.key(i));
+        let next: HashSet<K> = match mode {
+            RangeMode::Replace => rows.collect(),
+            RangeMode::Add => selected.iter().cloned().chain(rows).collect(),
+        };
         *range = None;
-        let changed = all != *selected;
-        *selected = all;
+        let changed = next != *selected;
+        *selected = next;
         changed
     }
 
-    pub(crate) fn toggle_all<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C) -> bool {
+    /// [`Selection::select_all`], or its undoing when [`Selection::coverage`] of `rows` is
+    /// [`Coverage::All`], in multiple selection only.
+    ///
+    /// - [`RangeMode::Replace`] undoes it by clearing every key and the anchor, as ⌘A a second
+    ///   time does.
+    /// - [`RangeMode::Add`] undoes it by deselecting only the keys of `rows`, and keeps the
+    ///   anchor, as a branch's checkbox unchecks its branch.
+    pub fn toggle_all<C: Collection<Key = K> + ?Sized>(
+        &mut self,
+        rows: &C,
+        mode: RangeMode,
+    ) -> bool {
         if !self.is_multi() {
             return false;
         }
-        let mut enabled = (0..rows.len())
+        // The Coverage::All test stops here at the first selectable row that isn't selected.
+        let mut pickable = (0..rows.len())
             .filter(|&i| nav::pickable(rows, i))
             .peekable();
-        let all = enabled.peek().is_some() && enabled.all(|i| self.is_selected(rows, i));
-        if all {
-            self.clear()
-        } else {
-            self.select_all(rows)
+        if pickable.peek().is_none() || !pickable.all(|i| self.stored_contains(&rows.key(i))) {
+            return self.select_all(rows, mode);
+        }
+        let State::Multi {
+            selected, range, ..
+        } = &mut self.state
+        else {
+            return false;
+        };
+        match mode {
+            RangeMode::Replace => self.clear(),
+            RangeMode::Add => {
+                *range = None;
+                let mut changed = false;
+                for i in (0..rows.len()).filter(|&i| nav::pickable(rows, i)) {
+                    changed |= selected.remove(&rows.key(i));
+                }
+                changed
+            }
         }
     }
 

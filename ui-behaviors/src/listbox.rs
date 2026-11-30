@@ -290,11 +290,11 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
                 }
             },
             Input::SelectAll if self.selection.is_multi() => {
-                changes.selection = self.selection.select_all(rows);
+                changes.selection = self.selection.select_all(rows, RangeMode::Replace);
                 true
             }
             Input::ToggleAll if self.selection.is_multi() => {
-                changes.selection = self.selection.toggle_all(rows);
+                changes.selection = self.selection.toggle_all(rows, RangeMode::Replace);
                 true
             }
             Input::SelectAll | Input::ToggleAll => false,
