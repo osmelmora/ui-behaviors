@@ -163,8 +163,8 @@ where
 
     /// The list's status message, vercel's `SelectStatus`: the app's words for options it
     /// loads, such as "Loading…", "Couldn't load countries" or "24 shown". It reads as a polite
-    /// `status` in the open list, after the options, so a screen reader says it when it
-    /// changes.
+    /// `status` in the open list, after the options and the empty message, so a screen reader
+    /// says it when it changes. Vercel's kit places it anywhere in the list.
     pub fn status_message(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
         self.messages.status = Some(Rc::new(render));
         self

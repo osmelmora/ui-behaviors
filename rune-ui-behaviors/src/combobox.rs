@@ -403,9 +403,9 @@ where
 
     /// The list's status message, vercel's `ComboboxStatus`: the app's words for loading, a
     /// failure and the count, such as "Searching…" or "3 movies". It reads as a polite
-    /// `status` in the open list, after the options, so a screen reader says it when it
-    /// changes. With it the announcer says no count, so the descriptor the app's poll builds
-    /// needs it too.
+    /// `status` in the open list, after the options and the empty message, so a screen reader
+    /// says it when it changes. Vercel's kit places it anywhere in the list. With it the
+    /// announcer says no count, so the descriptor the app's poll builds needs it too.
     pub fn status_message(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
         self.wiring.messages.status = Some(Rc::new(render));
         self

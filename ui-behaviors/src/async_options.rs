@@ -34,10 +34,10 @@
 //!   pause asks for the old text's next page with the new text and appends it to the old
 //!   text's items.
 //!
-//! Every call is O(1) but for copying text and items: [`AsyncOptions::set_query`] compares and
-//! copies the text, a started [`Request`] copies the query, the minimum length reads at most
-//! that many `char`s past the trimmed spaces, and [`AsyncOptions::finish`] moves the page's
-//! items in.
+//! Each call costs O(1) plus the text and items it copies or drops: [`AsyncOptions::set_query`]
+//! compares and copies the text, a started [`Request`] copies the query, the minimum length
+//! reads at most that many `char`s past the trimmed spaces, a first page or text shorter than
+//! the minimum drops the old items, and [`AsyncOptions::finish`] moves the page's items in.
 //!
 //! # Example
 //!
