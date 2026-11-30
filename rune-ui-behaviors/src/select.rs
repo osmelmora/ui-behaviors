@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt::Display;
 use std::num::NonZeroUsize;
 use std::rc::Rc;
@@ -5,7 +6,7 @@ use std::rc::Rc;
 use rune::{Color, Cx, El, HasPopup, KeyEvent, Transition, Tx};
 use ui_behaviors::overlay::Within;
 use ui_behaviors::popup::{Opener, Popup};
-use ui_behaviors::select::{Input, Outcome, ValueChange};
+use ui_behaviors::select::{Input, Outcome, ValueChange, format_labels};
 use ui_behaviors::{Collection, ListTarget, RowKind, Select as State};
 
 use crate::keys::{self, Keys};
@@ -18,6 +19,7 @@ use crate::tooltip::{self, Tooltip};
 const PAGE: NonZeroUsize = NonZeroUsize::new(10).unwrap();
 
 type OnChange<S, K> = Rc<dyn Fn(&mut S, K, &mut Tx)>;
+type OnValuesChange<S, K> = Rc<dyn Fn(&mut S, Vec<K>, &mut Tx)>;
 
 /// A select-only combobox over the rows `C` in the app's root state `S`, its state a
 /// [`ui_behaviors::Select`] the app stores. A cheap descriptor: build it where needed.
@@ -36,11 +38,19 @@ type OnChange<S, K> = Rc<dyn Fn(&mut S, K, &mut Tx)>;
 /// A group header's options sit in a `group` it names, and a separator is never read, as the
 /// [crate docs](crate#group-headers-and-separators) say. The trigger shows the value's own
 /// label, never its group's, as vercel's does.
+///
+/// A state made with [`ui_behaviors::Select::multiple`] holds any number of values. The list
+/// then says `multiselectable` and every option that holds a value reads `selected`. A press,
+/// Enter or Space toggles an option and the list stays open with focus on it, and Alt+Up closes
+/// it. The trigger's value is every value's label in the order chosen, joined with ", " or as
+/// [`Select::max_labels`] says, and a value no row holds shows the label its row last had. See
+/// [`ui_behaviors::select`] for the rules and how they differ from vercel's.
 pub struct Select<S, C: Collection + ?Sized> {
     wiring: Wiring<S, C>,
     chrome: Chrome<S>,
     render: Render<S, C::Key>,
     group: row::Group<S>,
+    max_labels: Option<usize>,
 }
 
 struct Wiring<S, C: Collection + ?Sized> {
@@ -48,6 +58,7 @@ struct Wiring<S, C: Collection + ?Sized> {
     window: Window<S>,
     lens: Lens<S, C, State<C::Key>>,
     change: Option<OnChange<S, C::Key>>,
+    values_change: Option<OnValuesChange<S, C::Key>>,
 }
 
 impl<S, C: Collection + ?Sized> Clone for Wiring<S, C> {
@@ -57,6 +68,7 @@ impl<S, C: Collection + ?Sized> Clone for Wiring<S, C> {
             window: self.window,
             lens: self.lens,
             change: self.change.clone(),
+            values_change: self.values_change.clone(),
         }
     }
 }
@@ -75,10 +87,12 @@ where
                 window,
                 lens,
                 change: None,
+                values_change: None,
             },
             chrome: Chrome::default(),
             render: row::label_only(),
             group: row::full_width(),
+            max_labels: None,
         }
     }
 
@@ -147,9 +161,27 @@ where
     }
 
     /// Called with the new value after the user changes it: a choice in the list, or typing on
-    /// the closed trigger. Not called for [`Input::SetValue`].
+    /// the closed trigger. Not called for [`Input::SetValue`], nor in a multiple select, which
+    /// calls [`Select::on_values_change`].
     pub fn on_change(mut self, change: impl Fn(&mut S, C::Key, &mut Tx) + 'static) -> Self {
         self.wiring.change = Some(Rc::new(change));
+        self
+    }
+
+    /// Called in a multiple select with every value, in order, after the user changes them: a
+    /// toggle in the list or [`Input::ToggleAll`]. Not called for [`Input::SetValues`].
+    pub fn on_values_change(
+        mut self,
+        change: impl Fn(&mut S, Vec<C::Key>, &mut Tx) + 'static,
+    ) -> Self {
+        self.wiring.values_change = Some(Rc::new(change));
+        self
+    }
+
+    /// How many labels a multiple select's trigger shows before it counts the rest, as in
+    /// "Latte, Mocha, and 2 more", vercel's `maxLabels`. Default: every label, joined with ", ".
+    pub fn max_labels(mut self, max: usize) -> Self {
+        self.max_labels = Some(max);
         self
     }
 
@@ -164,7 +196,7 @@ where
             .popup(keys.id(), State::<C::Key>::policy());
         let view = TriggerView {
             name,
-            value: select.value_index(rows).map(|i| rows.label(i)),
+            value: self.shown_value(rows, select),
             open: popup.is_open(),
             disabled: select.disabled(),
         };
@@ -199,9 +231,10 @@ where
             })
     }
 
-    /// For a Rune handler of the app's: open, close, set the value, disable. Carries out the
-    /// focus the transition asks for, and calls `on_change` only for a user's change. An open
-    /// nests under the level the trigger was last laid out in.
+    /// For a Rune handler of the app's: open, close, set the value, disable, or a select-all
+    /// control's [`Input::ToggleAll`]. Carries out the focus the transition asks for, and calls
+    /// `on_change` or `on_values_change` only for a user's change. An open nests under the level
+    /// the trigger was last laid out in.
     pub fn dispatch(&self, s: &mut S, input: Input<C::Key>, tx: &mut Tx) {
         let keys = self.wiring.keys;
         let within = (self.wiring.window.read)(s)
@@ -210,16 +243,22 @@ where
         self.wiring.apply(s, within, input, tx)
     }
 
+    fn shown_value<'a>(&self, rows: &'a C, select: &'a State<C::Key>) -> Option<Cow<'a, str>> {
+        if !select.is_multiple() {
+            return select.value_index(rows).map(|i| rows.label(i));
+        }
+        let labels: Vec<Cow<'_, str>> = (select.labels(rows).into_iter())
+            .map(|(key, label)| label.unwrap_or_else(|| Cow::Owned(key.to_string())))
+            .collect();
+        (!labels.is_empty()).then(|| Cow::Owned(format_labels(&labels, self.max_labels)))
+    }
+
     fn list(&self, s: &S, cx: &Cx<S>, popup: &Popup, within: Within) -> El {
         let wiring = &self.wiring;
         let keys = wiring.keys;
         let (rows, select) = (wiring.lens.read)(s);
         let highlight = self.chrome.highlight.unwrap_or_else(|| cx.focus_color());
-        let (value, active, len) = (
-            select.value_index(rows),
-            select.active(rows, popup),
-            rows.len(),
-        );
+        let (active, len) = (select.active(rows, popup), rows.len());
         let row_of = popup::row_of_element(rows, keys);
         let places = Places::of(len, |i| rows.row_kind(i));
         let built = (0..len).map(|i| {
@@ -229,7 +268,7 @@ where
                 key: &key,
                 label: rows.label(i),
                 kind: rows.row_kind(i),
-                selected: value == Some(i),
+                selected: select.is_value(rows, i),
                 active: active == Some(i),
                 disabled: rows.disabled(i),
             };
@@ -258,6 +297,7 @@ where
         let surface = self
             .chrome
             .surface(s, keys, "listbox")
+            .multiselectable(select.is_multiple())
             .children(listed)
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
                 let Some(press) = keys::press(ev, tx) else {
@@ -322,9 +362,17 @@ where
         });
         let to = ReturnTo::Trigger(self.keys.owner());
         popup::carry_return(tx, to, State::<C::Key>::policy(), out.popup);
-        if out.value == ValueChange::User
-            && let Some(change) = &self.change
-            && let Some(value) = (self.lens.read)(s).1.value().cloned()
+        if out.value != ValueChange::User {
+            return out.handled;
+        }
+        let select = (self.lens.read)(s).1;
+        if select.is_multiple() {
+            if let Some(change) = &self.values_change {
+                let values = select.values().cloned().collect();
+                change(s, values, tx);
+            }
+        } else if let Some(change) = &self.change
+            && let Some(value) = select.value().cloned()
         {
             change(s, value, tx);
         }
