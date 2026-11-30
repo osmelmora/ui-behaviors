@@ -212,6 +212,23 @@ fn command_a_selects_the_enabled_rows_then_none_and_announces_the_count() {
 }
 
 #[test]
+fn command_a_on_no_selection_reads_at_most_one_key_more_than_the_apps_select_all() {
+    let rows = CountedKeys::new(4096);
+    let mut by_app = Listbox::multi(false);
+    assert!(by_app.apply(&rows, Input::SelectAll).changes.selection);
+    let select_all = rows.key_reads.replace(0);
+    let mut by_key = Listbox::multi(false);
+    let out = by_key.on_key(&rows, &press(KeyName::Shortcut('a'), PRIMARY, 0.0), PAGE);
+    let command_a = rows.key_reads.get();
+    assert!(out.handled && out.changes.selection);
+    assert_eq!(by_key.selected(&rows).len(), 4096, "selected every row");
+    assert!(
+        command_a <= select_all + 1,
+        "the check whether every row is selected stops at the first row: {command_a} key reads, against {select_all} for select-all"
+    );
+}
+
+#[test]
 fn the_apps_select_all_selects_every_enabled_row_and_never_none() {
     let rows = rows(FRUIT);
     let mut lb = Listbox::multi(false);
