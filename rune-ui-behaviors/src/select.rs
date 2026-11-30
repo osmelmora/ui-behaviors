@@ -241,11 +241,12 @@ where
             let row = match (view.kind, view.disabled) {
                 (RowKind::Choice, false) => {
                     let (wiring, chosen) = (wiring.clone(), key.clone());
-                    row.focusable(true).focus_highlight(highlight).on_press_tx(
-                        move |s: &mut S, tx: &mut Tx| {
+                    row.focusable(true)
+                        .focus_return(keys.row(&key))
+                        .focus_highlight(highlight)
+                        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
                             wiring.apply(s, within, Input::Choose(chosen.clone()), tx)
-                        },
-                    )
+                        })
                 }
                 (RowKind::Choice, true) => row.focusable(false).focus_highlight(highlight),
                 _ => row.focusable(false),
