@@ -764,14 +764,16 @@ impl<K: Clone + Eq + Hash> Selection<K> {
         let rows = (0..rows.len())
             .filter(|&i| nav::pickable(rows, i))
             .map(|i| rows.key(i));
-        let next: HashSet<K> = match mode {
-            RangeMode::Replace => rows.collect(),
-            RangeMode::Add => selected.iter().cloned().chain(rows).collect(),
-        };
         *range = None;
-        let changed = next != *selected;
-        *selected = next;
-        changed
+        match mode {
+            RangeMode::Replace => {
+                let next: HashSet<K> = rows.collect();
+                let changed = next != *selected;
+                *selected = next;
+                changed
+            }
+            RangeMode::Add => rows.fold(false, |changed, key| selected.insert(key) | changed),
+        }
     }
 
     /// [`Selection::select_all`], or its undoing when [`Selection::coverage`] of `rows` is
