@@ -1329,17 +1329,20 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         } else {
             let filters = !query.is_empty() && !matches!(self.filter, Filter::Fuzzy | Filter::Off);
             let mut listed = Vec::new();
-            // A header and a separator wait for the next option listed, so neither shows alone.
-            let (mut header, mut separator) = (None, None);
+            let (mut header_awaiting_option, mut separator_awaiting_option) = (None, None);
             for source in 0..rows.len() {
                 match rows.row_kind(source) {
                     _ if !filters => listed.push(row(source)),
-                    RowKind::Separator => (header, separator) = (None, Some(source)),
-                    RowKind::GroupHeader => header = Some(source),
+                    RowKind::Separator => {
+                        header_awaiting_option = None;
+                        separator_awaiting_option = Some(source);
+                    }
+                    RowKind::GroupHeader => header_awaiting_option = Some(source),
                     RowKind::Choice if lists(&rows.label(source)) => {
-                        let separator = separator.take().filter(|_| !listed.is_empty());
-                        let waiting = separator.into_iter().chain(header.take());
-                        listed.extend(waiting.chain([source]).map(row));
+                        let separator = separator_awaiting_option.take();
+                        let separator = separator.filter(|_| !listed.is_empty());
+                        let header = header_awaiting_option.take();
+                        listed.extend(separator.into_iter().chain(header).chain([source]).map(row));
                     }
                     RowKind::Choice => {}
                 }
