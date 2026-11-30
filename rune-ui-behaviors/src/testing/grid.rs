@@ -616,15 +616,15 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
 
     fn view_and_cell(&mut self, step: &str, at: At) -> Step<(Value, [f32; 4], [f32; 4])> {
         let tree = self.run.settle(step)?;
-        let view = bounds(self.run.keyed(step, &tree, &self.p.grid_key)?);
+        let grid = self.run.keyed(step, &tree, &self.p.grid_key)?.clone();
         let name = self.model.name(at).to_owned();
-        let found = super::all(&tree, |n| {
+        let found = super::all(&grid, |n| {
             n["role"] == "grid-cell" && n["name"] == name.as_str()
         });
         self.run
             .check(&format!("{step}: one cell named {name}"), 1, found.len())?;
         let cell = bounds(found[0]);
-        Ok((tree, view, cell))
+        Ok((tree, bounds(&grid), cell))
     }
 
     fn inside([_, top, _, height]: [f32; 4], [_, y, _, h]: [f32; 4]) -> bool {

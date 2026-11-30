@@ -96,6 +96,14 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 fn runtime(grid: Pure<&'static str>, dir: LayoutDirection) -> Runtime<App> {
+    runtime_of(grid, dir, view)
+}
+
+fn runtime_of(
+    grid: Pure<&'static str>,
+    dir: LayoutDirection,
+    view: fn(&App, &mut Cx<App>) -> El,
+) -> Runtime<App> {
     let state = App {
         seats: seats(),
         grid,
@@ -197,4 +205,35 @@ fn the_check_takes_a_fixture_whose_first_enabled_cell_has_no_enabled_cell_below_
     }
     check_pattern(&mut rt, Pattern::Grid(fixture))
         .unwrap_or_else(|e| panic!("the grid follows the pattern: {e:?}"));
+}
+
+fn beside_another_grid_with_a_d1(s: &App, cx: &mut Cx<App>) -> El {
+    let other = col()
+        .key("other-grid")
+        .role("grid")
+        .label("Other grid")
+        .row_count(1)
+        .column_count(1)
+        .child(
+            col().role("row").row_index(1).child(
+                el().key("other-D1")
+                    .role("gridcell")
+                    .label("D1")
+                    .row_index(1)
+                    .column_index(1)
+                    .size(40.0, CELL_H),
+            ),
+        );
+    col().children([view(s, cx), other])
+}
+
+#[test]
+fn the_check_reads_cells_in_its_own_grid_only() {
+    let mut rt = runtime_of(
+        Pure::multiple(),
+        LayoutDirection::LeftToRight,
+        beside_another_grid_with_a_d1,
+    );
+    check_pattern(&mut rt, pattern(ExpectedGridSelection::Rectangle, false))
+        .unwrap_or_else(|e| panic!("the other grid's D1 is no cell of this one: {e:?}"));
 }
