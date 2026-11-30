@@ -810,6 +810,7 @@ impl<K: Clone + Eq + Hash> Selection<K> {
                 for i in (0..rows.len()).filter(|&i| nav::pickable(rows, i)) {
                     changed |= selected.remove(&rows.key(i));
                 }
+                fit(selected);
                 changed
             }
         }
@@ -830,6 +831,7 @@ impl<K: Clone + Eq + Hash> Selection<K> {
                 *range = None;
                 let changed = !selected.is_empty();
                 selected.clear();
+                fit(selected);
                 changed
             }
         }
@@ -861,6 +863,7 @@ impl<K: Clone + Eq + Hash> Selection<K> {
                 let changed = !(selected.len() == 1 && selected.contains(&key));
                 selected.clear();
                 selected.insert(key.clone());
+                fit(selected);
                 *anchor = Some(key);
                 *range = None;
                 changed
@@ -878,7 +881,9 @@ impl<K: Clone + Eq + Hash> Selection<K> {
         else {
             return false;
         };
-        if !selected.remove(&key) {
+        if selected.remove(&key) {
+            fit(selected);
+        } else {
             selected.insert(key.clone());
         }
         *anchor = Some(key);
@@ -933,5 +938,14 @@ impl<K: Clone + Eq + Hash> Selection<K> {
         let changed = next != *selected;
         *selected = next;
         changed
+    }
+}
+
+/// Iterating a `HashSet` walks its capacity, which a removal keeps. Shrinking it once it holds
+/// under a quarter of that keeps [`Selection::stored_keys`] as cheap as the keys it holds.
+fn fit<K: Eq + Hash>(keys: &mut HashSet<K>) {
+    const FLOOR: usize = 64;
+    if keys.capacity() > FLOOR && keys.capacity() / 4 > keys.len() {
+        keys.shrink_to(keys.len() * 2);
     }
 }
