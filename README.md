@@ -33,6 +33,7 @@ browser with WebGPU.
 | `Tooltip` | A hint beside a trigger, on hover and keyboard focus. |
 | `Tabs` | A strip of tabs and the selected tab's panel, with automatic or manual activation. |
 | `Slider` | A track with one or more thumbs. |
+| `NumberInput` | A text field for one number, with step keys and two stepper buttons. |
 | `Tree` | An outline of rows that expand and collapse, of any size, whose branches can load their children. |
 
 Popups nest and close in the right order, focus returns where it should, and every popup's state

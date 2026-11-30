@@ -3,6 +3,7 @@
 mod combobox;
 mod listbox;
 mod menus;
+mod number_input;
 mod overlays;
 mod select;
 mod slider;
@@ -16,6 +17,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
     vec![
         &tabs::DEF,
         &slider::DEF,
+        &number_input::DEF,
         &combobox::DEF,
         &select::DEF,
         &listbox::NATIVE,
