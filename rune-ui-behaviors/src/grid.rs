@@ -54,6 +54,8 @@ type CellRender<S, K> = Rc<dyn for<'a> Fn(&S, &CellView<'a, K>) -> El>;
 /// ancestor with a key handler on pointer down.
 ///
 /// On macOS, Control works as ⌘ does with every key, as vercel reads `ctrlKey || metaKey`.
+/// Elsewhere Meta works as Ctrl does, except with A: Rune sends Meta+A as text, which the
+/// grid leaves to the app and the desktop.
 pub struct Grid<S, C: Collection + ?Sized> {
     wiring: Wiring<S, C>,
     render: CellRender<S, C::Key>,
