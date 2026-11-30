@@ -68,6 +68,7 @@ pub mod menu;
 mod menu_tree;
 mod nav;
 pub mod number;
+pub mod number_input;
 pub mod overlay;
 pub mod popup;
 pub mod radio;
@@ -96,6 +97,7 @@ pub use input::{Direction, KeyName, KeyPress, KeyRelease, LayoutDirection, Mods,
 pub use listbox::{Edge, Listbox};
 pub use menu::{Menu, MenuCollection, MenuItem};
 pub use nav::Disabled;
+pub use number_input::NumberInput;
 pub use overlay::{Overlays, PopupId, Within};
 pub use radio::RadioGroup;
 pub use roving::{Orientation, Step};

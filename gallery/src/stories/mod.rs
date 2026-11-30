@@ -4,6 +4,7 @@ mod accordion;
 mod combobox;
 mod listbox;
 mod menus;
+mod number_input;
 mod overlays;
 mod radio;
 mod select;
@@ -21,6 +22,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &tabs::DEF,
         &toolbar::DEF,
         &slider::DEF,
+        &number_input::DEF,
         &combobox::DEF,
         &select::DEF,
         &radio::RADIO_GROUP,
