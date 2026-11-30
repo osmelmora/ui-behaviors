@@ -24,6 +24,9 @@
 //!   `ui-behaviors` owns every key through a handler on each thumb; Rune's step handler carries
 //!   only assistive technology's adjustments. A press on the track or a thumb drags. A
 //!   page-level widget, like [`Tabs`].
+//! - [`Splitter`]: the app's panels in a row or a column, with a handle between each two that a
+//!   drag, the keys or assistive technology moves. Each handle is a Tab stop with real focus,
+//!   and Enter collapses and restores a collapsible panel. A page-level widget, like [`Tabs`].
 //! - [`Tree`]: an outline of rows that expand and collapse, over `virtual_rows` for any size.
 //!   One Tab stop with `active_descendant`, as in [`VirtualListbox`]; `ui-behaviors` owns every
 //!   key, and a branch whose children load asks the app through [`Tree::on_load`]. A
@@ -159,6 +162,7 @@ mod popup;
 mod row;
 mod select;
 mod slider;
+mod splitter;
 mod tabs;
 pub mod testing;
 mod tooltip;
@@ -177,6 +181,7 @@ pub use popup::{Placement, TriggerView};
 pub use row::RowView;
 pub use select::Select;
 pub use slider::{InvalidThumbSize, Slider, SliderState, ThumbSize, ThumbView};
+pub use splitter::{HandleView, Splitter, SplitterState};
 pub use tabs::{Panel, TabView, Tabs, TabsParts};
 pub use tooltip::Tooltip;
 pub use tree::{Tree, TreeRowView, TreeState};

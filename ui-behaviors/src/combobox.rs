@@ -16,6 +16,7 @@ use std::hash::Hash;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
+use crate::fuzzy;
 use crate::nav::{self, Disabled, Policy};
 use crate::popup::{
     self, Change, CloseReason, Opener, OpeningKey, Popup, PopupKind, PopupPolicy, Session,
@@ -98,6 +99,12 @@ pub enum Filter {
     /// The app's matcher over an option's label and the typed text, for accent folding or
     /// prefix matching.
     Custom(fn(label: &str, query: &str) -> bool),
+    /// The label holds the typed text's characters in order, ignoring case as
+    /// [`Filter::Contains`] does. Listed options are ranked by [`fuzzy::score`], best first,
+    /// and options that score the same keep the app's order. While the text holds more than
+    /// spaces, no group header or separator is listed. Vercel keeps the groups instead. It ranks
+    /// the options within each group, and the groups by their best option.
+    Fuzzy,
     /// The app filters its own rows from [`Combobox::filter_query`]: every row is listed, its
     /// group headers and separators as the app leaves them.
     Off,
@@ -111,8 +118,9 @@ pub struct Config {
     /// Typed text that is no option's label becomes the value when the list closes. A
     /// completion shown after it is part of that text, unless Escape closed the list.
     pub allow_custom_value: bool,
-    /// Typing at the end of the text completes the first option that starts with it, the
-    /// added part selected. Enter then commits the option the field spells.
+    /// Typing at the end of the text completes the first listed option that starts with it, the
+    /// added part selected. When that option's label is the text itself, nothing is added.
+    /// Enter then commits the option the field spells.
     pub inline: bool,
     /// Typing highlights the first listed option.
     pub auto_highlight: bool,
@@ -602,9 +610,9 @@ struct Listed<K> {
     kind: RowKind,
 }
 
-/// The rows listed for the text as it stands, in the app's order, read off the rows once for
-/// one view or one input: the options [`Filter`] keeps, and the group headers and separators
-/// that go with them.
+/// The rows listed for the text as it stands, read off the rows once for one view or one input:
+/// the options [`Filter`] keeps, in the app's order with the group headers and separators that
+/// go with them, or ranked by [`Filter::Fuzzy`].
 #[derive(Clone, Debug)]
 pub struct Presentation<K> {
     listed: Vec<Listed<K>>,
@@ -1286,6 +1294,10 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         let suffix = (0..view.len())
             .filter(|&index| view.takes(index))
             .find_map(|index| completion_suffix(&rows.label(view.source_index(index)), query))?;
+        if suffix.is_empty() {
+            *completion = None;
+            return None;
+        }
         *completion = Some(suffix.clone());
         Some(EditorWrite::Draft {
             typed: query.clone(),
@@ -1299,31 +1311,41 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         let lists = |label: &str| match self.filter {
             Filter::Contains => fold(label).contains(&folded),
             Filter::Custom(matches) => matches(label, query),
-            Filter::Off => true,
+            Filter::Fuzzy | Filter::Off => true,
         };
-        let filters = !query.is_empty() && !matches!(self.filter, Filter::Off);
         let row = |source| Listed {
             source,
             key: rows.key(source),
             disabled: rows.disabled(source),
             kind: rows.row_kind(source),
         };
-        let mut listed: Vec<Listed<K>> = Vec::new();
-        // A header and a separator wait for the next option listed, so neither shows alone.
-        let (mut header, mut separator) = (None, None);
-        for source in 0..rows.len() {
-            match rows.row_kind(source) {
-                _ if !filters => listed.push(row(source)),
-                RowKind::Separator => (header, separator) = (None, Some(source)),
-                RowKind::GroupHeader => header = Some(source),
-                RowKind::Choice if lists(&rows.label(source)) => {
-                    let separator = separator.take().filter(|_| !listed.is_empty());
-                    let waiting = separator.into_iter().chain(header.take());
-                    listed.extend(waiting.chain([source]).map(row));
+        let listed: Vec<Listed<K>> = if matches!(self.filter, Filter::Fuzzy) && !folded.is_empty() {
+            let mut ranked: Vec<(f64, usize)> = (0..rows.len())
+                .filter(|&source| rows.row_kind(source) == RowKind::Choice)
+                .filter_map(|source| Some((fuzzy::score(&rows.label(source), query)?, source)))
+                .collect();
+            ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+            ranked.into_iter().map(|(_, source)| row(source)).collect()
+        } else {
+            let filters = !query.is_empty() && !matches!(self.filter, Filter::Fuzzy | Filter::Off);
+            let mut listed = Vec::new();
+            // A header and a separator wait for the next option listed, so neither shows alone.
+            let (mut header, mut separator) = (None, None);
+            for source in 0..rows.len() {
+                match rows.row_kind(source) {
+                    _ if !filters => listed.push(row(source)),
+                    RowKind::Separator => (header, separator) = (None, Some(source)),
+                    RowKind::GroupHeader => header = Some(source),
+                    RowKind::Choice if lists(&rows.label(source)) => {
+                        let separator = separator.take().filter(|_| !listed.is_empty());
+                        let waiting = separator.into_iter().chain(header.take());
+                        listed.extend(waiting.chain([source]).map(row));
+                    }
+                    RowKind::Choice => {}
                 }
-                RowKind::Choice => {}
             }
-        }
+            listed
+        };
         let by_key = listed
             .iter()
             .enumerate()
@@ -1356,7 +1378,7 @@ fn completion_suffix(label: &str, typed: &str) -> Option<String> {
     let mut rest = label.char_indices();
     let at = loop {
         if typed.peek().is_none() {
-            break rest.next()?.0;
+            break rest.next().map_or(label.len(), |(at, _)| at);
         }
         let (_, c) = rest.next()?;
         if !c.to_lowercase().all(|lower| typed.next() == Some(lower)) {

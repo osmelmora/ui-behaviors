@@ -20,7 +20,7 @@ use std::hash::Hash;
 use std::num::NonZeroUsize;
 
 use crate::geometry::{Point, Rect};
-use crate::menu_tree::{Cursor, Highlight, LevelState, Opened, OverRow, Tree};
+use crate::menu_tree::{Highlight, LevelState, Opened, OverRow, Tree};
 use crate::nav::{self, Policy};
 use crate::overlay::PopupId;
 use crate::popup::{
@@ -29,7 +29,8 @@ use crate::popup::{
 };
 use crate::typeahead::find;
 use crate::{
-    Collection, Direction, Effect, Item, KeyName, KeyPress, LayoutDirection, Mods, Navigation,
+    Collection, Cursor, Direction, Effect, Item, KeyName, KeyPress, LayoutDirection, Mods,
+    Navigation,
 };
 
 /// What kind of item a menu row is: what activating it does, and whether it has a checked
@@ -461,7 +462,7 @@ where
         let (mut level, mut level_rows, mut state) = (Level::Root, rows, &tree.root);
         loop {
             let child = state.opened().and_then(|opened| {
-                let child_rows = child_rows(level_rows, &opened.cursor.key)?;
+                let child_rows = child_rows(level_rows, opened.cursor.key())?;
                 Some((opened, child_rows))
             });
             levels.push(OpenLevel {
@@ -469,13 +470,13 @@ where
                 rows: level_rows,
                 active: state
                     .cursor()
-                    .and_then(|cursor| cursor.index_in(level_rows)),
+                    .and_then(|cursor| cursor.index_in(level_rows, Policy::MENU.disabled)),
                 expanded: child.is_some(),
             });
             let Some((opened, child_rows)) = child else {
                 return levels;
             };
-            level = Level::Sub(opened.cursor.key.clone());
+            level = Level::Sub(opened.cursor.key().clone());
             level_rows = child_rows;
             state = &opened.child;
         }
@@ -661,7 +662,9 @@ where
         let Some(state) = self.tree(popup).level_mut(depth) else {
             return Outcome::passed();
         };
-        let at = state.cursor().and_then(|cursor| cursor.index_in(rows));
+        let at = state
+            .cursor()
+            .and_then(|cursor| cursor.index_in(rows, Policy::MENU.disabled));
         let (into, out_of) = match dir {
             LayoutDirection::LeftToRight => (KeyName::Right, KeyName::Left),
             LayoutDirection::RightToLeft => (KeyName::Left, KeyName::Right),
@@ -746,17 +749,11 @@ where
                 }
             }
             Some(key) => {
-                let highlighted = state.cursor().is_some_and(|cursor| cursor.key == *key);
-                let takes = |at: &usize| nav::takes(Policy::MENU.disabled, open[depth], *at);
-                if let Some(at) = open[depth]
-                    .index_of(key)
-                    .filter(takes)
-                    .filter(|_| !highlighted)
+                let highlighted = state.cursor().is_some_and(|cursor| cursor.key() == key);
+                if let Some(cursor) =
+                    Cursor::at(open[depth], key, Policy::MENU.disabled).filter(|_| !highlighted)
                 {
-                    state.highlight(Cursor {
-                        key: key.clone(),
-                        last_index: at,
-                    });
+                    state.highlight(cursor);
                 }
             }
         }
@@ -836,13 +833,13 @@ where
                     return Outcome::passed();
                 };
                 if let Some(opened) = state.opened_mut() {
-                    if opened.cursor.key == row {
+                    if *opened.cursor.key() == row {
                         opened.crossing = None;
-                    } else if came_from.as_ref() == Some(&opened.cursor.key) {
-                        let submenu = submenu_of(&opened.cursor.key);
+                    } else if came_from.as_ref() == Some(opened.cursor.key()) {
+                        let submenu = submenu_of(opened.cursor.key());
                         opened.try_start_crossing(Some(at), submenu, now, timing.rest);
                     } else {
-                        let submenu = submenu_of(&opened.cursor.key);
+                        let submenu = submenu_of(opened.cursor.key());
                         opened.judge_crossing_over_a_sibling(at, submenu, now, timing.rest);
                     }
                 }
@@ -863,10 +860,10 @@ where
                 let level =
                     find_in_open_levels(&open, &row).and_then(|(depth, _)| tree.level_mut(depth));
                 match level.map(|level| &mut level.highlight) {
-                    Some(Highlight::Row(pending)) if pending.cursor.key == row => {
+                    Some(Highlight::Row(pending)) if *pending.cursor.key() == row => {
                         pending.opens_at = None;
                     }
-                    Some(Highlight::Open(opened)) if opened.cursor.key == row => {
+                    Some(Highlight::Open(opened)) if *opened.cursor.key() == row => {
                         opened.try_start_crossing(at, submenu_of(&row), now, timing.rest);
                     }
                     _ => {}
@@ -916,7 +913,7 @@ where
                     pending.opens_at = None;
                     let cursor = pending.cursor.clone();
                     if rows
-                        .index_of(&cursor.key)
+                        .index_of(cursor.key())
                         .is_some_and(|i| opens_submenu(*rows, i))
                     {
                         state.open_child(cursor);
@@ -1023,7 +1020,7 @@ where
             .checked_sub(1)
             .and_then(|above| self.tree(popup).level_mut(above));
         let Some((parent, trigger)) = parent.and_then(|parent| {
-            let trigger = parent.opened()?.cursor.key.clone();
+            let trigger = parent.opened()?.cursor.key().clone();
             Some((parent, trigger))
         }) else {
             return Outcome::passed();
@@ -1064,16 +1061,16 @@ where
         let Some(state) = self.tree(popup).level_mut(depth) else {
             return Outcome::passed();
         };
-        let moved = state.cursor().and_then(|cursor| cursor.index_in(rows)) != Some(i);
+        let moved = state
+            .cursor()
+            .and_then(|cursor| cursor.index_in(rows, Policy::MENU.disabled))
+            != Some(i);
         let (invocation, checks_changed) = match kind {
             ItemKind::Submenu => {
                 let Some(child) = rows.submenu(i) else {
                     return Outcome::taken();
                 };
-                state.open_child(Cursor {
-                    key: key.clone(),
-                    last_index: i,
-                });
+                state.open_child(Cursor::from_trusted_index(rows, i));
                 let effects = match how {
                     Activated::Key => {
                         self.focus_first_enabled_row_or_surface(child, popup, depth + 1, key)
@@ -1187,12 +1184,9 @@ where
         let Some((at, state)) = to.zip(self.tree(popup).level_mut(depth)) else {
             return Vec::new();
         };
-        let key = rows.key(at);
-        state.highlight(Cursor {
-            key: key.clone(),
-            last_index: at,
-        });
-        let target = Target::Item(key);
+        let cursor = Cursor::from_trusted_index(rows, at);
+        let target = Target::Item(cursor.key().clone());
+        state.highlight(cursor);
         vec![
             Effect::Focus {
                 target: target.clone(),
@@ -1211,7 +1205,7 @@ fn prune_stale_below<'a, C: MenuCollection + ?Sized>(
     open.push(rows);
     let child = state
         .opened()
-        .map(|opened| child_rows(rows, &opened.cursor.key));
+        .map(|opened| child_rows(rows, opened.cursor.key()));
     match (child, &mut state.highlight) {
         (Some(Some(child)), Highlight::Open(opened)) => {
             prune_stale_below(&mut opened.child, child, open)
@@ -1229,15 +1223,16 @@ fn hover_row<C: MenuCollection + ?Sized>(
     opens_at: f64,
 ) -> Option<Effect<Target<C::Key>>> {
     let key = rows.key(i);
-    let guarded = |opened: &Opened<C::Key>| opened.crossing.is_some() && opened.cursor.key != key;
+    let guarded =
+        |opened: &Opened<C::Key>| opened.crossing.is_some() && *opened.cursor.key() != key;
     if level.opened().is_some_and(guarded) {
         return None;
     }
-    let highlighted = level.cursor().and_then(|cursor| cursor.index_in(rows)) == Some(i);
-    level.highlight(Cursor {
-        key: key.clone(),
-        last_index: i,
-    });
+    let highlighted = level
+        .cursor()
+        .and_then(|cursor| cursor.index_in(rows, Policy::MENU.disabled))
+        == Some(i);
+    level.highlight(Cursor::from_trusted_index(rows, i));
     if opens_submenu(rows, i) {
         level.restart_open_delay(opens_at);
     }

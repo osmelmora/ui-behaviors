@@ -2233,6 +2233,122 @@ fn a_chosen_option_that_becomes_a_group_header_or_a_separator_never_reads_as_sel
     }
 }
 
+const FUZZY: Config = Config {
+    filter: Filter::Fuzzy,
+    ..STRICT
+};
+
+#[test]
+fn fuzzy_filtering_lists_the_best_match_first() {
+    let mut bench = Bench::new(FUZZY, "JavaScript, Lava, Java", Value::Empty);
+    bench.all(&[TypedTo("java")]);
+    assert_eq!(
+        bench.listed(),
+        ["Java", "JavaScript"],
+        "vercel: the same text, then a prefix, and Lava has no j"
+    );
+
+    let mut bench = Bench::new(STRICT, "JavaScript, Lava, Java", Value::Empty);
+    bench.all(&[TypedTo("java")]);
+    assert_eq!(
+        bench.listed(),
+        ["JavaScript", "Java"],
+        "vercel: contains keeps the app's order"
+    );
+}
+
+#[test]
+fn fuzzy_filtering_ranks_across_groups_and_lists_no_group_header_or_separator() {
+    const COMMANDS: &str = "#Suggestions, Calendar, Search Emoji, !Calculator, ~Separator, \
+        #Settings menu, Profile, Change theme…, Settings";
+    let mut bench = Bench::new(FUZZY, COMMANDS, Value::Empty);
+    bench.all(&[TypedTo("se")]);
+    assert_eq!(
+        bench.listed(),
+        ["Settings", "Search Emoji"],
+        "vercel's command data: the shorter prefix first, and no header or separator though \
+         each label matches"
+    );
+}
+
+#[test]
+fn fuzzy_matches_that_score_the_same_keep_the_apps_order() {
+    for (spec, listed) in [
+        ("Cab, Bar, Cad", ["Cab", "Cad"]),
+        ("Cad, Bar, Cab", ["Cad", "Cab"]),
+    ] {
+        let mut bench = Bench::new(FUZZY, spec, Value::Empty);
+        bench.all(&[TypedTo("ca")]);
+        assert_eq!(bench.listed(), listed, "{spec}");
+    }
+}
+
+#[test]
+fn fuzzy_text_of_only_spaces_lists_every_row_in_the_apps_order() {
+    let mut bench = Bench::new(FUZZY, "#Fruit, Fig, ~Fence, Banana", Value::Empty);
+    bench.all(&[TypedTo("  ")]);
+    assert_eq!(bench.listed(), ["Fruit", "Fig", "Fence", "Banana"]);
+    bench.all(&[TypedTo("  f")]);
+    assert_eq!(bench.listed(), ["Fig"]);
+    bench.all(&[DeletedTo("")]);
+    assert_eq!(bench.listed(), ["Fruit", "Fig", "Fence", "Banana"]);
+}
+
+#[test]
+fn fuzzy_auto_highlight_and_the_arrows_follow_the_ranking() {
+    let config = Config {
+        auto_highlight: true,
+        ..FUZZY
+    };
+    let mut bench = Bench::new(config, "Grep, Git push, Gap", Value::Empty);
+    bench.all(&[TypedTo("gp")]);
+    assert_eq!(
+        bench.listed(),
+        ["Git push", "Grep", "Gap"],
+        "two word starts, then one each, in the app's order"
+    );
+    assert_eq!(bench.highlighted(), Some("Git push"));
+    bench.all(&[DOWN]);
+    assert_eq!(bench.highlighted(), Some("Grep"));
+    bench.all(&[ENTER]);
+    assert_eq!(bench.value(), Value::Option("Grep"));
+    bench.all(&[ALT_DOWN]);
+    assert_eq!(
+        bench.listed(),
+        ["Grep", "Git push", "Gap"],
+        "a reopened list is in the app's order"
+    );
+
+    let mut bench = Bench::new(config, "Grep, !Git push", Value::Empty);
+    bench.all(&[TypedTo("gp")]);
+    assert_eq!(bench.listed(), ["Git push", "Grep"]);
+    assert_eq!(
+        bench.highlighted(),
+        Some("Grep"),
+        "the best match is disabled"
+    );
+}
+
+#[test]
+fn an_option_the_typed_text_spells_completes_nothing_and_enter_commits_it() {
+    for (config, spec) in [(FUZZY, "Settings, Set"), (STRICT, "Set, Settings")] {
+        let config = Config {
+            inline: true,
+            auto_highlight: true,
+            ..config
+        };
+        let mut bench = Bench::new(config, spec, Value::Empty);
+        bench.all(&[TypedTo("set")]);
+        assert_eq!(bench.highlighted(), Some("Set"), "{spec}");
+        assert_eq!(
+            bench.field.completion, "",
+            "{spec}: the text spells Set already"
+        );
+        bench.all(&[ENTER]);
+        assert_eq!(bench.value(), Value::Option("Set"), "{spec}");
+    }
+}
+
 const GROUPED: &str = "#Fruit, Apple, Banana, ~One, #Nuts, Almond, Cashew, ~Two, Cherry";
 
 #[test]

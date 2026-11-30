@@ -2,11 +2,13 @@
 
 pub mod outline;
 
+use std::borrow::Cow;
+use std::cell::Cell;
 use std::num::NonZeroUsize;
 
 use ui_behaviors::listbox::{Input, Outcome};
 use ui_behaviors::{
-    Item, KeyName, KeyPress, Listbox, Mods, Navigation, NavigationSelection, RowKind,
+    Collection, Item, KeyName, KeyPress, Listbox, Mods, Navigation, NavigationSelection, RowKind,
 };
 
 pub const FRUIT: &str = "Apple, !Apricot, Banana, Blueberry, Cherry";
@@ -33,6 +35,36 @@ impl Item for Row {
     }
     fn row_kind(&self) -> RowKind {
         self.kind
+    }
+}
+
+/// `len` enabled rows, each keyed by its index, that count how often a key is read. It keeps
+/// the default `index_of`, which reads every key up to the one it finds.
+pub struct CountedKeys {
+    pub len: usize,
+    pub key_reads: Cell<usize>,
+}
+
+impl CountedKeys {
+    pub fn new(len: usize) -> Self {
+        CountedKeys {
+            len,
+            key_reads: Cell::new(0),
+        }
+    }
+}
+
+impl Collection for CountedKeys {
+    type Key = usize;
+    fn len(&self) -> usize {
+        self.len
+    }
+    fn key(&self, index: usize) -> usize {
+        self.key_reads.set(self.key_reads.get() + 1);
+        index
+    }
+    fn label(&self, _: usize) -> Cow<'_, str> {
+        Cow::Borrowed("row")
     }
 }
 

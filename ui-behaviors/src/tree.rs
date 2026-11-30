@@ -19,7 +19,27 @@
 //! activates a branch with Enter on the focused tree. And the primary modifier with Up or Down
 //! passes, where vercel moves: on macOS ⌘↓ and ⌘↑ are the app's, as Finder opens an item with
 //! ⌘↓ and goes to its parent with ⌘↑.
+//!
+//! [`Tree::with_checkboxes`] ports vercel's tri-state checkboxes (`tree-checked.ts`). A branch
+//! reads checked when every leaf under it is checked, mixed when some are, and unchecked when
+//! none is. Space or a press on the checkbox checks a row and every leaf under it. A view
+//! reads [`Row::checked`], and assistive technology reads it as `checked` on the row. Five
+//! choices differ from vercel:
+//!
+//! - Only vercel's default `"leaf"` strategy is ported, so [`Tree::checked`] lists the checked
+//!   leaves. The `"trunk"`, `"branch"` and `"independent"` strategies aren't.
+//! - Rows derive their checkboxes on each call from the checked keys and their ancestors, in
+//!   O(visible rows + checked keys × depth). Vercel derives every node's state in one pass
+//!   over the whole tree when the value changes.
+//! - A press rewrites the checked keys under the outermost checked ancestor of the row it
+//!   toggles, so a checked branch there is replaced by its leaves. Vercel rewrites the whole
+//!   value to leaves on every press. They differ when the app later drops a checked branch's
+//!   children: here that branch stays checked unless a press under it ran first.
+//! - A checked key the outline doesn't hold stays checked until a write drops it, as in
+//!   [`Selection`]. Vercel drops it at the next press.
+//! - Alt+Space passes, as it does with selection. Vercel checks the row.
 
+mod checks;
 mod loads;
 mod outline;
 mod rows;
@@ -36,11 +56,10 @@ use loads::{Landed, Loads, Open};
 use rows::Visible;
 
 use crate::nav::Policy;
-use crate::selection::Selection;
 use crate::typeahead::{Typeahead, find};
 use crate::{
     ActivationSelection, Edge, KeyName, KeyPress, LayoutDirection, Mods, NavigationSelection,
-    Orientation, RangeMode, Step, TypeaheadPolicy,
+    Ordered, Orientation, RangeMode, Selection, Step, TypeaheadPolicy,
 };
 
 const CYCLE_STOP_DEPTH: usize = u16::MAX as usize;
@@ -95,6 +114,14 @@ pub enum Input<K> {
     /// reachable enabled key; none mode changes nothing. Moves no focus, changes no expansion
     /// and runs no action.
     SetSelection(Vec<K>),
+    /// A press on a row's checkbox ([`Tree::with_checkboxes`]). The row becomes active and the
+    /// tree focused, and an enabled row checks or unchecks as Space does. It selects nothing
+    /// and runs no action. It passes in a tree without checkboxes.
+    Check(K),
+    /// The app replaces the checked keys with these, as given. A key with children stands for
+    /// every leaf under it, and a key the outline doesn't hold reads nothing until the app adds
+    /// it. It moves no focus and runs no action. It passes in a tree without checkboxes.
+    SetChecked(Vec<K>),
     /// A load [`Tree::accepts`] took ended, its children installed (or not).
     Finish {
         /// The load [`Tree::accepts`] took.
@@ -127,12 +154,19 @@ pub struct Changes {
     pub loading: bool,
     /// The typeahead query changed, or when it expires ([`Tree::next_wake`]).
     pub typeahead: bool,
+    /// The checked keys changed ([`Tree::with_checkboxes`]).
+    pub checked: bool,
 }
 
 impl Changes {
     /// Whether anything changed.
     pub fn any(self) -> bool {
-        self.active || self.selection || self.expanded || self.loading || self.typeahead
+        self.active
+            || self.selection
+            || self.expanded
+            || self.loading
+            || self.typeahead
+            || self.checked
     }
 }
 
@@ -207,6 +241,7 @@ pub struct Tree<K> {
     loads: Loads<K>,
     typeahead: Option<Typeahead>,
     expand_on_press: bool,
+    checks: Option<Selection<K>>,
 }
 
 /// The active row as last stored. `ancestors`, outermost first, is its live parent chain at the
@@ -250,33 +285,26 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
             loads: Loads::default(),
             typeahead: Typeahead::new(TypeaheadPolicy::default()),
             expand_on_press: true,
+            checks: None,
         }
     }
 
     /// No selection: a tree of actions and folders.
     pub fn none() -> Self {
-        Tree::new(Selection::None)
+        Tree::new(Selection::none())
     }
 
     /// At most one selected row. With `follows_focus` (automatic activation), every key move
     /// selects the enabled row it lands on; without it (manual, vercel's default), Space,
     /// Enter and a press select.
     pub fn single(follows_focus: bool) -> Self {
-        Tree::new(Selection::Single {
-            selected: None,
-            follows_focus,
-        })
+        Tree::new(Selection::single(follows_focus))
     }
 
     /// Any number of selected rows: a plain press and Space toggle one, Shift extends from the
     /// anchor keeping the rest, Ctrl or ⌘+A selects all visible rows or none. Never automatic.
     pub fn multiple() -> Self {
-        Tree::new(Selection::Multi {
-            selected: HashSet::new(),
-            anchor: None,
-            range: None,
-            follows_focus: false,
-        })
+        Tree::new(Selection::multi(false))
     }
 
     /// Whether Enter and a press toggle a branch, after selecting it. Default on. The
@@ -298,6 +326,23 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         self
     }
 
+    /// Gives every row a tri-state checkbox, apart from the selection, with `checked` checked
+    /// at first. A key with children stands for every leaf under it, and keys the outline
+    /// doesn't hold are kept, as [`Tree::with_expanded`] keeps them.
+    ///
+    /// Space and a press on the checkbox ([`Input::Check`]) check a row and every leaf under
+    /// it, hidden ones included, or uncheck them when every leaf it can change is checked. A
+    /// disabled row keeps its state, and so does every node under it. A row with no children
+    /// listed checks as a leaf, so a branch checked before its children load stands for them
+    /// once they do. Space then never selects. Enter and a press on the row select as before.
+    /// Pair it with [`Tree::none`] unless a row is both checked and selected.
+    pub fn with_checkboxes(mut self, checked: impl IntoIterator<Item = K>) -> Self {
+        let mut checks = Selection::multi(false);
+        checks.replace_validated(checked);
+        self.checks = Some(checks);
+        self
+    }
+
     /// How printable text searches the visible rows: [`TypeaheadPolicy::Off`] passes it on. A
     /// one-second prefix search by default.
     pub fn with_typeahead(mut self, policy: TypeaheadPolicy) -> Self {
@@ -312,7 +357,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
 
     /// Whether rows read as selected or unselected; `false` for [`Tree::none`].
     pub fn selects(&self) -> bool {
-        !matches!(self.selection, Selection::None)
+        self.selection.selects()
     }
 
     /// Whether any number of rows can be selected ([`Tree::multiple`]).
@@ -320,17 +365,39 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         self.selection.is_multi()
     }
 
+    /// Whether rows carry checkboxes ([`Tree::with_checkboxes`]).
+    pub fn has_checkboxes(&self) -> bool {
+        self.checks.is_some()
+    }
+
     /// The visible rows and the active row, for a view: call once per view and read every row
-    /// from it. O(visible rows).
+    /// from it. O(visible rows). Checkboxes add O(checked keys × depth), since a row's checkbox
+    /// reads the checked keys and their ancestors and never the leaves of an unchecked branch.
     pub fn rows<O: Outline<Key = K> + ?Sized>(&self, outline: &O) -> Rows<K> {
         let rows = rows::walk(
             outline,
             &self.expanded,
             |key| self.loads.state(key),
-            |key| self.selection.contains(key),
+            |key| self.selection.stored_contains(key),
         );
+        let rows = match &self.checks {
+            Some(checked) => {
+                let mut coverage = checks::VisibleCoverage::new(outline, checked);
+                rows.with_checks(|key, parent_row| coverage.row(key, parent_row))
+            }
+            None => rows,
+        };
         let active = self.resolve(outline, &rows);
         rows.with_active(active)
+    }
+
+    /// Every checked leaf the outline lists, hidden and disabled ones included, in outline
+    /// order. A row with no children listed is a leaf. Empty without checkboxes. O(rows in the
+    /// outline), for the app's reads and not for a view.
+    pub fn checked<O: Outline<Key = K> + ?Sized>(&self, outline: &O) -> Vec<K> {
+        self.checks
+            .as_ref()
+            .map_or_else(Vec::new, |checked| checks::checked_leaves(outline, checked))
     }
 
     /// Every selected row the outline holds and enables, hidden ones included, in outline
@@ -347,7 +414,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
             if !seen.insert(key) {
                 continue;
             }
-            if self.selection.contains(key) && !outline.disabled(key) {
+            if self.selection.stored_contains(key) && !outline.disabled(key) {
                 out.push(key.clone());
             }
             stack.push(outline.children(Some(key)).iter());
@@ -381,7 +448,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
     /// | Left (Right right to left) | Expanded branch: collapse. Otherwise: the parent; at the top level, passes. Alt on a branch: collapse deeply. |
     /// | `*`, with any modifiers the tree receives (logo chords are the OS's) | Expand every loaded, enabled sibling branch of the active row, itself included. Focus stays. Always consumed. |
     /// | Enter | Press the active row: select it (multiple: toggle; Shift extends), toggle a branch when expand-on-press is on, run the action. |
-    /// | Space, Ctrl or ⌘+Space | Typeahead while a query is live; else toggle the active row's selection (single: deselects it when selected); Shift extends in multiple mode. Passes in none mode. |
+    /// | Space, Ctrl or ⌘+Space | Typeahead while a query is live; else, with checkboxes, check or uncheck the active row and every leaf under it; else toggle the active row's selection (single: deselects it when selected); Shift extends in multiple mode. Passes in none mode without checkboxes. |
     /// | Ctrl or ⌘+A | Multiple: select every visible enabled row, or none when all are. |
     /// | Printable text | Typeahead over visible rows' labels, disabled ones included, with the one-second pause. |
     /// | Tab | Passes, and forgets the active row: focus is leaving. |
@@ -396,7 +463,12 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         dir: LayoutDirection,
     ) -> Outcome<K> {
         let live = !self.query(press.now).is_empty();
-        match keymap(press, self.is_multiple(), self.selects(), live, dir) {
+        let modes = Modes {
+            multi: self.is_multiple(),
+            selects: self.selects(),
+            checks: self.has_checkboxes(),
+        };
+        match keymap(press, modes, live, dir) {
             Keyed::Pass => Outcome::unhandled(),
             Keyed::Leave => {
                 let mut out = Outcome::unhandled();
@@ -629,6 +701,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
             expanded: acted.expanded,
             loading: acted.loading,
             typeahead: typed != self.typeahead,
+            checked: acted.checked,
         };
         Outcome {
             handled: acted.handled,
@@ -653,7 +726,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         let outline = view.outline;
         let mut under_visible: HashMap<K, bool> = HashMap::new();
         let mut total = 0;
-        for key in self.selection.keys() {
+        for key in self.selection.stored_keys() {
             if let Some(i) = rows.index_of(key) {
                 if rows.get(i).is_some_and(|row| !row.disabled()) {
                     total += 1;
@@ -699,10 +772,12 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         at: usize,
         to: usize,
     ) -> bool {
-        !view.row(to).disabled()
-            && self
-                .selection
-                .navigate(view, at, to, NavigationSelection::Policy)
+        self.selection.navigate_at(
+            &Ordered::new(view),
+            Some(at),
+            to,
+            NavigationSelection::Policy,
+        )
     }
 
     fn act_on_key<O: Outline<Key = K> + ?Sized>(
@@ -726,9 +801,9 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
                 }
                 self.make_active(view, to);
                 acted.selection = match (shift, self.is_multiple()) {
-                    (true, true) => self.selection.navigate(
-                        view,
-                        at,
+                    (true, true) => self.selection.navigate_at(
+                        &Ordered::new(view),
+                        Some(at),
                         to,
                         NavigationSelection::Extend(RangeMode::Add),
                     ),
@@ -779,7 +854,9 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
                     }
                 }
             }
-            Keyed::ToggleAll => acted.selection = self.selection.toggle_all(view),
+            Keyed::ToggleAll => {
+                acted.selection = self.selection.toggle_all(view, RangeMode::Replace)
+            }
             Keyed::Press { extend } => {
                 if !disabled {
                     let gesture = match (self.is_multiple(), extend) {
@@ -800,6 +877,7 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
                     acted.selection = self.select(view, at, at, gesture);
                 }
             }
+            Keyed::Check => acted.checked = self.check(outline, &key),
             Keyed::Type(text) => {
                 let Some(typeahead) = &mut self.typeahead else {
                     return Acted::pass();
@@ -896,50 +974,32 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
                 acted.focus = true;
                 acted.reveal = true;
             }
-            Input::SetSelection(keys) => match &mut self.selection {
-                Selection::None => {}
-                Selection::Single { selected, .. } => {
-                    let next = if keys.is_empty() {
-                        None
-                    } else {
-                        let top: HashSet<&K> = outline.children(None).iter().collect();
-                        let mut by_parent = HashMap::new();
-                        let mut verified = HashMap::new();
-                        keys.into_iter().find(|k| {
-                            listed_from_top(outline, &top, &mut by_parent, &mut verified, k)
-                        })
-                    };
-                    if *selected != next {
-                        *selected = next;
-                        acted.selection = true;
-                    }
-                }
-                Selection::Multi {
-                    selected,
-                    anchor,
-                    range,
-                    ..
-                } => {
-                    let next: HashSet<K> = if keys.is_empty() {
-                        HashSet::new()
-                    } else {
-                        let top: HashSet<&K> = outline.children(None).iter().collect();
-                        let mut by_parent = HashMap::new();
-                        let mut verified = HashMap::new();
-                        keys.into_iter()
-                            .filter(|k| {
-                                listed_from_top(outline, &top, &mut by_parent, &mut verified, k)
-                            })
-                            .collect()
-                    };
-                    if *selected != next {
-                        *selected = next;
-                        *anchor = None;
-                        *range = None;
-                        acted.selection = true;
-                    }
-                }
-            },
+            Input::SetSelection(keys) => {
+                let mut top: Option<HashSet<&K>> = None;
+                let mut by_parent = HashMap::new();
+                let mut verified = HashMap::new();
+                acted.selection = self
+                    .selection
+                    .replace_validated(keys.into_iter().filter(|k| {
+                        let top =
+                            top.get_or_insert_with(|| outline.children(None).iter().collect());
+                        listed_from_top(outline, top, &mut by_parent, &mut verified, k)
+                    }));
+            }
+            Input::Check(key) => {
+                let Some(at) = view.rows.index_of(&key).filter(|_| self.has_checkboxes()) else {
+                    return Acted::pass();
+                };
+                self.make_active(view, at);
+                acted.focus = true;
+                acted.checked = self.check(outline, &key);
+            }
+            Input::SetChecked(keys) => {
+                let Some(checked) = &mut self.checks else {
+                    return Acted::pass();
+                };
+                acted.checked = checked.replace_validated(keys);
+            }
             Input::Finish { load, result } => {
                 let gone = !reachable_from_top(outline, &load.key) || outline.disabled(&load.key);
                 let listed = outline.kind(&load.key) == Kind::Branch;
@@ -977,6 +1037,12 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         acted
     }
 
+    fn check<O: Outline<Key = K> + ?Sized>(&mut self, outline: &O, key: &K) -> bool {
+        self.checks
+            .as_mut()
+            .is_some_and(|checked| checks::toggle(outline, checked, key) == checks::Stored::Changed)
+    }
+
     fn press<O: Outline<Key = K> + ?Sized>(
         &mut self,
         view: &Visible<'_, O>,
@@ -1000,17 +1066,13 @@ impl<K: Clone + Eq + Hash + Debug> Tree<K> {
         at: usize,
         gesture: Gesture,
     ) -> bool {
-        match gesture {
-            Gesture::Choose => {
-                self.selection
-                    .activate(view, from, at, ActivationSelection::Replace)
-            }
-            Gesture::Toggle => self.selection.toggle_deselecting(view, at),
-            Gesture::Extend => {
-                self.selection
-                    .activate(view, from, at, ActivationSelection::Extend(RangeMode::Add))
-            }
-        }
+        let gesture = match gesture {
+            Gesture::Choose => ActivationSelection::Replace,
+            Gesture::Toggle => return self.selection.toggle_at(view, at),
+            Gesture::Extend => ActivationSelection::Extend(RangeMode::Add),
+        };
+        self.selection
+            .activate_at(&Ordered::new(view), Some(from), at, gesture)
     }
 
     fn toggle<O: Outline<Key = K> + ?Sized>(
@@ -1239,6 +1301,7 @@ struct Acted<K> {
     activate: Option<K>,
     follow: bool,
     selection: bool,
+    checked: bool,
     loads: Vec<LoadRequest<K>>,
     action: Option<K>,
     said: Vec<Announce<K>>,
@@ -1246,7 +1309,7 @@ struct Acted<K> {
 
 impl<K> Acted<K> {
     fn rows_changed(&self) -> bool {
-        self.expanded || self.loading || self.selection
+        self.expanded || self.loading || self.selection || self.checked
     }
 
     fn handled() -> Self {
@@ -1259,6 +1322,7 @@ impl<K> Acted<K> {
             activate: None,
             follow: false,
             selection: false,
+            checked: false,
             loads: Vec::new(),
             action: None,
             said: Vec::new(),
@@ -1282,16 +1346,27 @@ enum Keyed<'a> {
     ToggleAll,
     Press { extend: bool },
     Toggle { extend: bool },
+    Check,
     Type(&'a str),
     Consume,
     Leave,
     Pass,
 }
 
-fn keymap<'a>(
-    press: &KeyPress<'a>,
+#[derive(Clone, Copy)]
+struct Modes {
     multi: bool,
     selects: bool,
+    checks: bool,
+}
+
+fn keymap<'a>(
+    press: &KeyPress<'a>,
+    Modes {
+        multi,
+        selects,
+        checks,
+    }: Modes,
     query_live: bool,
     dir: LayoutDirection,
 ) -> Keyed<'a> {
@@ -1328,6 +1403,7 @@ fn keymap<'a>(
             extend: shift && multi,
         }),
         KeyName::Space if query_live && !primary && !alt => Keyed::Type(" "),
+        KeyName::Space if checks && !alt => once(Keyed::Check),
         KeyName::Space if selects && !alt => once(Keyed::Toggle {
             extend: shift && multi,
         }),

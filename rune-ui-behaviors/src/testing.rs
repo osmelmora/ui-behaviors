@@ -14,6 +14,7 @@ mod menus;
 mod overlay;
 mod popup;
 mod slider;
+mod splitter;
 mod tabs;
 mod tree;
 
@@ -27,10 +28,14 @@ pub use popup::{
     ExpectedMenuItem, ExpectedMenuKind, MenuButtonPattern, PopupFixture, SelectPattern,
 };
 pub use slider::{ExpectedThumb, SliderPattern};
+pub use splitter::{ExpectedHandle, ExpectedPane, SplitterPattern};
 pub use tabs::{
     AppSelect, ExpectedActivation, ExpectedOrientation, ExpectedPanel, ExpectedTab, TabsPattern,
 };
-pub use tree::{AppCollapse, ExpectedTreeItem, ExpectedTreeSelection, LazyBranch, TreePattern};
+pub use tree::{
+    AppCollapse, CheckboxMarks, CheckboxTreePattern, ExpectedTreeItem, ExpectedTreeSelection,
+    LazyBranch, TreePattern,
+};
 
 use rune::Runtime;
 use serde_json::Value;
@@ -139,6 +144,19 @@ pub enum Pattern {
     /// disabled, each thumb a Tab stop, and each thumb's role, name, own range, step and value
     /// text and orientation, with the callback counts after every step.
     Slider(Box<SliderPattern>),
+    /// A window splitter of two or more panels, horizontal or vertical, left to right or right
+    /// to left: each handle a focusable splitter with its name, running across the group and
+    /// controlling the panel before it, also while that panel is collapsed, whose drawn size is
+    /// its value, with its range (after every step, the reach the fixture's bounds give from the
+    /// current sizes), step and value text; each handle a Tab stop; the arrows along the group
+    /// by the step and Shift with them by the large step, while the arrows across it, the Page
+    /// keys and keys with Alt, ⌘ or Control change nothing; a held key committing once on
+    /// release and a blur committing; Enter collapsing and restoring; Home and End to the
+    /// advertised range; assistive technology's Increment, Decrement and set value moving no
+    /// focus; a drag by the pointer's travel that takes no focus, Escape and a window blur
+    /// cancelling it; a double-click on every handle collapsing and restoring; disabled; with
+    /// the callback counts after every step.
+    Splitter(Box<SplitterPattern>),
     /// A tree view in none, single (manual or automatic) or multiple selection, left to right or
     /// right to left: rows as the tree's direct children with their level, `expanded` on branches
     /// only and selected state, one Tab stop entering on the first selected row, Up and Down
@@ -149,8 +167,17 @@ pub enum Pattern {
     /// collapses around the active row, a lazy branch busy, failing then loading, a load that lands
     /// while focus is elsewhere taking none, and the keys it passes on. Each row reads its position
     /// and set size among its siblings, its own set size else its container's, and the tree
-    /// says `multiselectable` exactly in multiple mode.
+    /// says `multiselectable` exactly in multiple mode. No row reads a checked state.
     Tree(Box<TreePattern>),
+    /// A tree view whose rows carry tri-state checkboxes, in none selection: every check of
+    /// [`Pattern::Tree`], with each row reading `checked`, `unchecked` or `mixed` after every
+    /// step, and its checkbox drawing that state's mark and hidden from assistive technology.
+    /// Then Space and a press on the checkbox check a collapsed branch and its hidden
+    /// leaves, a leaf inside it, and a branch whose disabled leaf keeps it mixed, then uncheck
+    /// them. A disabled row checks nothing and a checkbox press selects and runs nothing. A
+    /// lazy branch checked before it loads stands for its children once they show. Rows are
+    /// checked after each key's press and release and each pointer's press and release.
+    CheckboxTree(Box<CheckboxTreePattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -236,7 +263,9 @@ pub fn check_pattern<S: 'static>(
         Pattern::Combobox(p) => combobox::check(rt, &p),
         Pattern::Tabs(p) => tabs::check(rt, &p),
         Pattern::Slider(p) => slider::check(rt, &p),
+        Pattern::Splitter(p) => splitter::check(rt, &p),
         Pattern::Tree(p) => tree::check(rt, &p),
+        Pattern::CheckboxTree(p) => tree::check_checkboxes(rt, &p),
     }
 }
 
