@@ -39,9 +39,10 @@
 //! [`VirtualListbox`], [`Select`] and [`Combobox`] read them alike:
 //!
 //! - A list that mounts every row puts a header's options in a `group` named by the header's
-//!   label, as vercel's lists and the APG's grouped listbox do. A list that builds only the rows
-//!   near its view, a [`VirtualListbox`] or a [`Combobox::virtual_rows`], reads the header as a
-//!   `heading` before its options instead.
+//!   label, as vercel's lists and the APG's grouped listbox do. A header with no option after
+//!   it opens no group, since an APG group holds its options: it is drawn and never read. A
+//!   list that builds only the rows near its view, a [`VirtualListbox`] or a
+//!   [`Combobox::virtual_rows`], reads the header as a `heading` before its options instead.
 //! - A separator is drawn and never read.
 //! - Neither takes focus or the highlight, typeahead and the arrows pass over both, neither is
 //!   ever selected, and a press on one is a press on the list's padding.

@@ -3,7 +3,7 @@ use std::fmt::{Debug, Display};
 use std::hash::Hash;
 use std::num::NonZeroUsize;
 use std::ops::Range;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rune::{Cx, El, GrowthSpec, KeyEvent, LiveRegion, ScrollSpec, Tx, col, el};
 use ui_behaviors::listbox::Input;
@@ -51,29 +51,68 @@ impl RowHeight {
 /// A virtual listbox's state, stored by the app: the pure [`ui_behaviors::Listbox`] and what the
 /// adapter tracks for virtual rows. Drive changes through [`VirtualListbox::apply`], so the
 /// listbox is read-only from here.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct VirtualState<K> {
     list: Listbox<K>,
     in_view: InView,
-    /// A lock, not a `RefCell`, so the state stays `Sync`: `view` reads the state shared.
-    places: Mutex<StampedPlaces>,
+    places: PlacesCache,
 }
 
-impl<K: Clone> Clone for VirtualState<K> {
-    fn clone(&self) -> Self {
-        VirtualState {
-            list: self.list.clone(),
-            in_view: self.in_view.clone(),
-            places: Mutex::new(self.stamped().clone()),
-        }
+#[derive(Debug, Default)]
+struct PlacesCache(Mutex<StampedPlaces>);
+
+#[derive(Clone, Debug, Default)]
+struct StampedPlaces {
+    stamp: Stamp,
+    places: Arc<Places>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Stamp {
+    #[default]
+    ReadEveryView,
+    Revision {
+        len: usize,
+        revision: u64,
+    },
+}
+
+impl Stamp {
+    fn of(len: usize, revision: Option<u64>) -> Self {
+        revision.map_or(Stamp::ReadEveryView, |revision| Stamp::Revision {
+            len,
+            revision,
+        })
+    }
+
+    fn still_holds_for(self, now: Stamp) -> bool {
+        self != Stamp::ReadEveryView && self == now
     }
 }
 
-/// The options' places, read off the rows of one length and one revision.
-#[derive(Clone, Debug, Default)]
-struct StampedPlaces {
-    stamp: Option<(usize, u64)>,
-    places: Arc<Places>,
+impl PlacesCache {
+    fn stamped(&self) -> MutexGuard<'_, StampedPlaces> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn places<C: Collection + ?Sized>(&self, rows: &C, revision: Option<u64>) -> Arc<Places> {
+        let stamp = Stamp::of(rows.len(), revision);
+        let mut cached = self.stamped();
+        if !cached.stamp.still_holds_for(stamp) {
+            let places = Places::of(rows.len(), |i| rows.row_kind(i));
+            *cached = StampedPlaces {
+                stamp,
+                places: Arc::new(places),
+            };
+        }
+        cached.places.clone()
+    }
+}
+
+impl Clone for PlacesCache {
+    fn clone(&self) -> Self {
+        PlacesCache(Mutex::new(self.stamped().clone()))
+    }
 }
 
 impl<K> VirtualState<K> {
@@ -84,7 +123,7 @@ impl<K> VirtualState<K> {
         VirtualState {
             list,
             in_view: InView::default(),
-            places: Mutex::default(),
+            places: PlacesCache::default(),
         }
     }
 
@@ -106,25 +145,6 @@ impl<K> VirtualState<K> {
 
     fn active_crosses_view(&mut self, visible: Range<usize>, active: Option<usize>) -> bool {
         self.in_view.record_and_report_crossing(visible, active)
-    }
-
-    fn stamped(&self) -> std::sync::MutexGuard<'_, StampedPlaces> {
-        self.places.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Read again only when the length or the revision changed, so a frame costs the same for
-    /// any number of rows. Without a revision, every view reads every row's kind.
-    fn places<C: Collection + ?Sized>(&self, rows: &C, revision: Option<u64>) -> Arc<Places> {
-        let stamp = revision.map(|revision| (rows.len(), revision));
-        let mut cached = self.stamped();
-        if stamp.is_none() || cached.stamp != stamp {
-            let places = Places::of(rows.len(), |i| rows.row_kind(i));
-            *cached = StampedPlaces {
-                stamp,
-                places: Arc::new(places),
-            };
-        }
-        cached.places.clone()
     }
 }
 
@@ -209,9 +229,11 @@ where
         self
     }
 
-    /// A number that changes whenever rows are reordered or replaced at the same length
-    /// (`El::virtual_rows_version`). Without it Rune reads every row's key each commit, and the
-    /// adapter every row's kind.
+    /// A number that changes whenever rows are reordered or replaced at the same length, or a
+    /// row's [`Collection::row_kind`] changes under the same key (`El::virtual_rows_version`). The
+    /// adapter counts each option's place among the options again only when the length or this
+    /// number changes. Without it Rune reads every row's key each commit, and the adapter every
+    /// row's kind.
     pub fn revision(mut self, revision: fn(&S) -> u64) -> Self {
         self.revision = Some(revision);
         self
@@ -234,7 +256,9 @@ where
                 keys.row(key)
             }
         });
-        let places = state.places(rows, self.revision.map(|revision| revision(s)));
+        let places = state
+            .places
+            .places(rows, self.revision.map(|revision| revision(s)));
         let option = option_builder(
             lens,
             keys,
@@ -389,8 +413,9 @@ where
         };
         let visuals = render(s, &view);
         let option = match view.kind {
+            RowKind::Choice => row::option(visuals, keys, &view, &places),
             RowKind::GroupHeader => row::heading(visuals, keys, &view),
-            RowKind::Choice | RowKind::Separator => row::row(visuals, keys, &view, &places),
+            RowKind::Separator => row::hidden(visuals, keys, &view),
         };
         let option = option.focusable(false).h(height);
         if view.kind != RowKind::Choice || view.disabled {

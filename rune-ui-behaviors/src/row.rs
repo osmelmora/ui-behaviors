@@ -44,49 +44,60 @@ pub(crate) fn label_only<S, K>() -> Render<S, K> {
     Rc::new(|_, row| text(row.label.to_string()))
 }
 
-/// Each option's place among the options of a list, from 1, and how many there are: what a
-/// reader says as "3 of 8". A group header or a separator takes no place.
+pub(crate) type Group<S> = Rc<dyn Fn(&S) -> El>;
+
+pub(crate) fn full_width<S>() -> Group<S> {
+    Rc::new(|_| col().w_full())
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Places {
-    /// How many options sit at or before each row.
-    through: Vec<usize>,
+    running_count: Vec<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Place {
+    pub(crate) position: usize,
+    pub(crate) size: usize,
 }
 
 impl Places {
     pub(crate) fn of(len: usize, kind: impl Fn(usize) -> RowKind) -> Self {
         let mut options = 0;
-        let through = (0..len)
+        let running_count = (0..len)
             .map(|index| {
                 options += usize::from(kind(index) == RowKind::Choice);
                 options
             })
             .collect();
-        Places { through }
+        Places { running_count }
     }
 
-    /// Option `index`'s place and the options' count.
-    pub(crate) fn of_option(&self, index: usize) -> (usize, usize) {
-        let count = self.through.last().copied().unwrap_or_default();
-        (self.through[index], count)
+    pub(crate) fn of_option(&self, index: usize) -> Place {
+        Place {
+            position: self.running_count[index],
+            size: self.running_count.last().copied().unwrap_or_default(),
+        }
     }
 }
 
-/// The element for one row, by its kind. The adapter adds an option's focus, height and
-/// handlers.
-pub(crate) fn row<K: Display>(row: El, keys: Keys, view: &RowView<'_, K>, places: &Places) -> El {
-    let row = row.key(keys.row(view.key));
-    match view.kind {
-        RowKind::Choice => {
-            let (position, size) = places.of_option(view.index);
-            row.role("option")
-                .label(view.label.to_string())
-                .disabled(view.disabled)
-                .focus_selected(view.selected)
-                .position_in_set(position, size)
-        }
-        // The header's words are the group's name or the heading, said once.
-        RowKind::GroupHeader | RowKind::Separator => row.a11y_hidden(),
-    }
+pub(crate) fn option<K: Display>(
+    row: El,
+    keys: Keys,
+    view: &RowView<'_, K>,
+    places: &Places,
+) -> El {
+    let Place { position, size } = places.of_option(view.index);
+    row.key(keys.row(view.key))
+        .role("option")
+        .label(view.label.to_string())
+        .disabled(view.disabled)
+        .focus_selected(view.selected)
+        .position_in_set(position, size)
+}
+
+pub(crate) fn hidden<K: Display>(row: El, keys: Keys, view: &RowView<'_, K>) -> El {
+    row.key(keys.row(view.key)).a11y_hidden()
 }
 
 /// A virtual list's row for a group header: a `heading` named by its label, around the kit's
@@ -100,13 +111,15 @@ pub(crate) fn heading<K: Display>(row: El, keys: Keys, view: &RowView<'_, K>) ->
         .child(row.a11y_hidden())
 }
 
-/// One row of a list that mounts every row, by what it is to the rows around it.
+pub(crate) struct Header<K> {
+    key: K,
+    label: String,
+    row: El,
+}
+
 pub(crate) enum Mounted<K> {
-    /// It joins the group open above it, if any.
     Option(El),
-    /// It opens a group, named by its label, that the options after it join.
-    Header { key: K, label: String, row: El },
-    /// It closes the group open above it.
+    Header(Header<K>),
     Separator(El),
 }
 
@@ -114,39 +127,61 @@ impl<K: Clone> Mounted<K> {
     pub(crate) fn of(kind: RowKind, key: &K, label: &str, row: El) -> Self {
         match kind {
             RowKind::Choice => Mounted::Option(row),
-            RowKind::GroupHeader => Mounted::Header {
+            RowKind::GroupHeader => Mounted::Header(Header {
                 key: key.clone(),
                 label: label.to_owned(),
                 row,
-            },
+            }),
             RowKind::Separator => Mounted::Separator(row),
         }
     }
 }
 
-/// The rows of a list that mounts every row, each group header and the options after it, up
-/// to the next header or separator, in a `group` named by the header's label.
+enum Open<K> {
+    Nothing,
+    HeaderAwaitingOption(Header<K>),
+    Group(El),
+}
+
+impl<K> Open<K> {
+    fn close_into(self, out: &mut Vec<El>) {
+        match self {
+            Open::Nothing => {}
+            Open::HeaderAwaitingOption(header) => out.push(header.row),
+            Open::Group(group) => out.push(group),
+        }
+    }
+}
+
 pub(crate) fn in_groups<K: Display>(
     keys: Keys,
+    container: impl Fn() -> El,
     rows: impl IntoIterator<Item = Mounted<K>>,
 ) -> Vec<El> {
     let mut out = Vec::new();
-    let mut group: Option<El> = None;
+    let mut open = Open::Nothing;
     for row in rows {
-        match (row, group.take()) {
-            (Mounted::Option(row), Some(open)) => group = Some(open.child(row)),
-            (Mounted::Option(row), None) => out.push(row),
-            (Mounted::Header { key, label, row }, closed) => {
-                out.extend(closed);
-                let named = col().w_full().key(keys.group(&key)).role("group");
-                group = Some(named.label(label).child(row));
-            }
-            (Mounted::Separator(row), closed) => {
-                out.extend(closed);
+        open = match (row, open) {
+            (Mounted::Option(row), Open::Nothing) => {
                 out.push(row);
+                Open::Nothing
             }
-        }
+            (Mounted::Option(row), Open::Group(group)) => Open::Group(group.child(row)),
+            (Mounted::Option(row), Open::HeaderAwaitingOption(header)) => {
+                let group = container().key(keys.group(&header.key)).role("group");
+                Open::Group(group.label(header.label).child(header.row).child(row))
+            }
+            (Mounted::Header(header), open) => {
+                open.close_into(&mut out);
+                Open::HeaderAwaitingOption(header)
+            }
+            (Mounted::Separator(row), open) => {
+                open.close_into(&mut out);
+                out.push(row);
+                Open::Nothing
+            }
+        };
     }
-    out.extend(group);
+    open.close_into(&mut out);
     out
 }

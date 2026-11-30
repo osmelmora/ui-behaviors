@@ -192,6 +192,7 @@ pub struct Combobox<S, C: Collection + ?Sized> {
     field: Decorate<S>,
     surface: RenderPart<S>,
     render: Render<S, C::Key>,
+    group: row::Group<S>,
     trigger: RenderTrigger<S>,
     clear: (String, RenderPart<S>),
     rows: Mount,
@@ -260,6 +261,7 @@ where
             field: Rc::new(|_, field| field),
             surface: Rc::new(|_| col()),
             render: row::label_only(),
+            group: row::full_width(),
             trigger: Rc::new(|_, open| text(if open { "▴" } else { "▾" })),
             clear: ("Clear".to_owned(), Rc::new(|_| text("×"))),
             rows: Mount::All,
@@ -284,6 +286,9 @@ where
 
     /// The kit's list box (fill, shadow, padding, width, maximum height); the options go
     /// inside it and it scrolls. Default: a plain column.
+    ///
+    /// A gap on the box spaces its options and groups. It doesn't reach the options inside a
+    /// group, which take the gap of [`Combobox::group`].
     pub fn surface(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
         self.surface = Rc::new(render);
         self
@@ -293,6 +298,19 @@ where
     /// paints; `RowView::selected` is the value's option. Default: the label as text.
     pub fn row(mut self, render: impl Fn(&S, &RowView<'_, C::Key>) -> El + 'static) -> Self {
         self.render = Rc::new(render);
+        self
+    }
+
+    /// The kit's box around one group's header and options. Default: a column as wide as the
+    /// list. The adapter adds the group's key, role, name and options, so the kit sets none of
+    /// those. With [`virtual_rows`](Combobox::virtual_rows) the list builds no group and this
+    /// box goes unused.
+    ///
+    /// A gap set on the [`surface`](Combobox::surface) doesn't reach the options inside a
+    /// group, as a CSS flex gap doesn't reach inside a nested element. A kit that spaces its
+    /// options with a gap sets the same gap here.
+    pub fn group(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
+        self.group = Rc::new(render);
         self
     }
 
@@ -557,7 +575,8 @@ where
                     let (kind, key) = (view.row_kind(index), view.key(index));
                     Mounted::of(kind, key, &label, option(s, index))
                 });
-                surface.children(row::in_groups(keys, built.collect::<Vec<_>>()))
+                let listed = row::in_groups(keys, || (self.group)(s), built.collect::<Vec<_>>());
+                surface.children(listed)
             }
             Mount::Virtual(height) => {
                 surface.child(virtual_rows_with_a_pinned_copy_of_the_highlight(
@@ -640,8 +659,9 @@ where
         };
         let visuals = render(s, &row);
         let option = match row.kind {
+            RowKind::Choice => row::option(visuals, wiring.keys, &row, &places),
             RowKind::GroupHeader if headings => row::heading(visuals, wiring.keys, &row),
-            _ => row::row(visuals, wiring.keys, &row, &places),
+            RowKind::GroupHeader | RowKind::Separator => row::hidden(visuals, wiring.keys, &row),
         };
         let option = option.focusable(false);
         if row.kind != RowKind::Choice || row.disabled {

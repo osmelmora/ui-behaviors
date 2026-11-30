@@ -50,8 +50,6 @@ pub fn town_name(id: u32) -> String {
     format!("Town {id:03}")
 }
 
-/// The towns in blocks of a hundred, each under a header named for its block, a separator
-/// between two blocks.
 pub fn grouped_towns() -> Vec<Town> {
     let mut rows = Vec::new();
     for block in 0..TOWNS / 100 {
@@ -112,13 +110,11 @@ pub struct App {
 }
 
 pub fn fruits() -> Vec<Fruit> {
-    FRUIT.map(|(name, enabled)| Fruit { name, enabled }).into()
+    FRUIT.map(Fruit::from).into()
 }
 
 pub fn grouped_fruits() -> Vec<Fruit> {
-    GROUPED
-        .map(|(name, enabled)| Fruit { name, enabled })
-        .into()
+    GROUPED.map(Fruit::from).into()
 }
 
 fn said<K: Display>(value: &Value<K>) -> String {
@@ -274,10 +270,7 @@ pub fn app(config: Config, value: Value<&'static str>) -> App {
     let fruits = fruits();
     let fruit = Machine::new(&fruits, value, config).expect("a value the rows hold");
     let cities: Vec<Fruit> = ["Lisbon", "London", "Lyon"]
-        .map(|name| Fruit {
-            name,
-            enabled: true,
-        })
+        .map(|name| Fruit::from((name, true)))
         .into();
     let city = Machine::new(&cities, Value::Empty, Config::default()).expect("no value");
     let towns: Vec<Town> = (0..TOWNS)

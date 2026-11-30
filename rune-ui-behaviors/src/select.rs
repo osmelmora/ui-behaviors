@@ -40,6 +40,7 @@ pub struct Select<S, C: Collection + ?Sized> {
     wiring: Wiring<S, C>,
     chrome: Chrome<S>,
     render: Render<S, C::Key>,
+    group: row::Group<S>,
 }
 
 struct Wiring<S, C: Collection + ?Sized> {
@@ -77,6 +78,7 @@ where
             },
             chrome: Chrome::default(),
             render: row::label_only(),
+            group: row::full_width(),
         }
     }
 
@@ -92,6 +94,9 @@ where
     /// Give it some area of its own, padding or a minimum height. Rune can't focus an element
     /// with no area, so a list with no options and no area gets no keys: Escape and a press
     /// outside still close it, but Tab stays trapped.
+    ///
+    /// A gap on the box spaces its options and groups. It doesn't reach the options inside a
+    /// group, which take the gap of [`Select::group`].
     pub fn surface(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
         self.chrome.surface = Rc::new(render);
         self
@@ -100,6 +105,18 @@ where
     /// The kit's visuals for one option. Default: the label as text.
     pub fn row(mut self, render: impl Fn(&S, &RowView<'_, C::Key>) -> El + 'static) -> Self {
         self.render = Rc::new(render);
+        self
+    }
+
+    /// The kit's box around one group's header and options. Default: a column as wide as the
+    /// list. The adapter adds the group's key, role, name and options, so the kit sets none of
+    /// those.
+    ///
+    /// A gap set on the [`surface`](Select::surface) doesn't reach the options inside a group,
+    /// as a CSS flex gap doesn't reach inside a nested element. A kit that spaces its options
+    /// with a gap sets the same gap here.
+    pub fn group(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
+        self.group = Rc::new(render);
         self
     }
 
@@ -216,7 +233,11 @@ where
                 active: active == Some(i),
                 disabled: rows.disabled(i),
             };
-            let row = row::row((self.render)(s, &view), keys, &view, &places);
+            let visuals = (self.render)(s, &view);
+            let row = match view.kind {
+                RowKind::Choice => row::option(visuals, keys, &view, &places),
+                RowKind::GroupHeader | RowKind::Separator => row::hidden(visuals, keys, &view),
+            };
             let row = match (view.kind, view.disabled) {
                 (RowKind::Choice, false) => {
                     let (wiring, chosen) = (wiring.clone(), key.clone());
@@ -231,7 +252,7 @@ where
             };
             Mounted::of(view.kind, &key, &view.label, row)
         });
-        let listed = row::in_groups(keys, built.collect::<Vec<_>>());
+        let listed = row::in_groups(keys, || (self.group)(s), built.collect::<Vec<_>>());
         let (on_key, on_dismiss) = (wiring.clone(), wiring.clone());
         let surface = self
             .chrome

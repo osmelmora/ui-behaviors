@@ -1,11 +1,15 @@
 mod common;
 
-use common::{FRAME, FRUIT, Fruit, GROUPED, Show, app, fruit, row_kind, runtime};
+use common::drive::{drawn, named, settle};
+use common::{
+    FRAME, FRUIT, Fruit, GROUPED, Show, app, fruit, grouped_options,
+    grouped_with_headers_of_no_option, runtime,
+};
+use rune::{Key, KeyEvent, Mods};
 use rune_ui_behaviors::testing::{
     ExpectedMenuItem, ExpectedMenuKind, ExpectedOption, MenuButtonPattern, Pattern, PatternError,
     PatternReport, PopupFixture, SelectPattern, TypeaheadStep, check_pattern,
 };
-use ui_behaviors::RowKind;
 use ui_behaviors::select::Input;
 
 fn fixture(trigger: &str, name: &str) -> PopupFixture {
@@ -180,30 +184,10 @@ fn a_behavior_failure_names_its_step() {
     );
 }
 
-/// The options of [`GROUPED`], each in the group of the header above it, up to a separator.
-fn grouped_options() -> Vec<ExpectedOption> {
-    let mut group = None;
-    let mut options = Vec::new();
-    for (name, enabled) in GROUPED {
-        match row_kind(name) {
-            RowKind::GroupHeader => group = Some(name.to_owned()),
-            RowKind::Separator => group = None,
-            RowKind::Choice => options.push(ExpectedOption {
-                name: name.into(),
-                enabled,
-                group: group.clone(),
-            }),
-        }
-    }
-    options
-}
-
 #[test]
 fn a_grouped_select_passes_the_select_pattern() {
     let mut grouped = app(Show::Select, Some("Banana"));
-    grouped.fruits = GROUPED
-        .map(|(name, enabled)| Fruit { name, enabled })
-        .into();
+    grouped.fruits = GROUPED.map(Fruit::from).into();
     let mut rt = runtime(grouped);
     let pattern = SelectPattern {
         options: grouped_options(),
@@ -223,4 +207,33 @@ fn a_grouped_select_passes_the_select_pattern() {
     };
     let report = passes(check_pattern(&mut rt, Pattern::Select(pattern)));
     assert!(report.assertions > 300, "{} assertions", report.assertions);
+}
+
+#[test]
+fn a_select_header_with_no_option_after_it_is_drawn_and_reads_nothing() {
+    let mut grouped = app(Show::Select, Some("Banana"));
+    grouped.fruits = grouped_with_headers_of_no_option();
+    let mut rt = runtime(grouped);
+    rt.update(|_, tx| tx.focus("fruit", true));
+    rt.frame(FRAME);
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    let tree = rt.accessibility_json();
+    for group in ["Pome", "Berries"] {
+        assert_eq!(named(&tree, group)[0]["role"], "group", "{group}");
+    }
+    for empty in ["Citrus", "Nuts"] {
+        assert_eq!(
+            named(&tree, empty),
+            Vec::<&serde_json::Value>::new(),
+            "{empty}"
+        );
+        assert!(
+            drawn(&rt, &format!("fruit/row/{empty}")),
+            "{empty} is drawn"
+        );
+    }
 }

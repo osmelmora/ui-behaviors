@@ -1,13 +1,14 @@
 mod common;
 
 use common::combobox::*;
-use common::{FRUIT, row_kind};
+use common::drive::{drawn, named, settle};
+use common::{FRUIT, grouped_options, grouped_with_headers_of_no_option};
+use rune::{Key, KeyEvent, Mods};
 use rune_ui_behaviors::ComboboxState;
 use rune_ui_behaviors::testing::{
     ComboboxDialog, ComboboxFixture, ComboboxPattern, ExpectedOption, FilterCase, InlineCase,
     Pattern, PatternError, PatternReport, check_pattern,
 };
-use ui_behaviors::RowKind;
 use ui_behaviors::combobox::{Combobox as Machine, Config, Filter, Value};
 
 const STRICT: Config = Config {
@@ -275,29 +276,8 @@ fn the_checker_tells_a_combobox_from_what_its_fixture_claims() {
     }
 }
 
-/// The options of the grouped fruit, each in the group of the header above it, up to a
-/// separator.
-fn grouped_options() -> Vec<ExpectedOption> {
-    let mut group = None;
-    let mut options = Vec::new();
-    for fruit in grouped_fruits() {
-        match row_kind(fruit.name) {
-            RowKind::GroupHeader => group = Some(fruit.name.to_owned()),
-            RowKind::Separator => group = None,
-            RowKind::Choice => options.push(ExpectedOption {
-                name: fruit.name.into(),
-                enabled: fruit.enabled,
-                group: group.clone(),
-            }),
-        }
-    }
-    options
-}
-
-/// Vercel's `filterData`: a header shows with an option of its group, its own label never
-/// matches, and the count said counts options only.
 #[test]
-fn a_grouped_combobox_passes_the_combobox_pattern() {
+fn a_filter_lists_a_header_only_with_its_options_and_never_for_its_own_words() {
     let mut app = app(STRICT, Value::Empty);
     app.fruits = grouped_fruits();
     let machine = Machine::new(&app.fruits, Value::Empty, STRICT).expect("no value");
@@ -326,10 +306,8 @@ fn a_grouped_combobox_passes_the_combobox_pattern() {
     )));
 }
 
-/// The towns in blocks under headers: a filter keeps a block's header while one of its towns
-/// is listed, and the count said counts towns only.
 #[test]
-fn a_grouped_combobox_over_a_virtual_list_passes() {
+fn a_filter_over_virtual_rows_keeps_a_heading_while_its_group_lists_an_option() {
     let mut app = app(STRICT, Value::Empty);
     app.towns = grouped_towns();
     let town = Machine::new(&app.towns, Value::Empty, STRICT).expect("no value");
@@ -346,4 +324,35 @@ fn a_grouped_combobox_over_a_virtual_list_passes() {
         &mut rt,
         Pattern::Combobox(Box::new(pattern)),
     )));
+}
+
+#[test]
+fn a_combobox_header_with_no_option_after_it_is_drawn_and_reads_nothing() {
+    let mut app = app(STRICT, Value::Empty);
+    app.fruits = grouped_with_headers_of_no_option();
+    let machine = Machine::new(&app.fruits, Value::Empty, STRICT).expect("no value");
+    app.fruit = ComboboxState::new(machine);
+    let mut rt = runtime(app);
+    rt.update(|_, tx| tx.focus("fruit", true));
+    rt.frame(1.0 / 60.0);
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    let tree = rt.accessibility_json();
+    for group in ["Pome", "Berries"] {
+        assert_eq!(named(&tree, group)[0]["role"], "group", "{group}");
+    }
+    for empty in ["Citrus", "Nuts"] {
+        assert_eq!(
+            named(&tree, empty),
+            Vec::<&serde_json::Value>::new(),
+            "{empty}"
+        );
+        assert!(
+            drawn(&rt, &format!("fruit/row/{empty}")),
+            "{empty} is drawn"
+        );
+    }
 }

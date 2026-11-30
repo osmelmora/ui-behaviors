@@ -1,6 +1,3 @@
-//! What this Rune revision does with group headers and separators inside a `listbox`, as the
-//! grouped list adapters rely on it.
-
 use std::borrow::Cow;
 
 use rune::{Cx, El, Env, GrowthSpec, Key, KeyEvent, Mods, Runtime, ScrollSpec, col, el, row, text};
@@ -8,7 +5,6 @@ use serde_json::Value;
 
 const FRAME: f64 = 1.0 / 60.0;
 
-/// A kit's row: a box around its words, as most kits draw one.
 fn visuals(words: &str) -> El {
     row()
         .w_full()
@@ -44,7 +40,6 @@ fn find<'t>(v: &'t Value, key: &str) -> Option<&'t Value> {
         .find_map(|child| find(child, key))
 }
 
-/// Each child's role and name, in order.
 fn children(v: &Value) -> Vec<(String, String)> {
     let read = |n: &Value, field: &str| n[field].as_str().unwrap_or_default().to_owned();
     let kids = v["children"].as_array().into_iter().flatten();
@@ -363,4 +358,50 @@ fn a_press_on_a_row_with_no_handler_blurs_as_one_on_the_lists_padding() {
     rt.pointer_up(x, y);
     rt.frame(FRAME);
     assert_eq!(focused(&rt), None);
+}
+
+struct Regrouped {
+    grouped: bool,
+    returns_focus: bool,
+}
+
+fn regrouped(s: &Regrouped, _: &mut Cx<Regrouped>) -> El {
+    let banana = option("Banana", 2, 2);
+    let banana = match s.returns_focus {
+        true => banana.focus_return("o/Banana"),
+        false => banana,
+    };
+    let rows = [option("Apple", 1, 2), banana];
+    let list = col()
+        .key("lb")
+        .role("listbox")
+        .label("Produce")
+        .focus_group();
+    match s.grouped {
+        true => list.child(col().key("g").role("group").label("Fruit").children(rows)),
+        false => list.children(rows),
+    }
+}
+
+#[test]
+fn a_focused_row_moved_into_a_group_keeps_focus_only_by_returning_it_to_its_own_key() {
+    for returns_focus in [false, true] {
+        let state = Regrouped {
+            grouped: false,
+            returns_focus,
+        };
+        let mut rt = Runtime::new(state, regrouped, (300.0, 300.0), Env::default());
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.focus("o/Banana", true));
+        rt.frame(FRAME);
+        assert_eq!(focused(&rt).as_deref(), Some("o/Banana"));
+        rt.update(|s, _| s.grouped = true);
+        rt.frame(FRAME);
+        let kept = returns_focus.then_some("o/Banana");
+        assert_eq!(
+            focused(&rt).as_deref(),
+            kept,
+            "focus_return: {returns_focus}"
+        );
+    }
 }

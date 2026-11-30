@@ -1098,10 +1098,10 @@ fn clearing_selection_keeps_cursor_when_focused_while_empty_and_in_place_update_
     }
 }
 
-/// How many times a row's kind was read, by [`Grouped`].
+const HEADER_EVERY: u32 = 100;
+
 static KIND_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Ten thousand rows, a group header every hundred.
 struct Grouped;
 
 impl ui_behaviors::Collection for Grouped {
@@ -1117,7 +1117,7 @@ impl ui_behaviors::Collection for Grouped {
     }
     fn row_kind(&self, index: usize) -> ui_behaviors::RowKind {
         KIND_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        match index % 100 {
+        match index as u32 % HEADER_EVERY {
             0 => ui_behaviors::RowKind::GroupHeader,
             _ => ui_behaviors::RowKind::Choice,
         }
@@ -1184,12 +1184,14 @@ fn a_frame_of_ten_thousand_grouped_rows_reads_only_the_rows_it_builds() {
             .find(|n| n["name"] == name && n["role"] == "list-box-option")
             .copied()
     };
-    // The hundred headers at 0, 100, ..., 9900 leave 9900 options, and 9870 up to Row 9969.
-    let active = row("Row 9969").expect("thirty rows up from the last");
-    assert_eq!(active["position"], 9870);
+    let options_through = |index: u32| u64::from(index + 1 - (index / HEADER_EVERY + 1));
+    let active_index = ROWS - 1 - frames as u32;
+    let active = row(&format!("Row {active_index}")).expect("thirty rows up from the last");
+    assert_eq!(active["position"], options_through(active_index));
     let size = all
         .iter()
         .filter_map(|n| n["setSize"].as_u64())
         .collect::<Vec<_>>();
-    assert!(size.iter().all(|&s| s == 9900), "{size:?}");
+    let options = options_through(ROWS - 1);
+    assert!(size.iter().all(|&s| s == options), "{size:?}");
 }
