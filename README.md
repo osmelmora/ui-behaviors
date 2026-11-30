@@ -34,6 +34,7 @@ browser with WebGPU.
 | `Tabs` | A strip of tabs and the selected tab's panel, with automatic or manual activation. |
 | `Slider` | A track with one or more thumbs. |
 | `Tree` | An outline of rows that expand and collapse, of any size, whose branches can load their children. |
+| `Grid` | A data grid of cells in rows, with one Tab stop, keys in two dimensions and a rectangle selection. |
 
 Popups nest and close in the right order, focus returns where it should, and every popup's state
 lives in one `Overlays` per window.

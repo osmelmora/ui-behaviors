@@ -1,6 +1,7 @@
 //! One story per widget family, in the order the playground lists them.
 
 mod combobox;
+mod grid;
 mod listbox;
 mod menus;
 mod overlays;
@@ -21,6 +22,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &listbox::NATIVE,
         &listbox::VIRTUAL,
         &tree::DEF,
+        &grid::DEF,
         &menus::MENU_BUTTON,
         &menus::CONTEXT_MENU,
         &overlays::DIALOG,
