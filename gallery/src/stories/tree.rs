@@ -1,6 +1,3 @@
-//! Lists/Tree: an outline of files over virtual rows, one Tab stop with an active descendant,
-//! with a disabled branch, a branch the app collapses, and a branch whose children load.
-
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -8,11 +5,12 @@ use std::time::Duration;
 
 use rune::{Color, Cx, Direction, El, KeyEvent, Tx, col, el, row, text};
 use rune_ui_behaviors::testing::{
-    AppCollapse, ExpectedTreeItem, ExpectedTreeSelection, LazyBranch, Pattern, TreePattern,
+    AppCollapse, CheckboxMarks, CheckboxTreePattern, ExpectedTreeItem, ExpectedTreeSelection,
+    LazyBranch, Pattern, TreePattern,
 };
 use rune_ui_behaviors::{RowHeight, Tree, TreeRowView, TreeState, lens};
 use ui_behaviors::tree::{Disclosure, Input, Kind, LoadRequest, Outline};
-use ui_behaviors::{LayoutDirection, Tree as Pure};
+use ui_behaviors::{Coverage, LayoutDirection, Tree as Pure};
 
 use crate::look::{self, Pal};
 use crate::script::{Press, Step};
@@ -54,6 +52,11 @@ const LOAD_SECS: f64 = 0.8;
 const ROWS_SHOWN: f32 = 21.0;
 /// A row's height, shorter than other lists' so the whole outline fits.
 const ROW: f32 = 22.0;
+const CHECKED_FOLDER: &str = "Jazz";
+const CHECKED_DISABLED_FILE: &str = "Private.txt";
+const CHECKED: [&str; 2] = [CHECKED_FOLDER, CHECKED_DISABLED_FILE];
+const CHECK_MARK: &str = "✓";
+const MIXED_MARK: &str = "−";
 
 #[derive(Clone, Debug)]
 struct Node {
@@ -213,6 +216,29 @@ fn row_look(p: Pal, rtl: bool, r: &TreeRowView<'_, String>) -> El {
         _ => "",
     };
     let ink = if r.disabled { p.faint } else { p.text };
+    let checkbox = r.checked.map(|state| {
+        let mark = match state {
+            Coverage::All => CHECK_MARK,
+            Coverage::Partial => MIXED_MARK,
+            Coverage::None => "",
+        };
+        r.checkbox(
+            el().key(format!("box/{}", r.key))
+                .w(14.0)
+                .h(14.0)
+                .center()
+                .radius(3.0)
+                .outline(1.0, 0.0, if r.disabled { p.faint } else { p.muted })
+                .fill(if state == Coverage::None {
+                    Color::TRANSPARENT
+                } else if r.disabled {
+                    p.faint
+                } else {
+                    p.accent
+                })
+                .child(text(mark).font(look::SMALL_STRONG).color(p.on_accent)),
+        )
+    });
     let indicator = r.indicator(
         el().key(format!("chevron/{}", r.key))
             .w(16.0)
@@ -235,6 +261,7 @@ fn row_look(p: Pal, rtl: bool, r: &TreeRowView<'_, String>) -> El {
         })
         .press(p.press)
         .child(indicator)
+        .children(checkbox)
         .child(text(r.label.to_string()).font(look::BODY).color(ink))
         .child(text(note).font(look::SMALL).color(p.muted));
     let base = if r.disabled {
@@ -378,7 +405,24 @@ fn items(files: &Files, expanded: &[String], names: &[String]) -> Vec<ExpectedTr
 }
 
 fn pattern(s: &TreeStory) -> Pattern {
-    Pattern::Tree(Box::new(TreePattern {
+    let tree = tree_pattern(s);
+    if s.sidebar.tree().has_checkboxes() {
+        return Pattern::CheckboxTree(Box::new(CheckboxTreePattern {
+            tree,
+            checked: CHECKED.map(str::to_owned).to_vec(),
+            checkbox_prefix: "box/".into(),
+            marks: CheckboxMarks {
+                checked: CHECK_MARK.into(),
+                mixed: MIXED_MARK.into(),
+                unchecked: String::new(),
+            },
+        }));
+    }
+    Pattern::Tree(Box::new(tree))
+}
+
+fn tree_pattern(s: &TreeStory) -> TreePattern {
+    TreePattern {
         tree_key: "files".into(),
         name: "Files".into(),
         before_key: "before".into(),
@@ -386,6 +430,8 @@ fn pattern(s: &TreeStory) -> Pattern {
         items: items(&s.files, &s.expanded, &s.files.roots),
         selection: if s.multiple {
             ExpectedTreeSelection::Multiple
+        } else if !s.sidebar.tree().selects() {
+            ExpectedTreeSelection::None
         } else {
             ExpectedTreeSelection::Single {
                 follows_focus: false,
@@ -409,7 +455,7 @@ fn pattern(s: &TreeStory) -> Pattern {
         }),
         actions_key: "actions".into(),
         app_keys_key: "app-keys".into(),
-    }))
+    }
 }
 
 const SCRIPT: &[Step] = &[
@@ -440,6 +486,20 @@ const RIGHT_TO_LEFT: &[Step] = &[
     Step::key(Press::Left, "Left steps into it"),
     Step::key(Press::Right, "Right goes back to its parent"),
     Step::key(Press::Right, "Right closes it"),
+];
+
+const CHECKBOXES: &[Step] = &[
+    Step::key(Press::Tab, "Tab into the tree"),
+    Step::key(Press::Space, "Space checks the rest of Documents"),
+    Step::key(Press::Right, "Right opens Documents"),
+    Step::key(Press::Down, "Down to Budget"),
+    Step::key(Press::Space, "Space unchecks Budget, so Documents is mixed"),
+    Step::key(Press::Left, "Left goes back to Documents"),
+    Step::key(Press::Left, "Left closes it"),
+    Step::key(Press::Down, "Down to Photos"),
+    Step::key(Press::Space, "Space checks Photos and every file inside"),
+    Step::key(Press::Down, "Down to Music, mixed"),
+    Step::key(Press::Space, "Space checks all of Music"),
 ];
 
 const THOUSANDS: &[Step] = &[
@@ -494,6 +554,13 @@ pub static DEF: Def<TreeStory> = Def {
             apply: |s| s.dir = LayoutDirection::RightToLeft,
             start: "before",
             script: RIGHT_TO_LEFT,
+            pattern: Some(pattern),
+        },
+        Variant {
+            name: "Checkboxes",
+            apply: |s| *s = with(Pure::none().with_checkboxes(CHECKED.map(str::to_owned))),
+            start: "before",
+            script: CHECKBOXES,
             pattern: Some(pattern),
         },
         Variant {

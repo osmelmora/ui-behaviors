@@ -53,6 +53,7 @@
 
 #![warn(missing_docs)]
 
+pub mod accordion;
 mod collection;
 pub mod combobox;
 mod cursor;
@@ -66,6 +67,7 @@ pub mod listbox;
 pub mod menu;
 mod menu_tree;
 mod nav;
+pub mod number;
 pub mod overlay;
 pub mod popup;
 pub mod radio;
@@ -77,11 +79,13 @@ pub mod slider;
 pub mod splitter;
 pub mod tabs;
 mod token;
+pub mod toolbar;
 pub mod tooltip;
 pub mod tree;
 mod typeahead;
 pub mod undo;
 
+pub use accordion::Accordion;
 pub use collection::{Collection, CollectionError, Item, RowKind, audit};
 pub use combobox::Combobox;
 pub use cursor::Cursor;
@@ -101,6 +105,7 @@ pub use selection::{Ordered, OutlineOrder, RangeOrder, RectangleError, Rectangul
 pub use slider::Slider;
 pub use splitter::Splitter;
 pub use tabs::Tabs;
+pub use toolbar::Toolbar;
 pub use tree::{Outline, Tree};
 pub use typeahead::{TypeaheadPolicy, search};
 pub use undo::UndoStack;

@@ -31,6 +31,9 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Navigation/Tabs", "Manual", Pass),
     ("Navigation/Tabs", "Right to left", Pass),
     ("Navigation/Tabs", "Vertical", Pass),
+    ("Navigation/Toolbar", "Formatting", Pass),
+    ("Navigation/Toolbar", "Right to left", Pass),
+    ("Navigation/Toolbar", "Vertical", Pass),
     ("Inputs/Slider", "Volume", Pass),
     ("Inputs/Slider", "Price range", Pass),
     ("Inputs/Slider", "Right to left", Pass),
@@ -49,6 +52,7 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Lists/Tree", "Single", Pass),
     ("Lists/Tree", "Multiple", Pass),
     ("Lists/Tree", "Right to left", Pass),
+    ("Lists/Tree", "Checkboxes", Pass),
     ("Lists/Tree", "Ten thousand rows", Pass),
     ("Menus/Menu button", "Left to right", Pass),
     ("Menus/Menu button", "Right to left", Pass),
@@ -65,6 +69,10 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Layout/Splitter", "Editor", Pass),
     ("Layout/Splitter", "Right to left", Pass),
     ("Layout/Splitter", "Stacked", Pass),
+    ("Disclosure/Accordion", "Single", Pass),
+    ("Disclosure/Accordion", "Multiple", Pass),
+    ("Disclosure/Accordion", "One always open", Pass),
+    ("Disclosure/Collapsible", "Order details", Pass),
 ];
 
 /// The kinds of missing property, each once, in the order first met.
