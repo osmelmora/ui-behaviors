@@ -13,6 +13,7 @@ mod listbox;
 mod menus;
 mod overlay;
 mod popup;
+mod radio;
 mod slider;
 mod tabs;
 mod tree;
@@ -26,6 +27,7 @@ pub use overlay::{
 pub use popup::{
     ExpectedMenuItem, ExpectedMenuKind, MenuButtonPattern, PopupFixture, SelectPattern,
 };
+pub use radio::{AppCheck, RadioGroupPattern};
 pub use slider::{ExpectedThumb, SliderPattern};
 pub use tabs::{
     AppSelect, ExpectedActivation, ExpectedOrientation, ExpectedPanel, ExpectedTab, TabsPattern,
@@ -145,6 +147,17 @@ pub enum Pattern {
     /// and set size among its siblings, its own set size else its container's, and the tree
     /// says `multiselectable` exactly in multiple mode.
     Tree(Box<TreePattern>),
+    /// A radio group or a segmented control, left to right or right to left, wrapping or not:
+    /// the group's role, name, set size, `required` and orientation, and each radio's name,
+    /// position, disabled and checked state and whether it takes focus and a Click, after every
+    /// key press and release and every pointer press and release. One Tab stop entered on the
+    /// checked radio, else the first enabled one, from either side, and left from the focused
+    /// radio. Every arrow moving to the next or previous enabled radio and checking it, Space
+    /// checking the focused radio once, Enter checking nothing and pressing the default button,
+    /// Home, End, the page keys, typed text and keys with a modifier moving and checking
+    /// nothing, a press checking and focusing, an assistive Click checking without focusing,
+    /// disabled radios never focused or checked, and an app-made check calling no callback.
+    RadioGroup(Box<RadioGroupPattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -231,6 +244,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Tabs(p) => tabs::check(rt, &p),
         Pattern::Slider(p) => slider::check(rt, &p),
         Pattern::Tree(p) => tree::check(rt, &p),
+        Pattern::RadioGroup(p) => radio::check(rt, &p),
     }
 }
 
