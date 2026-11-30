@@ -10,6 +10,7 @@
 
 mod accordion;
 mod combobox;
+mod grid;
 mod listbox;
 mod menus;
 mod number_input;
@@ -24,6 +25,7 @@ mod tree;
 
 pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
 pub use combobox::{ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase};
+pub use grid::{ExpectedCell, ExpectedGridSelection, GridPattern};
 pub use listbox::{FocusModel, ListboxPattern, TypeaheadStep};
 pub use menus::{ContextMenuPattern, SubmenuPattern};
 pub use number_input::NumberInputPattern;
@@ -219,6 +221,17 @@ pub enum Pattern {
     /// disabled states, each stepper's role, name, `controls` and disabled state at its end, the
     /// callback counts and the value of the last commit.
     NumberInput(Box<NumberInputPattern>),
+    /// A data grid with no selection or a rectangle selection, left to right or right to left:
+    /// rows as the grid's children and cells as theirs, laid out in the layout direction, each
+    /// cell one node with its row and column index and the grid with both counts, one Tab stop
+    /// that comes back to the cell it left, the arrows over enabled cells and stopping at the
+    /// edges, Home and End, ⌘ with them (and Control on macOS), the Page keys, each key
+    /// scrolling the cell it lands on into the grid's view, disabled cells skipped, read
+    /// disabled and never selected, a press, Shift with the keys, Space, ⌘+Space, ⌘A (and
+    /// Control+A on macOS) and a press selecting a rectangle while focus stays, Escape, the
+    /// size each change says, and the keys it passes on, with every cell read after every press
+    /// and release.
+    Grid(Box<GridPattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -311,6 +324,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Accordion(p) => accordion::check(rt, &p),
         Pattern::RadioGroup(p) => radio::check(rt, &p),
         Pattern::NumberInput(p) => number_input::check(rt, &p),
+        Pattern::Grid(p) => grid::check(rt, &p),
     }
 }
 

@@ -39,6 +39,7 @@ browser with WebGPU.
 | `NumberInput` | A text field for one number, with step keys and two stepper buttons. |
 | `Tree` | An outline of rows that expand and collapse, of any size, whose branches can load their children. |
 | `Accordion` | Sections whose headers expand and collapse their panels, one or several at a time. One section is a collapsible. |
+| `Grid` | A data grid of cells in rows, with one Tab stop, keys in two dimensions and a rectangle selection. |
 
 Popups nest and close in the right order, focus returns where it should, and every popup's state
 lives in one `Overlays` per window.

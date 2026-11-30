@@ -2,6 +2,7 @@
 
 mod accordion;
 mod combobox;
+mod grid;
 mod listbox;
 mod menus;
 mod number_input;
@@ -30,6 +31,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &listbox::NATIVE,
         &listbox::VIRTUAL,
         &tree::DEF,
+        &grid::DEF,
         &menus::MENU_BUTTON,
         &menus::CONTEXT_MENU,
         &overlays::DIALOG,

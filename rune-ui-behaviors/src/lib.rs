@@ -35,6 +35,9 @@
 //! - [`Toolbar`]: controls with one Tab stop, each taking real focus. A page-level widget.
 //! - [`RadioGroup`]: radios behind one Tab stop, each taking real focus, and a segmented control
 //!   drawn as segments. `ui-behaviors` owns the arrows and Space. A page-level widget.
+//! - [`Grid`]: a data grid of cells in rows, every cell mounted. One Tab stop with
+//!   `active_descendant`, as in [`Tree`]; `ui-behaviors` owns every key. A page-level widget,
+//!   like [`Tabs`].
 //!
 //! Every popup's open phase lives in the app's [`ui_behaviors::Overlays`], one per window, reached
 //! through a [`Window`]. The app returns [`Layer::mount`] as its view root and calls
@@ -125,6 +128,7 @@ mod combobox;
 mod context_menu;
 mod dialog;
 mod disclosure;
+mod grid;
 mod keys;
 mod layer;
 mod lens;
@@ -149,6 +153,7 @@ pub use accordion::{Accordion, SectionParts, SectionView};
 pub use combobox::{Combobox, ComboboxParts, ComboboxState};
 pub use context_menu::ContextMenu;
 pub use dialog::Dialog;
+pub use grid::{CellView, Grid};
 pub use layer::{Layer, LayerError, PartKey, Poll, Window};
 pub use lens::Lens;
 pub use menu::{MenuButton, MenuItemView};
