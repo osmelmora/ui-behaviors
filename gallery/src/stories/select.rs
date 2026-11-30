@@ -199,6 +199,7 @@ fn pattern(s: &SelectStory) -> Pattern {
         },
         options: options(&s.drinks),
         value: s.value.map(str::to_owned),
+        multiple: None,
         disabled: false,
         closed_typeahead: vec![
             typed("m", false, "Macchiato"),
@@ -212,6 +213,7 @@ fn pattern(s: &SelectStory) -> Pattern {
             typed("m", true, "Macchiato"),
             typed("m", false, "Mocha"),
         ],
+        page_down_from_first: "Mocha".into(),
     })
 }
 

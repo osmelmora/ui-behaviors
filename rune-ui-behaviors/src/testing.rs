@@ -97,7 +97,11 @@ pub enum Pattern {
     /// A select-only combobox, with vercel's (native) choices where they differ from the APG:
     /// typing on the closed trigger selects without opening, Up opens on the value, Tab closes
     /// and moves on, and the trigger's `hasPopup` and, while open, its `expanded` and
-    /// `controls`, inert under the list's modal.
+    /// `controls`, inert under the list's modal. While open the trigger keeps its role and its
+    /// value, no option reads a checked state, and PageDown and PageUp move as
+    /// [`SelectPattern::page_down_from_first`] says. A multiple select's list is
+    /// `multiselectable`, and Enter, Space and a press toggle an option while the list stays
+    /// open, as [`SelectPattern::multiple`] says.
     Select(SelectPattern),
     /// A menu button with action, checkbox and radio items, and the trigger's `hasPopup` and,
     /// while open, its `expanded` and `controls`, inert under the menu's modal.
