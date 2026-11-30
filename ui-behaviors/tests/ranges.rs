@@ -275,3 +275,28 @@ fn a_range_leaves_out_places_past_the_last_cell_when_the_cells_shrink_after_new(
     assert!(s.activate(&grid, Some(&("a", 3)), &("b", 2), ADD));
     assert_eq!(s.selected_keys(&grid), [("a", 2), ("a", 3), ("b", 2)]);
 }
+
+#[test]
+fn a_rectangle_says_its_columns_and_rows_a_short_last_row_counted() {
+    struct Shrinking(RefCell<Vec<Cell>>);
+    impl Collection for Shrinking {
+        type Key = At;
+        fn len(&self) -> usize {
+            self.0.borrow().len()
+        }
+        fn key(&self, index: usize) -> At {
+            self.0.borrow()[index].at
+        }
+        fn label(&self, index: usize) -> Cow<'_, str> {
+            Cow::Borrowed(self.0.borrow()[index].at.0)
+        }
+    }
+
+    let cells = Shrinking(RefCell::new(grid(&["a", "b", "c"])));
+    let grid = Rectangular::new(&cells, FOUR).expect("three whole rows");
+    assert_eq!((grid.columns(), grid.rows()), (FOUR, 3));
+    cells.0.borrow_mut().truncate(5);
+    assert_eq!(grid.rows(), 2, "row b keeps one cell");
+    cells.0.borrow_mut().clear();
+    assert_eq!(grid.rows(), 0);
+}

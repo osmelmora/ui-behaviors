@@ -194,6 +194,17 @@ impl<'a, C: Collection + ?Sized> Rectangular<'a, C> {
             }),
         }
     }
+
+    /// How many cells each row has.
+    pub fn columns(&self) -> NonZeroUsize {
+        self.columns
+    }
+
+    /// How many rows the cells fill now. A short last row, left when the cells shrank after
+    /// [`Rectangular::new`], counts as a row.
+    pub fn rows(&self) -> usize {
+        self.cells.len().div_ceil(self.columns.get())
+    }
 }
 
 impl<C: Collection + ?Sized> Collection for Rectangular<'_, C> {
