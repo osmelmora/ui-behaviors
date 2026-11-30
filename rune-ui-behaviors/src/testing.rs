@@ -8,6 +8,7 @@
 //! report: how many assertions passed, and each missing property. A caller pins that list, so
 //! a Rune that gains one shows up as a test diff.
 
+mod accordion;
 mod combobox;
 mod listbox;
 mod menus;
@@ -17,6 +18,7 @@ mod slider;
 mod tabs;
 mod tree;
 
+pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
 pub use combobox::{ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase};
 pub use listbox::{FocusModel, ListboxPattern, TypeaheadStep};
 pub use menus::{ContextMenuPattern, SubmenuPattern};
@@ -145,6 +147,19 @@ pub enum Pattern {
     /// and set size among its siblings, its own set size else its container's, and the tree
     /// says `multiselectable` exactly in multiple mode.
     Tree(Box<TreePattern>),
+    /// An accordion, or with one section and no heading level a collapsible's disclosure
+    /// button: every header a named `button` with its `expanded` state, in a heading of the
+    /// fixture's level, reading as disabled when it is or when it is the expanded section single
+    /// mode can't collapse, controlling its panel while expanded, and that panel a `region` named
+    /// by its header, mounted only while expanded. Every header is a Tab stop, disabled ones
+    /// included, and Tab reaches an expanded panel's first control after its header. Enter,
+    /// Space, a pointer press, and assistive technology's Click, Expand and Collapse turn a
+    /// section by the fixture's mode, a held key acting once and a release or a pointer down
+    /// changing nothing, and never press the default button. The arrows, Home, End, typed text
+    /// and Enter or Space with a modifier reach the app. Every section is checked after every
+    /// step, with the change callbacks and, where the fixture says so, "Expanded" or
+    /// "Collapsed" said.
+    Accordion(Box<AccordionPattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -231,6 +246,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Tabs(p) => tabs::check(rt, &p),
         Pattern::Slider(p) => slider::check(rt, &p),
         Pattern::Tree(p) => tree::check(rt, &p),
+        Pattern::Accordion(p) => accordion::check(rt, &p),
     }
 }
 
