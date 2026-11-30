@@ -43,6 +43,8 @@ On the web the side column makes a variant's report when the variant is first sh
 | Overlays | Dialog | Dialog, Alert dialog, Select inside |
 | Overlays | Popover | Flow |
 | Overlays | Tooltip | Two triggers |
+| Disclosure | Accordion | Single, Multiple, One always open |
+| Disclosure | Collapsible | Order details |
 
 A story starts on its first variant. The tree's shared drive loads its files about a second after it opens, and its Finish, Fail and Unload buttons drive the load by hand.
 
