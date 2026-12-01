@@ -6,7 +6,8 @@ use rune::{
     Direction, El, Key, KeyEvent, Pick, Picked, PointerButton, PointerEvent, Transition, Tx, el,
 };
 use ui_behaviors::LayoutDirection;
-use ui_behaviors::overlay::{Escaped, Landing, Overlays, PopupId, Site, Within};
+use ui_behaviors::hover_card::CardTrigger;
+use ui_behaviors::overlay::{Escaped, HeardTab, Landing, Overlays, PopupId, Site, Within};
 
 use crate::keys::{self, Keys};
 use crate::popup;
@@ -91,6 +92,10 @@ impl<S: 'static> Window<S> {
     }
 }
 
+pub(crate) fn is_plain_tab(ev: &KeyEvent) -> bool {
+    ev.key == Key::Tab && ev.mods == rune::Mods::default()
+}
+
 /// What a key did at a level before the level's own popup saw it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EscapeAt {
@@ -152,21 +157,30 @@ pub(crate) fn report_on_the_next_frame<S: 'static>(
         .on_layout_tx(move |s: &mut S, _, tx: &mut Tx| report(s, tx))
 }
 
-/// Hands the window the frame's site table, keyed by the table's digest: a changed table
-/// reports again.
-fn sites_report<S: 'static>(window: Window<S>, mut sites: Vec<(&'static str, Site)>) -> El {
+fn triggers_report<S: 'static>(
+    window: Window<S>,
+    mut sites: Vec<(&'static str, Site)>,
+    mut cards: Vec<(&'static str, CardTrigger)>,
+) -> El {
     sites.sort_unstable_by_key(|(key, _)| *key);
+    cards.sort_unstable_by_key(|(key, _)| *key);
     let mut digest = DefaultHasher::new();
     for (key, site) in &sites {
         (key, site.within, site.tooltip).hash(&mut digest);
     }
+    for (key, trigger) in &cards {
+        let timing = [trigger.policy.delay, trigger.policy.close_delay].map(f64::to_bits);
+        (key, trigger.card, timing).hash(&mut digest);
+    }
     let key = format!("ui-behaviors/sites/{:016x}", digest.finish());
     report_on_the_next_frame(key, move |s: &mut S, tx: &mut Tx| {
-        let (shown, changed) = (window.write)(s).set_sites(sites.iter().copied(), tx.clock());
+        let overlays = (window.write)(s);
+        let (shown, sites_changed) = overlays.set_sites(sites.iter().copied(), tx.clock());
+        let cards_changed = overlays.set_card_triggers(cards.iter().copied(), tx.clock());
         if shown.is_some_and(|shown| shown.instant) {
             tx.instant();
         }
-        if !changed {
+        if !(sites_changed || cards_changed) {
             tx.live_only();
         }
     })
@@ -294,6 +308,7 @@ pub struct Layer<S> {
     nonmodal: Vec<El>,
     modal: Option<ModalChain>,
     sites: Vec<(&'static str, Site)>,
+    cards: Vec<(&'static str, CardTrigger)>,
     parts: Parts,
     field_key: OnKey<S>,
     errors: Vec<LayerError>,
@@ -531,8 +546,11 @@ impl<S: 'static> Layer<S> {
     /// The window's root, to return from the view: `page` filling the window, then every
     /// level's popups in the order above. The root tells the window when it gains and loses
     /// focus, which closes the popups whose policy says so, and takes Escape for page-level
-    /// popups while focus is elsewhere on the page. It also watches the pointer move and the keys that reach it, to check that
-    /// the frame they arrive in ran [`Window::poll`].
+    /// popups while focus is elsewhere on the page. It takes the Tab the window sends on from a
+    /// hover card's trigger once a close, a move or an input has cancelled it, or focus has left
+    /// that trigger, when the control with focus passes it on ([`HoverCard`](crate::HoverCard)).
+    /// It also watches the pointer move and the keys that reach it, to check that the frame they
+    /// arrive in ran [`Window::poll`].
     pub fn mount(self, page: El) -> Result<El, LayerError> {
         if let Some(error) = self.errors.into_iter().next() {
             debug_assert!(!error.is_miswiring(), "{error}");
@@ -549,7 +567,7 @@ impl<S: 'static> Layer<S> {
             .w_full()
             .h_full()
             .child(page.w_full().h_full())
-            .child(sites_report(window, self.sites))
+            .child(triggers_report(window, self.sites, self.cards))
             .children(self.nonmodal)
             .children(self.modal.map(|chain| chain.0).unwrap_or_default())
             .on_window_focus(move |s: &mut S, focused: bool, tx: &mut Tx| {
@@ -567,7 +585,13 @@ impl<S: 'static> Layer<S> {
                 }
             })
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                (window.write)(s).frame_input(tx.clock());
+                let overlays = (window.write)(s);
+                overlays.frame_input(tx.clock());
+                // A Tab the window sent on from a hover card's trigger, which a close, a move
+                // or an input since then cancelled, or which a focus move took off the trigger.
+                if is_plain_tab(ev) && overlays.heard_tab(None) == HeardTab::Drop {
+                    return true;
+                }
                 escape_at(window, Within::PAGE, s, ev, tx) == EscapeAt::ClosedAbove
                     || app_key.as_ref().is_some_and(|f| f(s, ev, tx))
             }))
@@ -597,11 +621,17 @@ impl<S: 'static> Layer<S> {
         self.sites.push((key, site));
     }
 
+    pub(crate) fn card_trigger(&mut self, key: &'static str, card: CardTrigger) {
+        self.site(key, false);
+        self.cards.push((key, card));
+    }
+
     pub(crate) fn push_nonmodal(&mut self, surface: El, inner: Layer<S>) {
         self.nonmodal.push(surface);
         self.nonmodal.extend(inner.nonmodal);
         self.errors.extend(inner.errors);
         self.sites.extend(inner.sites);
+        self.cards.extend(inner.cards);
         self.hoist_modal_opened_in_nonmodal(inner.modal);
     }
 
@@ -618,6 +648,7 @@ impl<S: 'static> Layer<S> {
     pub(crate) fn push_modal(&mut self, modal: El, inner: Layer<S>) {
         self.errors.extend(inner.errors);
         self.sites.extend(inner.sites);
+        self.cards.extend(inner.cards);
         self.set_modal(ModalChain::level(modal, inner.nonmodal, inner.modal));
     }
 
@@ -637,6 +668,7 @@ impl<S: 'static> Layer<S> {
             nonmodal: Vec::new(),
             modal: None,
             sites: Vec::new(),
+            cards: Vec::new(),
             parts: Parts::default(),
             field_key,
             errors: Vec::new(),

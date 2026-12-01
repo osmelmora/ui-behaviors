@@ -3,10 +3,11 @@ mod common;
 use common::drive::*;
 use common::{FRUIT, Fruit};
 use rune::{
-    Cx, El, Env, Key, Runtime, TextEdit, TextStyle, Transition, Tx, col, el, text, text_input,
+    Cx, El, Env, Key, KeyEvent, Mods, Runtime, TextEdit, TextStyle, Transition, Tx, col, el, text,
+    text_input,
 };
 use rune_ui_behaviors::{Dialog, Layer, PartKey, Select as RuneSelect, Window, lens, window};
-use ui_behaviors::popup::{CloseReason, Input};
+use ui_behaviors::popup::{CloseReason, Input, Opener};
 use ui_behaviors::{Overlays, Select};
 
 const WINDOW: Window<App> = window!(App => overlays);
@@ -130,6 +131,14 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 fn runtime(content: Content, cancel_marks: usize) -> Runtime<App> {
+    runtime_over(view, content, cancel_marks)
+}
+
+fn runtime_over(
+    view: fn(&App, &mut Cx<App>) -> El,
+    content: Content,
+    cancel_marks: usize,
+) -> Runtime<App> {
     let app = App {
         overlays: Overlays::new(),
         fruits: FRUIT.map(Fruit::from).into(),
@@ -229,6 +238,48 @@ fn tab_wraps_both_ways_inside_the_dialog() {
     assert_eq!(focused(&rt), "done(ring)");
     plain(&mut rt, Key::Tab);
     assert_eq!(focused(&rt), "name(ring)");
+}
+
+#[test]
+fn a_key_preview_the_app_gives_the_dialogs_surface_hears_keys_before_the_dialog() {
+    fn previewed() -> Dialog<App> {
+        Dialog::new("settings", WINDOW)
+            .transition(Transition::none())
+            .surface(|_| {
+                let preview = |s: &mut App, ev: &KeyEvent, _: &mut Tx| {
+                    s.log.push(format!("{:?} shift={}", ev.key, ev.mods.shift));
+                    true
+                };
+                col().size(260.0, 130.0).on_key_preview(preview)
+            })
+    }
+    fn view(s: &App, cx: &mut Cx<App>) -> El {
+        let mut layer = Layer::new(WINDOW, s);
+        let dialog = previewed().view(s, cx, "Settings", &mut layer, |s, _, inner| {
+            col()
+                .child(inner.title(text("Settings")))
+                .child(field("name", &s.name).on_edit(|s: &mut App| &mut s.name))
+                .child(button("done"))
+        });
+        layer.mount(col().child(dialog)).unwrap()
+    }
+    let mut rt = runtime_over(view, Content::Full, 0);
+    rt.update(|s, tx| previewed().dispatch(s, Input::Open(Opener::Programmatic), tx));
+    rt.frame(FRAME);
+    for (pressed, mods) in [
+        (Key::Tab, Mods::default()),
+        (Key::Tab, SHIFT),
+        (Key::Text("x".into()), Mods::default()),
+    ] {
+        focus(&mut rt, "name");
+        key(&mut rt, pressed, mods);
+        assert_eq!(focused(&rt), "name(ring)", "the preview took it");
+    }
+    assert_eq!(
+        log(&rt),
+        "Tab shift=false\nTab shift=true\nText(\"x\") shift=false"
+    );
+    assert!(rt.state.name.text.is_empty());
 }
 
 #[test]
