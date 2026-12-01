@@ -1,6 +1,7 @@
 mod common;
 
 use std::borrow::Cow;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use common::drive::button;
@@ -10,7 +11,7 @@ use rune_ui_behaviors::testing::{
     AsyncComboboxPattern, ComboboxFixture, ComboboxPattern, ExpectedOption, FilterCase, Pattern,
     PatternError, PatternReport, check_pattern,
 };
-use rune_ui_behaviors::{Combobox, ComboboxState, Layer, Window, lens, window};
+use rune_ui_behaviors::{Combobox, ComboboxState, Layer, RowHeight, Window, lens, window};
 use ui_behaviors::async_options::{AsyncOptions, Config as Loads, Outcome, Page, Request, Status};
 use ui_behaviors::combobox::{Combobox as Machine, Config, Filter, Value};
 use ui_behaviors::{Collection, Item, Overlays, RowKind};
@@ -67,6 +68,7 @@ struct App {
     server_ignoring_aborts: Vec<Pending>,
     answer: f64,
     messages: bool,
+    virtual_rows: bool,
     /// The bug the checker must catch, as a load that checks no token has it: an answer to a
     /// replaced load that arrives while the current load runs lists until the current answer
     /// lands.
@@ -90,11 +92,17 @@ fn carry(s: &mut App, out: Outcome, now: f64, tx: &mut Tx) -> bool {
     out.changed
 }
 
-fn matching(query: &str) -> Vec<Fruit> {
+static ONE_HUNDRED_MORE: LazyLock<Vec<&'static str>> =
+    LazyLock::new(|| (0..100).map(|id| &*format!("X-{id:03}-X").leak()).collect());
+
+fn every_fruit(virtual_rows: bool) -> impl Iterator<Item = (&'static str, bool)> {
+    let more = ONE_HUNDRED_MORE.iter().filter(move |_| virtual_rows);
+    FRUIT.into_iter().chain(more.map(|name| (*name, true)))
+}
+
+fn matching(query: &str, virtual_rows: bool) -> Vec<Fruit> {
     let query = query.trim().to_lowercase();
-    let found = FRUIT
-        .into_iter()
-        .filter(|(name, _)| name.to_lowercase().contains(&query));
+    let found = every_fruit(virtual_rows).filter(|(name, _)| name.to_lowercase().contains(&query));
     found.map(Fruit::from).collect()
 }
 
@@ -106,7 +114,7 @@ fn serve(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     for Pending { request, .. } in due {
         let page = Page {
-            items: matching(&request.query),
+            items: matching(&request.query, s.virtual_rows),
             has_more: false,
         };
         let options = &s.fruits.options;
@@ -115,7 +123,7 @@ fn serve(s: &mut App, now: f64, tx: &mut Tx) -> bool {
             s.fruits.replaced_answer = None;
             changed = true;
         } else if s.lists_replaced_answers && current_runs {
-            s.fruits.replaced_answer = Some(matching(&request.query));
+            s.fruits.replaced_answer = Some(matching(&request.query, s.virtual_rows));
             changed = true;
         }
     }
@@ -131,10 +139,13 @@ fn said(value: &Value<&'static str>) -> String {
     }
 }
 
-fn fruit(messages: bool) -> Combobox<App, Loaded> {
+fn fruit(messages: bool, virtual_rows: bool) -> Combobox<App, Loaded> {
     let combobox = Combobox::new("fruit", WINDOW, lens!(App => fruits, fruit))
         .field(|_, field| field.size(160.0, 24.0))
-        .surface(|_| col().w(200.0))
+        .surface(move |_| match virtual_rows {
+            true => col().w(200.0).max_h(120.0),
+            false => col().w(200.0),
+        })
         .row(|_, option| text(option.label.to_string()).h(24.0))
         .trigger_button(|_, open| text(if open { "▴" } else { "▾" }).size(20.0, 24.0))
         .clear_button("Clear", |_| text("×").size(20.0, 24.0))
@@ -146,6 +157,10 @@ fn fruit(messages: bool) -> Combobox<App, Loaded> {
             carry(s, out, now, tx);
         })
         .status(|s: &App| s.fruits.options.status());
+    let combobox = match virtual_rows {
+        true => combobox.virtual_rows(RowHeight::fixed(24.0).expect("a row height")),
+        false => combobox,
+    };
     if !messages {
         return combobox;
     }
@@ -187,7 +202,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .role("status")
         .label(s.log.join("\n"))
         .size(300.0, 24.0);
-    let fruit = fruit(s.messages).view(s, cx, text("Fruit"), &mut layer, |parts| {
+    let fruit = fruit(s.messages, s.virtual_rows).view(s, cx, text("Fruit"), &mut layer, |parts| {
         row()
             .child(parts.label)
             .child(parts.field)
@@ -212,7 +227,12 @@ struct Timing {
     answer: f64,
 }
 
-fn runtime(timing: Timing, messages: bool, lists_replaced_answers: bool) -> Runtime<App> {
+fn runtime(
+    timing: Timing,
+    messages: bool,
+    lists_replaced_answers: bool,
+    virtual_rows: bool,
+) -> Runtime<App> {
     let loads = Loads {
         debounce: Duration::from_secs_f64(timing.pause),
         min_length: 0,
@@ -238,6 +258,7 @@ fn runtime(timing: Timing, messages: bool, lists_replaced_answers: bool) -> Runt
         }],
         answer: timing.answer,
         messages,
+        virtual_rows,
         lists_replaced_answers,
         log: Vec::new(),
         outside: 0,
@@ -249,7 +270,9 @@ fn runtime(timing: Timing, messages: bool, lists_replaced_answers: bool) -> Runt
             s,
             now,
             tx,
-            &[&serve, &|s, now, tx| fruit(s.messages).poll(s, now, tx)],
+            &[&serve, &|s, now, tx| {
+                fruit(s.messages, s.virtual_rows).poll(s, now, tx)
+            }],
         )
     });
     rt.frame(0.0);
@@ -317,7 +340,7 @@ fn check(
     messages: bool,
     lists_replaced_answers: bool,
 ) -> Result<PatternReport, PatternError> {
-    let mut rt = runtime(timing, messages, lists_replaced_answers);
+    let mut rt = runtime(timing, messages, lists_replaced_answers, false);
     check_pattern(&mut rt, pattern(timing, messages))
 }
 
@@ -367,4 +390,52 @@ fn loads_that_answer_within_a_frame_pass() {
         pause: 0.005,
         answer: 0.005,
     });
+}
+
+#[test]
+fn a_virtual_list_of_loaded_options_passes() {
+    let timing = Timing {
+        pause: 0.2,
+        answer: 0.3,
+    };
+    for messages in [true, false] {
+        let mut rt = runtime(timing, messages, false, true);
+        let Pattern::AsyncCombobox(mut p) = pattern(timing, messages) else {
+            unreachable!("an async combobox pattern")
+        };
+        p.combobox.virtual_rows = true;
+        p.combobox.options = every_fruit(true)
+            .map(|(name, enabled)| ExpectedOption {
+                name: name.into(),
+                enabled,
+                group: None,
+            })
+            .collect();
+        let passed = check_pattern(&mut rt, Pattern::AsyncCombobox(p));
+        assert!(passed.is_ok(), "messages {messages}: {passed:?}");
+    }
+}
+
+#[test]
+fn a_fixture_whose_cases_are_one_character_long_fails_as_a_fixture() {
+    let timing = Timing {
+        pause: 0.0,
+        answer: 0.3,
+    };
+    let mut rt = runtime(timing, true, true, false);
+    let Pattern::AsyncCombobox(mut p) = pattern(timing, true) else {
+        unreachable!("an async combobox pattern")
+    };
+    p.combobox
+        .filtering
+        .retain(|case| case.text.chars().count() == 1);
+    let failed = check_pattern(&mut rt, Pattern::AsyncCombobox(p));
+    let step = match &failed {
+        Err(PatternError::Assertion { step, .. }) => step.as_str(),
+        _ => "",
+    };
+    assert_eq!(
+        step, "fixture: a filtering case of two characters or more",
+        "{failed:?}"
+    );
 }

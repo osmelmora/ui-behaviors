@@ -125,7 +125,8 @@ pub struct AsyncComboboxPattern {
     /// The combobox, its options those a load for no text brings. Every typed text's options
     /// are those its load brings. With a status message, each [`FilterCase::announcement`] is
     /// `None`. Without one, it is the count said once the options land, even an unchanged
-    /// count.
+    /// count. One of its filtering cases has two characters or more, so the check can replace
+    /// the load for its first part.
     pub combobox: ComboboxPattern,
     /// Seconds typing must pause before a load starts, the app's
     /// [`Config::debounce`](ui_behaviors::async_options::Config::debounce). The load starts on
@@ -207,6 +208,12 @@ struct Checker<'a, S: 'static> {
 }
 
 type Step<T = ()> = Result<T, PatternError>;
+
+#[derive(Debug, PartialEq, Eq)]
+struct Listing {
+    by_place: Vec<(u64, String)>,
+    set_size: Option<u64>,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 struct Shown {
@@ -824,8 +831,14 @@ impl<S: 'static> Checker<'_, S> {
             .p
             .filtering
             .iter()
-            .find(|case| case.text.chars().count() > 1);
-        let Some(case) = longer.cloned() else {
+            .find(|case| case.text.chars().count() > 1)
+            .cloned();
+        self.check(
+            "fixture: a filtering case of two characters or more",
+            true,
+            longer.is_some(),
+        )?;
+        let Some(case) = longer else {
             return Ok(());
         };
         let step = format!(
@@ -849,39 +862,40 @@ impl<S: 'static> Checker<'_, S> {
             false => starts + answers - 1,
         };
         let tree = self.frames(starts + (latest - starts) / 2 - 1);
-        let held = self.names_listed(&step, &tree)?;
+        let held = self.listing(&step, &tree)?;
         self.type_without_waiting(last);
         let step_while_replaced =
             format!("{step}: the options before its last key while the replaced load answers");
         let own_answer_soonest = 1 + starts + answers;
         let mut tree = self.run.rt.accessibility_json();
         for frame in 1..=own_answer_soonest + LATE_FRAMES {
-            if frame >= own_answer_soonest && self.names_listed(&step, &tree)? != held {
+            let listing = self.listing(&step, &tree)?;
+            if frame >= own_answer_soonest && listing != held {
                 break;
             }
-            self.listed(
-                &format!("{step_while_replaced}, frame {frame}"),
-                &tree,
-                &held,
-            )?;
+            let step = format!("{step_while_replaced}, frame {frame}");
+            self.check(&step, &held, &listing)?;
             tree = self.frames(1);
         }
         self.listed(&format!("{step}: its own options"), &tree, &case.listed)?;
         self.empty_then_escape("empty the field and close after a replaced load")
     }
 
-    fn names_listed(&mut self, step: &str, tree: &Value) -> Step<Vec<String>> {
+    fn listing(&mut self, step: &str, tree: &Value) -> Step<Listing> {
         let list = self.run.keyed(step, tree, &self.p.fixture.list_key)?;
-        let mut placed: Vec<(u64, String)> = all(list, |n| n["role"] == OPTION)
-            .iter()
-            .map(|option| {
+        let options = with_set_sizes(list, |n| n["role"] == OPTION);
+        let mut by_place: Vec<(u64, String)> = (options.iter())
+            .map(|(option, _)| {
                 let place = option["position"].as_u64().unwrap_or_default();
                 let name = option["name"].as_str().unwrap_or_default();
                 (place, name.to_owned())
             })
             .collect();
-        placed.sort();
-        Ok(placed.into_iter().map(|(_, name)| name).collect())
+        by_place.sort();
+        Ok(Listing {
+            by_place,
+            set_size: options.first().and_then(|&(_, size)| size),
+        })
     }
 
     fn a_moved_highlight_holds_while_its_option_is_listed(&mut self) -> Step {
