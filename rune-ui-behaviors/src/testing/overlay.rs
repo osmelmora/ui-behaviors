@@ -310,6 +310,12 @@ impl<'a, S: 'static> PatternRun<'a, S> {
         )
     }
 
+    pub(super) fn nothing_focused(&mut self, step: &str) -> Result<(), PatternError> {
+        let elements = self.rt.elements().into_iter();
+        let focused: Vec<Option<String>> = elements.filter(|e| e.focused).map(|e| e.key).collect();
+        self.check(&format!("{step}: nothing has focus"), vec![], focused)
+    }
+
     pub(super) fn presses(
         &mut self,
         step: &str,

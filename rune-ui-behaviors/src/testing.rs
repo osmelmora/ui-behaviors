@@ -11,6 +11,7 @@
 mod accordion;
 mod combobox;
 mod grid;
+mod hover_card;
 mod listbox;
 mod menus;
 mod number_input;
@@ -26,6 +27,7 @@ mod tree;
 pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
 pub use combobox::{ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase};
 pub use grid::{ExpectedCell, ExpectedGridSelection, GridPattern};
+pub use hover_card::HoverCardPattern;
 pub use listbox::{FocusModel, ListboxPattern, TypeaheadStep};
 pub use menus::{ContextMenuPattern, SubmenuPattern};
 pub use number_input::NumberInputPattern;
@@ -120,6 +122,16 @@ pub enum Pattern {
     /// ends in `UnsupportedSemantics` listing `TooltipReadOnce`, which no headless run can
     /// verify.
     Tooltip(TooltipPattern),
+    /// A hover card shared by two links, by vercel's hover card specs: the pointer and keyboard
+    /// focus opening it after its delay and a press not, the pointer crossing the gap to it,
+    /// its close delay, the open card moving to the other link at once for the pointer and for
+    /// keyboard focus, Tab into it, through it and on past its link, Shift-Tab back, Escape on
+    /// the link and inside it, keyboard focus keeping a card the pointer opened and focus in it
+    /// keeping it, a press outside going through and closing it, and the window losing focus.
+    /// After every step, key release and pointer release: each link's role and name and no
+    /// `hasPopup`, `controls`, description or expanded state, which card content is in the tree
+    /// and that it sits below the link it shows from, and focus with its ring.
+    HoverCard(HoverCardPattern),
     /// A select inside a dialog: two modals, one level of Escape each, Tab moving on inside
     /// the dialog, both closing in one commit, the dialog staying in the tree under the open
     /// list, and the select's `hasPopup` and, while open, its `expanded` and `controls`.
@@ -321,6 +333,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Dialog(p) => overlay::check_dialog(rt, &p, false),
         Pattern::AlertDialog(p) => overlay::check_dialog(rt, &p, true),
         Pattern::Tooltip(p) => overlay::check_tooltip(rt, &p),
+        Pattern::HoverCard(p) => hover_card::check(rt, &p),
         Pattern::SelectInDialog(p) => overlay::check_select_in_dialog(rt, &p),
         Pattern::Submenu(p) => menus::check_submenu(rt, &p),
         Pattern::ContextMenu(p) => menus::check_context_menu(rt, &p),
