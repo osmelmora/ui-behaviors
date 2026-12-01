@@ -510,6 +510,26 @@ pub struct Tick<K> {
     pub announce: Vec<Announcement>,
 }
 
+impl<K> Tick<K> {
+    /// [`Tick::announce`] as one reading, for a host with one announcer: assertive when any
+    /// reading is, its words in the order of [`Tick::announce`] with the same sentence stops.
+    /// `None` when there is nothing to read. O(the words).
+    pub fn reading(&self) -> Option<Announcement> {
+        let first = self.announce.first()?;
+        let assertive = self
+            .announce
+            .iter()
+            .any(|a| a.priority == Priority::Assertive);
+        Some(Announcement {
+            priority: match assertive {
+                true => Priority::Assertive,
+                false => first.priority,
+            },
+            words: sentences(self.announce.iter().map(|a| a.words.as_str())),
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Batch {
     number: u64,
@@ -1296,6 +1316,24 @@ mod tests {
                 said(Priority::Polite, "Copied. Saved"),
             ]
         );
+    }
+
+    #[test]
+    fn one_reading_joins_both_priorities_assertive_first() {
+        let mut t = toaster();
+        t.add("a", Options::new("Saved"), 0.0);
+        t.add("b", Options::new("Couldn't upload").kind(Kind::Error), 0.0);
+        let tick = t.tick(0.1);
+        assert_eq!(
+            tick.reading(),
+            Some(said(Priority::Assertive, "Couldn't upload. Saved"))
+        );
+        t.add("c", Options::new("Copied!"), 1.0);
+        assert_eq!(
+            t.tick(1.1).reading(),
+            Some(said(Priority::Polite, "Copied!"))
+        );
+        assert_eq!(t.tick(2.0).reading(), None);
     }
 
     #[test]
