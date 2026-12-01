@@ -199,7 +199,8 @@ type OnDismiss<S, K> = Rc<dyn Fn(&mut S, K, Reason, &mut Tx)>;
 ///
 /// Rune's F6 cycles through the window's landmarks: from the toasts it goes on to the next
 /// landmark, not back to where focus came from as vercel's F6 does, and Tab past the last toast
-/// goes on in Tab order.
+/// goes on in Tab order. Into the toasts, it comes back to the toast or button focused last
+/// there while that still shows, else the newest toast. Vercel's F6 always moves to the newest.
 pub struct Toaster<S, K> {
     wiring: Wiring<S, K>,
     label: String,
