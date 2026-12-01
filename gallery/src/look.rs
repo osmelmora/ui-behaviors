@@ -220,7 +220,7 @@ pub fn button(p: Pal, words: &str) -> El {
 
 /// A focusable button that stays a Tab stop with Full Keyboard Access off, where Rune skips a
 /// control with no key handler. It takes no key itself.
-pub fn stop<S: 'static>(p: Pal, key: &'static str, words: &str) -> El {
+pub fn stop<S: 'static>(p: Pal, key: &str, words: &str) -> El {
     button(p, words)
         .key(key)
         .role("button")

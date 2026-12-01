@@ -3,6 +3,7 @@
 mod accordion;
 mod combobox;
 mod grid;
+mod hover_card;
 mod listbox;
 mod menus;
 mod number_input;
@@ -37,6 +38,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &overlays::DIALOG,
         &overlays::POPOVER,
         &overlays::TOOLTIP,
+        &hover_card::DEF,
         &splitter::DEF,
         &accordion::ACCORDION,
         &accordion::COLLAPSIBLE,

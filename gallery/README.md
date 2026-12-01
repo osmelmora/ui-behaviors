@@ -48,6 +48,7 @@ On the web the side column makes a variant's report when the variant is first sh
 | Overlays | Dialog | Dialog, Alert dialog, Select inside |
 | Overlays | Popover | Flow |
 | Overlays | Tooltip | Two triggers |
+| Overlays | Hover card | Profiles |
 | Layout | Splitter | Editor, Right to left, Stacked |
 | Disclosure | Accordion | Single, Multiple, One always open |
 | Disclosure | Collapsible | Order details |
