@@ -143,7 +143,7 @@ type OnDismiss<S, K> = Rc<dyn Fn(&mut S, K, Reason, &mut Tx)>;
 /// - The region is mounted at the page level of the window's [`Layer`] and `raise`d, so it
 ///   paints above the page and every popup, a modal dialog included. While it holds toasts it
 ///   is a `region` landmark named "Notifications" ([`Toaster::label`]), which Rune's F6 moves
-///   focus to, and it says so through its keyboard shortcut. Empty, it has no role and no name.
+///   focus to, and it names F6 as its keyboard shortcut. Empty, it has no role and no name.
 /// - The toasts are a `list` of `listitem`s, newest first. Each toast takes focus, is named by
 ///   its title and described by its description, and holds its action and close buttons.
 ///   Escape on a dismissible toast closes it, a press on its close button closes it, and a press
@@ -201,6 +201,9 @@ type OnDismiss<S, K> = Rc<dyn Fn(&mut S, K, Reason, &mut Tx)>;
 /// landmark, not back to where focus came from as vercel's F6 does, and Tab past the last toast
 /// goes on in Tab order. Into the toasts, it comes back to the toast or button focused last
 /// there while that still shows, else the newest toast. Vercel's F6 always moves to the newest.
+///
+/// Each call costs what its [`ui_behaviors::Toaster`] call costs, O(n) in the toasts queued.
+/// [`Toaster::view`] builds one element for each shown toast and each of its parts.
 pub struct Toaster<S, K> {
     wiring: Wiring<S, K>,
     label: String,
