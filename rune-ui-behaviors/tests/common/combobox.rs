@@ -1,4 +1,5 @@
 use std::fmt::Display;
+use std::ops::Range;
 
 use rune::{Cx, El, Env, Runtime, Transition, Tx, col, el, row, text};
 use rune_ui_behaviors::{
@@ -149,11 +150,31 @@ pub fn fruit() -> Combobox<App, Vec<Fruit>> {
         })
 }
 
+fn bracketed(label: &str, matched: &[Range<usize>]) -> String {
+    let mut drawn = String::new();
+    let mut at = 0;
+    for range in matched {
+        drawn += &label[at..range.start];
+        drawn += &format!("[{}]", &label[range.clone()]);
+        at = range.end;
+    }
+    drawn + &label[at..]
+}
+
+pub fn drawn_options<S: 'static>(rt: &Runtime<S>, scope: &str) -> Vec<String> {
+    let row = format!("{scope}/row/");
+    rt.elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|key| key.starts_with(&row)))
+        .map(|e| e.text.unwrap_or_default())
+        .collect()
+}
+
 pub fn city() -> Combobox<App, Vec<Fruit>> {
     Combobox::new("city", WINDOW, lens!(App => cities, city))
         .field(|_, field| field.size(160.0, 24.0))
         .surface(|_| col().w(200.0))
-        .row(|_, option| text(option.label.to_string()).h(24.0))
+        .row(|_, option| text(bracketed(&option.label, option.matched)).h(24.0))
         .transition(Transition::none())
         .on_change(|s: &mut App, value, _| s.log.push(format!("city {}", said(&value))))
 }
