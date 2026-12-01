@@ -8,6 +8,7 @@
 //! grace covers the gap between trigger and content. A press on the trigger hides it and holds
 //! hover off until the pointer leaves.
 
+use crate::hover::{Held, Hold, Waiting};
 use crate::overlay::Within;
 use crate::popup::{Change, CloseReason, Input, Opener, Popup, PopupKind, PopupPolicy};
 
@@ -81,33 +82,12 @@ enum Stage {
     Shown(Shown),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Waiting {
-    trigger: &'static str,
-    within: Within,
-    due: f64,
-}
-
 #[derive(Clone, Debug)]
 struct Shown {
     trigger: &'static str,
     within: Within,
     popup: Popup,
-    held: Held,
-    hides_at: Option<f64>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Held {
-    trigger: bool,
-    content: bool,
-    focus: bool,
-}
-
-impl Held {
-    fn any(self) -> bool {
-        self.trigger || self.content || self.focus
-    }
+    hold: Hold,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,7 +126,7 @@ impl TooltipGroup {
         match &self.stage {
             Stage::Idle => None,
             Stage::Waiting(waiting) => Some(waiting.due),
-            Stage::Shown(shown) => shown.hides_at,
+            Stage::Shown(shown) => shown.hold.hides_at(),
         }
     }
 
@@ -171,9 +151,11 @@ impl TooltipGroup {
                 if matches!(&self.stage, Stage::Waiting(waiting) if waiting.trigger == trigger) {
                     self.stage = Stage::Idle;
                 }
-                self.hold(trigger, now, |held| held.trigger = false);
+                self.hold(trigger, now, |held| held.pointer_on_trigger = false);
             }
-            (TipPart::Content, inside) => self.hold(trigger, now, |held| held.content = inside),
+            (TipPart::Content, inside) => {
+                self.hold(trigger, now, |held| held.pointer_on_content = inside)
+            }
         }
     }
 
@@ -192,10 +174,12 @@ impl TooltipGroup {
 
     pub(crate) fn focus_moved(&mut self, now: f64, out: &mut Vec<TipChange>) {
         if let Stage::Shown(shown) = &mut self.stage
-            && shown.held.focus
+            && shown.hold.held().focus
         {
-            shown.held.focus = false;
-            if !shown.held.any() {
+            shown
+                .hold
+                .set(|held| held.focus = false, now, self.policy.leave_grace);
+            if !shown.hold.held().any() {
                 self.hide(CloseReason::FocusOut, now, out);
             }
         }
@@ -257,13 +241,13 @@ impl TooltipGroup {
 
     pub(crate) fn tick(&mut self, now: f64, out: &mut Vec<TipChange>) {
         match &self.stage {
-            Stage::Waiting(waiting) if now >= waiting.due => {
+            Stage::Waiting(waiting) if waiting.is_due(now) => {
                 let Waiting {
                     trigger, within, ..
                 } = *waiting;
                 self.show(trigger, within, Opener::Hover, now, out);
             }
-            Stage::Shown(shown) if shown.hides_at.is_some_and(|due| now >= due) => {
+            Stage::Shown(shown) if shown.hold.is_due(now) => {
                 self.hide(CloseReason::HoverLeave, now, out)
             }
             _ => {}
@@ -317,19 +301,18 @@ impl TooltipGroup {
         let warm = self.warm(now);
         match &mut self.stage {
             Stage::Shown(shown) if shown.trigger == trigger => {
-                shown.held.trigger = true;
-                shown.hides_at = None;
+                shown.hold.set(
+                    |held| held.pointer_on_trigger = true,
+                    now,
+                    self.policy.leave_grace,
+                );
             }
             Stage::Shown(_) => self.show(trigger, within, Opener::Hover, now, out),
             Stage::Idle | Stage::Waiting(_) if warm => {
                 self.show(trigger, within, Opener::Hover, now, out)
             }
             Stage::Idle | Stage::Waiting(_) => {
-                self.stage = Stage::Waiting(Waiting {
-                    trigger,
-                    within,
-                    due: now + self.policy.delay,
-                });
+                self.stage = Stage::Waiting(Waiting::new(trigger, within, now, self.policy.delay));
             }
         }
     }
@@ -341,12 +324,7 @@ impl TooltipGroup {
         if shown.trigger != trigger {
             return;
         }
-        change(&mut shown.held);
-        shown.hides_at = match (shown.held.any(), shown.hides_at) {
-            (true, _) => None,
-            (false, None) => Some(now + self.policy.leave_grace),
-            (false, hides_at) => hides_at,
-        };
+        shown.hold.set(change, now, self.policy.leave_grace);
     }
 
     fn show(
@@ -361,9 +339,11 @@ impl TooltipGroup {
         if let Stage::Shown(shown) = &mut self.stage
             && shown.trigger == trigger
         {
-            shown.held.focus |= by_focus;
-            shown.held.trigger |= !by_focus;
-            shown.hides_at = None;
+            let change = |held: &mut Held| match by_focus {
+                true => held.focus = true,
+                false => held.pointer_on_trigger = true,
+            };
+            shown.hold.set(change, now, self.policy.leave_grace);
             return;
         }
         let instant = by_focus || self.warm(now) || matches!(self.stage, Stage::Shown(_));
@@ -374,12 +354,11 @@ impl TooltipGroup {
             trigger,
             within,
             popup,
-            held: Held {
-                trigger: !by_focus,
-                content: false,
+            hold: Hold::new(Held {
+                pointer_on_trigger: !by_focus,
+                pointer_on_content: false,
                 focus: by_focus,
-            },
-            hides_at: None,
+            }),
         });
         out.push(TipChange::Shown { trigger, instant });
     }
@@ -391,7 +370,7 @@ impl TooltipGroup {
         let Some(Change::Closed { opened_by, .. }) = shown.popup.apply(Input::Close(reason)) else {
             return;
         };
-        if shown.held.focus {
+        if shown.hold.held().focus {
             self.focus_spent_on = Some(shown.trigger);
         }
         out.push(TipChange::Hidden {
