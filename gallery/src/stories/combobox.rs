@@ -135,7 +135,12 @@ fn fruit(p: Pal) -> Combobox<ComboboxStory, Vec<Fruit>> {
         })
         .surface(move |_| look::surface(p).w(240.0))
         .group(|_| look::surface_group())
-        .row(move |_, r| look::any_row(p, r.kind, &r.label, r.selected, r.active, r.disabled))
+        .row(move |_, r| match r.kind {
+            RowKind::Choice => {
+                look::marked_row(p, &r.label, r.matched, r.selected, r.active, r.disabled)
+            }
+            kind => look::any_row(p, kind, &r.label, r.selected, r.active, r.disabled),
+        })
         .trigger_button(move |_, open| {
             row()
                 .w(28.0)
@@ -245,6 +250,30 @@ fn filtering_passes_over_headers(s: &ComboboxStory) -> Pattern {
     }))
 }
 
+fn fuzzy_ranks_within_groups(s: &ComboboxStory) -> Pattern {
+    let Pattern::Combobox(plain) = pattern(s) else {
+        unreachable!("the combobox's pattern")
+    };
+    Pattern::Combobox(Box::new(ComboboxPattern {
+        filtering: vec![
+            case("b", &["Banana", "Blueberry"], Some("2 results")),
+            case("an", &["Banana"], Some("1 result")),
+            case("ue", &["Blueberry", "Quince"], Some("2 results")),
+            case(
+                "e",
+                &["Pear", "Apple", "Quince", "Blueberry"],
+                Some("4 results"),
+            ),
+            case("pe", &["Pear", "Apple"], Some("2 results")),
+            case("berr", &["Blueberry"], Some("1 result")),
+            case("berry", &["Blueberry"], None),
+            case("pome", &[], Some("No results")),
+        ],
+        page_down_from_first: "Banana".into(),
+        ..*plain
+    }))
+}
+
 fn pattern(s: &ComboboxStory) -> Pattern {
     Pattern::Combobox(Box::new(ComboboxPattern {
         fixture: ComboboxFixture {
@@ -281,7 +310,6 @@ fn pattern(s: &ComboboxStory) -> Pattern {
             next_shown: "blueberry".into(),
         }),
         virtual_rows: false,
-        ranks_across_groups: matches!(s.config.filter, Filter::Fuzzy),
         page_down_from_first: "Cherry".into(),
     }))
 }
@@ -304,6 +332,22 @@ const INLINE: &[Step] = &[
     Step::key(Press::Text("l"), "bl completes the next"),
     Step::key(Press::Enter, "Enter commits the fruit the field spells"),
     Step::key(Press::Tab, "Tab leaves"),
+];
+
+const FUZZY_SCRIPT: &[Step] = &[
+    Step::key(Press::Tab, "Tab to the field"),
+    Step::key(
+        Press::Text("e"),
+        "e ranks Pear, Apple and Quince within Pome fruit, each e in bold",
+    ),
+    Step::key(Press::Backspace, "Backspace lists every row again"),
+    Step::key(
+        Press::Text("b"),
+        "b ranks Banana above the Berries group and drops the lines",
+    ),
+    Step::key(Press::Text("r"), "br marks the b and the first r after it"),
+    Step::key(Press::Down, "Down highlights Blueberry"),
+    Step::key(Press::Enter, "Enter commits it"),
 ];
 
 const GROUPED_SCRIPT: &[Step] = &[
@@ -357,6 +401,19 @@ pub static DEF: Def<ComboboxStory> = Def {
             start: "before",
             script: GROUPED_SCRIPT,
             pattern: Some(filtering_passes_over_headers),
+        },
+        Variant {
+            name: "Fuzzy",
+            apply: |s| {
+                let fuzzy = Config {
+                    filter: Filter::Fuzzy,
+                    ..STRICT
+                };
+                *s = over(GROUPED.into(), fuzzy)
+            },
+            start: "before",
+            script: FUZZY_SCRIPT,
+            pattern: Some(fuzzy_ranks_within_groups),
         },
     ],
 };

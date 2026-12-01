@@ -256,6 +256,23 @@ impl Bench {
             .collect()
     }
 
+    fn marked(&self) -> Vec<String> {
+        let view = self.combobox.presentation(&self.rows, &self.popup);
+        (0..view.len())
+            .map(|i| {
+                let label = self.rows[view.source_index(i)].label;
+                let mut out = String::new();
+                let mut at = 0;
+                for range in view.matched(i) {
+                    out += &label[at..range.start];
+                    out += &format!("[{}]", &label[range.clone()]);
+                    at = range.end;
+                }
+                out + &label[at..]
+            })
+            .collect()
+    }
+
     fn highlighted(&self) -> Option<Key> {
         let view = self.combobox.presentation(&self.rows, &self.popup);
         view.highlighted().map(|i| *view.key(i))
@@ -2257,18 +2274,90 @@ fn fuzzy_filtering_lists_the_best_match_first() {
     );
 }
 
+const COMMANDS: &str = "#Suggestions, Calendar, Search Emoji, !Calculator, ~Separator, \
+    #Settings menu, Profile, Change theme…, Settings";
+
 #[test]
-fn fuzzy_filtering_ranks_across_groups_and_lists_no_group_header_or_separator() {
-    const COMMANDS: &str = "#Suggestions, Calendar, Search Emoji, !Calculator, ~Separator, \
-        #Settings menu, Profile, Change theme…, Settings";
+fn fuzzy_filtering_ranks_the_groups_by_their_best_option_and_drops_the_separators() {
     let mut bench = Bench::new(FUZZY, COMMANDS, Value::Empty);
     bench.all(&[TypedTo("se")]);
     assert_eq!(
         bench.listed(),
-        ["Settings", "Search Emoji"],
-        "vercel's command data: the shorter prefix first, and no header or separator though \
-         each label matches"
+        ["Settings menu", "Settings", "Suggestions", "Search Emoji"],
+        "vercel's rankData: Settings (0.9225) beats Search Emoji (0.915), so its group moves \
+         up, and a move drops every separator"
     );
+}
+
+#[test]
+fn fuzzy_filtering_that_moves_no_group_keeps_the_separators() {
+    let mut bench = Bench::new(FUZZY, COMMANDS, Value::Empty);
+    bench.all(&[TypedTo("ca")]);
+    assert_eq!(
+        bench.listed(),
+        [
+            "Suggestions",
+            "Calendar",
+            "Calculator",
+            "Separator",
+            "Settings menu",
+            "Change theme…"
+        ],
+        "Calendar (0.9225) and Calculator (0.918) beat Change theme… (letters in order, 0.2)"
+    );
+}
+
+#[test]
+fn fuzzy_filtering_ranks_the_options_within_their_group() {
+    let mut bench = Bench::new(FUZZY, "#Tools, Grep, Git push, Gap", Value::Empty);
+    bench.all(&[TypedTo("gp")]);
+    assert_eq!(
+        bench.listed(),
+        ["Tools", "Git push", "Grep", "Gap"],
+        "two word starts, then one each, in the app's order"
+    );
+
+    let mut bench = Bench::new(FUZZY, "Bar, ~Line, #Berries, Banana, Blue", Value::Empty);
+    bench.all(&[TypedTo("b")]);
+    assert_eq!(
+        bench.listed(),
+        ["Bar", "Line", "Berries", "Blue", "Banana"],
+        "Bar (0.93) is no worse than the group's best, Blue (0.9225): nothing moves among \
+         the entries, so the separator stays"
+    );
+}
+
+#[test]
+fn fuzzy_filtering_lists_options_in_no_group_before_the_groups_once_anything_moves() {
+    let mut bench = Bench::new(FUZZY, "Bark, ~Line, #Berries, Banana, Bo", Value::Empty);
+    bench.all(&[TypedTo("b")]);
+    assert_eq!(
+        bench.listed(),
+        ["Bark", "Berries", "Bo", "Banana"],
+        "Bo (0.945) beats Bark (0.9225). Vercel lists Bark after the group, where a \
+         collection would read it as one of the group's options"
+    );
+
+    let mut bench = Bench::new(FUZZY, "#Berries, Bark, ~Line, Bo, Banana", Value::Empty);
+    bench.all(&[TypedTo("b")]);
+    assert_eq!(
+        bench.listed(),
+        ["Bo", "Banana", "Berries", "Bark"],
+        "Bo (0.945) beats the group's Bark (0.9225). Vercel lists Bo, the group, then \
+         Banana (0.915), which a collection would read as one of the group's options"
+    );
+}
+
+#[test]
+fn fuzzy_groups_that_score_the_same_keep_the_apps_order() {
+    for (spec, listed) in [
+        ("#One, Cab, #Two, Cad", ["One", "Cab", "Two", "Cad"]),
+        ("#One, Cad, #Two, Cab", ["One", "Cad", "Two", "Cab"]),
+    ] {
+        let mut bench = Bench::new(FUZZY, spec, Value::Empty);
+        bench.all(&[TypedTo("ca")]);
+        assert_eq!(bench.listed(), listed, "{spec}");
+    }
 }
 
 #[test]
@@ -2289,7 +2378,7 @@ fn fuzzy_text_of_only_spaces_lists_every_row_in_the_apps_order() {
     bench.all(&[TypedTo("  ")]);
     assert_eq!(bench.listed(), ["Fruit", "Fig", "Fence", "Banana"]);
     bench.all(&[TypedTo("  f")]);
-    assert_eq!(bench.listed(), ["Fig"]);
+    assert_eq!(bench.listed(), ["Fruit", "Fig"]);
     bench.all(&[DeletedTo("")]);
     assert_eq!(bench.listed(), ["Fruit", "Fig", "Fence", "Banana"]);
 }
@@ -2440,5 +2529,109 @@ fn a_group_header_or_a_separator_is_no_value() {
         let set = combobox.set_value(&rows, &popup, Value::Option(key));
         assert_eq!(set.err(), Some(InvalidValue::MissingOption(key)));
         assert_eq!(combobox.value().to_value(), Value::Option("Apple"));
+    }
+}
+
+#[test]
+fn contains_marks_the_first_place_the_text_appears_in_every_listed_option() {
+    let mut bench = Bench::new(STRICT, FRUIT, Value::Empty);
+    bench.all(&[TypedTo("an")]);
+    assert_eq!(
+        bench.marked(),
+        ["B[an]ana"],
+        "the first place, not the second"
+    );
+    bench.all(&[TypedTo("AP")]);
+    assert_eq!(
+        bench.marked(),
+        ["[Ap]ple", "[Ap]ricot"],
+        "case ignored, and a disabled option is marked too"
+    );
+    bench.all(&[TypedTo("e")]);
+    assert_eq!(bench.marked(), ["Appl[e]", "Blu[e]berry", "Ch[e]rry"]);
+}
+
+#[test]
+fn a_mark_covers_whole_characters_of_the_label() {
+    let spec = "Crème brûlée, \u{212A}elvin, İstanbul";
+    let mut bench = Bench::new(STRICT, spec, Value::Empty);
+    bench.all(&[TypedTo("BRÛL")]);
+    assert_eq!(
+        bench.marked(),
+        ["Crème [brûl]ée"],
+        "bytes 7..12: è and û take two bytes each"
+    );
+    bench.all(&[TypedTo("ke")]);
+    assert_eq!(
+        bench.marked(),
+        ["[\u{212A}e]lvin"],
+        "the Kelvin sign lowercases to a one-byte k and is marked as its three bytes"
+    );
+    bench.all(&[TypedTo("i")]);
+    assert_eq!(
+        bench.marked(),
+        ["\u{212A}elv[i]n", "[İ]stanbul"],
+        "İ lowercases to i and a combining dot, and the i marks all of İ"
+    );
+
+    let mut bench = Bench::new(FUZZY, "Crème brûlée, 🍐 Pear", Value::Empty);
+    bench.all(&[TypedTo("cbl")]);
+    assert_eq!(bench.marked(), ["[C]rème [b]rû[l]ée"]);
+    bench.all(&[TypedTo("pr")]);
+    assert_eq!(
+        bench.marked(),
+        ["🍐 [P]ea[r]"],
+        "an emoji is one character of four bytes"
+    );
+}
+
+#[test]
+fn fuzzy_marks_a_whole_match_at_a_word_start_or_each_letter_in_order() {
+    let mut bench = Bench::new(FUZZY, "Grep, Git push, Gap", Value::Empty);
+    bench.all(&[TypedTo("gp")]);
+    assert_eq!(
+        bench.marked(),
+        ["[G]it [p]ush", "[G]re[p]", "[G]a[p]"],
+        "vercel's matchRanges(\"Git push\", \"gp\", \"fuzzy\")"
+    );
+    bench.all(&[TypedTo("pu")]);
+    assert_eq!(bench.marked(), ["Git [pu]sh"]);
+    bench.all(&[TypedTo("gits")]);
+    assert_eq!(bench.marked(), ["[Git] pu[s]h"]);
+}
+
+#[test]
+fn nothing_is_marked_on_a_header_a_separator_or_while_no_text_filters() {
+    let spec = "#Berries, Blueberry, ~Line, Banana";
+    let mut bench = Bench::new(STRICT, spec, Value::Empty);
+    bench.all(&[TypedTo("b")]);
+    assert_eq!(
+        bench.marked(),
+        ["Berries", "[B]lueberry", "Line", "[B]anana"]
+    );
+    bench.all(&[TypedTo("  ")]);
+    assert_eq!(bench.marked(), ["Berries", "Blueberry", "Line", "Banana"]);
+    bench.all(&[ESCAPE, ALT_DOWN]);
+    assert_eq!(
+        bench.marked(),
+        ["Berries", "Blueberry", "Line", "Banana"],
+        "a reopened list filters by nothing"
+    );
+
+    let mut bench = Bench::new(FUZZY, spec, Value::Empty);
+    bench.all(&[TypedTo(" ")]);
+    assert_eq!(bench.marked(), ["Berries", "Blueberry", "Line", "Banana"]);
+}
+
+#[test]
+fn custom_and_off_mark_nothing_as_vercels_function_and_false_filters() {
+    fn starts_with(label: &str, query: &str) -> bool {
+        label.to_lowercase().starts_with(&query.to_lowercase())
+    }
+    for filter in [Filter::Custom(starts_with), Filter::Off] {
+        let config = Config { filter, ..STRICT };
+        let mut bench = Bench::new(config, "Banana, Blueberry", Value::Empty);
+        bench.all(&[TypedTo("b")]);
+        assert_eq!(bench.marked(), ["Banana", "Blueberry"], "{filter:?}");
     }
 }

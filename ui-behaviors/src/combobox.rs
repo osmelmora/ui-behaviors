@@ -89,7 +89,10 @@ impl<K: Clone> ValueRef<'_, K> {
 /// trails or doubles. Vercel hides a separator written as markup whenever the list filters;
 /// a [`Collection`] has no markup, so every separator follows the rule for data. Vercel also
 /// lists every row as written while the typed text is only spaces; here that text filters as
-/// any other does.
+/// any other does, except under [`Filter::Fuzzy`].
+///
+/// Each listed option carries the parts of its label the text matched, for the kit to mark
+/// ([`Presentation::matched`]).
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub enum Filter {
@@ -100,10 +103,19 @@ pub enum Filter {
     /// prefix matching.
     Custom(fn(label: &str, query: &str) -> bool),
     /// The label holds the typed text's characters in order, ignoring case as
-    /// [`Filter::Contains`] does. Listed options are ranked by [`fuzzy::score`], best first,
-    /// and options that score the same keep the app's order. While the text holds more than
-    /// spaces, no group header or separator is listed. Vercel keeps the groups instead. It ranks
-    /// the options within each group, and the groups by their best option.
+    /// [`Filter::Contains`] does. Listed options are ranked by [`fuzzy::score`] as vercel's
+    /// `rankData` ranks them. A group's options are listed best first under its header. Each
+    /// group and each option in no group is an entry, ranked by its best option, best first.
+    /// Options and entries that score the same keep the app's order. When no entry scores
+    /// better than the one before it in the app's order, the entries keep that order and the
+    /// separators follow the rule above. Otherwise no separator is listed. Text of only spaces
+    /// lists every row as written.
+    ///
+    /// Vercel ranks an option in no group among the groups. Here, once ranking moves an entry,
+    /// the options in no group come before every group, ranked among themselves. A
+    /// [`Collection`] ends a group only at a separator or the next header, and ranking drops
+    /// the separators, so an option in no group listed after a group would read as one of its
+    /// options.
     Fuzzy,
     /// The app filters its own rows from [`Combobox::filter_query`]: every row is listed, its
     /// group headers and separators as the app leaves them.
@@ -608,11 +620,12 @@ struct Listed<K> {
     key: K,
     disabled: bool,
     kind: RowKind,
+    matched: Vec<Range<usize>>,
 }
 
 /// The rows listed for the text as it stands, read off the rows once for one view or one input:
 /// the options [`Filter`] keeps, in the app's order with the group headers and separators that
-/// go with them, or ranked by [`Filter::Fuzzy`].
+/// go with them, or ranked by [`Filter::Fuzzy`], and the parts of each label the text matched.
 #[derive(Clone, Debug)]
 pub struct Presentation<K> {
     listed: Vec<Listed<K>>,
@@ -657,6 +670,20 @@ impl<K: Clone + Eq + Hash + Debug> Presentation<K> {
     /// chosen.
     pub fn disabled(&self, index: usize) -> bool {
         self.listed[index].disabled
+    }
+
+    /// The parts of listed row `index`'s label that the typed text matched, for the kit to
+    /// mark: byte ranges in order on character boundaries, with neighbors joined.
+    /// [`Filter::Contains`] marks the first place the text appears, ignoring case, and
+    /// [`Filter::Fuzzy`] marks what [`fuzzy::ranges`] gives. Vercel marks the same for its
+    /// `"contains"` and `"fuzzy"` filters, and nothing for a filter function or none, so
+    /// [`Filter::Custom`] and [`Filter::Off`] mark nothing. Empty too for a group header and a
+    /// separator, and while the text that filters is empty or only spaces.
+    ///
+    /// The ranges are found once per listed option each time the rows are read, at the cost of
+    /// the filter's own match: O(text × label) characters.
+    pub fn matched(&self, index: usize) -> &[Range<usize>] {
+        &self.listed[index].matched
     }
 
     /// Where the row holding `key` is listed.
@@ -1307,47 +1334,35 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
 
     fn scan<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Presentation<K> {
         let query = self.filter_query();
-        let folded = fold(query.trim());
-        let lists = |label: &str| match self.filter {
-            Filter::Contains => fold(label).contains(&folded),
-            Filter::Custom(matches) => matches(label, query),
-            Filter::Fuzzy | Filter::Off => true,
-        };
-        let row = |source| Listed {
+        let row = |source, matched| Listed {
             source,
             key: rows.key(source),
             disabled: rows.disabled(source),
             kind: rows.row_kind(source),
+            matched,
         };
-        let listed: Vec<Listed<K>> = if matches!(self.filter, Filter::Fuzzy) && !folded.is_empty() {
-            let mut ranked: Vec<(f64, usize)> = (0..rows.len())
-                .filter(|&source| rows.row_kind(source) == RowKind::Choice)
-                .filter_map(|source| Some((fuzzy::score(&rows.label(source), query)?, source)))
-                .collect();
-            ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
-            ranked.into_iter().map(|(_, source)| row(source)).collect()
-        } else {
-            let filters = !query.is_empty() && !matches!(self.filter, Filter::Fuzzy | Filter::Off);
-            let mut listed = Vec::new();
-            let (mut header_awaiting_option, mut separator_awaiting_option) = (None, None);
-            for source in 0..rows.len() {
-                match rows.row_kind(source) {
-                    _ if !filters => listed.push(row(source)),
-                    RowKind::Separator => {
-                        header_awaiting_option = None;
-                        separator_awaiting_option = Some(source);
+        let listed: Vec<Listed<K>> = match self.filter.filters(query) {
+            false => (0..rows.len())
+                .map(|source| row(source, Vec::new()))
+                .collect(),
+            true => {
+                let marks = |source| self.filter.marks(&rows.label(source), query);
+                let mut listed = Vec::new();
+                for entry in listed_entries(rows, self.filter, query) {
+                    listed.extend(entry.separator.map(|source| row(source, Vec::new())));
+                    match entry.rows {
+                        EntryRows::OptionInNoGroup(source) => {
+                            listed.push(row(source, marks(source)));
+                        }
+                        EntryRows::Group { header, options } => {
+                            listed.push(row(header, Vec::new()));
+                            let options = options.into_iter();
+                            listed.extend(options.map(|source| row(source, marks(source))));
+                        }
                     }
-                    RowKind::GroupHeader => header_awaiting_option = Some(source),
-                    RowKind::Choice if lists(&rows.label(source)) => {
-                        let separator = separator_awaiting_option.take();
-                        let separator = separator.filter(|_| !listed.is_empty());
-                        let header = header_awaiting_option.take();
-                        listed.extend(separator.into_iter().chain(header).chain([source]).map(row));
-                    }
-                    RowKind::Choice => {}
                 }
+                listed
             }
-            listed
         };
         let by_key = listed
             .iter()
@@ -1360,6 +1375,115 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
             open: false,
             highlighted: None,
             selected: None,
+        }
+    }
+}
+
+struct Entry {
+    best: f64,
+    separator: Option<usize>,
+    rows: EntryRows,
+}
+
+enum EntryRows {
+    OptionInNoGroup(usize),
+    Group { header: usize, options: Vec<usize> },
+}
+
+#[derive(Default)]
+struct Entries {
+    kept: Vec<Entry>,
+    separator_awaiting_entry: Option<usize>,
+}
+
+impl Entries {
+    fn keep(&mut self, best: f64, rows: EntryRows) {
+        let separator = self.separator_awaiting_entry.take();
+        let separator = separator.filter(|_| !self.kept.is_empty());
+        self.kept.push(Entry {
+            best,
+            separator,
+            rows,
+        });
+    }
+
+    fn keep_group(&mut self, header: usize, mut options: Vec<(f64, usize)>) {
+        options.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let Some(&(best, _)) = options.first() else {
+            return;
+        };
+        let options = options.into_iter().map(|(_, source)| source).collect();
+        self.keep(best, EntryRows::Group { header, options });
+    }
+}
+
+fn an_entry_beats_the_one_before(entries: &[Entry]) -> bool {
+    entries.windows(2).any(|pair| pair[1].best > pair[0].best)
+}
+
+fn listed_entries<C: Collection + ?Sized>(rows: &C, filter: Filter, query: &str) -> Vec<Entry> {
+    let folded = fold(query.trim());
+    let mut entries = Entries::default();
+    let mut group: Option<(usize, Vec<(f64, usize)>)> = None;
+    for source in 0..rows.len() {
+        let kind = rows.row_kind(source);
+        if kind != RowKind::Choice
+            && let Some((header, options)) = group.take()
+        {
+            entries.keep_group(header, options);
+        }
+        match kind {
+            RowKind::Separator => entries.separator_awaiting_entry = Some(source),
+            RowKind::GroupHeader => group = Some((source, Vec::new())),
+            RowKind::Choice => {
+                let Some(score) = filter.score(&rows.label(source), query, &folded) else {
+                    continue;
+                };
+                match &mut group {
+                    Some((_, options)) => options.push((score, source)),
+                    None => entries.keep(score, EntryRows::OptionInNoGroup(source)),
+                }
+            }
+        }
+    }
+    if let Some((header, options)) = group {
+        entries.keep_group(header, options);
+    }
+    let mut entries = entries.kept;
+    if an_entry_beats_the_one_before(&entries) {
+        entries.iter_mut().for_each(|entry| entry.separator = None);
+        let in_a_group = |entry: &Entry| matches!(entry.rows, EntryRows::Group { .. });
+        entries.sort_by(|a, b| {
+            let grouped = in_a_group(a).cmp(&in_a_group(b));
+            grouped.then(b.best.total_cmp(&a.best))
+        });
+    }
+    entries
+}
+
+impl Filter {
+    fn filters(self, query: &str) -> bool {
+        match self {
+            Filter::Contains | Filter::Custom(_) => !query.is_empty(),
+            Filter::Fuzzy => !query.trim().is_empty(),
+            Filter::Off => false,
+        }
+    }
+
+    fn score(self, label: &str, query: &str, folded: &str) -> Option<f64> {
+        match self {
+            Filter::Contains => fold(label).contains(folded).then_some(1.0),
+            Filter::Custom(matches) => matches(label, query).then_some(1.0),
+            Filter::Fuzzy => fuzzy::score(label, query),
+            Filter::Off => Some(1.0),
+        }
+    }
+
+    fn marks(self, label: &str, query: &str) -> Vec<Range<usize>> {
+        match self {
+            Filter::Contains => fuzzy::contained(label, query),
+            Filter::Fuzzy => fuzzy::ranges(label, query),
+            Filter::Custom(_) | Filter::Off => Vec::new(),
         }
     }
 }

@@ -271,6 +271,7 @@ where
                 selected: select.is_value(rows, i),
                 active: active == Some(i),
                 disabled: rows.disabled(i),
+                matched: &[],
             };
             let visuals = (self.render)(s, &view);
             let row = match view.kind {
