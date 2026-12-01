@@ -44,8 +44,10 @@ impl Default for Placement {
 pub struct TriggerView<'a> {
     /// The name given to the widget's `view`. The adapter sets it as the trigger's accessible name.
     pub name: &'a str,
-    /// A select's value label, a disabled option's too. `None` for a menu button, or a select
-    /// with no value or one whose row is gone.
+    /// A select's value label, a disabled option's too. A multiple select's is every value's
+    /// label in order, joined as [`Select::max_labels`](crate::Select::max_labels) says, and a
+    /// value whose label the select never saw shows its key's text. `None` for a menu button, a
+    /// select with no value, or a single select whose value's row is gone.
     pub value: Option<Cow<'a, str>>,
     /// The popup is open.
     pub open: bool,

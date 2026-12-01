@@ -47,6 +47,7 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Inputs/Select", "Coffee", Pass),
     ("Inputs/Select", "Sold out value", Pass),
     ("Inputs/Select", "Grouped", Pass),
+    ("Inputs/Select", "Multiple", Pass),
     ("Inputs/Radio group", "Delivery", Pass),
     ("Inputs/Radio group", "Right to left", Pass),
     ("Inputs/Segmented control", "Horizontal", Pass),

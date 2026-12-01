@@ -25,7 +25,8 @@ pub struct RowView<'a, K> {
     /// [crate docs](crate#group-headers-and-separators) say.
     pub kind: RowKind,
     /// The row is selected. In a [`Select`](crate::Select) or a [`Combobox`](crate::Combobox), it
-    /// holds the value. Never for a group header or a separator.
+    /// holds the value, or one of a multiple select's values. Never for a group header or a
+    /// separator.
     pub selected: bool,
     /// Virtual mode: this row is the active descendant; paint it. Native mode: always `false`,
     /// since Rune focuses the row itself and paints its focus ring. In a [`Select`](crate::Select)

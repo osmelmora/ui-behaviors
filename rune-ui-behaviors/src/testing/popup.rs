@@ -3,7 +3,8 @@ use serde_json::Value;
 
 use super::{
     ExpectedOption, FRAME, Headers, LISTBOX, OPTION, PAUSE, PatternError, PatternReport,
-    SETTLE_FRAMES, TypeaheadStep, actions, all, group_rows, named, rows_at, states, with_parents,
+    SETTLE_FRAMES, TypeaheadStep, actions, all, group_rows, named, new_words, rows_at, said,
+    states, with_parents,
 };
 
 const COMBOBOX: &str = "combo-box";
@@ -52,6 +53,8 @@ pub struct PopupFixture {
     pub outside_key: String,
     /// An element whose accessible name is the app's callback log, one line per call: the new
     /// value's option name for a select's change, the item's name for a menu's activation.
+    /// Lines end at `\n` or `\r\n`, and no line break follows the last one, so a last empty
+    /// line is a call: the change that left a multiple select no values.
     pub log_key: String,
 }
 
@@ -65,8 +68,20 @@ pub struct SelectPattern {
     /// as a `group` around its options.
     pub options: Vec<ExpectedOption>,
     /// The value at the start, by option name: the trigger's accessibility value. May name a
-    /// disabled option.
+    /// disabled option. `None` for a multiple select.
     pub value: Option<String>,
+    /// `Some` for a multiple select, with its values at the start, by option name, in the order
+    /// chosen. It may name a disabled option, or none. The list says
+    /// `multiselectable` and every option holding a value reads `selected`. The trigger's value
+    /// is the values' names in order, joined with ", ", as the adapter shows them without
+    /// [`max_labels`](crate::Select::max_labels). A change logs one line, every value's name
+    /// in order joined with ", ".
+    ///
+    /// Enter, Space and a press toggle an option, a new value going last, and the list stays
+    /// open with focus on that option. A toggle announces nothing. Alt+Up closes without
+    /// toggling, and typing on the closed trigger changes nothing, as vercel's select with
+    /// `multiple` does. `closed_typeahead` is then empty.
+    pub multiple: Option<Vec<String>>,
     /// A disabled select: it shows its value, is no Tab stop and can't open. Nothing else is
     /// checked.
     pub disabled: bool,
@@ -76,6 +91,9 @@ pub struct SelectPattern {
     /// Typing in the open list, from its first enabled option: each step's `expect` is the
     /// highlighted option, and the value stays.
     pub open_typeahead: Vec<TypeaheadStep>,
+    /// The option PageDown in the open list reaches from the first enabled one. PageUp from it
+    /// goes back to the first.
+    pub page_down_from_first: String,
 }
 
 /// A menu button with at least two items, the first and last enabled, and no submenu items:
@@ -131,16 +149,33 @@ pub(super) fn check_select<S: 'static>(
     rt: &mut Runtime<S>,
     p: &SelectPattern,
 ) -> Result<PatternReport, PatternError> {
-    let value = p.value.as_deref().map(|name| {
+    let index = |name: &str| {
         p.options
             .iter()
             .position(|o| o.name == name)
             .unwrap_or_else(|| panic!("fixture has no option named {name}"))
-    });
+    };
+    let held = match &p.multiple {
+        None => Held::One(p.value.as_deref().map(index)),
+        Some(values) => {
+            let fixture = |observed: &str| PatternError::Assertion {
+                step: "fixture: a multiple select pattern".into(),
+                expected: "no `value` and no `closed_typeahead`".into(),
+                observed: observed.into(),
+            };
+            if p.value.is_some() {
+                return Err(fixture("a `value`"));
+            }
+            if !p.closed_typeahead.is_empty() {
+                return Err(fixture("`closed_typeahead` steps"));
+            }
+            Held::Many(values.iter().map(|name| index(name)).collect())
+        }
+    };
     let mut check = SelectCheck {
         d: Driver::new(rt, &p.fixture, COMBOBOX, LISTBOX),
         p,
-        value,
+        held,
     };
     check.run()?;
     check.d.report.result()
@@ -336,6 +371,11 @@ impl<'a, S: 'static> Driver<'a, S> {
         let f = self.fixture;
         let trigger = self.keyed(step, &tree, &f.trigger_key)?;
         self.check(
+            &format!("{step}: trigger role"),
+            self.trigger_role,
+            trigger["role"].as_str().unwrap_or_default(),
+        )?;
+        self.check(
             &format!("{step}: trigger is expanded"),
             true,
             states(trigger).contains(&"expanded"),
@@ -427,16 +467,12 @@ impl<'a, S: 'static> Driver<'a, S> {
     fn logged(&mut self, step: &str, tree: &Value) -> Result<(), PatternError> {
         let f = self.fixture;
         let node = self.keyed(step, tree, &f.log_key)?;
-        let lines: Vec<String> = node["name"]
-            .as_str()
-            .unwrap_or_default()
-            .lines()
-            .map(String::from)
-            .collect();
+        let observed = log_lines(node["name"].as_str().unwrap_or_default());
+        let expected = log_lines(&self.log.join("\n"));
         self.check(
             &format!("{step}: the app's callback log"),
-            self.log.clone(),
-            lines,
+            expected,
+            observed,
         )
     }
 
@@ -511,15 +547,27 @@ impl<'a, S: 'static> Driver<'a, S> {
     }
 }
 
+// `str::lines` would drop a last empty line, the call that left a multiple select no values.
+fn log_lines(log: &str) -> Vec<String> {
+    (log.split('\n'))
+        .map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned())
+        .collect()
+}
+
 struct Neighbor {
     option: usize,
     arrow: Key,
 }
 
+enum Held {
+    One(Option<usize>),
+    Many(Vec<usize>),
+}
+
 struct SelectCheck<'a, S: 'static> {
     d: Driver<'a, S>,
     p: &'a SelectPattern,
-    value: Option<usize>,
+    held: Held,
 }
 
 impl<'a, S: 'static> SelectCheck<'a, S> {
@@ -536,10 +584,16 @@ impl<'a, S: 'static> SelectCheck<'a, S> {
             return self.cannot_open(&tree);
         }
         self.d.tab_stop()?;
-        self.closed_typeahead()?;
+        match self.held {
+            Held::One(_) => self.closed_typeahead()?,
+            Held::Many(_) => self.closed_typing_changes_nothing()?,
+        }
         self.opening_keys()?;
         self.structure_and_navigation()?;
-        self.choosing()?;
+        match self.held {
+            Held::One(_) => self.choosing()?,
+            Held::Many(_) => self.toggling()?,
+        }
         self.d.focus_trigger();
         let away = self.beside(self.landing());
         let p = self.p;
@@ -555,7 +609,10 @@ impl<'a, S: 'static> SelectCheck<'a, S> {
             )
         })?;
         self.closed("after Tab closed the list")?;
-        self.pointer()
+        match self.held {
+            Held::One(_) => self.pointer(),
+            Held::Many(_) => self.pointer_toggles(),
+        }
     }
 
     fn name(&self, i: usize) -> &'a str {
@@ -578,9 +635,67 @@ impl<'a, S: 'static> SelectCheck<'a, S> {
     }
 
     fn landing(&self) -> usize {
-        self.value
-            .filter(|&i| self.p.options[i].enabled)
-            .unwrap_or(self.enabled()[0])
+        let value = match &self.held {
+            Held::One(value) => value.filter(|&i| self.p.options[i].enabled),
+            Held::Many(_) => self.enabled().into_iter().find(|&i| self.holds(i)),
+        };
+        value.unwrap_or(self.enabled()[0])
+    }
+
+    fn holds(&self, i: usize) -> bool {
+        match &self.held {
+            Held::One(value) => *value == Some(i),
+            Held::Many(values) => values.contains(&i),
+        }
+    }
+
+    fn shown(&self) -> Option<String> {
+        match &self.held {
+            Held::One(value) => value.map(|i| self.name(i).to_owned()),
+            Held::Many(values) if values.is_empty() => None,
+            Held::Many(values) => {
+                let names: Vec<&str> = values.iter().map(|&i| self.name(i)).collect();
+                Some(names.join(", "))
+            }
+        }
+    }
+
+    fn selected_names(&self) -> Vec<&'a str> {
+        (0..self.p.options.len())
+            .filter(|&i| self.holds(i))
+            .map(|i| self.name(i))
+            .collect()
+    }
+
+    fn toggle(&mut self, i: usize) {
+        let Held::Many(values) = &mut self.held else {
+            unreachable!("only a multiple select toggles")
+        };
+        match values.iter().position(|&v| v == i) {
+            Some(at) => {
+                values.remove(at);
+            }
+            None => values.push(i),
+        }
+    }
+
+    fn check_toggle(
+        &mut self,
+        step: &str,
+        i: usize,
+        ring: bool,
+        act: impl FnOnce(&mut Driver<'a, S>),
+    ) -> Result<(), PatternError> {
+        let before = said(&self.d.rt.accessibility_json());
+        act(&mut self.d);
+        self.toggle(i);
+        self.d.log.push(self.shown().unwrap_or_default());
+        let tree = self.open(step, i, ring)?;
+        self.d.check(
+            &format!("{step}: announced"),
+            None,
+            new_words(said(&tree), &before),
+        )
     }
 
     fn beside(&self, from: usize) -> Neighbor {
@@ -606,28 +721,52 @@ impl<'a, S: 'static> SelectCheck<'a, S> {
         let trigger = self.d.keyed(step, &tree, &self.p.fixture.trigger_key)?;
         self.d.check(
             &format!("{step}: the trigger shows the value"),
-            self.value.map(|i| self.name(i)),
+            self.shown().as_deref(),
             trigger["value"].as_str(),
         )?;
         Ok(tree)
     }
 
     fn open(&mut self, step: &str, at: usize, ring: bool) -> Result<Value, PatternError> {
-        let tree = self.d.open(step)?;
+        let tree = self.opened(step)?;
         self.d.focused_item(step, &tree, self.name(at), ring)?;
-        self.rows(step, self.d.popups(&tree)[0])?;
-        let selected: Vec<&str> = all(self.d.popups(&tree)[0], |n| n["role"] == OPTION)
-            .into_iter()
-            .filter(|o| states(o).contains(&"selected"))
-            .filter_map(|o| o["name"].as_str())
-            .collect();
+        Ok(tree)
+    }
+
+    fn opened(&mut self, step: &str) -> Result<Value, PatternError> {
+        let tree = self.d.open(step)?;
+        let trigger = self.d.keyed(step, &tree, &self.p.fixture.trigger_key)?;
+        self.d.check(
+            &format!("{step}: the trigger shows the value"),
+            self.shown().as_deref(),
+            trigger["value"].as_str(),
+        )?;
+        let list = self.d.popups(&tree)[0];
+        self.rows(step, list)?;
+        self.d.check(
+            &format!("{step}: listbox multiselectable"),
+            matches!(self.held, Held::Many(_)),
+            states(list).contains(&"multiselectable"),
+        )?;
+        let options = all(list, |n| n["role"] == OPTION);
+        let reading = |state: fn(&[&str]) -> bool| -> Vec<&str> {
+            (options.iter())
+                .filter(|o| state(&states(o)))
+                .filter_map(|o| o["name"].as_str())
+                .collect()
+        };
         self.d.check(
             &format!("{step}: selected options"),
-            self.value
-                .map(|i| self.name(i))
-                .into_iter()
-                .collect::<Vec<_>>(),
-            selected,
+            self.selected_names(),
+            reading(|states| states.contains(&"selected")),
+        )?;
+        let checkable = reading(|states| {
+            (states.iter()).any(|state| ["checked", "unchecked", "mixed"].contains(state))
+        });
+        self.d.check(
+            &format!("{step}: options reading a checked state"),
+            Vec::<&str>::new(),
+            checkable,
         )?;
         Ok(tree)
     }
@@ -681,8 +820,8 @@ impl<'a, S: 'static> SelectCheck<'a, S> {
             }
             self.d.press(Key::Text(step.text.clone()), PLAIN);
             let to = self.index(&step.expect);
-            if self.value != Some(to) {
-                self.value = Some(to);
+            if !self.holds(to) {
+                self.held = Held::One(Some(to));
                 self.d.log.push(step.expect.clone());
             }
             let label = format!("typing {:?} on the closed trigger", step.text);
@@ -750,7 +889,7 @@ impl<'a, S: 'static> SelectCheck<'a, S> {
             )?;
             self.d.check(
                 &format!("{name}: selected state"),
-                if self.value == Some(i) {
+                if self.holds(i) {
                     "selected"
                 } else {
                     "unselected"
@@ -776,6 +915,12 @@ impl<'a, S: 'static> SelectCheck<'a, S> {
                 enabled[enabled.len() - 2],
             ),
             ("Home", Key::Home, first),
+            (
+                "PageDown from the first",
+                Key::PageDown,
+                self.index(&self.p.page_down_from_first),
+            ),
+            ("PageUp back to the first", Key::PageUp, first),
         ];
         for (step, key, at) in moves {
             self.d.press(key, PLAIN);
@@ -808,7 +953,7 @@ impl<'a, S: 'static> SelectCheck<'a, S> {
             self.d.press(arrow, PLAIN);
             self.open(&format!("before {name} chooses"), to, true)?;
             self.d.press(key, mods);
-            self.value = Some(to);
+            self.held = Held::One(Some(to));
             self.d.log.push(self.name(to).to_owned());
             let step = format!("{name} chooses the highlighted option");
             let tree = self.closed(&step)?;
@@ -848,15 +993,98 @@ impl<'a, S: 'static> SelectCheck<'a, S> {
             let selected = all(&tree, |n| states(n).contains(&"selected")).len();
             self.d.check(
                 &format!("{step}: the value's option is still the selected one"),
-                usize::from(self.value.is_some()),
+                self.selected_names().len(),
                 selected,
             )?;
         }
         let to = self.beside(self.landing()).option;
         self.d.click(&option(self.name(to)));
-        self.value = Some(to);
+        self.held = Held::One(Some(to));
         self.d.log.push(self.name(to).to_owned());
         self.closed("a press on an option chooses it")?;
+        Ok(())
+    }
+
+    fn closed_typing_changes_nothing(&mut self) -> Result<(), PatternError> {
+        self.d.focus_trigger();
+        let letter: String = self.name(self.enabled()[0]).chars().take(1).collect();
+        self.d.press(Key::Text(letter.clone()), PLAIN);
+        let step = format!("typing {letter:?} on a multiple select's closed trigger");
+        let tree = self.closed(&step)?;
+        self.d.focused_trigger(&step, &tree, true)
+    }
+
+    fn toggling(&mut self) -> Result<(), PatternError> {
+        let keys = [("Enter", Key::Enter), ("Space", Key::Text(" ".into()))];
+        for (name, key) in keys {
+            let from = self.landing();
+            let Neighbor { option: to, arrow } = self.beside(from);
+            let back = if arrow == Key::Down {
+                Key::Up
+            } else {
+                Key::Down
+            };
+            self.d.focus_trigger();
+            self.d.press(Key::Down, PLAIN);
+            self.open(&format!("{name}: the list opens"), from, true)?;
+            self.d.press(arrow, PLAIN);
+            self.open(&format!("{name}: on the option beside"), to, true)?;
+            let step = format!("{name} toggles {}", self.name(to));
+            self.check_toggle(&step, to, true, |d| d.press(key.clone(), PLAIN))?;
+            self.d.press(back, PLAIN);
+            self.open(&format!("{name}: back on {}", self.name(from)), from, true)?;
+            let step = format!("{name} toggles {}", self.name(from));
+            self.check_toggle(&step, from, true, |d| d.press(key, PLAIN))?;
+            self.d.press(Key::Escape, PLAIN);
+            let step = format!("Escape after {name} toggled");
+            let tree = self.closed(&step)?;
+            self.d.focused_trigger(&step, &tree, true)?;
+        }
+        let Neighbor { option: to, arrow } = self.beside(self.landing());
+        self.d.focus_trigger();
+        self.d.press(Key::Down, PLAIN);
+        self.d.press(arrow, PLAIN);
+        self.open("before Alt+Up", to, true)?;
+        self.d.press(Key::Up, ALT);
+        let step = "Alt+Up closes without toggling";
+        let tree = self.closed(step)?;
+        self.d.focused_trigger(step, &tree, true)
+    }
+
+    fn pointer_toggles(&mut self) -> Result<(), PatternError> {
+        let closed = self.closed("before the pointer")?;
+        let trigger = self
+            .d
+            .keyed("before the pointer", &closed, &self.p.fixture.trigger_key)?
+            .clone();
+        self.d.click(&trigger);
+        self.open("a press on the trigger opens", self.landing(), false)?;
+        self.d.outside_press(&closed)?;
+        self.closed("after the presses outside")?;
+
+        self.d.click(&trigger);
+        let from = self.landing();
+        let tree = self.open("a press on the trigger opens again", from, false)?;
+        let option = |tree: &Value, name: &str| {
+            all(tree, |n| n["role"] == OPTION)
+                .into_iter()
+                .find(|o| o["name"] == name)
+                .cloned()
+                .unwrap_or_else(|| panic!("no option named {name}"))
+        };
+        if let Some(disabled) = (0..self.p.options.len()).find(|&i| !self.p.options[i].enabled) {
+            self.d.click(&option(&tree, self.name(disabled)));
+            self.opened("a press on a disabled option")?;
+        }
+        let to = self.beside(from).option;
+        for at in [to, from] {
+            let tree = self.opened("before a press on an option")?;
+            let pressed = option(&tree, self.name(at));
+            let step = format!("a press toggles {}", self.name(at));
+            self.check_toggle(&step, at, false, |d| d.click(&pressed))?;
+        }
+        self.d.press(Key::Escape, PLAIN);
+        self.closed("Escape after the presses toggled")?;
         Ok(())
     }
 }
@@ -1130,5 +1358,17 @@ impl<'a, S: 'static> MenuCheck<'a, S> {
             let tree = self.d.open(&step)?;
             self.structure(&step, &tree)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::log_lines;
+
+    #[test]
+    fn a_log_reads_one_call_per_line_and_a_last_empty_line_as_a_call() {
+        assert_eq!(log_lines("Cut\r\nHidden\nWrap"), ["Cut", "Hidden", "Wrap"]);
+        assert_eq!(log_lines("Apple\n"), ["Apple", ""]);
+        assert_eq!(log_lines("Apple\r\n"), ["Apple", ""]);
     }
 }

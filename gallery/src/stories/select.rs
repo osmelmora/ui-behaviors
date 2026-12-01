@@ -72,11 +72,16 @@ pub struct SelectStory {
     overlays: Overlays,
     drinks: Vec<Drink>,
     coffee: ui_behaviors::Select<&'static str>,
-    /// The value at the start.
-    value: Option<&'static str>,
-    log: Vec<&'static str>,
+    start: Start,
+    log: Vec<String>,
     outside: usize,
     slot: Slot,
+}
+
+#[derive(Clone, Copy)]
+enum Start {
+    One(Option<&'static str>),
+    Many(&'static [&'static str]),
 }
 
 staged!(SelectStory);
@@ -102,10 +107,18 @@ fn starting_on(value: Option<&'static str>) -> SelectStory {
         overlays: Overlays::new(),
         drinks: drinks(),
         coffee: ui_behaviors::Select::new(value),
-        value,
+        start: Start::One(value),
         log: Vec::new(),
         outside: 0,
         slot: Slot::default(),
+    }
+}
+
+fn several(values: &'static [&'static str]) -> SelectStory {
+    SelectStory {
+        coffee: ui_behaviors::Select::multiple(values.iter().copied()),
+        start: Start::Many(values),
+        ..starting_on(None)
     }
 }
 
@@ -123,19 +136,36 @@ fn coffee(p: Pal) -> Select<SelectStory, Vec<Drink>> {
         .row(move |_, r| look::any_row(p, r.kind, &r.label, r.selected, false, r.disabled))
         .highlight(look::highlight(p))
         .transition(Transition::none())
-        .on_change(|s: &mut SelectStory, value, _: &mut Tx| s.log.push(value))
+        .on_change(|s: &mut SelectStory, value, _: &mut Tx| s.log.push(value.to_owned()))
+        .on_values_change(|s: &mut SelectStory, values, _: &mut Tx| s.log.push(values.join(", ")))
 }
 
 fn view(s: &SelectStory, cx: &mut Cx<SelectStory>) -> El {
     let p = look::pal(cx);
     let mut layer = Layer::new(WINDOW, s);
     let select = coffee(p).view(s, cx, "Coffee", &mut layer);
-    let page = look::page(p, "Select", "Enter, Space or an arrow opens the list. Typing on the closed trigger picks without opening. Cortado is sold out.")
-        .child(row().child(look::outside(p, s.outside, |s: &mut SelectStory| s.outside += 1)))
+    let about = if s.coffee.is_multiple() {
+        "Enter, Space or an arrow opens the list. Enter, Space or a press adds or removes a drink, and the list stays open. Cortado is sold out."
+    } else {
+        "Enter, Space or an arrow opens the list. Typing on the closed trigger picks without opening. Cortado is sold out."
+    };
+    let log: Vec<&str> = s.log.iter().map(String::as_str).collect();
+    let page = look::page(p, "Select", about)
+        .child(
+            row().child(look::outside(p, s.outside, |s: &mut SelectStory| {
+                s.outside += 1
+            })),
+        )
         .child(row().child(look::stop::<SelectStory>(p, "before", "Before")))
-        .child(row().gap(10.0).center_y().child(look::label(p, "Coffee")).child(select))
+        .child(
+            row()
+                .gap(10.0)
+                .center_y()
+                .child(look::label(p, "Coffee"))
+                .child(select),
+        )
         .child(row().child(look::stop::<SelectStory>(p, "after", "After")))
-        .child(look::log(p, "log", "Changes", &s.log));
+        .child(look::log(p, "log", "Changes", &log));
     layer
         .mount(page)
         .unwrap_or_else(|error| text(error.to_string()).key("mount-error"))
@@ -188,6 +218,23 @@ fn typeahead_passes_over_headers(s: &SelectStory) -> Pattern {
 }
 
 fn pattern(s: &SelectStory) -> Pattern {
+    let (value, multiple, closed_typeahead) = match s.start {
+        Start::One(value) => (
+            value.map(str::to_owned),
+            None,
+            vec![
+                typed("m", false, "Macchiato"),
+                typed("m", false, "Mocha"),
+                typed("e", true, "Espresso"),
+                typed("a", true, "Americano"),
+            ],
+        ),
+        Start::Many(values) => (
+            None,
+            Some(values.iter().map(|&v| v.to_owned()).collect()),
+            Vec::new(),
+        ),
+    };
     Pattern::Select(SelectPattern {
         fixture: PopupFixture {
             trigger_key: "coffee".into(),
@@ -198,20 +245,17 @@ fn pattern(s: &SelectStory) -> Pattern {
             log_key: "log".into(),
         },
         options: options(&s.drinks),
-        value: s.value.map(str::to_owned),
+        value,
+        multiple,
         disabled: false,
-        closed_typeahead: vec![
-            typed("m", false, "Macchiato"),
-            typed("m", false, "Mocha"),
-            typed("e", true, "Espresso"),
-            typed("a", true, "Americano"),
-        ],
+        closed_typeahead,
         open_typeahead: vec![
             typed("c", false, "Cappuccino"),
             typed("e", true, "Espresso"),
             typed("m", true, "Macchiato"),
             typed("m", false, "Mocha"),
         ],
+        page_down_from_first: "Mocha".into(),
     })
 }
 
@@ -258,6 +302,25 @@ const SOLD_OUT: &[Step] = &[
     ),
 ];
 
+const MULTIPLE_SCRIPT: &[Step] = &[
+    Step::key(Press::Tab, "Tab to the trigger, which reads Mocha, Latte"),
+    Step::key(
+        Press::Enter,
+        "Enter opens the list on Latte, the first enabled value in list order",
+    ),
+    Step::key(Press::Down, "Down to Macchiato"),
+    Step::key(
+        Press::Enter,
+        "Enter adds Macchiato, and the list stays open",
+    ),
+    Step::key(Press::Up, "Up to Latte"),
+    Step::key(Press::Space, "Space removes Latte"),
+    Step::key(
+        Press::Escape,
+        "Escape closes; the trigger reads Mocha, Macchiato",
+    ),
+];
+
 pub static DEF: Def<SelectStory> = Def {
     path: "Inputs/Select",
     init,
@@ -286,6 +349,13 @@ pub static DEF: Def<SelectStory> = Def {
             start: "before",
             script: GROUPED_SCRIPT,
             pattern: Some(typeahead_passes_over_headers),
+        },
+        Variant {
+            name: "Multiple",
+            apply: |s| *s = several(&["Mocha", "Latte"]),
+            start: "before",
+            script: MULTIPLE_SCRIPT,
+            pattern: Some(pattern),
         },
     ],
 };
