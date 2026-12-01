@@ -86,24 +86,41 @@ pub fn score(label: &str, query: &str) -> Option<f64> {
 /// places. For `"\tfoo foo"` and `"foo"`, `score` counts a prefix and `ranges` marks the second
 /// `foo`.
 pub fn ranges(label: &str, query: &str) -> Vec<Range<usize>> {
+    marked(label, query, |haystack, needle| {
+        let mut found = occurrences(haystack, needle);
+        match found.next() {
+            Some(first) => {
+                let start = iter::once(first)
+                    .chain(found)
+                    .find(|&at| starts_word(haystack, at))
+                    .unwrap_or(first);
+                (start..start + needle.len()).collect()
+            }
+            None => in_order(haystack, needle).unwrap_or_default(),
+        }
+    })
+}
+
+pub(crate) fn contained(label: &str, query: &str) -> Vec<Range<usize>> {
+    marked(label, query, |haystack, needle| {
+        let first = occurrences(haystack, needle).next();
+        first.map_or_else(Vec::new, |start| (start..start + needle.len()).collect())
+    })
+}
+
+fn marked(
+    label: &str,
+    query: &str,
+    pick: impl FnOnce(&[char], &[char]) -> Vec<usize>,
+) -> Vec<Range<usize>> {
     let needle = lowercase(query.trim());
     if needle.is_empty() {
         return Vec::new();
     }
-    let (haystack, bytes): (Vec<char>, Vec<Range<usize>>) = fold(label).unzip();
-    let mut found = occurrences(&haystack, &needle);
-    let matched = match found.next() {
-        Some(first) => {
-            let start = iter::once(first)
-                .chain(found)
-                .find(|&at| starts_word(&haystack, at))
-                .unwrap_or(first);
-            (start..start + needle.len()).collect()
-        }
-        None => in_order(&haystack, &needle).unwrap_or_default(),
-    };
+    let (haystack, label_bytes_of): (Vec<char>, Vec<Range<usize>>) = fold(label).unzip();
+    let picked = pick(&haystack, &needle);
     let mut ranges: Vec<Range<usize>> = Vec::new();
-    for span in matched.into_iter().map(|at| bytes[at].clone()) {
+    for span in picked.into_iter().map(|at| label_bytes_of[at].clone()) {
         match ranges.last_mut() {
             Some(last) if span.start <= last.end => last.end = last.end.max(span.end),
             _ => ranges.push(span),

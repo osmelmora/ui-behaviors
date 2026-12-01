@@ -192,6 +192,7 @@ pub fn fruit() -> RuneSelect<App, Vec<Fruit>> {
         .row(|_, row| text(row.label.to_string()).h(24.0))
         .transition(Transition::none())
         .on_change(|s: &mut App, value, _| s.log.push(value.to_owned()))
+        .on_values_change(|s: &mut App, values, _| s.log.push(values.join(", ")))
 }
 
 pub fn edit() -> MenuButton<App, Vec<Command>> {

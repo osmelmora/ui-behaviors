@@ -57,6 +57,9 @@
 //!   ever selected, and a press on one is a press on the list's padding.
 //! - Each option reads its place among the options and their count, as in "3 of 8", across
 //!   groups. A header or a separator takes no place.
+//! - A [`Combobox`] that filters lists a header while an option of its group is listed. A
+//!   fuzzy filter ranks the options within their groups, and the groups by their best option,
+//!   as vercel's `rankData` does ([`Filter::Fuzzy`]).
 //!
 //! Where this differs from vercel:
 //!
@@ -71,8 +74,13 @@
 //!   the browser. Here every option carries it, counted as vercel's `positionAttrs` counts.
 //! - A combobox's filter follows vercel's rule for data rows ([`Filter`]): vercel also hides a
 //!   separator written as markup whenever the list filters, and a [`Collection`] has no markup.
+//! - Once a fuzzy filter's ranking moves anything, the options in no group list before every
+//!   group. Vercel ranks them among the groups. A list here ends a group only at a separator or
+//!   the next header, and the ranking drops the separators, so an option listed after a group
+//!   would read as one of its options.
 //!
 //! [`Filter`]: ui_behaviors::combobox::Filter
+//! [`Filter::Fuzzy`]: ui_behaviors::combobox::Filter::Fuzzy
 //! [`Collection`]: ui_behaviors::Collection
 //!
 //! Every popup's open phase lives in the app's [`ui_behaviors::Overlays`], one per window, reached

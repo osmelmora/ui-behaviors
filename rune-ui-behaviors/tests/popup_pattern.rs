@@ -10,8 +10,8 @@ use rune_ui_behaviors::testing::{
     ExpectedMenuItem, ExpectedMenuKind, ExpectedOption, MenuButtonPattern, Pattern, PatternError,
     PatternReport, PopupFixture, SelectPattern, TypeaheadStep, check_pattern,
 };
-use ui_behaviors::RowKind;
 use ui_behaviors::select::Input;
+use ui_behaviors::{RowKind, Select};
 
 fn fixture(trigger: &str, name: &str) -> PopupFixture {
     PopupFixture {
@@ -44,6 +44,7 @@ fn select_pattern(value: &str) -> SelectPattern {
             })
             .collect(),
         value: Some(value.into()),
+        multiple: None,
         disabled: false,
         closed_typeahead: Vec::new(),
         open_typeahead: vec![
@@ -53,6 +54,7 @@ fn select_pattern(value: &str) -> SelectPattern {
             typed("b", true, "Banana"),
             typed("l", false, "Blueberry"),
         ],
+        page_down_from_first: "Cherry".into(),
     }
 }
 
@@ -192,6 +194,7 @@ fn a_grouped_select_passes_the_select_pattern() {
     let mut rt = runtime(grouped);
     let pattern = SelectPattern {
         options: grouped_options(),
+        page_down_from_first: "Banana".into(),
         closed_typeahead: vec![
             typed("b", false, "Blueberry"),
             typed("b", false, "Banana"),
@@ -278,4 +281,149 @@ fn an_open_selects_focused_option_keeps_focus_as_it_moves_into_and_out_of_a_grou
     assert_eq!(focused(&rt), "fruit/row/Banana(ring)", "into a new group");
     key(&mut rt, Key::Up);
     assert_eq!(focused(&rt), "fruit/row/Blueberry(ring)");
+}
+
+fn multiple_pattern(values: &[&str]) -> SelectPattern {
+    SelectPattern {
+        value: None,
+        multiple: Some(values.iter().map(|&v| v.into()).collect()),
+        ..select_pattern("Banana")
+    }
+}
+
+fn multiple_app(values: &[&'static str]) -> common::App {
+    let mut app = app(Show::Select, None);
+    app.fruit = Select::multiple(values.iter().copied());
+    app
+}
+
+#[test]
+fn a_multiple_select_passes_the_select_pattern() {
+    let mut rt = runtime(multiple_app(&["Cherry", "Apricot", "Banana"]));
+    let pattern = multiple_pattern(&["Cherry", "Apricot", "Banana"]);
+    let report = passes(check_pattern(&mut rt, Pattern::Select(pattern)));
+    assert!(report.assertions > 300, "{} assertions", report.assertions);
+}
+
+#[test]
+fn a_multiple_select_whose_last_press_leaves_no_values_passes_the_select_pattern() {
+    let values = &["Apple", "Banana"];
+    let mut rt = runtime(multiple_app(values));
+    passes(check_pattern(
+        &mut rt,
+        Pattern::Select(multiple_pattern(values)),
+    ));
+}
+
+#[test]
+fn a_multiple_select_with_no_values_passes_the_select_pattern() {
+    let mut rt = runtime(multiple_app(&[]));
+    passes(check_pattern(
+        &mut rt,
+        Pattern::Select(multiple_pattern(&[])),
+    ));
+}
+
+#[test]
+fn a_grouped_multiple_select_passes_the_select_pattern() {
+    let mut grouped = multiple_app(&["Quince", "Pear"]);
+    grouped.fruits = GROUPED.map(Fruit::from).into();
+    let mut rt = runtime(grouped);
+    let pattern = SelectPattern {
+        options: grouped_options(),
+        page_down_from_first: "Banana".into(),
+        open_typeahead: vec![
+            typed("b", false, "Blueberry"),
+            typed("b", false, "Banana"),
+            typed("q", true, "Quince"),
+        ],
+        ..multiple_pattern(&["Quince", "Pear"])
+    };
+    passes(check_pattern(&mut rt, Pattern::Select(pattern)));
+}
+
+const LONG: [&str; 12] = [
+    "Apple",
+    "Apricot",
+    "Banana",
+    "Blueberry",
+    "Cherry",
+    "Date",
+    "Fig",
+    "Grape",
+    "Kiwi",
+    "Lemon",
+    "Lime",
+    "Mango",
+];
+
+#[test]
+fn a_multiple_select_longer_than_a_page_passes_the_select_pattern() {
+    let mut long = multiple_app(&["Banana"]);
+    long.fruits = LONG.map(|name| Fruit::from((name, true))).into();
+    let mut rt = runtime(long);
+    rt.set_viewport((320.0, 600.0), 1.0);
+    rt.frame(FRAME);
+    let pattern = SelectPattern {
+        options: LONG
+            .map(|name| ExpectedOption {
+                name: name.into(),
+                enabled: true,
+                group: None,
+            })
+            .into(),
+        page_down_from_first: "Lime".into(),
+        ..multiple_pattern(&["Banana"])
+    };
+    passes(check_pattern(&mut rt, Pattern::Select(pattern)));
+}
+
+#[test]
+fn a_disabled_multiple_select_passes_as_one_that_cannot_open() {
+    let mut rt = runtime(multiple_app(&["Cherry", "Apple"]));
+    rt.update(|s, tx| fruit().dispatch(s, Input::SetDisabled(true), tx));
+    rt.frame(FRAME);
+    let pattern = SelectPattern {
+        disabled: true,
+        ..multiple_pattern(&["Cherry", "Apple"])
+    };
+    passes(check_pattern(&mut rt, Pattern::Select(pattern)));
+}
+
+#[test]
+fn a_multiple_failure_names_its_step() {
+    let step = |result: Result<PatternReport, PatternError>| match result {
+        Err(PatternError::Assertion { step, .. }) => step,
+        other => panic!("expected a failed assertion: {other:?}"),
+    };
+
+    let mut rt = runtime(multiple_app(&["Cherry", "Apple"]));
+    assert_eq!(
+        step(check_pattern(
+            &mut rt,
+            Pattern::Select(multiple_pattern(&["Apple", "Cherry"]))
+        )),
+        "closed: the trigger shows the value",
+        "the values' order"
+    );
+
+    let mut rt = runtime(app(Show::Select, Some("Banana")));
+    assert_eq!(
+        step(check_pattern(
+            &mut rt,
+            Pattern::Select(multiple_pattern(&["Banana"]))
+        )),
+        "typing \"A\" on a multiple select's closed trigger: the app's callback log",
+        "a single select"
+    );
+
+    let mut rt = runtime(multiple_app(&["Banana"]));
+    let typing = SelectPattern {
+        closed_typeahead: vec![typed("c", false, "Cherry")],
+        ..multiple_pattern(&["Banana"])
+    };
+    assert_eq!(
+        step(check_pattern(&mut rt, Pattern::Select(typing))),
+        "fixture: a multiple select pattern"
+    );
 }

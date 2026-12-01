@@ -334,6 +334,12 @@ impl<K: Clone + Eq + Hash + Debug> Listbox<K> {
         }
     }
 
+    pub(crate) fn forget_query(&mut self) {
+        if let Some(typeahead) = &mut self.typeahead {
+            typeahead.clear();
+        }
+    }
+
     pub(crate) fn type_from<C: Collection<Key = K> + ?Sized>(
         &mut self,
         rows: &C,

@@ -99,7 +99,11 @@ pub enum Pattern {
     /// A select-only combobox, with vercel's (native) choices where they differ from the APG:
     /// typing on the closed trigger selects without opening, Up opens on the value, Tab closes
     /// and moves on, and the trigger's `hasPopup` and, while open, its `expanded` and
-    /// `controls`, inert under the list's modal.
+    /// `controls`, inert under the list's modal. While open the trigger keeps its role and its
+    /// value, no option reads a checked state, and PageDown and PageUp move as
+    /// [`SelectPattern::page_down_from_first`] says. A multiple select's list is
+    /// `multiselectable`, and Enter, Space and a press toggle an option while the list stays
+    /// open, as [`SelectPattern::multiple`] says.
     Select(SelectPattern),
     /// A menu button with action, checkbox and radio items, and the trigger's `hasPopup` and,
     /// while open, its `expanded` and `controls`, inert under the menu's modal.
@@ -735,10 +739,57 @@ fn with_parents(
     out
 }
 
+/// Each node `pred` takes, with the set size a reader resolves for it: its own, else that of its
+/// nearest ancestor that has one, as AccessKit's Windows and Linux bridges resolve it.
+fn with_set_sizes(
+    root: &Value,
+    pred: impl Fn(&Value) -> bool + Copy,
+) -> Vec<(&Value, Option<u64>)> {
+    fn walk<'t>(
+        n: &'t Value,
+        inherited: Option<u64>,
+        pred: impl Fn(&Value) -> bool + Copy,
+        out: &mut Vec<(&'t Value, Option<u64>)>,
+    ) {
+        let size = n["setSize"].as_u64().or(inherited);
+        if pred(n) {
+            out.push((n, size));
+        }
+        for child in n["children"].as_array().into_iter().flatten() {
+            walk(child, size, pred, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, None, pred, &mut out);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_options_set_size_is_its_own_else_its_nearest_sized_ancestors() {
+        let list = json!({"role": "list-box", "setSize": 16, "children": [
+            {"role": GROUP, "children": [{"role": OPTION, "name": "Inherited"}]},
+            {"role": GROUP, "setSize": 2, "children": [{"role": OPTION, "name": "Grouped"}]},
+            {"role": GROUP, "setSize": 2, "children": [
+                {"role": OPTION, "name": "Own", "setSize": 3},
+            ]},
+        ]});
+        let sizes: Vec<_> = (with_set_sizes(&list, |n| n["role"] == OPTION).into_iter())
+            .map(|(option, size)| (option["name"].as_str().unwrap_or_default(), size))
+            .collect();
+        assert_eq!(
+            sizes,
+            [
+                ("Inherited", Some(16)),
+                ("Grouped", Some(2)),
+                ("Own", Some(3))
+            ]
+        );
+    }
 
     fn town(name: &str, group: Option<&str>) -> ExpectedOption {
         ExpectedOption {

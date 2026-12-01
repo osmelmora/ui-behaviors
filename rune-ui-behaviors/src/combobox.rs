@@ -190,7 +190,13 @@ pub struct ComboboxParts {
 /// [`Combobox::virtual_rows`], and a separator is never read, as the
 /// [crate docs](crate#group-headers-and-separators) say. The filter reads options only: a header
 /// shows while an option of its group is listed, and a separator only between two listed rows
-/// ([`Filter`](ui_behaviors::combobox::Filter)). The count said leaves both out.
+/// ([`Filter`](ui_behaviors::combobox::Filter)). A fuzzy filter ranks the options within their
+/// groups, and the groups by their best option. The count said leaves headers and separators
+/// out.
+///
+/// Each option hands the kit the parts of its label the typed text matched
+/// ([`RowView::matched`]), and the kit draws them as it likes. Assistive technology reads the
+/// label whole.
 ///
 /// A press on the field's text opens the list on the next frame, once the editor has placed
 /// the caret and the field has focus. So does a press on the label or on the box's own
@@ -313,7 +319,8 @@ where
     }
 
     /// The kit's visuals for one option. `RowView::active` is the highlight, which the kit
-    /// paints; `RowView::selected` is the value's option. Default: the label as text.
+    /// paints; `RowView::selected` is the value's option; `RowView::matched` is what the typed
+    /// text matched, which the kit marks. Default: the label as text, unmarked.
     pub fn row(mut self, render: impl Fn(&S, &RowView<'_, C::Key>) -> El + 'static) -> Self {
         self.render = Rc::new(render);
         self
@@ -714,6 +721,7 @@ where
             selected: view.selected() == Some(index),
             active: view.highlighted() == Some(index),
             disabled: view.disabled(index),
+            matched: view.matched(index),
         };
         let visuals = render(s, &row);
         let option = match row.kind {

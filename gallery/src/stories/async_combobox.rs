@@ -342,7 +342,6 @@ fn pattern(s: &AsyncComboboxStory) -> Pattern {
         no_match: "zz".into(),
         inline: None,
         virtual_rows: false,
-        ranks_across_groups: false,
         page_down_from_first: "Cherry".into(),
     };
     Pattern::AsyncCombobox(Box::new(AsyncComboboxPattern {

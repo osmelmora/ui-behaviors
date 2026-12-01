@@ -5,7 +5,7 @@ use serde_json::Value;
 use super::overlay::{PLAIN, PatternRun, SHIFT};
 use super::{
     ExpectedOption, FRAME, GROUP, HEADING, Headers, LISTBOX, OPTION, PatternError, PatternReport,
-    all, group_rows, rows_at, states,
+    all, group_rows, rows_at, states, with_set_sizes,
 };
 
 const COMBOBOX: &str = "editable-combo-box";
@@ -63,8 +63,9 @@ pub struct FilterCase {
     /// Typed over the field's whole text, one character at a time.
     pub text: String,
     /// The names of the options the list must show, in order. The group headers it shows are
-    /// those of these options' groups ([`ExpectedOption::group`]), and no other, or none when
-    /// [`ComboboxPattern::ranks_across_groups`] holds.
+    /// those of these options' groups ([`ExpectedOption::group`]), and no other. Under a fuzzy
+    /// filter, the order is vercel's ranking, with each option in its group
+    /// ([`Filter::Fuzzy`](ui_behaviors::combobox::Filter::Fuzzy)).
     pub listed: Vec<String>,
     /// What the announcer must say, or `None` to stay silent. A count counts options only.
     pub announcement: Option<String>,
@@ -93,8 +94,7 @@ pub struct ComboboxPattern {
     pub fixture: ComboboxFixture,
     /// Every option in order: at least three enabled ones, all names distinct, none
     /// containing another's. Whenever the list is open, what reads in it is these options and
-    /// the headers of their groups, as [`ComboboxPattern::virtual_rows`] and
-    /// [`ComboboxPattern::ranks_across_groups`] say.
+    /// the headers of their groups, as [`ComboboxPattern::virtual_rows`] says.
     pub options: Vec<ExpectedOption>,
     /// Text that is no option's becomes the value when the list closes.
     pub allow_custom_value: bool,
@@ -110,10 +110,6 @@ pub struct ComboboxPattern {
     /// The list builds only the options near its viewport, so a group header reads as a
     /// `heading` before its options. Otherwise it reads as a `group` around them.
     pub virtual_rows: bool,
-    /// Text beyond spaces, typed since the list last closed, ranks the options across groups,
-    /// as [`Filter::Fuzzy`](ui_behaviors::combobox::Filter::Fuzzy) does: while the field holds
-    /// that text, the list reads no group header, and every option reads in no group.
-    pub ranks_across_groups: bool,
     /// The option PageDown reaches from the first enabled one: the host's geometry decides.
     pub page_down_from_first: String,
 }
@@ -176,7 +172,6 @@ fn check_with<S: 'static>(
         loads,
         committed: String::new(),
         log: Vec::new(),
-        typed_since_the_list_closed: false,
     };
     checker.enter_the_dialog()?;
     checker.structure_closed()?;
@@ -209,7 +204,6 @@ struct Checker<'a, S: 'static> {
     loads: Option<&'a AsyncComboboxPattern>,
     committed: String,
     log: Vec<String>,
-    typed_since_the_list_closed: bool,
 }
 
 type Step<T = ()> = Result<T, PatternError>;
@@ -277,40 +271,15 @@ impl<S: 'static> Checker<'_, S> {
     }
 
     fn key(&mut self, step: &str, key: Key) -> Step<Value> {
-        let tree = self.run.key(step, key, PLAIN)?;
-        self.sees(&tree);
-        Ok(tree)
+        self.run.key(step, key, PLAIN)
     }
 
     fn type_text(&mut self, step: &str, text: &str) -> Step<Value> {
         let mut tree = Value::Null;
         for c in text.chars() {
             tree = self.key(step, Key::Text(c.to_string()))?;
-            self.typed_since_the_list_closed |= self.list_is_open(&tree);
         }
         Ok(tree)
-    }
-
-    fn list_is_open(&self, tree: &Value) -> bool {
-        !all(tree, |n| n["key"] == self.p.fixture.list_key.as_str()).is_empty()
-    }
-
-    fn sees(&mut self, tree: &Value) {
-        self.typed_since_the_list_closed &= self.list_is_open(tree);
-    }
-
-    fn ranked(&mut self, step: &str, tree: &Value) -> Step<bool> {
-        let text = self.text(step, tree)?;
-        let typed = self.typed_since_the_list_closed && !text.trim().is_empty();
-        Ok(self.p.ranks_across_groups && typed)
-    }
-
-    fn options_as_read(&mut self, step: &str, tree: &Value) -> Step<Vec<ExpectedOption>> {
-        let mut options = self.p.options.clone();
-        if self.ranked(step, tree)? {
-            options.iter_mut().for_each(|option| option.group = None);
-        }
-        Ok(options)
     }
 
     fn retype(&mut self, step: &str, text: &str) -> Step<Value> {
@@ -361,7 +330,6 @@ impl<S: 'static> Checker<'_, S> {
     }
 
     fn open_state(&mut self, step: &str, tree: &Value, open: bool) -> Step {
-        self.sees(tree);
         let f = &self.p.fixture;
         let state = if open { "expanded" } else { "collapsed" };
         let node = self.run.keyed(step, tree, &f.field_key)?;
@@ -378,7 +346,7 @@ impl<S: 'static> Checker<'_, S> {
             self.check(&format!("{step}: the list's role"), LISTBOX, role)?;
             let name = list["name"].as_str().unwrap_or_default();
             self.check(&format!("{step}: the list's name"), f.name.as_str(), name)?;
-            self.rows(step, tree, list)?;
+            self.rows(step, list)?;
             let status = self.loads.and_then(|loads| loads.status_key.clone());
             if let Some(key) = status {
                 self.polite_status(step, list, &key, true)?;
@@ -423,10 +391,9 @@ impl<S: 'static> Checker<'_, S> {
         }
     }
 
-    fn rows(&mut self, step: &str, tree: &Value, list: &Value) -> Step {
-        let options = self.options_as_read(step, tree)?;
+    fn rows(&mut self, step: &str, list: &Value) -> Step {
         let list = self.without_messages(list);
-        let held = group_rows(&list, &options, self.headers());
+        let held = group_rows(&list, &self.p.options, self.headers());
         self.run.report.assertions += rows_at(step, held)?;
         Ok(())
     }
@@ -460,16 +427,35 @@ impl<S: 'static> Checker<'_, S> {
     }
 
     fn listed(&mut self, step: &str, tree: &Value, expected: &[String]) -> Step {
+        let field = self.run.keyed(step, tree, &self.p.fixture.field_key)?;
+        let highlighted = field["activeDescendant"].as_str();
         let list = self.run.keyed(step, tree, &self.p.fixture.list_key)?;
         let empty = self.loads.and_then(|loads| loads.empty_key.clone());
         if let Some(key) = empty {
             self.polite_status(step, list, &key, expected.is_empty())?;
         }
-        let options = all(list, |n| n["role"] == OPTION);
+        let options = with_set_sizes(list, |n| n["role"] == OPTION);
+        // A virtual combobox reads its highlighted option from a copy after the rows, out of
+        // their order. A copy anywhere else keeps to it.
+        let read_last = options.last().map(|(option, _)| option["key"].as_str());
+        let pinned_copy_last =
+            self.p.virtual_rows && highlighted.is_some() && read_last == Some(highlighted);
+        let size = expected.len() as u64;
+        let mut place_read_before = 0;
         let mut places = Vec::new();
-        for option in &options {
+        for (index, &(option, set_size)) in options.iter().enumerate() {
             let name = option["name"].as_str().unwrap_or_default();
             let place = option["position"].as_u64().unwrap_or_default() as usize;
+            if !(pinned_copy_last && index + 1 == options.len()) {
+                self.check(
+                    &format!(
+                        "{step}: {name} at place {place} reads after place {place_read_before}"
+                    ),
+                    true,
+                    place > place_read_before,
+                )?;
+                place_read_before = place;
+            }
             let at_place = place.checked_sub(1).and_then(|index| expected.get(index));
             let at_place = at_place.map(String::as_str);
             self.check(
@@ -484,6 +470,11 @@ impl<S: 'static> Checker<'_, S> {
                 &format!("{step}: {name} reads disabled"),
                 !enabled,
                 reads_disabled,
+            )?;
+            self.check(
+                &format!("{step}: {name} reads a set of {size}"),
+                Some(size),
+                set_size,
             )?;
             places.push(place);
         }
@@ -509,8 +500,9 @@ impl<S: 'static> Checker<'_, S> {
                 options.len(),
             )?;
         }
-        let as_read = self.options_as_read(step, tree)?;
-        let groups: Vec<&str> = as_read
+        let groups: Vec<&str> = self
+            .p
+            .options
             .iter()
             .filter(|o| expected.contains(&o.name))
             .filter_map(|o| o.group.as_deref())
@@ -526,15 +518,7 @@ impl<S: 'static> Checker<'_, S> {
                 groups.contains(&name),
             )?;
         }
-        let sizes: Vec<u64> = all(list, |n| n.get("setSize").is_some())
-            .iter()
-            .filter_map(|n| n["setSize"].as_u64())
-            .collect();
-        let sized = !sizes.is_empty() || expected.is_empty();
-        self.check(&format!("{step}: the list says its size"), true, sized)?;
-        let size = expected.len() as u64;
-        let agree = sizes.iter().all(|s| *s == size);
-        self.check(&format!("{step}: the size is {size}"), true, agree)
+        Ok(())
     }
 
     fn selected(&mut self, step: &str, tree: &Value, expected: Option<&str>) -> Step {
@@ -785,7 +769,6 @@ impl<S: 'static> Checker<'_, S> {
             });
             self.run.rt.frame(FRAME);
         }
-        self.typed_since_the_list_closed = true;
     }
 
     fn frames(&mut self, count: usize) -> Value {
@@ -927,7 +910,6 @@ impl<S: 'static> Checker<'_, S> {
                 });
             }
         }
-        self.typed_since_the_list_closed = true;
         let tree = self.key(step, Key::Down)?;
         self.listed(step, &tree, &case.listed)?;
         let landed = [first, second.clone()][auto].clone();

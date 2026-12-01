@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::fmt::Display;
+use std::ops::Range;
 use std::rc::Rc;
 
 use rune::{El, col, text};
@@ -24,7 +25,8 @@ pub struct RowView<'a, K> {
     /// [crate docs](crate#group-headers-and-separators) say.
     pub kind: RowKind,
     /// The row is selected. In a [`Select`](crate::Select) or a [`Combobox`](crate::Combobox), it
-    /// holds the value. Never for a group header or a separator.
+    /// holds the value, or one of a multiple select's values. Never for a group header or a
+    /// separator.
     pub selected: bool,
     /// Virtual mode: this row is the active descendant; paint it. Native mode: always `false`,
     /// since Rune focuses the row itself and paints its focus ring. In a [`Select`](crate::Select)
@@ -36,6 +38,12 @@ pub struct RowView<'a, K> {
     /// The row is disabled ([`Collection::disabled`](ui_behaviors::Collection::disabled)), so it
     /// can't be picked.
     pub disabled: bool,
+    /// The parts of `label` the typed text matched, for the kit to mark: byte ranges in order
+    /// on character boundaries. Rune draws them with `text(label).spans(..)`, one
+    /// [`Span`](rune::Span) per range. A [`Combobox`](crate::Combobox) fills it from
+    /// [`Presentation::matched`](ui_behaviors::combobox::Presentation::matched), and it is empty
+    /// in every other widget.
+    pub matched: &'a [Range<usize>],
 }
 
 pub(crate) type Render<S, K> = Rc<dyn for<'a> Fn(&S, &RowView<'a, K>) -> El>;

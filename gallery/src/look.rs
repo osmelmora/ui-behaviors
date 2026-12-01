@@ -2,8 +2,10 @@
 //! draws with. The kit draws nothing, so every state a widget can be in shows here: the focus
 //! ring, the active row, selected, disabled, expanded and pressed.
 
+use std::ops::Range;
+
 use rune::tok::TextStyle;
-use rune::{Color, Cx, El, KeyEvent, Tx, col, el, oklch, row, text};
+use rune::{Color, Cx, El, KeyEvent, Span, Tx, col, el, oklch, row, text};
 use ui_behaviors::RowKind;
 
 pub const BODY: TextStyle = TextStyle::new(13.0, 400.0);
@@ -251,6 +253,22 @@ pub fn trigger(p: Pal, words: &str, open: bool, width: f32) -> El {
 /// `active` is the keyboard's row when focus sits elsewhere (an inset ring), and `disabled`
 /// dims the words.
 pub fn list_row(p: Pal, words: &str, selected: bool, active: bool, disabled: bool) -> El {
+    marked_row(p, words, &[], selected, active, disabled)
+}
+
+/// A [`list_row`] with the byte ranges `marked` of its words in bold, as a combobox marks what
+/// the typed text matched.
+pub fn marked_row(
+    p: Pal,
+    words: &str,
+    marked: &[Range<usize>],
+    selected: bool,
+    active: bool,
+    disabled: bool,
+) -> El {
+    let bold = marked
+        .iter()
+        .map(|range| Span::new(range.start, range.end).bold());
     let ink = if disabled { p.faint } else { p.text };
     let base = row()
         .w_full()
@@ -271,7 +289,12 @@ pub fn list_row(p: Pal, words: &str, selected: bool, active: bool, disabled: boo
                 .color(p.accent)
                 .w(12.0),
         )
-        .child(text(words.to_owned()).font(BODY).color(ink));
+        .child(
+            text(words.to_owned())
+                .font(BODY)
+                .color(ink)
+                .spans(bold.collect::<Vec<_>>()),
+        );
     let base = if disabled { base } else { base.hover(p.hover) };
     if active {
         base.outline(2.0, -2.0, p.accent)

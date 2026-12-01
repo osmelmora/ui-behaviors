@@ -4,7 +4,8 @@ use common::combobox::*;
 use common::drive::*;
 use rune::accesskit::{Action as Ak, ActionData};
 use rune::{Ime, Key, KeyEvent, Mods, Runtime};
-use ui_behaviors::combobox::{Action, Config, Filter, InvalidValue, Value};
+use rune_ui_behaviors::ComboboxState;
+use ui_behaviors::combobox::{Action, Combobox as Machine, Config, Filter, InvalidValue, Value};
 
 const STRICT: Config = Config {
     allow_custom_value: false,
@@ -1431,6 +1432,36 @@ fn two_comboboxes_keep_their_text_and_their_changes_apart() {
     assert_eq!(rt.state.log, ["custom:kiwi", "city option:Lisbon"]);
     assert_eq!(shown(&rt, "city"), "Lisbon");
     assert_eq!(shown(&rt, "fruit"), "kiwi");
+}
+
+#[test]
+fn each_option_hands_the_kit_the_parts_of_its_label_the_text_matched() {
+    let mut rt = runtime(app(STRICT, Value::Empty));
+    rt.update(|_, tx| tx.focus("city", true));
+    rt.frame(FRAME);
+    type_text(&mut rt, "on");
+    assert_eq!(
+        drawn_options(&rt, "city"),
+        ["Lisb[on]", "L[on]don", "Ly[on]"],
+        "contains marks the first place the text appears"
+    );
+
+    let mut app = app(STRICT, Value::Empty);
+    let fuzzy = Config {
+        filter: Filter::Fuzzy,
+        ..STRICT
+    };
+    let city = Machine::new(&app.cities, Value::Empty, fuzzy).expect("no value");
+    app.city = ComboboxState::new(city);
+    let mut rt = runtime(app);
+    rt.update(|_, tx| tx.focus("city", true));
+    rt.frame(FRAME);
+    type_text(&mut rt, "lo");
+    assert_eq!(
+        drawn_options(&rt, "city"),
+        ["[Lo]ndon", "[L]isb[o]n", "[L]y[o]n"],
+        "a prefix ranks first and is marked whole; the others mark each letter in order"
+    );
 }
 
 mod a_poll_the_app_forgot {

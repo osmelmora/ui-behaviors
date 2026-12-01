@@ -410,6 +410,7 @@ where
             selected: state.list.is_selected(rows, i),
             active: active.as_ref() == Some(&key),
             disabled: rows.disabled(i),
+            matched: &[],
         };
         let visuals = render(s, &view);
         let option = match view.kind {
