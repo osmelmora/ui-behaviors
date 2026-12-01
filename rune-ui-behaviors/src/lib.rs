@@ -177,6 +177,7 @@ mod keys;
 mod layer;
 mod lens;
 mod menu;
+mod messages;
 mod native;
 mod number_input;
 mod popover;

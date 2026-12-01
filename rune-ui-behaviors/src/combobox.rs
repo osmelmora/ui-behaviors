@@ -8,6 +8,7 @@ use rune::{
     AutoComplete, Cx, El, GrowthSpec, HasPopup, Key, KeyEvent, LiveRegion, PointerButton,
     PointerEvent, ScrollSpec, TextEdit, TextStyle, Transition, Tx, col, el, text, text_input,
 };
+use ui_behaviors::async_options::{Status, javascript_trim};
 use ui_behaviors::combobox::{
     Action, EditKind, EditorWrite, Field, Input, InvalidValue, ObservedEdit, Outcome, Presentation,
     Value, ValueChange, ValueRef,
@@ -19,6 +20,7 @@ use ui_behaviors::{Announcement, Collection, Combobox as Machine, Effect, ListTa
 use crate::keys::{self, Keys};
 use crate::layer::{Layer, OnKey, Window};
 use crate::lens::Lens;
+use crate::messages::{Messages, ReadStatus};
 use crate::popup::{self, Placement, Spot};
 use crate::row::{self, Mounted, Places, Render, RowView};
 use crate::r#virtual::RowHeight;
@@ -41,6 +43,15 @@ pub struct ComboboxState<K> {
     before_next_change: FieldBefore,
     /// A primary button went down on the field since the last poll.
     pressed_on_field: bool,
+    announcer_owes: Owed,
+}
+
+/// What vercel's `announceResults` still has to say for rows the app loads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Owed {
+    Nothing,
+    ResultsForTypedText,
+    CountOnceLoadingSaidLands,
 }
 
 /// Marks combobox `.0`'s field, for its hit test.
@@ -72,6 +83,7 @@ impl<K: Clone + Eq + Hash + Debug> ComboboxState<K> {
             unseen_edit: None,
             before_next_change,
             pressed_on_field: false,
+            announcer_owes: Owed::Nothing,
         }
     }
 
@@ -218,6 +230,8 @@ struct Wiring<S, C: Collection + ?Sized> {
     lens: Lens<S, C, ComboboxState<C::Key>>,
     change: Option<OnChange<S, C::Key>>,
     query_change: Option<OnQueryChange<S>>,
+    status: Option<ReadStatus<S>>,
+    messages: Messages<S>,
 }
 
 impl<S, C: Collection + ?Sized> Clone for Wiring<S, C> {
@@ -228,6 +242,8 @@ impl<S, C: Collection + ?Sized> Clone for Wiring<S, C> {
             lens: self.lens,
             change: self.change.clone(),
             query_change: self.query_change.clone(),
+            status: self.status.clone(),
+            messages: self.messages.clone(),
         }
     }
 }
@@ -262,6 +278,8 @@ where
                 lens,
                 change: None,
                 query_change: None,
+                status: None,
+                messages: Messages::default(),
             },
             style: TextStyle::new(14.0, 400.0),
             field: Rc::new(|_, field| field),
@@ -371,6 +389,41 @@ where
     /// row.
     pub fn on_query_change(mut self, change: impl Fn(&mut S, &str, &mut Tx) + 'static) -> Self {
         self.wiring.query_change = Some(Rc::new(change));
+        self
+    }
+
+    /// Whether the rows the app loads are loading or failed, vercel's `status`. An app that
+    /// loads them with [`AsyncOptions`](ui_behaviors::async_options::AsyncOptions) from
+    /// [`Combobox::on_query_change`] reads its
+    /// [`status`](ui_behaviors::async_options::AsyncOptions::status) here. The list reads busy
+    /// while they load, as vercel's `aria-busy` does. The announcer then follows vercel's
+    /// `announceResults`, whether the app or the combobox filters the rows. It speaks for
+    /// typed text the open list shows, and for rows that land after it said "Loading". Typed
+    /// text says the count of the rows listed, changed or not, or "Loading" while its rows
+    /// load and their count once they land. It says nothing for text that
+    /// [`javascript_trim`] leaves empty, nor for an appended page or a reload. The descriptor
+    /// the app's poll builds needs it too, since the poll says the count.
+    pub fn status(mut self, status: impl Fn(&S) -> Status + 'static) -> Self {
+        self.wiring.status = Some(Rc::new(status));
+        self
+    }
+
+    /// The list's status message, vercel's `ComboboxStatus`: the app's words for loading, a
+    /// failure and the count, such as "Searching…" or "3 movies". It reads as a polite
+    /// `status` in the open list, after the options and the empty message, so a screen reader
+    /// says it when it changes. Vercel's kit places it anywhere in the list. With it the
+    /// announcer says no count, so the descriptor the app's poll builds needs it too.
+    pub fn status_message(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
+        self.wiring.messages.status = Some(Rc::new(render));
+        self
+    }
+
+    /// The list's empty message, vercel's `ComboboxEmpty`, such as "No movies match". It reads
+    /// as a polite `status` in the open list while the list holds no option, so a screen
+    /// reader says it as it appears. With it the announcer says no "No results", so the
+    /// descriptor the app's poll builds needs it too.
+    pub fn empty_message(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
+        self.wiring.messages.empty = Some(Rc::new(render));
         self
     }
 
@@ -518,6 +571,7 @@ where
             let told = wiring.hand_to_machine(s, tx, within, &seen, Input::Synchronize(field));
             told.changed
         };
+        wiring.say_what_the_announcer_owes(s, tx);
         opened || synchronized
     }
 
@@ -595,6 +649,10 @@ where
                 ))
             }
         };
+        let no_option = (0..len).all(|index| view.row_kind(index) != RowKind::Choice);
+        let surface = surface
+            .busy(self.wiring.loading(s))
+            .children(self.wiring.messages.in_the_list(s, keys, no_option));
         match self.transition {
             Some(transition) => surface.transition(transition),
             None => surface,
@@ -812,9 +870,12 @@ where
         self.transact(s, tx, within, input)
     }
 
+    /// The filter text before an input, while the app hears it change or a status reader asks
+    /// the announcer to say the results of typed text, whoever filters the rows.
     fn query_before(&self, s: &S) -> Option<String> {
+        let heard = self.query_change.is_some() || self.status.is_some();
         let query = (self.lens.read)(s).1.machine.filter_query();
-        self.query_change.as_ref().map(|_| query.to_owned())
+        heard.then(|| query.to_owned())
     }
 
     fn transact(&self, s: &mut S, tx: &mut Tx, within: Within, input: Input<'_, C::Key>) -> Told {
@@ -846,24 +907,25 @@ where
                 Effect::Reveal {
                     target: ListTarget::Item(key),
                 } => tx.scroll_into_view_in(keys.popup(), keys.row(&key)),
-                Effect::Announce(Announcement::ResultCount(count)) => {
-                    let words = match count.get() {
-                        1 => "1 result".to_owned(),
-                        count => format!("{count} results"),
-                    };
-                    tx.announce(words, LiveRegion::Polite)
+                Effect::Announce(Announcement::ResultCount(count)) if self.status.is_none() => {
+                    self.say_count(tx, count.get())
                 }
-                Effect::Announce(Announcement::NoResults) => {
-                    tx.announce("No results", LiveRegion::Polite)
+                Effect::Announce(Announcement::NoResults) if self.status.is_none() => {
+                    self.say_count(tx, 0)
                 }
                 _ => {}
             }
         }
-        if let (Some(before), Some(query_change)) = (query_before, &self.query_change) {
-            let query = (self.lens.read)(s).1.machine.filter_query();
-            if query != before {
-                let query = query.to_owned();
+        let query = (self.lens.read)(s).1.machine.filter_query();
+        if let Some(before) = query_before
+            && query != before
+        {
+            let query = query.to_owned();
+            if let Some(query_change) = &self.query_change {
                 query_change(s, &query, tx);
+            }
+            if self.status.is_some() {
+                (self.lens.split)(s).1.announcer_owes = Owed::ResultsForTypedText;
             }
         }
         if out.value == ValueChange::User
@@ -876,5 +938,56 @@ where
             handled: out.handled,
             changed: out.changed,
         }
+    }
+
+    fn say_count(&self, tx: &mut Tx, count: usize) {
+        if self.messages.status.is_some() {
+            return;
+        }
+        let words = match count {
+            0 if self.messages.empty.is_some() => return,
+            0 => "No results".to_owned(),
+            1 => "1 result".to_owned(),
+            count => format!("{count} results"),
+        };
+        tx.announce(words, LiveRegion::Polite)
+    }
+
+    fn loading(&self, s: &S) -> bool {
+        let status = self.status.as_ref();
+        status.is_some_and(|status| status(s) == Status::Loading)
+    }
+
+    fn say_results(&self, s: &mut S, tx: &mut Tx) {
+        if self.messages.status.is_some() || !self.open_on_typed_text(s) {
+            return;
+        }
+        if self.loading(s) {
+            (self.lens.split)(s).1.announcer_owes = Owed::CountOnceLoadingSaidLands;
+            return tx.announce("Loading", LiveRegion::Polite);
+        }
+        let popup = (self.window.read)(s).popup(self.keys.id(), Machine::<C::Key>::policy());
+        let (rows, state) = (self.lens.read)(s);
+        let view = state.machine.presentation(rows, &popup);
+        let options = (0..view.len()).filter(|&index| view.row_kind(index) == RowKind::Choice);
+        let count = options.count();
+        self.say_count(tx, count);
+    }
+
+    fn say_what_the_announcer_owes(&self, s: &mut S, tx: &mut Tx) {
+        let loading = self.loading(s);
+        let owes = &mut (self.lens.split)(s).1.announcer_owes;
+        match *owes {
+            Owed::ResultsForTypedText => {}
+            Owed::CountOnceLoadingSaidLands if !loading => {}
+            _ => return,
+        }
+        *owes = Owed::Nothing;
+        self.say_results(s, tx);
+    }
+
+    fn open_on_typed_text(&self, s: &S) -> bool {
+        let query = (self.lens.read)(s).1.machine.filter_query();
+        !javascript_trim(query).is_empty() && (self.window.read)(s).is_open(self.keys.id())
     }
 }
