@@ -184,7 +184,8 @@ pub struct ComboboxParts {
 ///
 /// The count of listed options is announced when typed text opens the list, and after that
 /// whenever it changes while the list is open. An open by a key, a press or an expand shows
-/// its count without saying it.
+/// its count without saying it. No count is said while the text is empty or only spaces, as
+/// vercel's announcer says none for an empty field.
 ///
 /// A group header's options sit in a `group` it names, or after a `heading` with
 /// [`Combobox::virtual_rows`], and a separator is never read, as the

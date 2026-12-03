@@ -18,6 +18,15 @@ pub enum Effect<T> {
     /// Tell assistive technology what the tree can't show, such as a selection change on rows a
     /// virtual list hasn't built. Data; the host words it in the user's language.
     Announce(Announcement),
+    /// Tell assistive technology that the user removed `target`, such as a combobox's chip,
+    /// which leaves nothing in the tree to read. The host words it in the user's language, as
+    /// vercel's "Pear removed".
+    Removed {
+        /// What was removed.
+        target: T,
+        /// Its label, or `None` when it was never seen.
+        label: Option<String>,
+    },
 }
 
 /// What a list widget's [`Effect`] acts on: the listbox, or one of its rows.

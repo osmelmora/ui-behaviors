@@ -8,6 +8,54 @@
 //! in. One open's state is stamped with that popup's [`Session`], so a popup closed by
 //! anything else (focus leaving, window blur, a parent closing) is settled by the next input:
 //! the draft is committed or put back exactly once.
+//!
+//! # Multiple values
+//!
+//! [`Combobox::multiple`] holds any number of values, as vercel's combobox with `multiple` does.
+//! Choosing an option toggles it: a press, Enter on the highlighted option, or Enter on text that
+//! spells an option's label. A new value goes at the end of the values, and a toggled one leaves
+//! its place, so the values keep the order the user chose them in. The list stays open with the
+//! highlight where it was, as vercel's does, so a press on another option leaves Enter on the
+//! highlighted one. The typed text empties, so the list shows every option again. Every close
+//! empties the text and keeps the values. A disabled option can't be toggled, and when it holds a
+//! value it still reads as selected. [`Combobox::set_values`] sets the values in the app's order.
+//! No values is the empty value, and a form's value is the values' keys in order
+//! ([`Combobox::values`]).
+//!
+//! The kit shows each value as a chip beside the field, in the values' order, named by
+//! [`Combobox::labels`]. Backspace in the empty field removes the last value
+//! ([`Input::Key`]). The keys on the chips are [`Input::ChipKey`]. The arrow toward the chips
+//! (Left, or Right right to left), with the caret at the start of the field, goes to the last
+//! chip. On a chip, that arrow goes to the chip before it and stops at the first. The other arrow
+//! goes to the chip after it, and from the last chip back to the field. Escape goes back to the
+//! field. Backspace and Delete remove the chip's value and go to the chip before it, else the
+//! chip after it, else the field. A chip's remove button removes its value and focuses the field
+//! ([`Action::Remove`]). A chip removes its value whatever its row is now, a disabled one's too.
+//! A removal leaves nothing in the tree to read, so each one is said by the value's label
+//! ([`Effect::Removed`]), as vercel's "Pear removed".
+//!
+//! With a maximum ([`Combobox::max_values`]), once the combobox holds that many values each
+//! option that holds none reads as disabled and choosing it adds nothing
+//! ([`Presentation::blocked`]). The arrows and the pointer still reach it. [`Action::ToggleAll`]
+//! adds every enabled option listed for the typed text, or removes them when each one holds a
+//! value. It adds nothing when the new values would pass the maximum. [`Combobox::coverage`]
+//! says whether a select-all control reads checked, mixed or unchecked.
+//!
+//! A value's label is that of the row holding it now, whether the filter lists that row or not.
+//! When the app's rows hold it no more, as after a load or the app's own filter, the label is the
+//! one its row had the last time the combobox read the rows with that row there.
+//!
+//! Differences from vercel's combobox at `35162ea`:
+//!
+//! - A multiple combobox takes no typed text as a value. Vercel's with `allowCustomValue` adds
+//!   the text on Enter, a value no item holds.
+//! - Vercel's `keepQuery`, which keeps the typed text after a toggle and a close, isn't ported.
+//! - Labels are cached for the values only, as the multiple select caches them. Vercel's list
+//!   remembers the label of every item that ever mounted.
+//! - Vercel's select-all option is a row of the list, and one may cover a group. Here the app's
+//!   control sends [`Action::ToggleAll`], which covers every option listed.
+//! - Vercel collapses the chips that don't fit into a "+N more" part, measured in the page. Here
+//!   the kit lays the chips out, and nothing is measured.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -16,15 +64,17 @@ use std::hash::Hash;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
+use crate::async_options::javascript_trim;
 use crate::fuzzy;
+use crate::many::{Many, Write};
 use crate::nav::{self, Disabled, Policy};
 use crate::popup::{
     self, Change, CloseReason, Opener, OpeningKey, Popup, PopupKind, PopupPolicy, Session,
 };
 pub use crate::select::ValueChange;
 use crate::{
-    Announcement, Collection, Direction, Effect, KeyName, KeyPress, ListTarget, Mods, Navigation,
-    RowKind,
+    Announcement, Collection, Coverage, Direction, Effect, KeyName, KeyPress, LayoutDirection,
+    ListTarget, Mods, Navigation, RowKind,
 };
 
 /// A combobox's value, as the app sets and receives it.
@@ -80,8 +130,8 @@ impl<K: Clone> ValueRef<'_, K> {
 }
 
 /// Which rows are listed for the typed text. Until something is typed every row is listed,
-/// whatever the filter, and a close, a choice, a clear and a value the app sets each start
-/// that over.
+/// whatever the filter, and a close, a choice and a clear each start that over. A value the app
+/// sets leaves the typed text filtering.
 ///
 /// The filter reads options only. While it filters, a group header is listed only when an
 /// option of its group is, and a separator only between two listed rows, the last one of any
@@ -128,7 +178,9 @@ pub enum Filter {
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
     /// Typed text that is no option's label becomes the value when the list closes. A
-    /// completion shown after it is part of that text, unless Escape closed the list.
+    /// completion shown after it is part of that text, unless Escape closed the list. A
+    /// [multiple](Combobox::multiple) combobox takes its values from the list only and doesn't
+    /// read it.
     pub allow_custom_value: bool,
     /// Typing at the end of the text completes the first listed option that starts with it, the
     /// added part selected. When that option's label is the text itself, nothing is added.
@@ -190,6 +242,14 @@ pub enum Action<K> {
     Choose(K),
     /// A clear button's press: no value, no text. The list neither opens nor closes.
     Clear,
+    /// A press on the remove button of the chip of a multiple combobox's value with this key.
+    /// The value goes whatever its row is now, and focus goes to the field.
+    Remove(K),
+    /// A press on a select-all control in a multiple combobox's list. Every enabled option
+    /// listed for the typed text then holds a value, or, when every one already did, none does.
+    /// New values go at the end, in the order listed. Nothing changes when the new values would
+    /// pass [`Combobox::max_values`].
+    ToggleAll,
     /// Disables or enables the combobox. Disabling closes the list, and a disabled combobox
     /// takes no key and no other action.
     SetDisabled(bool),
@@ -262,7 +322,8 @@ pub struct ObservedEdit {
 /// The field as the host reads it now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Field {
-    /// It holds keyboard focus in a window that is active.
+    /// It holds keyboard focus in a window that is active. In a multiple combobox, focus on one
+    /// of its chips counts too, so the list stays open while the user moves between them.
     pub active: bool,
     /// Byte offset of a collapsed caret in the field's text, or `None` when text is selected.
     pub caret: Option<usize>,
@@ -288,6 +349,18 @@ pub enum Input<'a, K> {
     },
     /// The pointer is over the option holding this key.
     Hover(K),
+    /// A key on a multiple combobox's chips. The arrows move between the chips and back to the
+    /// field, Backspace and Delete remove the chip's value, and Escape goes back to the field.
+    ChipKey {
+        /// The value whose chip has focus. `None` is the field with its caret at the start of
+        /// its text and no text selected, where the arrow toward the chips goes to the last
+        /// one.
+        chip: Option<K>,
+        /// The key and its modifiers.
+        press: KeyPress<'a>,
+        /// Which arrow points toward the start of the chips: Left, or Right right to left.
+        direction: LayoutDirection,
+    },
     /// Records the text and nothing else, so the app can filter its own rows for
     /// [`Combobox::filter_query`] before they are read. Always followed by
     /// [`Input::Synchronize`].
@@ -331,7 +404,10 @@ pub struct Outcome<K> {
     /// The popup's open or close, when the input made one.
     pub popup: Option<Change>,
     /// Focus for the field ([`ListTarget::Owner`]), an option to scroll into view, and the
-    /// count of listed options to announce.
+    /// count of listed options to announce. No count is announced while the text that filters
+    /// is empty or only spaces ([`javascript_trim`]), as vercel's announcer says none for an
+    /// empty field. In a multiple combobox also focus for a value's chip ([`ListTarget::Item`],
+    /// which an option never takes), and a value the user removed.
     pub effects: Vec<Effect<ListTarget<K>>>,
 }
 
@@ -398,12 +474,14 @@ enum Stored<K> {
 enum Committed<K> {
     ListOnly(Option<Choice<K>>),
     ListOrText(Stored<K>),
+    Many(Many<K>),
 }
 
 impl<K: Clone + Eq + Hash + Debug> Committed<K> {
     fn value(&self) -> ValueRef<'_, K> {
         match self {
             Committed::ListOnly(None) | Committed::ListOrText(Stored::Empty) => ValueRef::Empty,
+            Committed::Many(_) => ValueRef::Empty,
             Committed::ListOnly(Some(choice)) | Committed::ListOrText(Stored::Choice(choice)) => {
                 ValueRef::Option(&choice.key)
             }
@@ -414,6 +492,7 @@ impl<K: Clone + Eq + Hash + Debug> Committed<K> {
     fn text(&self) -> &str {
         match self {
             Committed::ListOnly(None) | Committed::ListOrText(Stored::Empty) => "",
+            Committed::Many(_) => "",
             Committed::ListOnly(Some(choice)) | Committed::ListOrText(Stored::Choice(choice)) => {
                 &choice.label_when_chosen
             }
@@ -432,12 +511,15 @@ impl<K: Clone + Eq + Hash + Debug> Committed<K> {
         match self {
             Committed::ListOnly(slot) => *slot = choice,
             Committed::ListOrText(slot) => *slot = choice.map_or(Stored::Empty, Stored::Choice),
+            Committed::Many(many) => {
+                let _ = many.replace(choice.map(|choice| choice.key));
+            }
         }
     }
 
     fn slot_that_takes_text(&mut self) -> Option<&mut Stored<K>> {
         match self {
-            Committed::ListOnly(_) => None,
+            Committed::ListOnly(_) | Committed::Many(_) => None,
             Committed::ListOrText(slot) => Some(slot),
         }
     }
@@ -462,6 +544,7 @@ impl<K: Clone + Eq + Hash + Debug> Committed<K> {
             Value::Custom(text) => NonEmptyText::parse(&text).map_or(Stored::Empty, Stored::Text),
         };
         match (self, stored) {
+            (Committed::Many(_), _) => unreachable!("a multiple combobox sets its values in place"),
             (Committed::ListOrText(_), stored) => Ok(Committed::ListOrText(stored)),
             (Committed::ListOnly(_), Stored::Empty) => Ok(Committed::ListOnly(None)),
             (Committed::ListOnly(_), Stored::Choice(choice)) => {
@@ -568,8 +651,9 @@ enum CountShown {
 }
 
 impl CountShown {
-    fn is_said(self) -> bool {
-        matches!(self, CountShown::FirstForTypedText | CountShown::Changed)
+    fn is_said(self, filter_query: &str) -> bool {
+        let shown = matches!(self, CountShown::FirstForTypedText | CountShown::Changed);
+        shown && !javascript_trim(filter_query).is_empty()
     }
 }
 
@@ -621,6 +705,8 @@ struct Listed<K> {
     disabled: bool,
     kind: RowKind,
     matched: Vec<Range<usize>>,
+    selected: bool,
+    blocked: bool,
 }
 
 /// The rows listed for the text as it stands, read off the rows once for one view or one input:
@@ -697,9 +783,24 @@ impl<K: Clone + Eq + Hash + Debug> Presentation<K> {
     }
 
     /// The option holding the committed value, when it is listed. True for a disabled one, and
-    /// never a group header or a separator.
+    /// never a group header or a separator. `None` in a multiple combobox, whose options
+    /// [`Presentation::is_selected`] reads one by one.
     pub fn selected(&self) -> Option<usize> {
         self.selected
+    }
+
+    /// Whether listed row `index` holds a value: the committed value's option, or one of a
+    /// multiple combobox's values. True for a disabled one too, and never for a group header or
+    /// a separator.
+    pub fn is_selected(&self, index: usize) -> bool {
+        self.listed[index].selected
+    }
+
+    /// Whether listed option `index` holds no value of a multiple combobox that holds
+    /// [`Combobox::max_values`], so choosing it adds nothing. It reads as disabled, and the
+    /// highlight and the pointer still reach it, as vercel's `maxSelected` leaves it.
+    pub fn blocked(&self, index: usize) -> bool {
+        self.listed[index].blocked
     }
 
     fn options(&self) -> usize {
@@ -782,12 +883,98 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         })
     }
 
+    /// A combobox holding any number of values, these at the start, in this order, as vercel's
+    /// with `multiple`. Any key is accepted, a disabled or absent row's too, and a key given
+    /// twice counts at its first place. With `max`, a choice adds no value past that many, as
+    /// vercel's `maxSelected`. The module docs say how it behaves.
+    pub fn multiple<C: Collection<Key = K> + ?Sized>(
+        rows: &C,
+        values: impl IntoIterator<Item = K>,
+        max: Option<usize>,
+        config: Config,
+    ) -> Self {
+        let mut many = Many::new(values, max);
+        many.store_row_labels(rows);
+        Combobox {
+            committed: Committed::Many(many),
+            draft: Draft::Clean,
+            one_open: None,
+            pending: None,
+            filter: config.filter,
+            inline: config.inline,
+            auto_highlight: config.auto_highlight,
+            disabled: false,
+        }
+    }
+
+    /// Whether the combobox holds any number of values ([`Combobox::multiple`]).
+    pub fn is_multiple(&self) -> bool {
+        matches!(self.committed, Committed::Many(_))
+    }
+
+    /// How many values a multiple combobox holds at most. `None` without a maximum, and in a
+    /// single combobox.
+    pub fn max_values(&self) -> Option<usize> {
+        match &self.committed {
+            Committed::Many(many) => many.max(),
+            _ => None,
+        }
+    }
+
+    /// The committed values, whatever their rows are now. A single combobox has its option's
+    /// key or nothing, and a multiple combobox gives its values in the order chosen: what a form
+    /// submits, one entry per key.
+    pub fn values(&self) -> impl Iterator<Item = &K> {
+        let (one, many) = match &self.committed {
+            Committed::Many(many) => (None, Some(many.keys())),
+            committed => (committed.choice(), None),
+        };
+        one.into_iter().chain(many.into_iter().flatten())
+    }
+
+    /// Each value of [`Combobox::values`] with its label, in the same order, for the chips.
+    /// In a multiple combobox the label is that of the row holding the value now, a disabled
+    /// one too, whether the filter lists it or not. When no row holds it, it is the label its
+    /// row had the last time the combobox read the rows with that row there: when it was made,
+    /// while its list was open, or when its values changed. `None` before any such time. A
+    /// single combobox gives its option's label when it was chosen.
+    ///
+    /// A multiple combobox reads each row's kind and key once: O(rows + values).
+    pub fn labels<'a, C: Collection<Key = K> + ?Sized>(
+        &'a self,
+        rows: &'a C,
+    ) -> Vec<(&'a K, Option<Cow<'a, str>>)> {
+        match &self.committed {
+            Committed::Many(many) => many.labels(rows),
+            Committed::ListOnly(Some(choice)) | Committed::ListOrText(Stored::Choice(choice)) => {
+                vec![(&choice.key, Some(Cow::Borrowed(&choice.label_when_chosen)))]
+            }
+            Committed::ListOnly(None) | Committed::ListOrText(_) => Vec::new(),
+        }
+    }
+
+    /// How many of the enabled options listed for the typed text hold a value, for the checked,
+    /// mixed or unchecked state of a select-all control. Values whose rows are disabled, not
+    /// listed or gone count for nothing. `None` in a single combobox. O(rows).
+    pub fn coverage<C: Collection<Key = K> + ?Sized>(
+        &self,
+        rows: &C,
+        popup: &Popup,
+    ) -> Option<Coverage> {
+        let Committed::Many(many) = &self.committed else {
+            return None;
+        };
+        let view = self.presentation(rows, popup);
+        Some(many.coverage(&Projected { rows, view: &view }))
+    }
+
     /// The editable combobox preset: the policy its [`Popup`] opens under.
     pub fn policy() -> PopupPolicy {
         PopupPolicy::preset(PopupKind::Combobox)
     }
 
     /// The committed value. Typing leaves it as it is until a choice or a close commits.
+    /// [`ValueRef::Empty`] in a multiple combobox, whose values [`Combobox::values`] reads.
     pub fn value(&self) -> ValueRef<'_, K> {
         self.committed.value()
     }
@@ -812,9 +999,9 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         }
     }
 
-    /// The text that filters the list: what was typed since the list last closed, a choice,
-    /// a clear or a value the app set, and empty otherwise, so a reopened list shows every
-    /// option. An app that filters its own rows ([`Filter::Off`]) filters by this.
+    /// The text that filters the list: what was typed since the list last closed, a choice or
+    /// a clear, and empty otherwise, so a reopened list shows every option. An app that filters
+    /// its own rows ([`Filter::Off`]) filters by this.
     pub fn filter_query(&self) -> &str {
         match &self.draft {
             Draft::Clean => "",
@@ -845,33 +1032,111 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         let chosen = self.committed.choice().and_then(|key| view.index_of(key));
         view.selected =
             chosen.filter(|&i| nav::takes(Disabled::Focus, &Projected { rows, view: &view }, i));
+        if let Some(index) = view.selected {
+            view.listed[index].selected = true;
+        }
+        if let Committed::Many(many) = &self.committed {
+            let options = view.listed.iter_mut();
+            for row in options.filter(|row| row.kind == RowKind::Choice) {
+                row.selected = many.contains(&row.key);
+                row.blocked = many.blocks(&row.key);
+            }
+        }
         view
     }
 
+    /// Settles a close that ended the popup since the last input, as every input but
+    /// [`Input::Edited`] does first: the close keeps or puts back the text the user left, as it
+    /// would have had this machine seen it. The outcome says [`ValueChange::User`] when that
+    /// changed the value. A host calls it before [`Combobox::set_value`] or
+    /// [`Combobox::set_values`] to tell the app of that change.
+    pub fn settle(&mut self, popup: &Popup) -> Outcome<K> {
+        self.settle_ended(popup)
+    }
+
     /// Sets the value from the app, which is told of no change. A value the combobox can't
-    /// hold is refused and nothing changes. What the user was typing is dropped, and an open
-    /// list stays open.
+    /// hold is refused and nothing changes. The text follows vercel's controlled `value`: what
+    /// the user is typing stays in the field and keeps filtering the list, and only a field
+    /// holding no user edit shows the new value's text. An open list stays open.
+    ///
+    /// A close that ended the popup since the last input is settled first, as
+    /// [`Combobox::settle`] settles it. That close's commit is the user's change, as vercel's
+    /// `onValueChange` hears it, but this outcome never says [`ValueChange::User`]: it says
+    /// [`ValueChange::Programmatic`] when the value set changes the value. A host calls
+    /// [`Combobox::settle`] first and tells the app of that close's commit, and never of the
+    /// value set.
+    ///
+    /// A multiple combobox then holds this option alone, or no value, as
+    /// [`Combobox::set_values`] holds them. Any key is accepted there, as its values outlive
+    /// their rows, and text is refused.
     pub fn set_value<C: Collection<Key = K> + ?Sized>(
         &mut self,
         rows: &C,
         popup: &Popup,
         value: Value<K>,
     ) -> Result<Outcome<K>, InvalidValue<K>> {
+        if self.is_multiple() {
+            let key = match value {
+                Value::Empty => None,
+                Value::Option(key) => Some(key),
+                Value::Custom(_) => return Err(InvalidValue::CustomNotAllowed),
+            };
+            return self.set_values(rows, popup, key);
+        }
         let next = self.committed.under_the_same_rule(rows, value)?;
+        let settled = self.settle_unheard(popup);
         let before = self.value().to_value();
         self.committed = next;
-        self.draft = Draft::Clean;
-        self.pending = None;
-        self.one_open = self
-            .one_open
-            .take()
-            .filter(|open| open.session == popup.session());
-        let mut out = Outcome::changed();
+        let mut set = Outcome::changed();
         if self.value() != before.as_ref() {
-            out.value = ValueChange::Programmatic;
+            set.value = ValueChange::Programmatic;
         }
-        out.editor = Some(self.committed_write());
-        Ok(out.then(self.read(rows, popup, Reading::NewQuery)))
+        Ok(settled.then(set).then(self.shown_once_set(rows, popup)))
+    }
+
+    /// Sets a multiple combobox's values from the app, in this order, which is told of no
+    /// change. Any key is accepted, a disabled or absent row's too, and a key given twice counts
+    /// at its first place. Past [`Combobox::max_values`] too: the maximum holds the user's
+    /// choices only. The text and the list follow the rule of [`Combobox::set_value`]: what the
+    /// user is typing stays, and an empty field stays empty. A close that ended the popup is
+    /// settled first, as [`Combobox::set_value`] settles it, and the outcome never says
+    /// [`ValueChange::User`].
+    ///
+    /// A single combobox takes the first key, or no value, as [`Combobox::set_value`] does.
+    pub fn set_values<C: Collection<Key = K> + ?Sized>(
+        &mut self,
+        rows: &C,
+        popup: &Popup,
+        values: impl IntoIterator<Item = K>,
+    ) -> Result<Outcome<K>, InvalidValue<K>> {
+        if !self.is_multiple() {
+            let value = values
+                .into_iter()
+                .next()
+                .map_or(Value::Empty, Value::Option);
+            return self.set_value(rows, popup, value);
+        }
+        let settled = self.settle_unheard(popup);
+        let mut set = Outcome::new(false);
+        if let Committed::Many(many) = &mut self.committed
+            && many.set(rows, values) == Write::Changed
+        {
+            set.changed = true;
+            set.value = ValueChange::Programmatic;
+        }
+        Ok(settled.then(set).then(self.shown_once_set(rows, popup)))
+    }
+
+    fn shown_once_set<C: Collection<Key = K> + ?Sized>(
+        &mut self,
+        rows: &C,
+        popup: &Popup,
+    ) -> Outcome<K> {
+        let mut out = self.read(rows, popup, Reading::SameQuery);
+        if let (Draft::Clean, false) = (&self.draft, self.is_multiple()) {
+            out.editor = Some(self.committed_write());
+        }
+        out
     }
 
     /// One input. Every input but [`Input::Edited`] first settles a session the popup ended
@@ -903,6 +1168,17 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
             Input::Hover(key) => {
                 let settled = self.settle_ended(popup);
                 settled.then(self.hover(rows, popup, key))
+            }
+            Input::ChipKey {
+                chip,
+                press,
+                direction,
+            } => {
+                let settled = self.settle_ended(popup);
+                if self.disabled {
+                    return settled;
+                }
+                settled.then(self.chip_key(rows, chip, &press, direction))
             }
         }
     }
@@ -993,18 +1269,119 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
                 }
             }
             Action::Clear => {
-                let before = self.value().to_value();
+                let before = (self.value().to_value(), self.values().count());
                 self.committed.set_choice(None);
                 self.draft = Draft::Clean;
                 self.pending = None;
                 let mut out = Outcome::changed().consumed();
-                if self.value() != before.as_ref() {
+                if (self.value().to_value(), self.values().count()) != before {
                     out.value = ValueChange::User;
                 }
                 out.editor = Some(self.committed_write());
                 out.then(self.read(rows, popup, Reading::NewQuery))
             }
+            Action::Remove(key) => {
+                let focus = Effect::Focus {
+                    target: ListTarget::Owner,
+                    visible: false,
+                };
+                self.remove(rows, &key, Some(focus))
+            }
+            Action::ToggleAll if !self.is_multiple() => Outcome::new(false),
+            Action::ToggleAll => {
+                let view = self.presentation(rows, popup);
+                let Committed::Many(many) = &mut self.committed else {
+                    return Outcome::new(false);
+                };
+                let mut out = Outcome::new(true);
+                if many.toggle_all(&Projected { rows, view: &view }) == Write::Changed {
+                    out.changed = true;
+                    out.value = ValueChange::User;
+                }
+                out
+            }
         }
+    }
+
+    fn chip_key<C: Collection<Key = K> + ?Sized>(
+        &mut self,
+        rows: &C,
+        chip: Option<K>,
+        press: &KeyPress<'_>,
+        direction: LayoutDirection,
+    ) -> Outcome<K> {
+        let Committed::Many(many) = &self.committed else {
+            return Outcome::new(false);
+        };
+        let toward_start = match (press.key, direction) {
+            (KeyName::Left, LayoutDirection::LeftToRight)
+            | (KeyName::Right, LayoutDirection::RightToLeft) => Some(true),
+            (KeyName::Left | KeyName::Right, _) => Some(false),
+            _ => None,
+        };
+        let focus = |target| {
+            let mut out = Outcome::new(true);
+            out.effects.push(Effect::Focus {
+                target,
+                visible: true,
+            });
+            out
+        };
+        let Some(chip) = chip else {
+            return match (toward_start, many.last()) {
+                (Some(true), Some(last)) => focus(ListTarget::Item(last.clone())),
+                _ => Outcome::new(false),
+            };
+        };
+        let Some(place) = many.place_of(&chip) else {
+            return Outcome::new(false);
+        };
+        let before = place.checked_sub(1).and_then(|place| many.at(place));
+        let after = many.at(place + 1);
+        match (press.key, toward_start) {
+            (_, Some(true)) => match before {
+                Some(key) => focus(ListTarget::Item(key.clone())),
+                None => Outcome::new(true),
+            },
+            (_, Some(false)) => match after {
+                Some(key) => focus(ListTarget::Item(key.clone())),
+                None => focus(ListTarget::Owner),
+            },
+            (KeyName::Backspace | KeyName::Delete, _) => {
+                let neighbor = before.or(after).cloned();
+                let target = neighbor.map_or(ListTarget::Owner, ListTarget::Item);
+                let focus = Effect::Focus {
+                    target,
+                    visible: true,
+                };
+                self.remove(rows, &chip, Some(focus))
+            }
+            (KeyName::Escape, _) => focus(ListTarget::Owner),
+            _ => Outcome::new(false),
+        }
+    }
+
+    fn remove<C: Collection<Key = K> + ?Sized>(
+        &mut self,
+        rows: &C,
+        key: &K,
+        then: Option<Effect<ListTarget<K>>>,
+    ) -> Outcome<K> {
+        let Committed::Many(many) = &mut self.committed else {
+            return Outcome::new(false);
+        };
+        let label = many.label(rows, key).map(Cow::into_owned);
+        if many.remove(key) == Write::Same {
+            return Outcome::new(false);
+        }
+        let mut out = Outcome::changed().consumed();
+        out.value = ValueChange::User;
+        out.effects.push(Effect::Removed {
+            target: ListTarget::Item(key.clone()),
+            label,
+        });
+        out.effects.extend(then);
+        out
     }
 
     fn key<C: Collection<Key = K> + ?Sized>(
@@ -1016,6 +1393,15 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
     ) -> Outcome<K> {
         const PLAIN: Mods = Mods::NONE;
         const ALT: Mods = Mods { alt: true, ..PLAIN };
+        if let (KeyName::Backspace, Committed::Many(many)) = (press.key, &self.committed)
+            && self
+                .draft
+                .as_the_field_shows_it()
+                .is_none_or(|text| text.is_empty())
+            && let Some(last) = many.last().cloned()
+        {
+            return self.remove(rows, &last, None);
+        }
         if press.mods.secondary {
             return Outcome::new(false);
         }
@@ -1134,12 +1520,43 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         view: &Presentation<K>,
         index: usize,
     ) -> Outcome<K> {
+        if self.is_multiple() {
+            return self.toggle(rows, popup, view, index);
+        }
         let before = self.value().to_value();
         self.committed.set_choice(Some(Choice {
             key: view.key(index).clone(),
             label_when_chosen: rows.label(view.source_index(index)).into_owned(),
         }));
         self.committed_and_closed(popup, before, CloseReason::Selection)
+    }
+
+    fn toggle<C: Collection<Key = K> + ?Sized>(
+        &mut self,
+        rows: &C,
+        popup: &Popup,
+        view: &Presentation<K>,
+        index: usize,
+    ) -> Outcome<K> {
+        let Committed::Many(many) = &mut self.committed else {
+            return Outcome::new(false);
+        };
+        if many.toggle(&Projected { rows, view }, index) == Write::Same {
+            return Outcome::new(true);
+        }
+        let mut out = Outcome::changed().consumed();
+        out.value = ValueChange::User;
+        if let Draft::Typed { .. } = std::mem::replace(&mut self.draft, Draft::Clean) {
+            out.editor = Some(self.committed_write());
+        }
+        self.pending = None;
+        if let Some(open) = &mut self.one_open {
+            open.highlight = match view.highlighted() {
+                Some(at) => Highlight::User(view.key(at).clone()),
+                None => Highlight::None,
+            };
+        }
+        out.then(self.read(rows, popup, Reading::NewQuery))
     }
 
     fn committed_and_closed(
@@ -1230,12 +1647,23 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         }
     }
 
+    fn settle_unheard(&mut self, popup: &Popup) -> Outcome<K> {
+        let mut settled = self.settle_ended(popup);
+        settled.value = ValueChange::None;
+        settled
+    }
+
     fn finish(&mut self, closed_by: ClosedBy) -> Outcome<K> {
         self.one_open = None;
         self.pending = None;
         let draft = std::mem::replace(&mut self.draft, Draft::Clean);
         let left_in_the_field = match (closed_by, draft) {
             (_, Draft::Clean) => return Outcome::new(false),
+            (_, Draft::Typed { .. }) if self.is_multiple() => {
+                let mut out = Outcome::changed();
+                out.editor = Some(self.committed_write());
+                return out;
+            }
             (ClosedBy::Escape, Draft::Typed { query, .. }) => query,
             (ClosedBy::AnythingElse, typed) => typed.as_the_field_shows_it().unwrap_or_default(),
         };
@@ -1273,6 +1701,9 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         if !popup.is_open() {
             return out;
         }
+        if let Committed::Many(many) = &mut self.committed {
+            many.store_row_labels(rows);
+        }
         let view = self.scan(rows);
         let query_changed = !matches!(reading, Reading::SameQuery);
         out.editor = self.complete_inline(rows, &view, reading);
@@ -1284,7 +1715,7 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         out.effects.extend(open.reveal_a_moved_highlight(&view));
         let options = view.options();
         let count = open.show_count(options, reading);
-        if count.is_said() {
+        if count.is_said(self.filter_query()) {
             out.effects.push(count_announcement(options));
         }
         out.changed = query_changed || count == CountShown::Changed || highlight_moved;
@@ -1340,6 +1771,8 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
             disabled: rows.disabled(source),
             kind: rows.row_kind(source),
             matched,
+            selected: false,
+            blocked: false,
         };
         let listed: Vec<Listed<K>> = match self.filter.filters(query) {
             false => (0..rows.len())

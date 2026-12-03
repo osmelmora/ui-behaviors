@@ -1334,12 +1334,27 @@ fn the_app_sets_the_value_and_dispatches_actions() {
         assert_eq!(set, Ok(()));
     });
     frames(&mut rt, 3);
-    assert_eq!(shown(&rt, "fruit"), "Cherry");
+    assert_eq!(
+        shown(&rt, "fruit"),
+        "b",
+        "what the user typed stays, as vercel's"
+    );
+    assert_eq!(
+        options(&rt, "fruit"),
+        ["Banana", "Blueberry"],
+        "and filters"
+    );
+    plain(&mut rt, Key::Escape);
+    assert_eq!(
+        shown(&rt, "fruit"),
+        "Cherry",
+        "a close shows the value the app set"
+    );
     assert!(
         rt.state.log.is_empty(),
         "the app is not told of its own change"
     );
-    assert_eq!(options(&rt, "fruit").len(), 5, "what was typed is dropped");
+    key(&mut rt, Key::Down, ALT);
     assert_eq!(selected(&rt, "fruit"), ["Cherry"]);
 
     rt.update(|s, tx| {
