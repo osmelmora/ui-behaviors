@@ -311,6 +311,7 @@ fn pattern(s: &ComboboxStory) -> Pattern {
         }),
         virtual_rows: false,
         page_down_from_first: "Cherry".into(),
+        multiple: None,
     }))
 }
 
