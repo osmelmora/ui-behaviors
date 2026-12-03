@@ -312,6 +312,17 @@ pub struct ChipView<'a, K> {
 /// disabled, and the arrows and the pointer still reach it. The app's select-all control
 /// dispatches [`Action::ToggleAll`] and reads [`Combobox::coverage`].
 ///
+/// Differences from vercel's chips at `35162ea`:
+///
+/// - Vercel's chips toolbar holds the input too. Here the field is a part of its own that the kit
+///   places, and the toolbar holds the chips only.
+/// - The toolbar reads nothing while it holds no chip. Vercel's always reads, the input in it.
+/// - A focused chip that leaves the view gives focus to the field. Vercel leaves that to the
+///   browser, which drops focus to the page, and Rune would move it to the next Tab stop. The
+///   field keeps the user in the combobox.
+/// - The words for a removal are fixed, as the count's are. Vercel's `announcement` lets the
+///   app word them.
+///
 /// [`LayerError::ComboboxPollMissing`]: crate::LayerError::ComboboxPollMissing
 pub struct Combobox<S, C: Collection + ?Sized> {
     wiring: Wiring<S, C>,
