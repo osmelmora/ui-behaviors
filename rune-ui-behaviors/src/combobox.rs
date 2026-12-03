@@ -5,8 +5,9 @@ use std::num::NonZeroUsize;
 use std::rc::Rc;
 
 use rune::{
-    AutoComplete, Cx, El, GrowthSpec, HasPopup, Key, KeyEvent, LiveRegion, PointerButton,
-    PointerEvent, ScrollSpec, TextEdit, TextStyle, Transition, Tx, col, el, text, text_input,
+    AutoComplete, Cx, El, GrowthSpec, HasPopup, Key, KeyEvent, LiveRegion, Orientation, Pick,
+    Picked, PointerButton, PointerEvent, ScrollSpec, TextEdit, TextStyle, Transition, Tx, col, el,
+    row, text, text_input,
 };
 use ui_behaviors::async_options::{Status, javascript_trim};
 use ui_behaviors::combobox::{
@@ -14,8 +15,11 @@ use ui_behaviors::combobox::{
     Value, ValueChange, ValueRef,
 };
 use ui_behaviors::overlay::{PopupId, Within};
-use ui_behaviors::popup::Session;
-use ui_behaviors::{Announcement, Collection, Combobox as Machine, Effect, ListTarget, RowKind};
+use ui_behaviors::popup::{Popup, Session};
+use ui_behaviors::{
+    Announcement, Collection, Combobox as Machine, Coverage, Effect, LayoutDirection, ListTarget,
+    RowKind,
+};
 
 use crate::keys::{self, Keys};
 use crate::layer::{Layer, OnKey, Window};
@@ -28,10 +32,14 @@ use crate::r#virtual::RowHeight;
 const PAGE: NonZeroUsize = NonZeroUsize::new(10).unwrap();
 
 type OnChange<S, K> = Rc<dyn Fn(&mut S, Value<K>, &mut Tx)>;
+type OnValuesChange<S, K> = Rc<dyn Fn(&mut S, Vec<K>, &mut Tx)>;
 type OnQueryChange<S> = Rc<dyn Fn(&mut S, &str, &mut Tx)>;
 type Decorate<S> = Rc<dyn Fn(&S, El) -> El>;
 type RenderTrigger<S> = Rc<dyn Fn(&S, bool) -> El>;
 type RenderPart<S> = Rc<dyn Fn(&S) -> El>;
+type RenderChip<S, K> = Rc<dyn Fn(&S, &ChipView<'_, K>) -> El>;
+type NameRemove = Rc<dyn Fn(&str) -> String>;
+type SetResult<K> = Result<Outcome<K>, InvalidValue<K>>;
 
 /// What the app stores for one combobox: the pure [`ui_behaviors::Combobox`] and the field's
 /// editor.
@@ -43,6 +51,17 @@ pub struct ComboboxState<K> {
     before_next_change: FieldBefore,
     /// A primary button went down on the field since the last poll.
     pressed_on_field: bool,
+    /// Where the last press went down, in window points, for the one move Rune's release of a
+    /// still press reports there ([`ComboboxState::is_the_release_of_a_still_press`]). Rune
+    /// shows a widget no release and no move outside its elements, but the window's root sees
+    /// every move, and the first with no button held is the release
+    /// ([`Layer::on_button_up`](crate::layer::Layer::on_button_up)). A button held still brings
+    /// none, whatever keys come meanwhile. The poll after the frame of that move ends it, as do
+    /// a move over an option and a poll that finds the list closed.
+    pressed_at: Option<Press>,
+    /// A value the app set while an input method composed shows its text once the composition
+    /// ends with no text: Rune's `replace_text` would cancel the composition.
+    value_text_waits: bool,
     announcer_owes: Owed,
 }
 
@@ -56,6 +75,12 @@ enum Owed {
 
 /// Marks combobox `.0`'s field, for its hit test.
 struct TheField(PopupId);
+
+#[derive(Clone, Copy, Debug)]
+struct Press {
+    at: [f32; 2],
+    button_came_up: bool,
+}
 
 #[derive(Clone, Copy, Debug)]
 struct UnseenEdit {
@@ -83,17 +108,26 @@ impl<K: Clone + Eq + Hash + Debug> ComboboxState<K> {
             unseen_edit: None,
             before_next_change,
             pressed_on_field: false,
+            pressed_at: None,
+            value_text_waits: false,
             announcer_owes: Owed::Nothing,
         }
     }
 
-    /// The committed value, not the text being typed.
+    /// The committed value, not the text being typed. [`ValueRef::Empty`] in a multiple
+    /// combobox, whose values [`ComboboxState::values`] reads.
     pub fn value(&self) -> ValueRef<'_, K> {
         self.machine.value()
     }
 
+    /// The committed values in the order chosen, as [`ui_behaviors::Combobox::values`]: a
+    /// multiple combobox's, or a single one's option key.
+    pub fn values(&self) -> impl Iterator<Item = &K> {
+        self.machine.values()
+    }
+
     /// The text that filters the list: what was typed since the list last closed, a choice,
-    /// a clear or a value the app set, else empty. An app that filters its own rows
+    /// or a clear, else empty. An app that filters its own rows
     /// ([`Filter::Off`](ui_behaviors::combobox::Filter::Off)) filters by this.
     pub fn filter_query(&self) -> &str {
         self.machine.filter_query()
@@ -125,6 +159,7 @@ impl<K: Clone + Eq + Hash + Debug> ComboboxState<K> {
     }
 
     fn write(&mut self, write: EditorWrite) {
+        self.value_text_waits = false;
         match write {
             EditorWrite::Committed(text) => self.editor.replace_text(text),
             EditorWrite::Draft { typed, suffix } => {
@@ -136,6 +171,34 @@ impl<K: Clone + Eq + Hash + Debug> ComboboxState<K> {
             }
         }
         self.field_is_now_before_the_next_change();
+    }
+
+    /// Rune reports the release of a press as a move to where it is, with no button held,
+    /// though a still pointer made none.
+    fn is_the_release_of_a_still_press(&self, p: &PointerEvent) -> bool {
+        !p.pressing
+            && self
+                .pressed_at
+                .is_some_and(|press| press.at == [p.window_x, p.window_y])
+    }
+
+    fn button_came_up(&mut self) {
+        if let Some(press) = &mut self.pressed_at {
+            press.button_came_up = true;
+        }
+    }
+
+    fn poll_ends_the_press_after_its_release(&mut self) {
+        self.pressed_at = self.pressed_at.filter(|press| !press.button_came_up);
+    }
+
+    fn show_the_value_text_once_composed(&mut self) -> bool {
+        let shows = self.value_text_waits && !self.editor.is_composing();
+        if shows {
+            let text = self.machine.query().to_owned();
+            self.write(EditorWrite::Committed(text));
+        }
+        shows
     }
 }
 
@@ -153,6 +216,23 @@ pub struct ComboboxParts {
     pub trigger: El,
     /// Empties the text and the value.
     pub clear: El,
+    /// A multiple combobox's values as chips, in the order chosen, in a horizontal `toolbar`
+    /// the label names, as vercel's `ComboboxChips`. It reads nothing while it holds no chip.
+    /// `None` in a single combobox.
+    pub chips: Option<El>,
+}
+
+/// One chip as the kit draws it: a value of a multiple combobox.
+#[non_exhaustive]
+pub struct ChipView<'a, K> {
+    /// The value's key.
+    pub key: &'a K,
+    /// The value's label ([`ui_behaviors::Combobox::labels`]), or the key's `Display` text
+    /// while no label is known, as vercel falls back to the value. The adapter already names
+    /// the chip with it.
+    pub label: &'a str,
+    /// The combobox is disabled: the chip takes no focus and its remove button no press.
+    pub disabled: bool,
 }
 
 /// An editable combobox over the rows `C` in the app's root state `S`, its state a
@@ -161,9 +241,9 @@ pub struct ComboboxParts {
 ///
 /// The view is a box around a text field, and the field is the `combobox`: it is named by
 /// the label, says whether it is expanded, and controls the list. While open, a non-modal
-/// `listbox` anchored to the box goes into the [`Layer`]. Focus never leaves the field: the highlighted
-/// option is its `active_descendant`, options take no focus, and a press on one keeps the
-/// field focused. Typing filters and opens the list. Down and Up open it on the first and
+/// `listbox` anchored to the box goes into the [`Layer`]. Focus never goes to the list: the
+/// highlighted option is the field's `active_descendant`, options take no focus, and a press on
+/// one keeps the field focused. Typing filters and opens the list. Down and Up open it on the first and
 /// last option, Alt+Down on none. While it is open the arrows wrap, PageUp and PageDown stop
 /// at the ends, Enter commits, Escape and Alt+Up close, and Tab closes and moves on. Home,
 /// End and Space stay the field's. While it is closed Enter is the field's and Escape goes
@@ -204,6 +284,34 @@ pub struct ComboboxParts {
 /// padding, and each leaves an open list alone. The trigger toggles it, and assistive
 /// technology expands and collapses the field.
 ///
+/// # Multiple values
+///
+/// A state made with [`ui_behaviors::Combobox::multiple`] holds any number of values, as the
+/// [machine's docs](ui_behaviors::combobox#multiple-values) say. Its list says
+/// `multiselectable`, and every option holding a value reads `selected`. A choice toggles an
+/// option and leaves the list open, and [`Combobox::on_values_change`] hears every value. It
+/// leaves the highlight where it was, and only a pointer that moves highlights, as vercel's
+/// does: after a press where the pointer rested, Enter toggles the option highlighted before.
+///
+/// [`ComboboxParts::chips`] shows each value as a chip: a `group` named by the value's label,
+/// around the kit's visuals ([`Combobox::chip`]) and a remove button ([`Combobox::chip_remove_button`]).
+/// Neither a chip nor its remove button is a Tab stop. A press on the toolbar's empty space
+/// focuses the field as the pointer goes down and leaves the list as it was, and the toolbar
+/// names no action for assistive technology, as vercel's does. The arrow toward the chips
+/// (Left, or Right in a [right to left](Layer::rtl) window), with the caret at the start of the
+/// field and no text selected, focuses the last chip. On a chip the arrows move between chips and
+/// past the last one back to the field, Escape goes back to the field, and Backspace and Delete
+/// remove its value and focus the chip before it, else the chip after it, else the field.
+/// Backspace in the empty field removes the last value. A press on a remove button removes its
+/// value and leaves focus in the field. Each removal is announced as "Pear removed", vercel's
+/// default words. Focus on a chip keeps the list open. Enter on a chip does nothing, and presses
+/// no default button, as a browser submits no form for Enter outside a text field. A chip that
+/// leaves the view while focused, as when the app sets the values, gives focus back to the field.
+///
+/// With [`ui_behaviors::Combobox::max_values`] reached, every option holding no value reads
+/// disabled, and the arrows and the pointer still reach it. The app's select-all control
+/// dispatches [`Action::ToggleAll`] and reads [`Combobox::coverage`].
+///
 /// [`LayerError::ComboboxPollMissing`]: crate::LayerError::ComboboxPollMissing
 pub struct Combobox<S, C: Collection + ?Sized> {
     wiring: Wiring<S, C>,
@@ -214,9 +322,17 @@ pub struct Combobox<S, C: Collection + ?Sized> {
     group: row::Group<S>,
     trigger: RenderTrigger<S>,
     clear: (String, RenderPart<S>),
+    chips: Chips<S, C::Key>,
     rows: Mount,
     placement: Placement,
     transition: Option<Transition>,
+}
+
+struct Chips<S, K> {
+    row: RenderPart<S>,
+    chip: RenderChip<S, K>,
+    remove_name: NameRemove,
+    remove: RenderPart<S>,
 }
 
 #[derive(Clone, Copy)]
@@ -230,6 +346,7 @@ struct Wiring<S, C: Collection + ?Sized> {
     window: Window<S>,
     lens: Lens<S, C, ComboboxState<C::Key>>,
     change: Option<OnChange<S, C::Key>>,
+    values_change: Option<OnValuesChange<S, C::Key>>,
     query_change: Option<OnQueryChange<S>>,
     status: Option<ReadStatus<S>>,
     messages: Messages<S>,
@@ -242,6 +359,7 @@ impl<S, C: Collection + ?Sized> Clone for Wiring<S, C> {
             window: self.window,
             lens: self.lens,
             change: self.change.clone(),
+            values_change: self.values_change.clone(),
             query_change: self.query_change.clone(),
             status: self.status.clone(),
             messages: self.messages.clone(),
@@ -252,6 +370,12 @@ impl<S, C: Collection + ?Sized> Clone for Wiring<S, C> {
 struct Told {
     handled: bool,
     changed: bool,
+}
+
+#[derive(Clone, Copy)]
+struct PageAndDirection {
+    page: NonZeroUsize,
+    direction: LayoutDirection,
 }
 
 /// Proof that the machine has acted on every edit the field made so far. An input handed
@@ -278,6 +402,7 @@ where
                 window,
                 lens,
                 change: None,
+                values_change: None,
                 query_change: None,
                 status: None,
                 messages: Messages::default(),
@@ -289,6 +414,12 @@ where
             group: row::full_width(),
             trigger: Rc::new(|_, open| text(if open { "▴" } else { "▾" })),
             clear: ("Clear".to_owned(), Rc::new(|_| text("×"))),
+            chips: Chips {
+                row: Rc::new(|_| row().gap(4.0)),
+                chip: Rc::new(|_, chip| row().gap(2.0).child(text(chip.label.to_owned()))),
+                remove_name: Rc::new(|label| format!("Remove {label}")),
+                remove: Rc::new(|_| text("×")),
+            },
             rows: Mount::All,
             placement: Placement::default(),
             transition: None,
@@ -353,6 +484,36 @@ where
         self
     }
 
+    /// The kit's row around a multiple combobox's chips ([`ComboboxParts::chips`]). The adapter
+    /// adds its key, role, name and chips. Default: a row with a gap of 4 points.
+    pub fn chips(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
+        self.chips.row = Rc::new(render);
+        self
+    }
+
+    /// The kit's box for one chip. The adapter keys it, makes it a `group` named by the
+    /// value's label, wires its keys and puts the remove button in it as its last child.
+    /// Default: the label as text, in a row with a gap of 2 points.
+    pub fn chip(mut self, render: impl Fn(&S, &ChipView<'_, C::Key>) -> El + 'static) -> Self {
+        self.chips.chip = Rc::new(render);
+        self
+    }
+
+    /// The kit's visuals for a chip's remove button, and the name assistive technology reads
+    /// for it, made from the value's label. Default: "×", named "Remove Pear" for Pear, as
+    /// vercel's examples name it. The adapter keeps the button from taking focus whatever the
+    /// visuals set, as vercel's `tabindex=-1` keeps it out of the Tab order, and a press or
+    /// assistive technology's Click still presses it.
+    pub fn chip_remove_button(
+        mut self,
+        name: impl Fn(&str) -> String + 'static,
+        render: impl Fn(&S) -> El + 'static,
+    ) -> Self {
+        self.chips.remove_name = Rc::new(name);
+        self.chips.remove = Rc::new(render);
+        self
+    }
+
     /// Build only the options near the list's viewport, each `height` tall, for long lists.
     /// The surface needs a bounded height to scroll in. PageUp and PageDown then move by the
     /// options that fit it. The highlighted option is read from a copy that is always built,
@@ -377,9 +538,21 @@ where
     }
 
     /// Called with the new value after the user changes it: a choice, a clear, emptied text,
-    /// or typed text kept as the value. Not called for [`Combobox::set_value`].
+    /// or typed text kept as the value. Not called for the value [`Combobox::set_value`] sets,
+    /// nor in a multiple combobox, which calls [`Combobox::on_values_change`].
     pub fn on_change(mut self, change: impl Fn(&mut S, Value<C::Key>, &mut Tx) + 'static) -> Self {
         self.wiring.change = Some(Rc::new(change));
+        self
+    }
+
+    /// Called in a multiple combobox with every value, in order, after the user changes them:
+    /// a toggle, a removal, a clear or [`Action::ToggleAll`]. Not called for
+    /// [`Combobox::set_values`].
+    pub fn on_values_change(
+        mut self,
+        change: impl Fn(&mut S, Vec<C::Key>, &mut Tx) + 'static,
+    ) -> Self {
+        self.wiring.values_change = Some(Rc::new(change));
         self
     }
 
@@ -463,8 +636,12 @@ where
         };
         let named_by = keys.part("label");
         layer.site(keys.owner(), false);
+        let direction = layer.direction();
 
         let lens = wiring.lens;
+        layer.on_button_up(Rc::new(move |s: &mut S| {
+            (lens.split)(s).1.button_came_up();
+        }));
         let (on_change, on_key, on_assistive) = (wiring.clone(), wiring.clone(), wiring.clone());
         let id = keys.id();
         let field = (self.field)(s, text_input(&state.editor, self.style).single_line())
@@ -480,7 +657,8 @@ where
             .on_edit(move |s: &mut S| (lens.split)(s).1.editor_as_rune_reaches_it())
             .on_input_change(move |s: &mut S, tx: &mut Tx| on_change.record_unseen_edit(s, tx))
             .on_input_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                on_key.field_key(s, ev, tx, within, page, &level_key)
+                let laid = PageAndDirection { page, direction };
+                on_key.field_key(s, ev, tx, within, laid, &level_key)
             })
             // A pointer's press on the text goes to the editor and runs no handler, so only
             // assistive technology's Expand, Collapse and Click come here.
@@ -490,7 +668,11 @@ where
             // The observer sees that press, before the editor places the caret, and Rune's hit
             // test says whether it goes to the field, not to something drawn over it. The poll
             // opens the list if it left focus in the field.
-            .on_any_press(move |_: &mut S, button, p: PointerEvent, tx: &mut Tx| {
+            .on_any_press(move |s: &mut S, button, p: PointerEvent, tx: &mut Tx| {
+                (lens.split)(s).1.pressed_at = Some(Press {
+                    at: [p.window_x, p.window_y],
+                    button_came_up: false,
+                });
                 if button != PointerButton::Primary || disabled {
                     return;
                 }
@@ -536,6 +718,8 @@ where
             let list = crate::layer::press_zone(list, id, within);
             layer.overlay(crate::layer::sees_presses(list, wiring.window, id));
         }
+        let chips = (state.machine.is_multiple())
+            .then(|| self.chip_row(s, &named_by, within, direction, disabled));
         let parts = ComboboxParts {
             label: pressed(label.key(named_by.clone()), Wiring::press_that_only_opens),
             field,
@@ -543,6 +727,7 @@ where
             clear: pressed(clear, |wiring, s, tx, within| {
                 wiring.run(s, tx, within, Input::Action(Action::Clear));
             }),
+            chips,
         };
         // The field is the combobox. The box only takes a pointer's press on its padding, and
         // leaves the accessibility tree, its children staying, rather than read as a button.
@@ -559,9 +744,20 @@ where
         let wiring = &self.wiring;
         let within = wiring.level_the_field_was_last_laid_out_in(s);
         (wiring.window.write)(s).polled(wiring.keys.id());
+        let composed = (wiring.lens.split)(s).1.show_the_value_text_once_composed();
+        let state = (wiring.lens.split)(s).1;
+        // Rune runs no handler for a composition that ends with no text, so input that may end
+        // one asks for the next frame, whose poll writes the value's text.
+        if state.value_text_waits && tx.input_waiting() {
+            tx.wake_at(tx.clock());
+        }
+        state.poll_ends_the_press_after_its_release();
         // A press within the field's bounds that left focus on it was a press on the text.
-        let pressed = std::mem::take(&mut (wiring.lens.split)(s).1.pressed_on_field);
+        let pressed = std::mem::take(&mut state.pressed_on_field);
         let is_open = |s: &S| (wiring.window.read)(s).is_open(wiring.keys.id());
+        if !is_open(s) {
+            (wiring.lens.split)(s).1.pressed_at = None;
+        }
         let opened = pressed && tx.focused() == Some(wiring.keys.owner()) && !is_open(s) && {
             wiring.press_that_only_opens(s, tx, within);
             is_open(s)
@@ -573,33 +769,176 @@ where
             told.changed
         };
         wiring.say_what_the_announcer_owes(s, tx);
-        opened || synchronized
+        composed || opened || synchronized
     }
 
-    /// For a Rune handler of the app's: open, close, choose, clear, disable. An open nests
-    /// under the level the field was last laid out in.
+    /// For a Rune handler of the app's: open, close, choose, clear, disable, and in a multiple
+    /// combobox remove a value or toggle every listed option. An open nests under the level
+    /// the field was last laid out in.
     pub fn dispatch(&self, s: &mut S, action: Action<C::Key>, tx: &mut Tx) {
         let within = self.wiring.level_the_field_was_last_laid_out_in(s);
         self.wiring.run(s, tx, within, Input::Action(action));
     }
 
-    /// Sets the value from the app and writes the field. `on_change` is not called. A key no
-    /// option holds, and text when the combobox takes its value from the list only, are refused
-    /// and nothing changes. What the user was typing is dropped.
+    /// Whether a multiple combobox's select-all control reads checked, mixed or unchecked: how
+    /// many of the enabled options listed now hold a value
+    /// ([`ui_behaviors::Combobox::coverage`]). `None` in a single combobox. O(rows).
+    pub fn coverage(&self, s: &S) -> Option<Coverage> {
+        let wiring = &self.wiring;
+        let popup = (wiring.window.read)(s).popup(wiring.keys.id(), Machine::<C::Key>::policy());
+        let (rows, state) = (wiring.lens.read)(s);
+        state.machine.coverage(rows, &popup)
+    }
+
+    /// Sets a multiple combobox's values from the app, in this order, as
+    /// [`ui_behaviors::Combobox::set_values`] does. The text and a close the combobox never saw
+    /// follow the rules of [`Combobox::set_value`]: what the user is typing stays, composed text
+    /// too, and the close is settled first. `on_values_change` never hears the values set. A
+    /// single combobox takes the first key, as [`Combobox::set_value`] does, and `on_change`
+    /// hears that close's commit.
+    pub fn set_values(
+        &self,
+        s: &mut S,
+        values: impl IntoIterator<Item = C::Key>,
+        tx: &mut Tx,
+    ) -> Result<(), InvalidValue<C::Key>> {
+        self.set_with(s, tx, |machine, rows, popup| {
+            machine.set_values(rows, popup, values)
+        })
+    }
+
+    fn set_with(
+        &self,
+        s: &mut S,
+        tx: &mut Tx,
+        set: impl FnOnce(&mut Machine<C::Key>, &C, &Popup) -> SetResult<C::Key>,
+    ) -> Result<(), InvalidValue<C::Key>> {
+        let wiring = &self.wiring;
+        let within = wiring.level_the_field_was_last_laid_out_in(s);
+        let _: EditsSeen = wiring.act_on_unseen_edit(s, tx, within);
+        let popup =
+            |s: &S| (wiring.window.read)(s).popup(wiring.keys.id(), Machine::<C::Key>::policy());
+        let (query_before, ended) = (wiring.query_before(s), popup(s));
+        let settled = (wiring.lens.split)(s).1.machine.settle(&ended);
+        wiring.deliver(s, tx, settled, query_before);
+        let query_before = wiring.query_before(s);
+        let popup = popup(s);
+        let (rows, state) = (wiring.lens.split)(s);
+        let mut out = set(&mut state.machine, rows, &popup)?;
+        if state.editor.is_composing() && out.editor.take().is_some() {
+            state.value_text_waits = true;
+        }
+        wiring.deliver(s, tx, out, query_before);
+        Ok(())
+    }
+
+    fn chip_row(
+        &self,
+        s: &S,
+        named_by: &str,
+        within: Within,
+        direction: LayoutDirection,
+        disabled: bool,
+    ) -> El {
+        let keys = self.wiring.keys;
+        let (rows, state) = (self.wiring.lens.read)(s);
+        let chips: Vec<El> = (state.machine.labels(rows).into_iter())
+            .map(|(key, label)| {
+                let label = label.map_or_else(|| key.to_string(), Cow::into_owned);
+                let view = ChipView {
+                    key,
+                    label: &label,
+                    disabled,
+                };
+                let remove = (self.chips.remove)(s)
+                    .key(keys.chip_remove(key))
+                    .role("button")
+                    .label((self.chips.remove_name)(&label))
+                    .disabled(disabled)
+                    .focusable(false)
+                    .keeps_text_selection();
+                let chip = (self.chips.chip)(s, &view)
+                    .key(keys.chip(key))
+                    .role("group")
+                    .label(label.clone())
+                    .disabled(disabled);
+                if disabled {
+                    return chip.child(remove);
+                }
+                let (on_key, on_remove) = (self.wiring.clone(), self.wiring.clone());
+                let (keyed, removed) = (key.clone(), key.clone());
+                let remove = remove.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    let remove = Action::Remove(removed.clone());
+                    on_remove.run(s, tx, within, Input::Action(remove));
+                });
+                chip.focusable(true)
+                    .tab_index(-1)
+                    .focus_return(keys.owner())
+                    .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                        on_key.chip_key(s, ev, tx, within, Some(keyed.clone()), direction)
+                    })
+                    .child(remove)
+            })
+            .collect();
+        let toolbar = (self.chips.row)(s)
+            .key(keys.part("chips"))
+            .role("toolbar")
+            .labelled_by(named_by.to_owned())
+            .orientation(Orientation::Horizontal);
+        let toolbar = match chips.is_empty() {
+            true => toolbar.a11y_hidden(),
+            false => toolbar.children(chips),
+        };
+        let toolbar = match disabled {
+            true => toolbar,
+            // Vercel's toolbar focuses the input on pointer down, its `preventDefault` leaving
+            // focus where it was until then, and exposes no action. A double press handler
+            // makes the toolbar a press's target with no action for assistive technology, so
+            // the box's press, which opens the list, never runs for a press on the gap.
+            false => toolbar
+                .preserve_focus_on_press(true)
+                .on_double_press(|_: &mut S| {})
+                .on_any_press(move |_: &mut S, button, p: PointerEvent, tx: &mut Tx| {
+                    if button != PointerButton::Primary {
+                        return;
+                    }
+                    let gap = keys.part("chips");
+                    let pick = Pick::new().interactive(true);
+                    let on_gap = move |_: &mut S, hit: Option<Picked>, tx: &mut Tx| {
+                        let on_gap = hit.is_some_and(|hit| hit.key() == Some(gap.as_str()));
+                        if on_gap && tx.focused() != Some(keys.owner()) {
+                            tx.focus(keys.owner(), false);
+                        }
+                    };
+                    tx.element_at_with(p.window_x, p.window_y, pick, on_gap);
+                }),
+        };
+        crate::layer::polls_when_focus_moves(toolbar)
+    }
+
+    /// Sets the value from the app, as [`ui_behaviors::Combobox::set_value`] does, and writes
+    /// the field. A key no option holds, and text when the combobox takes its value from the
+    /// list only, are refused and the value stays as the user left it. A multiple combobox
+    /// takes any key, as [`Combobox::set_values`] does, and refuses text.
+    ///
+    /// A close the popup made since the last input, one the combobox never saw, is settled
+    /// first, as [`Combobox::poll`] would settle it. `on_change` hears that close's commit, the
+    /// user's change, as vercel's `onValueChange` does, and never hears the value set.
+    ///
+    /// The text follows vercel's controlled `value`: what the user is typing stays in the field
+    /// and keeps filtering the list, text typed in the same frame too, which is read first. Text
+    /// an input method is composing is typed text too: once the composition ends, the field
+    /// holds what it committed, and the new value's text only when it committed none. A field
+    /// holding no user edit shows the new value's text.
     pub fn set_value(
         &self,
         s: &mut S,
         value: Value<C::Key>,
         tx: &mut Tx,
     ) -> Result<(), InvalidValue<C::Key>> {
-        let wiring = &self.wiring;
-        let query_before = wiring.query_before(s);
-        let popup = (wiring.window.read)(s).popup(wiring.keys.id(), Machine::<C::Key>::policy());
-        let (rows, state) = (wiring.lens.split)(s);
-        let out = state.machine.set_value(rows, &popup, value)?;
-        state.unseen_edit = None;
-        wiring.deliver(s, tx, out, query_before);
-        Ok(())
+        self.set_with(s, tx, |machine, rows, popup| {
+            machine.set_value(rows, popup, value)
+        })
     }
 
     /// Its `focus_group` exists only so Rune reports unselected options as unselected:
@@ -619,6 +958,7 @@ where
             .key(keys.popup())
             .role("listbox")
             .labelled_by(named_by.to_owned())
+            .multiselectable((self.wiring.lens.read)(s).1.machine.is_multiple())
             .focus_group()
             .preserve_focus_on_press(true)
             .instant_changes()
@@ -714,14 +1054,17 @@ where
     move |s: &S, index: usize| {
         let (rows, _) = (wiring.lens.read)(s);
         let key = view.key(index);
+        let kind = view.row_kind(index);
+        let reads_disabled = view.disabled(index) || view.blocked(index);
+        let takes_the_pointer = kind == RowKind::Choice && !view.disabled(index);
         let row = RowView {
             index,
             key,
             label: rows.label(view.source_index(index)),
-            kind: view.row_kind(index),
-            selected: view.selected() == Some(index),
+            kind,
+            selected: view.is_selected(index),
             active: view.highlighted() == Some(index),
-            disabled: view.disabled(index),
+            disabled: reads_disabled,
             matched: view.matched(index),
         };
         let visuals = render(s, &row);
@@ -731,13 +1074,22 @@ where
             RowKind::GroupHeader | RowKind::Separator => row::hidden(visuals, wiring.keys, &row),
         };
         let option = option.focusable(false);
-        if row.kind != RowKind::Choice || row.disabled {
+        if !takes_the_pointer {
             return option;
         }
         let (on_move, on_press) = (wiring.clone(), wiring.clone());
         let (moved_over, pressed) = (key.clone(), key.clone());
         option
-            .on_pointer_move_local(move |s: &mut S, _, tx: &mut Tx| {
+            .on_pointer_move_local(move |s: &mut S, p: PointerEvent, tx: &mut Tx| {
+                // Vercel's highlight follows the pointer's moves only, so a press's release
+                // where it went down leaves the highlight to the next Enter.
+                let state = (on_move.lens.split)(s).1;
+                let release = state.is_the_release_of_a_still_press(&p);
+                state.pressed_at = None;
+                if release {
+                    tx.live_only();
+                    return;
+                }
                 let told = on_move.run(s, tx, within, Input::Hover(moved_over.clone()));
                 if !told.changed {
                     tx.live_only();
@@ -773,9 +1125,12 @@ where
     fn field_now(&self, s: &S, tx: &Tx) -> Field {
         let editor = &(self.lens.read)(s).1.editor;
         let (start, end) = editor.range();
+        let chip = self.keys.chip(&"");
+        let focused = tx.focused();
+        let on_field = focused == Some(self.keys.owner());
+        let on_chip = focused.is_some_and(|key| key.starts_with(&chip));
         Field {
-            active: tx.focused() == Some(self.keys.owner())
-                && (self.window.read)(s).window_focused(),
+            active: (on_field || on_chip) && (self.window.read)(s).window_focused(),
             caret: (start == end).then_some(end),
             composing: editor.is_composing(),
         }
@@ -792,6 +1147,7 @@ where
         let kind = EditKind::classify(&before.text, from..to, &state.editor.text);
         let session = state.unseen_edit.map_or(now, |unseen| unseen.session);
         state.unseen_edit = Some(UnseenEdit { session, kind });
+        state.value_text_waits = false;
         state.field_is_now_before_the_next_change();
         (self.window.write)(s).owes_poll(id, tx.clock());
         tx.wake_at(tx.clock());
@@ -803,11 +1159,27 @@ where
         ev: &KeyEvent,
         tx: &mut Tx,
         within: Within,
-        page: NonZeroUsize,
+        PageAndDirection { page, direction }: PageAndDirection,
         level_key: &OnKey<S>,
     ) -> bool {
         let seen = self.act_on_unseen_edit(s, tx, within);
-        let composing = (self.lens.read)(s).1.editor.is_composing();
+        let state = (self.lens.read)(s).1;
+        let composing = state.editor.is_composing();
+        let at_start = state.editor.range() == (0, 0) && !composing;
+        if at_start
+            && state.machine.is_multiple()
+            && matches!(ev.key, Key::Left | Key::Right)
+            && let Some(press) = keys::press(ev, tx)
+        {
+            let input = Input::ChipKey {
+                chip: None,
+                press,
+                direction,
+            };
+            if self.hand_to_machine(s, tx, within, &seen, input).handled {
+                return true;
+            }
+        }
         if ev.key == Key::Escape && !composing {
             let overlays = (self.window.read)(s);
             let tooltip = overlays
@@ -827,6 +1199,29 @@ where
             page,
         };
         self.hand_to_machine(s, tx, within, &seen, input).handled
+    }
+
+    /// Enter on a chip is taken whatever the machine does with it, so it presses no default
+    /// button: a browser submits no form for Enter outside a text field.
+    fn chip_key(
+        &self,
+        s: &mut S,
+        ev: &KeyEvent,
+        tx: &mut Tx,
+        within: Within,
+        chip: Option<C::Key>,
+        direction: LayoutDirection,
+    ) -> bool {
+        let seen = self.act_on_unseen_edit(s, tx, within);
+        let Some(press) = keys::press(ev, tx) else {
+            return false;
+        };
+        let input = Input::ChipKey {
+            chip,
+            press,
+            direction,
+        };
+        self.hand_to_machine(s, tx, within, &seen, input).handled || ev.key == Key::Enter
     }
 
     fn press_that_only_opens(&self, s: &mut S, tx: &mut Tx, within: Within) {
@@ -902,8 +1297,20 @@ where
         }
         for effect in out.effects {
             match effect {
-                Effect::Focus { visible, .. } if tx.focused() != Some(keys.owner()) => {
-                    tx.focus(keys.owner(), visible)
+                Effect::Focus {
+                    target: ListTarget::Owner,
+                    visible,
+                } if tx.focused() != Some(keys.owner()) => tx.focus(keys.owner(), visible),
+                Effect::Focus {
+                    target: ListTarget::Item(key),
+                    visible,
+                } => tx.focus(keys.chip(&key), visible),
+                Effect::Removed {
+                    target: ListTarget::Item(key),
+                    label,
+                } => {
+                    let label = label.unwrap_or_else(|| key.to_string());
+                    tx.announce(format!("{label} removed"), LiveRegion::Polite)
                 }
                 Effect::Reveal {
                     target: ListTarget::Item(key),
@@ -929,11 +1336,17 @@ where
                 (self.lens.split)(s).1.announcer_owes = Owed::ResultsForTypedText;
             }
         }
-        if out.value == ValueChange::User
-            && let Some(change) = &self.change
-        {
-            let value = (self.lens.read)(s).1.machine.value().to_value();
-            change(s, value, tx);
+        let machine = &(self.lens.read)(s).1.machine;
+        if out.value == ValueChange::User {
+            if machine.is_multiple() {
+                if let Some(change) = &self.values_change {
+                    let values = machine.values().cloned().collect();
+                    change(s, values, tx);
+                }
+            } else if let Some(change) = &self.change {
+                let value = machine.value().to_value();
+                change(s, value, tx);
+            }
         }
         Told {
             handled: out.handled,
