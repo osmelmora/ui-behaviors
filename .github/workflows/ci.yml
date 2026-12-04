@@ -80,15 +80,25 @@ jobs:
       - run: >-
           sudo apt-get update -q &&
           sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libwayland-dev
+      # Before mbx's action, whose cache key names the toolchain's rustc.
       - run: rustup toolchain install
       - uses: jdx/mise-action@v5.2.10
         with:
           install_args: actionlint shellcheck
-      # Cargo's registry, Rune's git checkout and the dependencies built in target/. Saved from
-      # main only, so pull requests restore main's and add no caches of their own. Keyed on
-      # Cargo.toml as well, so a change of the Rune pin or of build settings saves a new one.
-      - uses: Swatinem/rust-cache@v2.9.3
+      # target/, the workspace crates' incremental state and Cargo's registry, from the newest
+      # entry a push to main saved. Unchanged sources get their saved times back, so Cargo
+      # rebuilds only the crates a change touches. Pushes to main save; pull requests only
+      # restore. cache-generation keeps the gallery build's entries apart.
+      - uses: jdx/mr-boxington-action@v1.8.0
         with:
-          key: ${{ hashFiles('Cargo.toml') }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          version: 2.0.0
+          cache-generation: check-v1
+      # The scripts run `cargo`, including `cargo +1.88` and the consumer app. In CI mbx hard-links
+      # what it compiles into its store, read-only, and a Cargo without mbx can't overwrite those
+      # files, so mbx's Cargo shim goes first on PATH for the steps after this one.
+      - run: |
+          mbx setup
+          shims=${XDG_DATA_HOME:-$HOME/.local/share}/mbx/bin
+          test -x "$shims/cargo"
+          echo "$shims" >> "$GITHUB_PATH"
       - run: mise run check
