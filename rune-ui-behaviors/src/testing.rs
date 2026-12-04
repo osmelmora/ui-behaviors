@@ -21,11 +21,14 @@ mod radio;
 mod slider;
 mod splitter;
 mod tabs;
+mod toaster;
 mod toolbar;
 mod tree;
 
 pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
-pub use combobox::{ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase};
+pub use combobox::{
+    AsyncComboboxPattern, ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase,
+};
 pub use grid::{ExpectedCell, ExpectedGridSelection, GridPattern};
 pub use hover_card::HoverCardPattern;
 pub use listbox::{FocusModel, ListboxPattern, TypeaheadStep};
@@ -43,6 +46,7 @@ pub use splitter::{ExpectedHandle, ExpectedPane, SplitterPattern};
 pub use tabs::{
     AppSelect, ExpectedActivation, ExpectedOrientation, ExpectedPanel, ExpectedTab, TabsPattern,
 };
+pub use toaster::{ExpectedToast, ExpectedToastButton, ToasterPattern};
 pub use toolbar::{ExpectedDisabledItems, ExpectedToolbarItem, ToolbarPattern};
 pub use tree::{
     AppCollapse, CheckboxMarks, CheckboxTreePattern, ExpectedTreeItem, ExpectedTreeSelection,
@@ -154,6 +158,10 @@ pub enum Pattern {
     /// and the field as the combobox, with its `hasPopup`, its `autoComplete` (`list`, or
     /// `both` with inline completion) and, while open, its `controls`.
     Combobox(Box<ComboboxPattern>),
+    /// An editable combobox whose options the app loads for the typed text: every check of
+    /// `Combobox`, each read waiting for the loads to land, with the list's status and empty
+    /// messages read as polite `status` regions in it.
+    AsyncCombobox(Box<AsyncComboboxPattern>),
     /// A tab strip and its panel, automatic or manual, horizontal or vertical, left to right
     /// or right to left, wrapping or not: the arrows along the axis only, disabled tabs
     /// focused and never selected, no typeahead, keys with a modifier left to the app, Enter
@@ -254,6 +262,17 @@ pub enum Pattern {
     /// size each change says, and the keys it passes on, with every cell read after every press
     /// and release.
     Grid(Box<GridPattern>),
+    /// A toaster's region and its toasts, after every frame: the region a `region` landmark
+    /// named and advertising F6 while it holds toasts, and nothing while empty, at most the
+    /// most toasts that show, each a focusable `list-item` named by its title and described by
+    /// its description, with its buttons named. What a reader hears and how: each toast once
+    /// as it shows, title then description with one sentence stop, assertive for an error, two
+    /// shown together read once newest first, and one shown again after a newer closed not read
+    /// again. When each closes on its own, and its time held by the pointer, by focus, by a
+    /// hidden window and by an inactive window, going on with the time left. The action and
+    /// close buttons, Escape on a dismissible toast and on one that isn't, F6 into the toasts,
+    /// and where focus goes when a focused toast closes.
+    Toaster(Box<ToasterPattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -338,6 +357,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Submenu(p) => menus::check_submenu(rt, &p),
         Pattern::ContextMenu(p) => menus::check_context_menu(rt, &p),
         Pattern::Combobox(p) => combobox::check(rt, &p),
+        Pattern::AsyncCombobox(p) => combobox::check_loads(rt, &p),
         Pattern::Tabs(p) => tabs::check(rt, &p),
         Pattern::Toolbar(p) => toolbar::check(rt, &p),
         Pattern::Slider(p) => slider::check(rt, &p),
@@ -348,6 +368,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::RadioGroup(p) => radio::check(rt, &p),
         Pattern::NumberInput(p) => number_input::check(rt, &p),
         Pattern::Grid(p) => grid::check(rt, &p),
+        Pattern::Toaster(p) => toaster::check(rt, &p),
     }
 }
 

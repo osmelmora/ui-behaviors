@@ -1,6 +1,7 @@
 //! One story per widget family, in the order the playground lists them.
 
 mod accordion;
+mod async_combobox;
 mod combobox;
 mod grid;
 mod hover_card;
@@ -13,6 +14,7 @@ mod select;
 mod slider;
 mod splitter;
 mod tabs;
+mod toast;
 mod toolbar;
 mod tree;
 
@@ -26,6 +28,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &slider::DEF,
         &number_input::DEF,
         &combobox::DEF,
+        &async_combobox::DEF,
         &select::DEF,
         &radio::RADIO_GROUP,
         &radio::SEGMENTED_CONTROL,
@@ -39,6 +42,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &overlays::POPOVER,
         &overlays::TOOLTIP,
         &hover_card::DEF,
+        &toast::DEF,
         &splitter::DEF,
         &accordion::ACCORDION,
         &accordion::COLLAPSIBLE,
