@@ -17,6 +17,9 @@
 //!   app also runs [`Combobox::poll`] from its `poll`.
 //! - [`Tooltip`]: a hint beside a trigger, on hover and keyboard focus. It goes on any
 //!   element, and on a library widget's trigger through the widget's `.tooltip(..)`.
+//! - [`HoverCard`]: a preview beside a trigger, such as a link, that the pointer or keyboard
+//!   focus resting on the trigger opens. Tab reaches its content, and several triggers can
+//!   share one card.
 //! - [`Tabs`]: a strip of tabs and the selected tab's panel. Every tab is mounted and takes
 //!   real focus; `ui-behaviors` owns every key, through a handler on each tab, in both activation
 //!   modes. A page-level widget: it needs no [`Layer`], only the window's layout direction.
@@ -173,6 +176,7 @@ mod context_menu;
 mod dialog;
 mod disclosure;
 mod grid;
+mod hover_card;
 mod keys;
 mod layer;
 mod lens;
@@ -200,6 +204,7 @@ pub use combobox::{Combobox, ComboboxParts, ComboboxState};
 pub use context_menu::ContextMenu;
 pub use dialog::Dialog;
 pub use grid::{CellView, Grid};
+pub use hover_card::HoverCard;
 pub use layer::{Layer, LayerError, PartKey, Poll, Window};
 pub use lens::Lens;
 pub use menu::{MenuButton, MenuItemView};

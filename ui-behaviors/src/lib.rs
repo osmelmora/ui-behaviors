@@ -63,6 +63,8 @@ mod effects;
 pub mod fuzzy;
 pub mod geometry;
 pub mod grid;
+mod hover;
+pub mod hover_card;
 mod input;
 pub mod input_history;
 pub mod listbox;

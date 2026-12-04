@@ -590,3 +590,21 @@ fn every_transition_starts_a_new_session_and_nothing_else_does() {
     let reopened = popup.session();
     assert!(reopened != open && reopened != closed_again);
 }
+
+#[test]
+fn a_popup_keyboard_focus_opened_gives_focus_back_with_the_ring_whatever_its_kind() {
+    let kinds = [
+        PopupKind::Menu,
+        PopupKind::Select,
+        PopupKind::Popover,
+        PopupKind::Dialog,
+        PopupKind::AlertDialog,
+    ];
+    for kind in kinds {
+        let policy = PopupPolicy::preset(kind);
+        let by_key = policy.return_plan(Opener::Focus, CloseReason::Escape, true);
+        assert_eq!(by_key, plan(ReturnTarget::Trigger, true), "{kind:?}");
+        let by_press = policy.return_plan(Opener::Focus, CloseReason::TriggerPress, false);
+        assert_eq!(by_press, plan(ReturnTarget::Trigger, false), "{kind:?}");
+    }
+}
