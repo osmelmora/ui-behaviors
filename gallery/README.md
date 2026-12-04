@@ -46,6 +46,7 @@ On the web the side column makes a variant's report when the variant is first sh
 | Lists | Data grid | Sheet, Seats, Right to left |
 | Menus | Menu button | Left to right, Right to left |
 | Menus | Context menu | Over an area |
+| Menus | Menubar | Editor, Right to left, Vertical |
 | Overlays | Dialog | Dialog, Alert dialog, Select inside |
 | Overlays | Popover | Flow |
 | Overlays | Tooltip | Two triggers |
