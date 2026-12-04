@@ -1732,3 +1732,32 @@ mod settlement {
         assert_eq!(rt.state.settled, 1);
     }
 }
+
+#[test]
+fn a_busy_listbox_reads_busy_in_accesskit_but_not_in_the_json() {
+    use rune::{Cx, El, Env, col, text};
+
+    fn view(busy: &bool, _: &mut Cx<bool>) -> El {
+        col()
+            .key("list")
+            .role("listbox")
+            .busy(*busy)
+            .child(text("Apple"))
+    }
+    fn busy(rt: &Runtime<bool>) -> Vec<bool> {
+        let tree = rt.accessibility_tree();
+        let lists = tree
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.author_id() == Some("list"));
+        lists.map(|(_, n)| n.is_busy()).collect()
+    }
+    let mut rt = Runtime::new(true, view, (200.0, 100.0), Env::default());
+    rt.frame(0.0);
+    assert_eq!(busy(&rt), [true]);
+    let list = node(&rt, "list");
+    assert!(!list.to_string().contains("busy"), "{list}");
+    rt.update(|busy, _| *busy = false);
+    rt.frame(FRAME);
+    assert_eq!(busy(&rt), [false]);
+}

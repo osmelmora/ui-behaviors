@@ -54,6 +54,7 @@
 #![warn(missing_docs)]
 
 pub mod accordion;
+pub mod async_options;
 mod collection;
 pub mod combobox;
 mod cursor;
