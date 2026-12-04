@@ -951,6 +951,140 @@ fn an_open_popup_follows_its_trigger_to_another_level() {
 }
 
 #[test]
+fn a_subtree_that_moves_under_a_later_popup_keeps_escape_on_its_most_recent_popup() {
+    let mut overlays = Overlays::new();
+    let _ = overlays.set_sites([("moving", built_in(PAGE))], 0.0);
+    open(&mut overlays, "moving", PAGE, popover(), Opener::Press);
+    open(
+        &mut overlays,
+        "older",
+        within("moving"),
+        popover(),
+        Opener::Press,
+    );
+    open(
+        &mut overlays,
+        "middle",
+        within("moving"),
+        popover(),
+        Opener::Press,
+    );
+    open(
+        &mut overlays,
+        "newest",
+        within("older"),
+        popover(),
+        Opener::Press,
+    );
+    open(&mut overlays, "destination", PAGE, popover(), Opener::Press);
+
+    let _ = overlays.set_sites([("moving", built_in(within("destination")))], 1.0);
+    assert_eq!(
+        tree(&overlays),
+        [
+            ("destination", None),
+            ("moving", Some("destination")),
+            ("older", Some("moving")),
+            ("middle", Some("moving")),
+            ("newest", Some("older")),
+        ],
+        "the subtree keeps its open order after its new parent"
+    );
+    assert_eq!(
+        overlays.escape(within("destination"), 1.0),
+        Escaped::Closed(vec![gone("newest", Opener::Press, CloseReason::Escape)]),
+        "Escape still closes the popup opened last"
+    );
+    open(
+        &mut overlays,
+        "latest",
+        within("older"),
+        popover(),
+        Opener::Press,
+    );
+    let closed = close(&mut overlays, "destination", popover(), CloseReason::Escape);
+    let parent_closed = |id| cascaded(gone(id, Opener::Press, CloseReason::ParentClose));
+    assert_eq!(
+        closed,
+        ["latest", "middle", "older", "moving"].map(parent_closed),
+        "the most recent first, each before its parent"
+    );
+    assert_eq!(tree(&overlays), []);
+}
+
+#[test]
+fn a_popup_whose_trigger_moves_into_its_own_subtree_hangs_off_the_page() {
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "outer", PAGE, popover(), Opener::Press);
+    open(
+        &mut overlays,
+        "inner",
+        within("outer"),
+        popover(),
+        Opener::Press,
+    );
+    let _ = overlays.set_sites([("outer", built_in(within("inner")))], 0.0);
+    assert_eq!(tree(&overlays), [("outer", None), ("inner", Some("outer"))]);
+}
+
+#[test]
+fn a_subtree_moved_under_a_later_popup_and_back_leaves_escape_on_the_popup_opened_last() {
+    let mut overlays = Overlays::new();
+    let _ = overlays.set_sites([("moving", built_in(PAGE))], 0.0);
+    open(&mut overlays, "outer", PAGE, popover(), Opener::Press);
+    let moving = within("outer");
+    open(&mut overlays, "moving", moving, popover(), Opener::Press);
+    open(
+        &mut overlays,
+        "leaf",
+        within("moving"),
+        popover(),
+        Opener::Press,
+    );
+    open(&mut overlays, "newer", PAGE, popover(), Opener::Press);
+    let _ = overlays.set_sites([("moving", built_in(within("newer")))], 1.0);
+    let _ = overlays.set_sites([("moving", built_in(PAGE))], 1.1);
+    assert_eq!(
+        overlays.escape(PAGE, 2.0),
+        Escaped::Closed(vec![gone("newer", Opener::Press, CloseReason::Escape)]),
+        "newer opened last, wherever moving went"
+    );
+}
+
+#[test]
+fn one_site_table_moves_a_parent_and_its_new_child_at_once() {
+    let mut overlays = Overlays::new();
+    let _ = overlays.set_sites([("a", built_in(PAGE)), ("b", built_in(within("a")))], 0.0);
+    open(&mut overlays, "a", PAGE, popover(), Opener::Press);
+    open(&mut overlays, "b", within("a"), popover(), Opener::Press);
+    open(&mut overlays, "leaf", within("a"), popover(), Opener::Press);
+    let swapped = [("a", built_in(within("b"))), ("b", built_in(PAGE))];
+    let _ = overlays.set_sites(swapped, 1.0);
+    assert_eq!(
+        tree(&overlays),
+        [("b", None), ("a", Some("b")), ("leaf", Some("a"))]
+    );
+    let closed = close(&mut overlays, "b", popover(), CloseReason::Escape);
+    let parent_closed = |id| cascaded(gone(id, Opener::Press, CloseReason::ParentClose));
+    assert_eq!(
+        closed,
+        ["leaf", "a"].map(parent_closed),
+        "b took its subtree"
+    );
+    assert_eq!(tree(&overlays), []);
+
+    open(&mut overlays, "a", PAGE, popover(), Opener::Press);
+    open(&mut overlays, "b", PAGE, popover(), Opener::Press);
+    let looped = [("a", built_in(within("b"))), ("b", built_in(within("a")))];
+    let _ = overlays.set_sites(looped, 2.0);
+    assert_eq!(
+        tree(&overlays),
+        [("a", None), ("b", Some("a"))],
+        "a loop hangs its earliest opened popup off the page"
+    );
+}
+
+#[test]
 fn a_popup_whose_trigger_leaves_the_site_table_closes_with_its_children_once() {
     let mut overlays = Overlays::new();
     open(&mut overlays, "filters", PAGE, popover(), Opener::Press);

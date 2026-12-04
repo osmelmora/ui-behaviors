@@ -11,6 +11,7 @@
 mod accordion;
 mod combobox;
 mod grid;
+mod hover_card;
 mod listbox;
 mod menus;
 mod number_input;
@@ -20,6 +21,7 @@ mod radio;
 mod slider;
 mod splitter;
 mod tabs;
+mod toaster;
 mod toolbar;
 mod tree;
 
@@ -29,6 +31,7 @@ pub use combobox::{
     MultipleCombobox,
 };
 pub use grid::{ExpectedCell, ExpectedGridSelection, GridPattern};
+pub use hover_card::HoverCardPattern;
 pub use listbox::{FocusModel, ListboxPattern, TypeaheadStep};
 pub use menus::{ContextMenuPattern, SubmenuPattern};
 pub use number_input::NumberInputPattern;
@@ -44,6 +47,7 @@ pub use splitter::{ExpectedHandle, ExpectedPane, SplitterPattern};
 pub use tabs::{
     AppSelect, ExpectedActivation, ExpectedOrientation, ExpectedPanel, ExpectedTab, TabsPattern,
 };
+pub use toaster::{ExpectedToast, ExpectedToastButton, ToasterPattern};
 pub use toolbar::{ExpectedDisabledItems, ExpectedToolbarItem, ToolbarPattern};
 pub use tree::{
     AppCollapse, CheckboxMarks, CheckboxTreePattern, ExpectedTreeItem, ExpectedTreeSelection,
@@ -123,6 +127,16 @@ pub enum Pattern {
     /// ends in `UnsupportedSemantics` listing `TooltipReadOnce`, which no headless run can
     /// verify.
     Tooltip(TooltipPattern),
+    /// A hover card shared by two links, by vercel's hover card specs: the pointer and keyboard
+    /// focus opening it after its delay and a press not, the pointer crossing the gap to it,
+    /// its close delay, the open card moving to the other link at once for the pointer and for
+    /// keyboard focus, Tab into it, through it and on past its link, Shift-Tab back, Escape on
+    /// the link and inside it, keyboard focus keeping a card the pointer opened and focus in it
+    /// keeping it, a press outside going through and closing it, and the window losing focus.
+    /// After every step, key release and pointer release: each link's role and name and no
+    /// `hasPopup`, `controls`, description or expanded state, which card content is in the tree
+    /// and that it sits below the link it shows from, and focus with its ring.
+    HoverCard(HoverCardPattern),
     /// A select inside a dialog: two modals, one level of Escape each, Tab moving on inside
     /// the dialog, both closing in one commit, the dialog staying in the tree under the open
     /// list, and the select's `hasPopup` and, while open, its `expanded` and `controls`.
@@ -250,6 +264,17 @@ pub enum Pattern {
     /// size each change says, and the keys it passes on, with every cell read after every press
     /// and release.
     Grid(Box<GridPattern>),
+    /// A toaster's region and its toasts, after every frame: the region a `region` landmark
+    /// named and advertising F6 while it holds toasts, and nothing while empty, at most the
+    /// most toasts that show, each a focusable `list-item` named by its title and described by
+    /// its description, with its buttons named. What a reader hears and how: each toast once
+    /// as it shows, title then description with one sentence stop, assertive for an error, two
+    /// shown together read once newest first, and one shown again after a newer closed not read
+    /// again. When each closes on its own, and its time held by the pointer, by focus, by a
+    /// hidden window and by an inactive window, going on with the time left. The action and
+    /// close buttons, Escape on a dismissible toast and on one that isn't, F6 into the toasts,
+    /// and where focus goes when a focused toast closes.
+    Toaster(Box<ToasterPattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -329,6 +354,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Dialog(p) => overlay::check_dialog(rt, &p, false),
         Pattern::AlertDialog(p) => overlay::check_dialog(rt, &p, true),
         Pattern::Tooltip(p) => overlay::check_tooltip(rt, &p),
+        Pattern::HoverCard(p) => hover_card::check(rt, &p),
         Pattern::SelectInDialog(p) => overlay::check_select_in_dialog(rt, &p),
         Pattern::Submenu(p) => menus::check_submenu(rt, &p),
         Pattern::ContextMenu(p) => menus::check_context_menu(rt, &p),
@@ -344,6 +370,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::RadioGroup(p) => radio::check(rt, &p),
         Pattern::NumberInput(p) => number_input::check(rt, &p),
         Pattern::Grid(p) => grid::check(rt, &p),
+        Pattern::Toaster(p) => toaster::check(rt, &p),
     }
 }
 

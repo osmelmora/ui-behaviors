@@ -81,6 +81,8 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
         "Two triggers",
         Missing(&[TooltipReadOnce]),
     ),
+    ("Overlays/Hover card", "Profiles", Pass),
+    ("Overlays/Toast", "Stack", Pass),
     ("Layout/Splitter", "Editor", Pass),
     ("Layout/Splitter", "Right to left", Pass),
     ("Layout/Splitter", "Stacked", Pass),
