@@ -364,17 +364,30 @@ fn a_value_is_checked_where_the_app_hands_it_over() {
             .map(|(value, text)| (value, text.to_owned()));
         assert_eq!(made, held, "new: {}", case.name);
 
+        let mut untouched = Bench::new(case.config, FRUIT, Value::Option("Cherry"));
+        let set =
+            (untouched.combobox).set_value(&untouched.rows, &untouched.popup, case.value.clone());
+        if let (Ok(out), Ok((_, text))) = (set, &case.held) {
+            let shown = Some(EditorWrite::Committed((*text).to_owned()));
+            assert_eq!(out.editor, shown, "untouched: {}", case.name);
+        }
+
         let mut bench = Bench::new(case.config, FRUIT, Value::Option("Cherry"));
         bench.all(&[TypedTo("b")]);
         let set = bench
             .combobox
             .set_value(&bench.rows, &bench.popup, case.value);
         match (set, case.held) {
-            (Ok(out), Ok((value, text))) => {
+            (Ok(out), Ok((value, _))) => {
                 assert_eq!(bench.value(), value, "set: {}", case.name);
                 assert_eq!(out.value, ValueChange::Programmatic, "{}", case.name);
-                assert_eq!(out.editor, Some(EditorWrite::Committed(text.to_owned())));
-                assert_eq!(bench.combobox.filter_query(), "", "the draft is dropped");
+                assert_eq!(out.editor, None, "the typed text stays: {}", case.name);
+                assert_eq!(
+                    bench.combobox.filter_query(),
+                    "b",
+                    "and filters: {}",
+                    case.name
+                );
             }
             (Err(error), Err(expected)) => {
                 assert_eq!(error, expected, "set: {}", case.name);
@@ -388,21 +401,68 @@ fn a_value_is_checked_where_the_app_hands_it_over() {
 
 #[test]
 fn setting_the_value_never_counts_as_the_users_change() {
-    let mut bench = Bench::after(CUSTOM, Value::Empty, &[TypedTo("ban")]);
+    let mut bench = Bench::after(STRICT, Value::Empty, &[TypedTo("ban")]);
     let out = bench.run(Set(Value::Option("Cherry")));
     assert_eq!(out.value, ValueChange::Programmatic);
-    assert_eq!(bench.field, "Cherry");
+    assert_eq!(bench.field, "ban", "what the user typed stays, as vercel's");
     assert!(bench.open(), "an open list stays open");
-    assert_eq!(bench.listed().len(), 5, "and lists every option again");
+    assert_eq!(bench.listed(), ["Banana"], "and the typed text filters it");
     bench.all(&[Poll, ESCAPE, Poll]);
+    assert_eq!(bench.value(), Value::Option("Cherry"));
     assert_eq!(
-        bench.value(),
-        Value::Option("Cherry"),
-        "the dropped draft never commits"
+        bench.field, "Cherry",
+        "a close puts back the value the app set"
     );
     assert_eq!(bench.user_changes, 0);
     let out = bench.run(Set(Value::Option("Cherry")));
     assert_eq!(out.value, ValueChange::None, "the same value is no change");
+
+    let mut bench = Bench::after(STRICT, Value::Empty, &[TypedTo("ban")]);
+    let closed = bench
+        .popup
+        .apply(popup::Input::Close(CloseReason::FocusOut));
+    assert!(closed.is_some(), "a close the combobox hasn't seen yet");
+    let out = bench.run(Set(Value::Option("Apple")));
+    assert_eq!(out.value, ValueChange::Programmatic);
+    assert_eq!(
+        bench.field, "Apple",
+        "settles first: no one types in a closed list"
+    );
+    assert_eq!(bench.combobox.filter_query(), "");
+    assert_eq!(bench.user_changes, 0);
+}
+
+#[test]
+fn a_close_the_combobox_never_saw_is_the_users_change_which_settle_says_and_a_set_does_not() {
+    for (set, shown) in [
+        (custom("Durian"), "Durian"),
+        (Value::Option("Apple"), "Apple"),
+    ] {
+        for settled_first in [true, false] {
+            let case = format!("{set:?}, settled first: {settled_first}");
+            let mut bench = Bench::after(CUSTOM, Value::Empty, &[TypedTo("Durian")]);
+            let closed = bench
+                .popup
+                .apply(popup::Input::Close(CloseReason::FocusOut));
+            assert!(closed.is_some(), "a close the combobox hasn't seen yet");
+            if settled_first {
+                let out = bench.combobox.settle(&bench.popup);
+                bench.observe(&out);
+                assert_eq!(out.value, ValueChange::User, "{case}");
+                assert_eq!(bench.value(), custom("Durian"), "{case}: the text kept");
+                let again = bench.combobox.settle(&bench.popup);
+                assert_eq!(again.value, ValueChange::None, "{case}: settled once");
+            }
+            let _ = bench.run(Set(set.clone()));
+            assert_eq!(bench.value(), set, "{case}");
+            assert_eq!(bench.field, shown, "{case}");
+            assert_eq!(
+                bench.user_changes,
+                usize::from(settled_first),
+                "{case}: the close's commit only, and only from settle"
+            );
+        }
+    }
 }
 
 #[test]
@@ -1992,10 +2052,22 @@ fn a_count_is_announced_when_it_changes_and_never_otherwise() {
             said: vec![results(5)],
         },
         Case {
-            name: "rows that arrive before anything was typed are said",
+            name: "rows that arrive before anything was typed are silent: an empty field says no count",
             config: UNFILTERED,
             steps: &[ALT_DOWN, Rows("Banana")],
-            said: vec![results(1)],
+            said: vec![],
+        },
+        Case {
+            name: "text emptied by a key says no count",
+            config: STRICT,
+            steps: &[TypedTo("b"), DeletedTo("")],
+            said: vec![results(2)],
+        },
+        Case {
+            name: "text of only spaces says no count, as vercel trims it",
+            config: STRICT,
+            steps: &[TypedTo(" "), TypedTo("  "), TypedTo("  b")],
+            said: vec![results(2)],
         },
         Case {
             name: "a clear that leaves the count as the open showed it is silent",
@@ -2022,10 +2094,16 @@ fn a_count_is_announced_when_it_changes_and_never_otherwise() {
             said: vec![results(2)],
         },
         Case {
-            name: "a clear that changes what is listed is said",
+            name: "a clear says no count for the emptied field",
             config: STRICT,
             steps: &[TypedTo("b"), Act(Action::Clear)],
-            said: vec![results(2), results(5)],
+            said: vec![results(2)],
+        },
+        Case {
+            name: "a value the app sets leaves the typed text's count",
+            config: STRICT,
+            steps: &[TypedTo("b"), Set(Value::Option("Cherry"))],
+            said: vec![results(2)],
         },
     ];
     for case in cases {

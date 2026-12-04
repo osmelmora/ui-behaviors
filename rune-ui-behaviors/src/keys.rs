@@ -184,6 +184,14 @@ impl Keys {
         format!("{}/row/{id}", self.scope)
     }
 
+    pub(crate) fn chip(self, id: &impl Display) -> String {
+        format!("{}/chip/{id}", self.scope)
+    }
+
+    pub(crate) fn chip_remove(self, id: &impl Display) -> String {
+        format!("{}/chip-remove/{id}", self.scope)
+    }
+
     pub(crate) fn group(self, header: &impl Display) -> String {
         format!("{}/group/{header}", self.scope)
     }

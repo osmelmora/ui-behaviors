@@ -1,7 +1,7 @@
 //! The app owns its rows ([`Collection`]); a widget stores only keys and re-reads the rows on
-//! every call, so data can change between calls with no notification. The one label a widget
-//! keeps is a combobox's chosen option's. Time comes in with each input as seconds on the
-//! renderer's clock.
+//! every call, so data can change between calls with no notification. The labels a widget
+//! keeps are a combobox's chosen option's and the values' of a multiple select or combobox. Time
+//! comes in with each input as seconds on the renderer's clock.
 //!
 //! # Example
 //!
@@ -68,6 +68,7 @@ pub mod hover_card;
 mod input;
 pub mod input_history;
 pub mod listbox;
+mod many;
 pub mod menu;
 mod menu_tree;
 mod nav;

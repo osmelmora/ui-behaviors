@@ -200,7 +200,7 @@ mod tree;
 mod r#virtual;
 
 pub use accordion::{Accordion, SectionParts, SectionView};
-pub use combobox::{Combobox, ComboboxParts, ComboboxState};
+pub use combobox::{ChipView, Combobox, ComboboxParts, ComboboxState};
 pub use context_menu::ContextMenu;
 pub use dialog::Dialog;
 pub use grid::{CellView, Grid};

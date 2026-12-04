@@ -11,6 +11,8 @@ use super::{
 const COMBOBOX: &str = "editable-combo-box";
 const DIALOG: &str = "dialog";
 const STATUS: &str = "status";
+const TOOLBAR: &str = "toolbar";
+const BUTTON: &str = "button";
 const ALT: Mods = Mods { alt: true, ..PLAIN };
 
 /// What a combobox fixture puts around the widget. It starts closed, with no value and no
@@ -39,7 +41,8 @@ pub struct ComboboxFixture {
     /// number of presses it has taken.
     pub keeps_focus_key: String,
     /// An element whose accessible name is every value the fixture's change callback
-    /// brought, one line each: `empty`, `option:NAME`, `custom:TEXT`.
+    /// brought, one line each: `empty`, `option:NAME`, `custom:TEXT`. A multiple combobox's
+    /// callback brings every value: `values:` and their names in order, joined with ", ".
     pub log_key: String,
     /// The dialog the combobox sits in, with everything above inside it. `None` on the page.
     pub dialog: Option<ComboboxDialog>,
@@ -87,7 +90,7 @@ pub struct InlineCase {
 
 /// An editable combobox, with vercel's choices where they differ from the APG: nothing is
 /// highlighted while typing, Home and End stay the caret's, a reopened list shows every
-/// option, and every close that is no commit puts the text back.
+/// option, emptied text says no count, and every close that is no commit puts the text back.
 #[derive(Clone, Debug)]
 pub struct ComboboxPattern {
     /// The field and what sits around it.
@@ -112,6 +115,52 @@ pub struct ComboboxPattern {
     pub virtual_rows: bool,
     /// The option PageDown reaches from the first enabled one: the host's geometry decides.
     pub page_down_from_first: String,
+    /// `Some` for a multiple combobox, as vercel's with `multiple`. Its fixture takes its values
+    /// from the list only (`allow_custom_value` false), builds every option (`virtual_rows`
+    /// false) and loads none, and the check fails with a `fixture:` step otherwise.
+    pub multiple: Option<MultipleCombobox>,
+}
+
+/// A multiple combobox: its values, its chips, and the most values a choice may add.
+///
+/// After every step the check reads every option and every chip against the values it expects.
+/// While the list is open it says `multiselectable`, every option holding a value reads
+/// `selected`, and every option reads `disabled` when it is disabled or, with the values at
+/// [`max`](Self::max), holds none. The chips read in a `toolbar` named as the combobox, one
+/// `group` per value in the order chosen, named by its option's name, with one `button` in it
+/// named by [`remove_name`](Self::remove_name). With no value no toolbar reads.
+///
+/// A choice by Enter, a press, an assistive click or Enter on an option's label toggles it, a
+/// new value going last, and leaves the list open with the highlight where it was and the text
+/// emptied, every option listed, as vercel's does. A toggle announces nothing. Every close empties the text
+/// and keeps the values, and so does emptied text. The arrow toward the chips at the start of
+/// the empty field focuses the last chip. On a chip that arrow moves to the chip before it and
+/// stops at the first, the other arrow moves to the chip after it and from the last one back
+/// to the field, and Escape goes back to the field and leaves the list as it was, as vercel's
+/// chip keys do. Backspace and Delete on a chip remove its value, announce "NAME removed" and
+/// focus the chip before it, else after it, else the field, each with a ring, and the key's
+/// release changes nothing. Backspace in the empty field removes the last value, and with text
+/// in the field deletes a character. A press or an assistive click on a remove button removes
+/// its value and leaves focus in the field. Enter on a chip changes nothing. Focus on a chip
+/// keeps the list open. At the maximum a press, the arrows and the pointer reach an option
+/// holding no value, and it adds nothing. The check presses no select-all control: the adapter
+/// draws none.
+#[derive(Clone, Debug)]
+pub struct MultipleCombobox {
+    /// The values at the start, by option name, in the order chosen. It may name a disabled
+    /// option. The check adds values until three chips read, so the fixture has three enabled
+    /// options it can add.
+    pub values: Vec<String>,
+    /// The most values a choice may add, vercel's `maxSelected`, or `None`. At least three,
+    /// more than [`values`](Self::values) and fewer than the enabled options.
+    pub max: Option<usize>,
+    /// The chips' toolbar. It sits between the fixture's stops before and after the field, so
+    /// Tab from the stop before reaching the field shows that no chip is a Tab stop.
+    pub chips_key: String,
+    /// The name a chip's remove button reads, from its value's name.
+    pub remove_name: fn(&str) -> String,
+    /// The arrow toward the chips: Left, or Right in a right-to-left window.
+    pub toward_chips: Key,
 }
 
 /// An editable combobox whose options the app loads for the typed text, as vercel's async
@@ -173,7 +222,9 @@ fn check_with<S: 'static>(
         loads,
         committed: String::new(),
         log: Vec::new(),
+        expected_values: p.multiple.as_ref().map(|m| m.values.clone()),
     };
+    checker.a_fixture_for_multiple_values()?;
     checker.enter_the_dialog()?;
     checker.structure_closed()?;
     checker.one_tab_stop()?;
@@ -183,16 +234,31 @@ fn check_with<S: 'static>(
     checker.loads_once_typing_pauses()?;
     checker.a_result_for_replaced_text_never_lists()?;
     checker.a_moved_highlight_holds_while_its_option_is_listed()?;
-    checker.commit_by_enter()?;
-    checker.commit_by_press()?;
-    checker.commit_by_label()?;
+    if p.multiple.is_some() {
+        checker.toggle_by_enter()?;
+        checker.toggle_by_press()?;
+        checker.toggle_by_label()?;
+    } else {
+        checker.commit_by_enter()?;
+        checker.commit_by_press()?;
+        checker.commit_by_label()?;
+    }
     checker.text_that_names_nothing()?;
     checker.a_disabled_options_label()?;
     checker.every_close_settles_the_text()?;
     checker.composition()?;
-    checker.emptied_text_clears_the_value()?;
+    match p.multiple {
+        Some(_) => checker.emptied_text_keeps_the_values()?,
+        None => checker.emptied_text_clears_the_value()?,
+    }
     checker.inline_completion()?;
     checker.a_distant_option()?;
+    if p.multiple.is_some() {
+        checker.chips_by_keys()?;
+        checker.backspace_in_the_empty_field()?;
+        checker.remove_buttons()?;
+        checker.the_maximum()?;
+    }
     checker.parts()?;
     checker.presses_that_move_no_focus()?;
     checker.escape_on_the_closed_field()?;
@@ -205,9 +271,16 @@ struct Checker<'a, S: 'static> {
     loads: Option<&'a AsyncComboboxPattern>,
     committed: String,
     log: Vec<String>,
+    expected_values: Option<Vec<String>>,
 }
 
 type Step<T = ()> = Result<T, PatternError>;
+
+#[derive(Clone, Copy)]
+enum ChipPart {
+    Chip,
+    RemoveButton,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 struct Listing {
@@ -295,13 +368,15 @@ impl<S: 'static> Checker<'_, S> {
     }
 
     fn empty_then_escape(&mut self, step: &str) -> Step {
-        self.key(step, Key::Command('a'))?;
+        let tree = self.key(step, Key::Command('a'))?;
+        let before = self.announcer(step, &tree)?;
         let tree = self.key(step, Key::Backspace)?;
         self.highlight(
             &format!("{step}: emptied text highlights nothing"),
             &tree,
             None,
         )?;
+        self.said(&format!("{step}: emptied text"), &before, &tree, None)?;
         let tree = self.key(step, Key::Escape)?;
         self.open_state(step, &tree, false)?;
         self.settled(step, &tree)
@@ -358,8 +433,15 @@ impl<S: 'static> Checker<'_, S> {
             if let Some(key) = status {
                 self.polite_status(step, list, &key, true)?;
             }
+            if self.expected_values.is_some() {
+                let multiselectable = states(list).contains(&"multiselectable");
+                let step = format!("{step}: the list is multiselectable");
+                self.check(&step, true, multiselectable)?;
+                self.selected(&step, tree, None)?;
+                self.options_read_disabled(&step, tree)?;
+            }
         }
-        Ok(())
+        self.chips(step, tree)
     }
 
     fn without_messages(&self, list: &Value) -> Value {
@@ -470,12 +552,10 @@ impl<S: 'static> Checker<'_, S> {
                 at_place,
                 Some(name),
             )?;
-            let enabled = self.p.options.iter().find(|o| o.name == name);
-            let enabled = enabled.is_some_and(|o| o.enabled);
             let reads_disabled = states(option).contains(&"disabled");
             self.check(
                 &format!("{step}: {name} reads disabled"),
-                !enabled,
+                self.reads_disabled(name),
                 reads_disabled,
             )?;
             self.check(
@@ -530,12 +610,18 @@ impl<S: 'static> Checker<'_, S> {
 
     fn selected(&mut self, step: &str, tree: &Value, expected: Option<&str>) -> Step {
         let list = self.run.keyed(step, tree, &self.p.fixture.list_key)?;
-        let selected: Vec<String> = all(list, |n| n["role"] == OPTION)
-            .into_iter()
+        let options = all(list, |n| n["role"] == OPTION);
+        let name = |option: &Value| option["name"].as_str().unwrap_or_default().to_owned();
+        let selected: Vec<String> = (options.iter())
             .filter(|option| states(option).contains(&"selected"))
-            .map(|option| option["name"].as_str().unwrap_or_default().to_owned())
+            .map(|option| name(option))
             .collect();
-        let expected: Vec<String> = expected.map(str::to_owned).into_iter().collect();
+        let expected: Vec<String> = match &self.expected_values {
+            Some(values) => (options.iter().map(|option| name(option)))
+                .filter(|name| values.contains(name))
+                .collect(),
+            None => expected.map(str::to_owned).into_iter().collect(),
+        };
         if self.p.virtual_rows && selected.is_empty() {
             return Ok(());
         }
@@ -544,6 +630,17 @@ impl<S: 'static> Checker<'_, S> {
             expected,
             selected,
         )
+    }
+
+    fn options_read_disabled(&mut self, step: &str, tree: &Value) -> Step {
+        let list = self.run.keyed(step, tree, &self.p.fixture.list_key)?;
+        for option in all(list, |n| n["role"] == OPTION) {
+            let name = option["name"].as_str().unwrap_or_default().to_owned();
+            let reads = states(option).contains(&"disabled");
+            let disabled = self.reads_disabled(&name);
+            self.check(&format!("{step}: {name} reads disabled"), disabled, reads)?;
+        }
+        Ok(())
     }
 
     fn announcer(&mut self, step: &str, tree: &Value) -> Step<String> {
@@ -1417,8 +1514,14 @@ impl<S: 'static> Checker<'_, S> {
         };
         let step = "the clear button empties text and value";
         let tree = self.press_then_park_pointer(step, clear)?;
-        if !self.committed.is_empty() {
-            self.commits("", "empty".to_owned());
+        match &mut self.expected_values {
+            Some(values) if !values.is_empty() => {
+                values.clear();
+                self.log_values();
+            }
+            Some(_) => {}
+            None if !self.committed.is_empty() => self.commits("", "empty".to_owned()),
+            None => {}
         }
         self.open_state(step, &tree, false)?;
         self.settled(step, &tree)?;
@@ -1487,5 +1590,543 @@ impl<S: 'static> Checker<'_, S> {
         };
         self.dialog_is_open(&format!("{step} closes its dialog"), &tree, false)?;
         self.run.focused(step, &dialog.trigger_key, false)
+    }
+}
+
+impl<S: 'static> Checker<'_, S> {
+    fn a_fixture_for_multiple_values(&mut self) -> Step {
+        let Some(m) = self.p.multiple.clone() else {
+            return Ok(());
+        };
+        let enabled = self.enabled().len();
+        let addable = (self.enabled().into_iter())
+            .filter(|name| !m.values.iter().any(|value| value == name))
+            .count();
+        let named = (m.values.iter()).all(|value| self.p.options.iter().any(|o| &o.name == value));
+        let max_fits = (m.max).is_none_or(|max| max >= 3 && max > m.values.len() && max < enabled);
+        let holds = [
+            (
+                "takes its values from the list only",
+                !self.p.allow_custom_value,
+            ),
+            ("builds every option", !self.p.virtual_rows),
+            ("loads no options", self.loads.is_none()),
+            ("starts with values its options hold", named),
+            (
+                "has enabled options to add for three chips",
+                m.values.len() + addable >= 3,
+            ),
+            (
+                "has a maximum of three or more, above its values, below its enabled options",
+                max_fits,
+            ),
+            (
+                "has Left or Right toward its chips",
+                matches!(m.toward_chips, Key::Left | Key::Right),
+            ),
+        ];
+        for (what, holds) in holds {
+            self.check(&format!("fixture: a multiple combobox {what}"), true, holds)?;
+        }
+        Ok(())
+    }
+
+    fn held(&self) -> Vec<String> {
+        self.expected_values.clone().unwrap_or_default()
+    }
+
+    fn holds(&self, name: &str) -> bool {
+        (self.expected_values.iter().flatten()).any(|value| value == name)
+    }
+
+    fn blocked(&self, name: &str) -> bool {
+        let (Some(m), Some(values)) = (&self.p.multiple, &self.expected_values) else {
+            return false;
+        };
+        m.max.is_some_and(|max| values.len() >= max) && !self.holds(name)
+    }
+
+    fn reads_disabled(&self, name: &str) -> bool {
+        let option = self.p.options.iter().find(|o| o.name == name);
+        !option.is_some_and(|o| o.enabled) || self.blocked(name)
+    }
+
+    fn log_values(&mut self) {
+        self.log.push(format!("values:{}", self.held().join(", ")));
+    }
+
+    fn toggle(&mut self, name: &str) {
+        let blocked = self.blocked(name);
+        let Some(values) = &mut self.expected_values else {
+            return;
+        };
+        match values.iter().position(|value| value == name) {
+            Some(at) => drop(values.remove(at)),
+            None if blocked => return,
+            None => values.push(name.to_owned()),
+        }
+        self.log_values();
+    }
+
+    fn remove(&mut self, name: &str) {
+        if let Some(values) = &mut self.expected_values {
+            values.retain(|value| value != name);
+        }
+        self.log_values();
+    }
+
+    fn arrows(&self) -> (Key, Key) {
+        let toward = (self.p.multiple.as_ref()).map_or(Key::Left, |m| m.toward_chips.clone());
+        let away = match toward {
+            Key::Left => Key::Right,
+            _ => Key::Left,
+        };
+        (toward, away)
+    }
+
+    fn chips(&mut self, step: &str, tree: &Value) -> Step {
+        let (Some(m), Some(values)) = (self.p.multiple.clone(), self.expected_values.clone())
+        else {
+            return Ok(());
+        };
+        let toolbars = all(tree, |n| n["key"] == m.chips_key.as_str());
+        if values.is_empty() {
+            let step = format!("{step}: with no value no toolbar reads");
+            return self.check(&step, 0, toolbars.len());
+        }
+        let step_one = format!("{step}: one toolbar keyed {}", m.chips_key);
+        self.check(&step_one, 1, toolbars.len())?;
+        let toolbar = toolbars[0];
+        let role = toolbar["role"].as_str().unwrap_or_default();
+        self.check(&format!("{step}: the chips' role"), TOOLBAR, role)?;
+        let name = toolbar["name"].as_str().unwrap_or_default();
+        let expected = self.p.fixture.name.as_str();
+        self.check(&format!("{step}: the chips' name"), expected, name)?;
+        let chips = all(toolbar, |n| n["role"] == GROUP);
+        let names: Vec<&str> = (chips.iter())
+            .map(|chip| chip["name"].as_str().unwrap_or_default())
+            .collect();
+        let expected: Vec<&str> = values.iter().map(String::as_str).collect();
+        self.check(&format!("{step}: the chips, in order"), expected, names)?;
+        for (chip, value) in chips.iter().zip(&values) {
+            let buttons: Vec<String> = (all(chip, |n| n["role"] == BUTTON).into_iter())
+                .map(|button| button["name"].as_str().unwrap_or_default().to_owned())
+                .collect();
+            let step_button = format!("{step}: {value}'s chip holds its remove button");
+            self.check(&step_button, vec![(m.remove_name)(value)], buttons)?;
+            let disabled = states(chip).contains(&"disabled");
+            self.check(
+                &format!("{step}: {value}'s chip is enabled"),
+                false,
+                disabled,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn chip_part(&mut self, step: &str, tree: &Value, value: &str, part: ChipPart) -> Step<String> {
+        let chips_key = (self.p.multiple.as_ref()).map_or("", |m| m.chips_key.as_str());
+        let toolbar = self.run.keyed(step, tree, chips_key)?;
+        let chips = all(toolbar, |n| n["role"] == GROUP && n["name"] == value);
+        self.check(&format!("{step}: chips named {value}"), 1, chips.len())?;
+        let part = match part {
+            ChipPart::Chip => chips[0],
+            ChipPart::RemoveButton => {
+                let buttons = all(chips[0], |n| n["role"] == BUTTON);
+                let step = format!("{step}: buttons in {value}'s chip");
+                self.check(&step, 1, buttons.len())?;
+                buttons[0]
+            }
+        };
+        Ok(part["key"].as_str().unwrap_or_default().to_owned())
+    }
+
+    fn focused_ignoring_ring(&mut self, step: &str, key: &str) -> Step {
+        let focused: Vec<Option<String>> = (self.run.rt.elements().into_iter())
+            .filter(|e| e.focused)
+            .map(|e| e.key)
+            .collect();
+        self.check(
+            &format!("{step}: focus"),
+            vec![Some(key.to_owned())],
+            focused,
+        )
+    }
+
+    fn add_values_until_chips_read(&mut self, step: &str, count: usize) -> Step {
+        let addable: Vec<String> = (self.enabled().into_iter())
+            .filter(|name| !self.holds(name))
+            .map(str::to_owned)
+            .collect();
+        let missing = count.saturating_sub(self.held().len());
+        if missing == 0 {
+            return Ok(());
+        }
+        for name in addable.into_iter().take(missing) {
+            let step = format!("{step}: {name}");
+            self.retype(&step, &name.to_lowercase())?;
+            let tree = self.key(&step, Key::Enter)?;
+            self.toggle(&name);
+            self.open_state(&step, &tree, true)?;
+            self.settled(&step, &tree)?;
+        }
+        let tree = self.key(step, Key::Escape)?;
+        self.open_state(step, &tree, false)?;
+        self.settled(step, &tree)
+    }
+
+    fn toggle_by_enter(&mut self) -> Step {
+        let enabled: Vec<String> = self.enabled().into_iter().map(str::to_owned).collect();
+        let second = enabled[1].clone();
+        let field = self.p.fixture.field_key.clone();
+        self.focus_field("toggle by Enter")?;
+        self.key("Down opens", Key::Down)?;
+        self.key("Down to the second option", Key::Down)?;
+        for round in ["toggles", "toggles back"] {
+            let step = format!("Enter {round} {second}");
+            let tree = self.run.settle(&step)?;
+            let before = self.announcer(&step, &tree)?;
+            let tree = self.key(&step, Key::Enter)?;
+            self.toggle(&second);
+            self.open_state(&step, &tree, true)?;
+            self.highlight(&step, &tree, Some(&second))?;
+            self.settled(&step, &tree)?;
+            self.said(&step, &before, &tree, None)?;
+            self.run.focused(&step, &field, true)?;
+        }
+
+        let case = self.p.filtering[0].clone();
+        let listed: Vec<&String> = (case.listed.iter())
+            .filter(|name| enabled.contains(name))
+            .collect();
+        let landed = listed[usize::from(self.p.auto_highlight)].clone();
+        let names = self.names();
+        let step = "Escape before typing";
+        let tree = self.key(step, Key::Escape)?;
+        self.open_state(step, &tree, false)?;
+        let step = format!("Enter toggles {landed} after typing {:?}", case.text);
+        self.retype(&step, &case.text)?;
+        self.key(&step, Key::Down)?;
+        let tree = self.key(&step, Key::Enter)?;
+        self.toggle(&landed);
+        self.open_state(&step, &tree, true)?;
+        self.listed(&format!("{step}: the emptied text"), &tree, &names)?;
+        self.highlight(&step, &tree, Some(&landed))?;
+        self.settled(&step, &tree)?;
+        let step = "Escape after Enter toggled";
+        let tree = self.key(step, Key::Escape)?;
+        self.open_state(step, &tree, false)?;
+        self.settled(step, &tree)
+    }
+
+    fn toggle_by_press(&mut self) -> Step {
+        let enabled: Vec<String> = self.enabled().into_iter().map(str::to_owned).collect();
+        let field = self.p.fixture.field_key.clone();
+        let step = "Alt+Down before the presses";
+        self.focus_field(step)?;
+        let tree = self.run.key(step, Key::Down, ALT)?;
+        self.highlight(step, &tree, None)?;
+        let target = enabled[2].clone();
+        for round in ["toggles", "toggles back"] {
+            let step = format!("a press {round} {target}");
+            let tree = self.run.settle(&step)?;
+            let before = self.announcer(&step, &tree)?;
+            let key = self.option_key(&step, &tree, &target)?;
+            let tree = self.press_then_park_pointer(&step, &key)?;
+            self.toggle(&target);
+            self.open_state(&step, &tree, true)?;
+            self.highlight(&step, &tree, Some(&target))?;
+            self.settled(&step, &tree)?;
+            self.said(&step, &before, &tree, None)?;
+            self.run.focused(&step, &field, false)?;
+        }
+        let disabled = self.p.options.iter().find(|option| !option.enabled);
+        if let Some(disabled) = disabled.map(|option| option.name.clone()) {
+            let step = format!("a press on {disabled}, a disabled option");
+            let tree = self.run.settle(&step)?;
+            let key = self.option_key(&step, &tree, &disabled)?;
+            let tree = self.press_then_park_pointer(&step, &key)?;
+            self.open_state(&step, &tree, true)?;
+            self.highlight(&step, &tree, Some(&target))?;
+            self.settled(&step, &tree)?;
+        }
+        let other = enabled[0].clone();
+        for round in ["toggles", "toggles back"] {
+            let step = format!("an assistive click {round} {other}");
+            let tree = self.run.settle(&step)?;
+            let key = self.option_key(&step, &tree, &other)?;
+            let accepted = self.run.rt.accessibility_action(&key, Ak::Click, None);
+            self.check(&format!("{step}: the option takes it"), true, accepted)?;
+            self.run.rt.frame(FRAME);
+            let tree = self.run.settle(&step)?;
+            self.toggle(&other);
+            self.open_state(&step, &tree, true)?;
+            self.highlight(&format!("{step}: as it was"), &tree, Some(&target))?;
+            self.settled(&step, &tree)?;
+            self.focused_ignoring_ring(&step, &field)?;
+        }
+        let step = "Escape after the presses toggled";
+        let tree = self.key(step, Key::Escape)?;
+        self.open_state(step, &tree, false)?;
+        self.settled(step, &tree)
+    }
+
+    fn toggle_by_label(&mut self) -> Step {
+        let first = self.enabled()[0].to_owned();
+        let step = "Enter on text that is an option's label";
+        self.focus_field(step)?;
+        let tree = self.retype(step, &format!(" {} ", first.to_lowercase()))?;
+        let auto = self.p.auto_highlight.then_some(first.as_str());
+        self.highlight(&format!("{step}: typing"), &tree, auto)?;
+        let tree = self.key(step, Key::Enter)?;
+        self.toggle(&first);
+        self.open_state(step, &tree, true)?;
+        self.highlight(&format!("{step}: as it was"), &tree, auto)?;
+        self.settled(step, &tree)?;
+        let step = "Escape after the label's toggle";
+        let tree = self.key(step, Key::Escape)?;
+        self.open_state(step, &tree, false)?;
+        self.settled(step, &tree)
+    }
+
+    fn emptied_text_keeps_the_values(&mut self) -> Step {
+        let step = "emptied text, then Tab, keeps the values";
+        self.focus_field(step)?;
+        let no_match = self.p.no_match.clone();
+        self.type_text(step, &no_match)?;
+        self.key(step, Key::Command('a'))?;
+        self.key(step, Key::Backspace)?;
+        let tree = self.key(step, Key::Tab)?;
+        self.open_state(step, &tree, false)?;
+        self.settled(step, &tree)?;
+        self.run.focused(step, &self.p.fixture.after_key, true)
+    }
+
+    fn chips_by_keys(&mut self) -> Step {
+        self.focus_field("chips by keys")?;
+        self.add_values_until_chips_read("values for three chips", 3)?;
+        let (toward, away) = self.arrows();
+        let field = self.p.fixture.field_key.clone();
+        let values = self.held();
+        let last = values.len() - 1;
+        for at in (0..=last).rev() {
+            let step = format!("the arrow toward the chips reaches {}", values[at]);
+            let tree = self.run.key(&step, toward.clone(), PLAIN)?;
+            let chip = self.chip_part(&step, &tree, &values[at], ChipPart::Chip)?;
+            self.run.focused(&step, &chip, true)?;
+            self.open_state(&step, &tree, false)?;
+            self.settled(&step, &tree)?;
+        }
+        let step = "the arrow toward the chips stops at the first";
+        let tree = self.run.key(step, toward.clone(), PLAIN)?;
+        let chip = self.chip_part(step, &tree, &values[0], ChipPart::Chip)?;
+        self.run.focused(step, &chip, true)?;
+        self.open_state(step, &tree, false)?;
+        for value in &values[1..] {
+            let step = format!("the other arrow reaches {value}");
+            let tree = self.run.key(&step, away.clone(), PLAIN)?;
+            let chip = self.chip_part(&step, &tree, value, ChipPart::Chip)?;
+            self.run.focused(&step, &chip, true)?;
+            self.open_state(&step, &tree, false)?;
+        }
+        let step = "the other arrow from the last chip goes back to the field";
+        let tree = self.run.key(step, away.clone(), PLAIN)?;
+        self.run.focused(step, &field, true)?;
+        self.open_state(step, &tree, false)?;
+        self.settled(step, &tree)?;
+
+        let step = "the arrow toward the chips from the open list";
+        self.run.key(step, Key::Down, ALT)?;
+        let tree = self.run.key(step, toward.clone(), PLAIN)?;
+        let chip = self.chip_part(step, &tree, &values[last], ChipPart::Chip)?;
+        self.run.focused(step, &chip, true)?;
+        self.open_state(&format!("{step}: focus on a chip"), &tree, true)?;
+        let step = "Enter on a chip";
+        let tree = self.run.key(step, Key::Enter, PLAIN)?;
+        self.run.focused(step, &chip, true)?;
+        self.open_state(step, &tree, true)?;
+        self.settled(step, &tree)?;
+        let step = "Escape on a chip goes back to the field";
+        let tree = self.run.key(step, Key::Escape, PLAIN)?;
+        self.run.focused(step, &field, true)?;
+        self.open_state(step, &tree, true)?;
+        let step = "Escape in the field closes the list";
+        let tree = self.key(step, Key::Escape)?;
+        self.open_state(step, &tree, false)?;
+        self.settled(step, &tree)?;
+
+        for _ in 1..=last {
+            self.run
+                .key("toward the second chip", toward.clone(), PLAIN)?;
+        }
+        let (first, second) = (values[0].clone(), values[1].clone());
+        let step = format!("Backspace on {second}'s chip");
+        let chip = self.remove_by_key(&step, Key::Backspace, &second, Some(&first))?;
+        let step = format!("the release of Backspace on {second}'s chip");
+        let tree = self.run.key_up(&step, Key::Backspace, PLAIN)?;
+        self.run.focused(&step, &chip, true)?;
+        self.open_state(&step, &tree, false)?;
+        self.settled(&step, &tree)?;
+        let after = self.held()[1].clone();
+        let step = format!("Delete on {first}'s chip, the first");
+        self.remove_by_key(&step, Key::Delete, &first, Some(&after))?;
+        while let Some(on) = self.held().first().cloned() {
+            let next = self.held().get(1).cloned();
+            let step = format!("Backspace on {on}'s chip, the first");
+            self.remove_by_key(&step, Key::Backspace, &on, next.as_deref())?;
+        }
+        Ok(())
+    }
+
+    fn remove_by_key(
+        &mut self,
+        step: &str,
+        key: Key,
+        value: &str,
+        focus_chip_else_field: Option<&str>,
+    ) -> Step<String> {
+        let tree = self.run.settle(step)?;
+        let before = self.announcer(step, &tree)?;
+        let tree = self.run.key(step, key, PLAIN)?;
+        self.remove(value);
+        let focus = match focus_chip_else_field {
+            Some(chip) => self.chip_part(step, &tree, chip, ChipPart::Chip)?,
+            None => self.p.fixture.field_key.clone(),
+        };
+        self.run.focused(step, &focus, true)?;
+        self.said(step, &before, &tree, Some(&format!("{value} removed")))?;
+        self.open_state(step, &tree, false)?;
+        self.settled(step, &tree)?;
+        Ok(focus)
+    }
+
+    fn backspace_in_the_empty_field(&mut self) -> Step {
+        let field = self.p.fixture.field_key.clone();
+        self.focus_field("Backspace in the empty field")?;
+        self.add_values_until_chips_read("values for Backspace in the field", 2)?;
+        let last = self.held().last().cloned().unwrap_or_default();
+        let step = format!("Backspace in the empty field removes {last}");
+        let tree = self.run.settle(&step)?;
+        let before = self.announcer(&step, &tree)?;
+        let tree = self.key(&step, Key::Backspace)?;
+        self.remove(&last);
+        self.said(&step, &before, &tree, Some(&format!("{last} removed")))?;
+        self.run.focused(&step, &field, true)?;
+        self.open_state(&step, &tree, false)?;
+        self.settled(&step, &tree)?;
+
+        let step = "Backspace with text in the field";
+        let no_match = self.p.no_match.clone();
+        self.type_text(step, &no_match)?;
+        let tree = self.key(step, Key::Backspace)?;
+        let text = self.text(step, &tree)?;
+        let kept = and_its_last_char(&no_match).0.to_owned();
+        self.check(&format!("{step} deletes a character"), kept, text)?;
+        self.open_state(step, &tree, true)?;
+        self.empty_then_escape("empty the field and close after Backspace")
+    }
+
+    fn remove_buttons(&mut self) -> Step {
+        let field = self.p.fixture.field_key.clone();
+        self.focus_field("remove buttons")?;
+        self.add_values_until_chips_read("values for the remove buttons", 3)?;
+        let name = self.held()[1].clone();
+        let step = format!("a press on {name}'s remove button");
+        self.press_remove(&step, &name)?;
+        self.run.focused(&step, &field, false)?;
+
+        let (toward, _) = self.arrows();
+        let step = "the arrow toward the chips before a press";
+        let tree = self.run.key(step, toward, PLAIN)?;
+        let last = self.held().last().cloned().unwrap_or_default();
+        let chip = self.chip_part(step, &tree, &last, ChipPart::Chip)?;
+        self.run.focused(step, &chip, true)?;
+        let name = self.held()[0].clone();
+        let step = format!("a press on {name}'s remove button from {last}'s chip");
+        self.press_remove(&step, &name)?;
+        self.run.focused(&step, &field, false)?;
+
+        let name = self.held()[0].clone();
+        let step = format!("an assistive click on {name}'s remove button");
+        let tree = self.run.settle(&step)?;
+        let before = self.announcer(&step, &tree)?;
+        let key = self.chip_part(&step, &tree, &name, ChipPart::RemoveButton)?;
+        let accepted = self.run.rt.accessibility_action(&key, Ak::Click, None);
+        self.check(&format!("{step}: the button takes it"), true, accepted)?;
+        self.run.rt.frame(FRAME);
+        let tree = self.run.settle(&step)?;
+        self.remove(&name);
+        self.said(&step, &before, &tree, Some(&format!("{name} removed")))?;
+        self.focused_ignoring_ring(&step, &field)?;
+        self.open_state(&step, &tree, false)?;
+        self.settled(&step, &tree)
+    }
+
+    fn press_remove(&mut self, step: &str, name: &str) -> Step {
+        let tree = self.run.settle(step)?;
+        let before = self.announcer(step, &tree)?;
+        let key = self.chip_part(step, &tree, name, ChipPart::RemoveButton)?;
+        let tree = self.press_then_park_pointer(step, &key)?;
+        self.remove(name);
+        self.said(step, &before, &tree, Some(&format!("{name} removed")))?;
+        self.open_state(step, &tree, false)?;
+        self.settled(step, &tree)
+    }
+
+    fn the_maximum(&mut self) -> Step {
+        let Some(max) = self.p.multiple.as_ref().and_then(|m| m.max) else {
+            return Ok(());
+        };
+        self.focus_field("the maximum")?;
+        self.add_values_until_chips_read("values up to the maximum", max)?;
+        let blocked = (self.enabled().into_iter())
+            .find(|name| self.blocked(name))
+            .map(str::to_owned);
+        let step = "fixture: an enabled option the maximum blocks";
+        self.check(step, true, blocked.is_some())?;
+        let blocked = blocked.unwrap_or_default();
+
+        let step = "Alt+Down at the maximum";
+        let tree = self.run.key(step, Key::Down, ALT)?;
+        self.open_state(step, &tree, true)?;
+        let step = format!("a press on {blocked}, which the maximum blocks");
+        let key = self.option_key(&step, &tree, &blocked)?;
+        let tree = self.press_then_park_pointer(&step, &key)?;
+        self.open_state(&step, &tree, true)?;
+        self.highlight(
+            &format!("{step}: the pointer reaches it"),
+            &tree,
+            Some(&blocked),
+        )?;
+        self.settled(&step, &tree)?;
+
+        let step = format!("the arrows reach {blocked}, which the maximum blocks");
+        self.key(&step, Key::Escape)?;
+        self.run.key(&step, Key::Down, ALT)?;
+        let mut reached = false;
+        for _ in 0..self.p.options.len() {
+            let tree = self.key(&step, Key::Down)?;
+            if self.highlighted(&step, &tree)?.as_deref() == Some(blocked.as_str()) {
+                reached = true;
+                break;
+            }
+        }
+        self.check(&step, true, reached)?;
+        let step = format!("Enter on {blocked}, which the maximum blocks");
+        let tree = self.key(&step, Key::Enter)?;
+        self.open_state(&step, &tree, true)?;
+        self.highlight(&step, &tree, Some(&blocked))?;
+        self.settled(&step, &tree)?;
+
+        let last = self.held().last().cloned().unwrap_or_default();
+        let step = format!("Backspace removes {last}, below the maximum");
+        let tree = self.key(&step, Key::Backspace)?;
+        self.remove(&last);
+        self.open_state(&step, &tree, true)?;
+        self.settled(&step, &tree)?;
+        let step = "Escape below the maximum";
+        let tree = self.key(step, Key::Escape)?;
+        self.open_state(step, &tree, false)?;
+        self.settled(step, &tree)
     }
 }

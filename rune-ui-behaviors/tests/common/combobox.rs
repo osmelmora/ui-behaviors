@@ -139,6 +139,10 @@ pub fn fruit() -> Combobox<App, Vec<Fruit>> {
         .clear_button("Clear", |_| text("×").size(20.0, 24.0))
         .transition(Transition::none())
         .on_change(|s: &mut App, value, _| s.log.push(said(&value)))
+        .on_values_change(|s: &mut App, values, _| {
+            s.log.push(format!("values:{}", values.join(", ")))
+        })
+        .chips(|_| row().gap(4.0).h(24.0).instant_changes())
         .on_query_change(|s: &mut App, query, _| {
             s.queries.push(query.to_owned());
             if s.app_filters_by_prefix {
@@ -203,12 +207,16 @@ fn settings() -> Dialog<App> {
 
 fn fruit_control(s: &App, cx: &mut Cx<App>, layer: &mut Layer<App>) -> El {
     fruit().view(s, cx, text("Fruit"), layer, |parts| {
-        row()
+        let field = row()
             .padding(6.0)
             .child(parts.label)
             .child(parts.field)
             .child(parts.trigger)
-            .child(parts.clear)
+            .child(parts.clear);
+        match parts.chips {
+            Some(chips) => col().child(chips).child(field),
+            None => field,
+        }
     })
 }
 
@@ -322,6 +330,13 @@ pub fn app(config: Config, value: Value<&'static str>) -> App {
         kept_focus: 0,
         covered: false,
     }
+}
+
+pub fn multiple_app(values: &[&'static str], max: Option<usize>) -> App {
+    let mut app = app(Config::default(), Value::Empty);
+    let fruit = Machine::multiple(&app.fruits, values.iter().copied(), max, Config::default());
+    app.fruit = ComboboxState::new(fruit);
+    app
 }
 
 fn mounted(app: App) -> Runtime<App> {
