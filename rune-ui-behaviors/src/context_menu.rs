@@ -70,7 +70,7 @@ where
     /// The kit's box for the menu and for each submenu; see
     /// [`MenuButton::surface`](crate::MenuButton::surface).
     pub fn surface(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
-        self.menu.surface = Rc::new(render);
+        self.menu.look.surface = Rc::new(render);
         self
     }
 
@@ -79,7 +79,7 @@ where
         mut self,
         render: impl Fn(&S, &MenuItemView<'_, C::Key, C::Group>) -> El + 'static,
     ) -> Self {
-        self.menu.item = ItemRenderer::Kit(Rc::new(render));
+        self.menu.look.item = ItemRenderer::Kit(Rc::new(render));
         self
     }
 
@@ -97,7 +97,7 @@ where
 
     /// The menu's motion; see [`Select::transition`](crate::Select::transition).
     pub fn transition(mut self, transition: Transition) -> Self {
-        self.menu.transition = Some(transition);
+        self.menu.look.transition = Some(transition);
         self
     }
 

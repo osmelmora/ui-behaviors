@@ -9,6 +9,7 @@
 //!   open inside its modal, to any depth.
 //! - [`ContextMenu`]: the same menu, opened from an area of the app's by a right-click, the
 //!   Menu key or Shift+F10, at the pointer.
+//! - [`Menubar`]: a row of items with one Tab stop, each opening the same menu below it.
 //! - [`Dialog`] (and its alert form) and [`Popover`]: popups that build their content with
 //!   their own [`Layer`] level. Popups built in that content nest in it, mount in the order
 //!   Rune needs, and close before it does.
@@ -181,6 +182,7 @@ mod keys;
 mod layer;
 mod lens;
 mod menu;
+mod menubar;
 mod messages;
 mod native;
 mod number_input;
@@ -208,6 +210,7 @@ pub use hover_card::HoverCard;
 pub use layer::{Layer, LayerError, PartKey, Poll, Window};
 pub use lens::Lens;
 pub use menu::{MenuButton, MenuItemView};
+pub use menubar::{Menubar, MenubarItemView};
 pub use native::{NativeListbox, NativeState};
 pub use number_input::{NumberInput, NumberInputParts, NumberInputState};
 pub use popover::Popover;

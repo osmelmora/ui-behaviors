@@ -2,6 +2,7 @@
 
 pub mod combobox;
 pub mod drive;
+pub mod menubar;
 pub mod menus;
 pub mod tree;
 
