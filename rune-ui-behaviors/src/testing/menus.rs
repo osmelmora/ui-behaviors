@@ -3,13 +3,12 @@ use serde_json::Value;
 
 use super::overlay::{PLAIN, PatternRun, SHIFT};
 use super::{
-    ExpectedMenuItem, ExpectedMenuKind, FRAME, PatternError, PatternReport, PopupFixture, actions,
-    all, bounds, middle, named, states,
+    EDGE_PAD, ExpectedMenuItem, ExpectedMenuKind, FRAME, PatternError, PatternReport, PopupFixture,
+    actions, all, bounds, middle, named, states,
 };
 
 const MENU: &str = "menu";
 const ITEM_ROLES: [&str; 3] = ["menu-item", "menu-item-check-box", "menu-item-radio"];
-const REFERENCE_PAD: f32 = 8.0;
 const ABOVE_THE_AREAS_BOTTOM: f32 = 20.0;
 /// How far a second right-click keeps from the menu and the area's controls, and the step it
 /// searches the area in.
@@ -728,8 +727,8 @@ impl<'a, S: 'static> SubmenuCheck<'a, S> {
         });
         let heads_for_the_submenu = reference_in_triangle(
             crossing.leaves,
-            (near, submenu[1] - REFERENCE_PAD),
-            (near, submenu[1] + submenu[3] + REFERENCE_PAD),
+            (near, submenu[1] - EDGE_PAD),
+            (near, submenu[1] + submenu[3] + EDGE_PAD),
             crossing.heads_there,
         );
         if !(over_the_item_below && heads_for_the_submenu) {
