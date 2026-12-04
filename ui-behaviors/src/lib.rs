@@ -59,6 +59,7 @@ mod collection;
 pub mod combobox;
 mod cursor;
 pub mod drag;
+pub mod drawer;
 mod effects;
 pub mod fuzzy;
 pub mod geometry;
