@@ -97,7 +97,9 @@ impl DrawerState {
 /// Where this differs from vercel, beyond [`ui_behaviors::drawer`]: Rune doesn't say whether a
 /// drag is a mouse's or a finger's, so every drag waits for a mouse's 4 points, and a finger
 /// drags only where Rune hands its drag to the surface. The drawer moves to where it rests on
-/// Rune's own spring, not vercel's.
+/// Rune's own spring, not vercel's. The drawer tells the machine of no scroll area, so a scroll
+/// area in its content doesn't take a drag first: Rune reports a scroll viewport's offset only
+/// to a callback that can't change the app's state.
 pub struct Drawer<S> {
     dialog: Dialog<S>,
     window: Window<S>,

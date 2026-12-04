@@ -35,6 +35,8 @@
 //! - Snap points are fractions of the room, points, or the drawer's own size. Vercel also reads
 //!   `rem`, and strings with units.
 //! - The physics are vercel's iOS preset, fixed. Vercel takes overrides.
+//! - A push away from the edge on a scroll area always grows the drawer before the area
+//!   scrolls. Vercel's `expandOnScroll` can turn that off.
 //! - The snap points are fixed for the drawer's life. Vercel moves to its default or first
 //!   when new ones leave out where it rests, and follows a resize of its content.
 //! - No `modalAbove` (a drawer modal only above a snap point), no `"trap-focus"` modality, no
