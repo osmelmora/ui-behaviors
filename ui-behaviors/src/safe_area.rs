@@ -3,6 +3,7 @@
 
 use core::cmp::Ordering;
 
+use crate::Orientation;
 pub use crate::geometry::{Point, Rect};
 
 /// The triangle's pad above and below the submenu's near edge.
@@ -17,6 +18,7 @@ pub struct SafeArea {
     apex: Point,
     last: Point,
     rests_at: Option<f64>,
+    along: Orientation,
 }
 
 /// What a pointer position means for the crossing.
@@ -32,12 +34,24 @@ pub enum Verdict {
 }
 
 impl SafeArea {
-    /// The pointer left the open submenu's trigger row at `apex`.
+    /// The pointer left the open submenu's trigger row at `apex`, for a submenu beside the row.
     pub fn start(apex: Point) -> Self {
+        SafeArea::start_along(apex, Orientation::Horizontal)
+    }
+
+    /// The pointer left an open menu's trigger at `apex`, heading `along` an axis to the menu:
+    /// [`Orientation::Horizontal`] to a menu beside the trigger, as [`SafeArea::start`] does,
+    /// and [`Orientation::Vertical`] to a menu below or above it, such as a horizontal
+    /// menubar's. A vertical crossing is [`SafeArea::track`] with x and y swapped: its triangle
+    /// runs from the apex to the menu's near top or bottom edge, padded [`EDGE_PAD`] past the
+    /// menu's left and right, and closing in is measured down or up.
+    pub fn start_along(apex: Point, along: Orientation) -> Self {
+        let apex = transposed(apex, along);
         SafeArea {
             apex,
             last: apex,
             rests_at: None,
+            along,
         }
     }
 
@@ -53,6 +67,10 @@ impl SafeArea {
     /// or when the submenu has a negative extent. After Arrived or Left the area is spent and
     /// the caller drops it.
     pub fn track(&mut self, p: Point, submenu: Rect, now: f64, rest: f64) -> Verdict {
+        let (p, submenu) = (
+            transposed(p, self.along),
+            transposed_rect(submenu, self.along),
+        );
         if !p.is_finite() || !submenu.is_finite_with_nonnegative_size() {
             self.rests_at = None;
             return Verdict::Left;
@@ -91,6 +109,20 @@ impl SafeArea {
     /// Whether the pointer has rested out the timer at `now`.
     pub fn expired(self, now: f64) -> bool {
         self.rests_at.is_some_and(|due| now >= due)
+    }
+}
+
+fn transposed(p: Point, along: Orientation) -> Point {
+    match along {
+        Orientation::Horizontal => p,
+        Orientation::Vertical => Point::new(p.y, p.x),
+    }
+}
+
+fn transposed_rect(r: Rect, along: Orientation) -> Rect {
+    match along {
+        Orientation::Horizontal => r,
+        Orientation::Vertical => Rect::new(r.y, r.x, r.h, r.w),
     }
 }
 
