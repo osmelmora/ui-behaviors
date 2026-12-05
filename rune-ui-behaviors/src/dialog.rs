@@ -361,7 +361,7 @@ pub(crate) struct Wiring<S> {
     dismissible: Option<Dismissible<S>>,
     refused: Option<OnRefused<S>>,
     opened: Option<OnOpened<S>>,
-    return_to: ReturnTo,
+    return_to: ReturnTo<'static>,
 }
 
 impl<S: 'static> Wiring<S> {
