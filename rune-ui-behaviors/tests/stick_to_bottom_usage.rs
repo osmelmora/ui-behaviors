@@ -724,3 +724,36 @@ fn a_taller_log_that_shows_its_end_keeps_a_released_log_released() {
     append(&mut rt, "line 41");
     check(&mut rt, "a line below stays below", 400.0, &[UNSEEN], true);
 }
+
+#[test]
+fn up_on_a_button_inside_the_log_leaves_a_later_touch_pan_to_be_judged_on_its_own() {
+    let mut app = app(20, Options::default());
+    app.inside = Some(button);
+    let mut rt = runtime(app);
+    focus(&mut rt, "retry");
+    check(&mut rt, "focus on the button", 320.0, &[], false);
+    press(&mut rt, Key::Up);
+    check(
+        &mut rt,
+        "Up on the button scrolls nothing",
+        320.0,
+        &[],
+        false,
+    );
+    let [x, y, _, h] = rect(&rt, LOG);
+    let (x, y) = (x + 80.0, y + h / 3.0);
+    rt.touch(1, TouchPhase::Started, x, y, 1.0);
+    rt.touch(1, TouchPhase::Moved, x, y + 12.0, 1.02);
+    rt.touch(1, TouchPhase::Moved, x, y + 13.0, 1.04);
+    rt.update(|s, _| s.lines.push("line 21".into()));
+    rt.frame(FRAME);
+    rt.touch(1, TouchPhase::Cancelled, x, y + 13.0, 1.2);
+    settle(&mut rt);
+    check(
+        &mut rt,
+        "a later pan of 13 as a line arrives, within the threshold, follows it",
+        340.0,
+        &[],
+        false,
+    );
+}

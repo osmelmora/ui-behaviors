@@ -26,8 +26,9 @@ struct Observed {
     offset: Option<f32>,
     /// Rune said a hand moved it last.
     by_hand: bool,
-    /// A key that may scroll the log up reached it, and Rune hasn't told the frame since.
-    key_pressed: bool,
+    /// The clock, in seconds on `Tx::clock`, of the frame in which a key that may scroll the log
+    /// up last reached it.
+    key_at: Option<f64>,
     /// Rune told a hand's move up in the frame of such a key.
     key_scrolled_up: bool,
 }
@@ -35,7 +36,9 @@ struct Observed {
 impl Observed {
     /// Rune's source for a key, a wheel, a pan, a drag and their momentum is a hand's. For its
     /// anchor, a clamp, a followed end and every scroll an app asks for, it is `Programmatic`.
-    fn told(&mut self, at: ScrollPos) {
+    /// `now` is the clock of the frame Rune tells, from `rune::scroll_watch_state`: a key's
+    /// handler sees the same clock, so a key counts only in its own frame.
+    fn told(&mut self, at: ScrollPos, now: f64) {
         let offset = at.offset[1];
         let moved = self.offset.map_or(0.0, |old| offset - old);
         if moved != 0.0 {
@@ -43,9 +46,9 @@ impl Observed {
                 at.source,
                 ScrollSource::Direct | ScrollSource::Momentum | ScrollSource::EdgeReturn
             );
-            self.key_scrolled_up |= self.key_pressed && self.by_hand && moved < 0.0;
+            self.key_scrolled_up |= self.key_at == Some(now) && self.by_hand && moved < 0.0;
         }
-        self.key_pressed = false;
+        self.key_at = None;
         self.offset = Some(offset);
     }
 }
@@ -187,12 +190,14 @@ type OnChange<S> = Rc<dyn Fn(&mut S, Status, &mut Tx)>;
 /// moving in the window, as an ancestor's scroll moves it, changes neither. A wheel turned up
 /// over the log lets go before its scroll lands. A key lets go when Rune's observer finds a hand
 /// moved the log up in the frame of the key, in the report of that move before the machine
-/// reads it. A key a control inside the log takes never reaches it.
+/// reads it. A later frame's scroll is judged on its own. A key a control inside the log takes
+/// never reaches it.
 ///
 /// The adapter takes the host's scroll, layout, wheel and key handlers, and its key, role,
 /// name and focus. It chains its scroll observer after any `on_scroll_offset` the host already
 /// has, through `El::chain_scroll_offset`, an API Rune hides from its docs: an
-/// `on_scroll_offset` set on the returned log replaces the adapter's. Give the host no padding:
+/// `on_scroll_offset` set on the returned log replaces the adapter's. The observer reads the
+/// frame's clock from `rune::scroll_watch_state`, which Rune hides too. Give the host no padding:
 /// the adapter reads the offset as the content wrapper's distance above the host's top. Pad the
 /// content instead.
 ///
@@ -210,7 +215,9 @@ type OnChange<S> = Rc<dyn Fn(&mut S, Status, &mut Tx)>;
 /// - Rune scrolls the log up by Up and Shift+Space while the log itself has focus, by Page Up
 ///   and Home when the log is the nearest scroller around focus, and by no key with Command,
 ///   Option or Control held. A key lets go only when Rune scrolls the log by it, where vercel
-///   lets go on any Up, Page Up or Home that reaches the log.
+///   lets go on any Up, Page Up or Home that reaches the log. In a frame that takes a resting
+///   timer's poll as its own, Rune hands a key's handler the poll's earlier clock, so a key
+///   there doesn't let go, and its scroll counts as a hand's, as a pan's does.
 /// - The jump button unmounts once pressed, and focus on it goes back to the log. Vercel hides
 ///   it, and the browser drops focus to the page.
 /// - A frame in which the content's height and the offset both change counts as a resize, so
@@ -306,11 +313,11 @@ impl<S: 'static> StickToBottom<S> {
             })
             .on_key({
                 let lens = self.lens;
-                move |s: &mut S, ev: &KeyEvent, _: &mut Tx| {
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
                     if scrolls_up_by(ev) {
                         let observed = &(lens.split)(s).1.observed;
                         observed.set(Observed {
-                            key_pressed: true,
+                            key_at: Some(tx.clock()),
                             ..observed.get()
                         });
                     }
@@ -321,7 +328,7 @@ impl<S: 'static> StickToBottom<S> {
                 let observed = (self.lens.read)(s).1.observed.clone();
                 move |at: ScrollPos| {
                     let mut now = observed.get();
-                    now.told(at);
+                    now.told(at, rune::scroll_watch_state().2);
                     observed.set(now);
                 }
             })
