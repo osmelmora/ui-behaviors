@@ -212,14 +212,18 @@ fn an_apps_own_filter_is_announced_by_the_rows_it_leaves() {
         "counted after the app filtered, said once"
     );
     ear.plain(&mut rt, Key::Backspace);
-    assert_eq!(ear.heard, ["2 results", "5 results"]);
+    assert_eq!(
+        ear.heard,
+        ["2 results"],
+        "an empty field says no count, as vercel's"
+    );
     ear.type_text(&mut rt, "c");
     assert_eq!(ear.heard.last().map(String::as_str), Some("1 result"));
     ear.plain(&mut rt, Key::Command('a'));
     ear.type_text(&mut rt, "ch");
     assert_eq!(
         ear.heard,
-        ["2 results", "5 results", "1 result"],
+        ["2 results", "1 result"],
         "the app's filter left the same count"
     );
     assert_eq!(rt.state.queries, ["b", "", "c", "ch"]);

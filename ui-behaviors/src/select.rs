@@ -43,13 +43,12 @@
 //!   option, so the highlight stays on that option while it still matches. Vercel's query lives
 //!   500 ms after the last key, and this one lives 1 s.
 
-mod many;
-
 use std::borrow::Cow;
 use std::fmt::Debug;
 use std::hash::Hash;
 use std::num::NonZeroUsize;
 
+use crate::many::{Many, Write};
 use crate::nav::{self, Disabled};
 use crate::popup::{
     self, Change, CloseReason, InitialFocus, Opener, OpeningKey, Phase, Popup, PopupKind,
@@ -59,7 +58,6 @@ use crate::{
     Collection, Coverage, Direction, Effect, KeyName, KeyPress, ListTarget, Listbox, Mods,
     Navigation, NavigationSelection,
 };
-use many::{Many, Write};
 
 /// A select input from a press or the app, for [`Select::apply`]. Keys go to
 /// [`Select::on_trigger_key`] and [`Select::on_popup_key`].
@@ -158,7 +156,7 @@ impl<K: Clone + Eq + Hash + Debug> Select<K> {
     /// Any key is accepted, as for [`Input::SetValues`]. Their labels are unknown until the
     /// select first opens or its values change with their rows there.
     pub fn multiple(values: impl IntoIterator<Item = K>) -> Self {
-        Select::with(Value::Many(Many::new(values)))
+        Select::with(Value::Many(Many::new(values, None)))
     }
 
     fn with(value: Value<K>) -> Self {

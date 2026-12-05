@@ -265,6 +265,7 @@ fn landing(hit: Option<&Picked>) -> Option<Landing> {
 
 type OnWindowFocus<S> = Rc<dyn Fn(&mut S, bool, &mut Tx)>;
 pub(crate) type OnKey<S> = Rc<dyn Fn(&mut S, &KeyEvent, &mut Tx) -> bool>;
+pub(crate) type OnButtonUp<S> = Rc<dyn Fn(&mut S)>;
 
 /// A named part of a popup's content, which the popup's descriptor and its content both refer
 /// to: an alert dialog's cancel action.
@@ -314,6 +315,7 @@ pub struct Layer<S> {
     errors: Vec<LayerError>,
     window_focus: Option<OnWindowFocus<S>>,
     on_key: Option<OnKey<S>>,
+    button_up: Vec<OnButtonUp<S>>,
     dir: LayoutDirection,
 }
 
@@ -550,7 +552,7 @@ impl<S: 'static> Layer<S> {
     /// hover card's trigger once a close, a move or an input has cancelled it, or focus has left
     /// that trigger, when the control with focus passes it on ([`HoverCard`](crate::HoverCard)).
     /// It also watches the pointer move and the keys that reach it, to check that the frame they
-    /// arrive in ran [`Window::poll`].
+    /// arrive in ran [`Window::poll`], and tells a combobox when a mouse button comes up.
     pub fn mount(self, page: El) -> Result<El, LayerError> {
         if let Some(error) = self.errors.into_iter().next() {
             debug_assert!(!error.is_miswiring(), "{error}");
@@ -558,6 +560,7 @@ impl<S: 'static> Layer<S> {
         }
         let window = self.window;
         let (app_focus, app_key) = (self.window_focus, self.on_key);
+        let button_up: Rc<[OnButtonUp<S>]> = self.button_up.into();
         let root = match self.dir {
             LayoutDirection::LeftToRight => el(),
             LayoutDirection::RightToLeft => el().dir(Direction::Rtl),
@@ -577,7 +580,10 @@ impl<S: 'static> Layer<S> {
                     f(s, focused, tx);
                 }
             })
-            .on_pointer_move_local(move |s: &mut S, _, tx: &mut Tx| {
+            .on_pointer_move_local(move |s: &mut S, p: PointerEvent, tx: &mut Tx| {
+                if !p.pressing {
+                    button_up.iter().for_each(|f| f(s));
+                }
                 let overlays = (window.write)(s);
                 overlays.frame_input(tx.clock());
                 if !overlays.poll_missing() {
@@ -595,6 +601,13 @@ impl<S: 'static> Layer<S> {
                 escape_at(window, Within::PAGE, s, ev, tx) == EscapeAt::ClosedAbove
                     || app_key.as_ref().is_some_and(|f| f(s, ev, tx))
             }))
+    }
+
+    /// `f` runs for each move of the pointer in the window with no mouse button held. Rune
+    /// reports a press's release as such a move, wherever the pointer is, and a button held
+    /// still brings none.
+    pub(crate) fn on_button_up(&mut self, f: OnButtonUp<S>) {
+        self.button_up.push(f);
     }
 
     pub(crate) fn nest(&self, id: PopupId, field_key: OnKey<S>) -> Layer<S> {
@@ -632,6 +645,7 @@ impl<S: 'static> Layer<S> {
         self.errors.extend(inner.errors);
         self.sites.extend(inner.sites);
         self.cards.extend(inner.cards);
+        self.button_up.extend(inner.button_up);
         self.hoist_modal_opened_in_nonmodal(inner.modal);
     }
 
@@ -649,6 +663,7 @@ impl<S: 'static> Layer<S> {
         self.errors.extend(inner.errors);
         self.sites.extend(inner.sites);
         self.cards.extend(inner.cards);
+        self.button_up.extend(inner.button_up);
         self.set_modal(ModalChain::level(modal, inner.nonmodal, inner.modal));
     }
 
@@ -674,6 +689,7 @@ impl<S: 'static> Layer<S> {
             errors: Vec::new(),
             window_focus: None,
             on_key: None,
+            button_up: Vec::new(),
             dir: LayoutDirection::LeftToRight,
         }
     }

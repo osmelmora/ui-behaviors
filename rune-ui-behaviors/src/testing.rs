@@ -29,6 +29,7 @@ mod tree;
 pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
 pub use combobox::{
     AsyncComboboxPattern, ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase,
+    MultipleCombobox,
 };
 pub use drawer::{DrawerEdge, DrawerPattern};
 pub use grid::{ExpectedCell, ExpectedGridSelection, GridPattern};
@@ -172,7 +173,8 @@ pub enum Pattern {
     /// moves no focus closing the list, a press on the text opening it, composition, and,
     /// where the fixture has them, inline completion, a virtual list and a dialog around it,
     /// and the field as the combobox, with its `hasPopup`, its `autoComplete` (`list`, or
-    /// `both` with inline completion) and, while open, its `controls`.
+    /// `both` with inline completion) and, while open, its `controls`. A multiple combobox
+    /// toggles instead of committing, and its chips are checked as [`MultipleCombobox`] says.
     Combobox(Box<ComboboxPattern>),
     /// An editable combobox whose options the app loads for the typed text: every check of
     /// `Combobox`, each read waiting for the loads to land, with the list's status and empty

@@ -7,7 +7,7 @@ use rune::{Key, KeyEvent, Mods};
 use rune_ui_behaviors::ComboboxState;
 use rune_ui_behaviors::testing::{
     ComboboxDialog, ComboboxFixture, ComboboxPattern, ExpectedOption, FilterCase, InlineCase,
-    Pattern, PatternError, PatternReport, check_pattern,
+    MultipleCombobox, Pattern, PatternError, PatternReport, check_pattern,
 };
 use ui_behaviors::combobox::{Combobox as Machine, Config, Filter, Value};
 
@@ -86,6 +86,7 @@ fn fruit_pattern(config: Config, dialog: bool) -> ComboboxPattern {
         }),
         virtual_rows: false,
         page_down_from_first: "Cherry".into(),
+        multiple: None,
     }
 }
 
@@ -152,6 +153,7 @@ fn town_pattern(config: Config) -> ComboboxPattern {
         }),
         virtual_rows: true,
         page_down_from_first: town_name(TOWNS_IN_VIEW as u32 - 1),
+        multiple: None,
     }
 }
 
@@ -429,4 +431,50 @@ fn a_fuzzy_filter_ranks_options_within_their_groups_as_vercel_does() {
         &mut rt,
         Pattern::Combobox(Box::new(pattern)),
     )));
+}
+
+fn multiple_pattern(values: &[&str], max: Option<usize>) -> ComboboxPattern {
+    ComboboxPattern {
+        multiple: Some(MultipleCombobox {
+            values: values.iter().map(|value| (*value).to_owned()).collect(),
+            max,
+            chips_key: "fruit/chips".into(),
+            remove_name: |name| format!("Remove {name}"),
+            toward_chips: Key::Left,
+        }),
+        ..fruit_pattern(STRICT, false)
+    }
+}
+
+fn check_multiple(values: &[&'static str], max: Option<usize>) -> PatternReport {
+    let mut rt = runtime(multiple_app(values, max));
+    let pattern = multiple_pattern(values, max);
+    passes(check_pattern(&mut rt, Pattern::Combobox(Box::new(pattern))))
+}
+
+#[test]
+fn a_multiple_combobox_and_its_chips_pass() {
+    let report = check_multiple(&["Cherry", "Apricot"], None);
+    assert!(report.assertions > 0);
+}
+
+#[test]
+fn a_multiple_combobox_at_its_maximum_passes() {
+    let report = check_multiple(&["Apple"], Some(3));
+    assert!(report.assertions > 0);
+}
+
+#[test]
+fn a_multiple_pattern_that_takes_typed_text_is_refused() {
+    let mut rt = runtime(multiple_app(&[], None));
+    let pattern = ComboboxPattern {
+        allow_custom_value: true,
+        ..multiple_pattern(&[], None)
+    };
+    match check_pattern(&mut rt, Pattern::Combobox(Box::new(pattern))) {
+        Err(PatternError::Assertion { step, .. }) => {
+            assert!(step.starts_with("fixture:"), "{step}")
+        }
+        other => panic!("expected a fixture failure, got {other:?}"),
+    }
 }

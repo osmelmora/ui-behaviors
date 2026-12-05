@@ -25,8 +25,8 @@ pub struct RowView<'a, K> {
     /// [crate docs](crate#group-headers-and-separators) say.
     pub kind: RowKind,
     /// The row is selected. In a [`Select`](crate::Select) or a [`Combobox`](crate::Combobox), it
-    /// holds the value, or one of a multiple select's values. Never for a group header or a
-    /// separator.
+    /// holds the value, or one of a multiple select's or combobox's values. Never for a group
+    /// header or a separator.
     pub selected: bool,
     /// Virtual mode: this row is the active descendant; paint it. Native mode: always `false`,
     /// since Rune focuses the row itself and paints its focus ring. In a [`Select`](crate::Select)
@@ -36,7 +36,9 @@ pub struct RowView<'a, K> {
     /// pointer: paint it, since focus stays in the field and no option has a ring.
     pub active: bool,
     /// The row is disabled ([`Collection::disabled`](ui_behaviors::Collection::disabled)), so it
-    /// can't be picked.
+    /// can't be picked. In a multiple [`Combobox`](crate::Combobox) holding its maximum, so is an
+    /// option holding no value
+    /// ([`Presentation::blocked`](ui_behaviors::combobox::Presentation::blocked)).
     pub disabled: bool,
     /// The parts of `label` the typed text matched, for the kit to mark: byte ranges in order
     /// on character boundaries. Rune draws them with `text(label).spans(..)`, one
