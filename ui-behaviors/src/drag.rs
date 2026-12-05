@@ -1,8 +1,44 @@
 //! One pointer drag at a time, from press to release or cancel. A widget keeps its own data
 //! for the drag and the values a cancel puts back. With a slop, a press waits until the
 //! pointer travels that far before the drag takes over, so a click stays a click.
+//!
+//! [`THRESHOLD`] is that slop for a drag that moves items, and [`edge_velocity`] is how fast
+//! such a drag scrolls an area it nears the edge of, as vercel's `dragThreshold` and
+//! `createAutoScroll` (`packages/core/src/foundation/drag-and-drop`).
 
 use crate::geometry::Point;
+
+/// How far a press travels, in points, before it moves an item rather than clicks it, as
+/// vercel's `dragThreshold`. Vercel waits for 3 points along either axis. A [`DragSession`] with this
+/// slop waits for 3 points of distance, so a diagonal press drags a little sooner here.
+pub const THRESHOLD: f64 = 3.0;
+
+/// How far in from a scroll area's edge a drag starts scrolling it, in points, as vercel's
+/// default `edge`.
+pub const EDGE: f64 = 48.0;
+
+/// How fast a drag scrolls at most, in points per frame, as vercel's default `speed`.
+pub const EDGE_SPEED: f64 = 18.0;
+
+/// How fast a drag at `at` scrolls an area that spans `start` to `end` along one axis, in points
+/// per frame, as vercel's `createAutoScroll` steps it. It is negative toward the start, positive
+/// toward the end, and 0 away from both edges. The band along each edge is `edge` deep, or a
+/// third of the span when that is less. The speed grows from 0 at the band's inner side to
+/// `speed` at the edge, and stays `speed` past it. It is 0 when a value isn't finite or the span
+/// is empty. One call is a few comparisons.
+pub fn edge_velocity(at: f64, start: f64, end: f64, edge: f64, speed: f64) -> f64 {
+    let band = edge.min((end - start) / 3.0);
+    if ![at, start, end, edge, speed].iter().all(|v| v.is_finite()) || band <= 0.0 {
+        return 0.0;
+    }
+    if at < start + band {
+        return -speed * ((start + band - at) / band).min(1.0);
+    }
+    if at > end - band {
+        return speed * ((at - (end - band)) / band).min(1.0);
+    }
+    0.0
+}
 
 /// One pointer gesture, minted by [`DragSession::begin`]. No two gestures share a token. A token
 /// moves or ends nothing in a session that didn't mint it, unless that session is a clone made

@@ -277,3 +277,41 @@ fn cancel_and_abort_close_an_open_gesture_without_its_token() {
     assert_eq!(session.update(id, PRESS), DragMove::Ignored);
     assert_eq!(session.end(id, DragEnd::Cancel), None);
 }
+
+#[test]
+fn a_drag_near_an_edge_scrolls_faster_the_closer_it_is() {
+    use ui_behaviors::drag::{EDGE, EDGE_SPEED, edge_velocity};
+    let at = |at: f64| edge_velocity(at, 0.0, 300.0, EDGE, EDGE_SPEED);
+    assert_eq!(at(0.0), -18.0, "at the start edge, full speed toward it");
+    assert_eq!(at(24.0), -9.0, "halfway into the 48-point band");
+    assert_eq!(at(48.0), 0.0, "the band's inner side");
+    assert_eq!(at(150.0), 0.0);
+    assert_eq!(at(276.0), 9.0);
+    assert_eq!(at(300.0), 18.0);
+    assert_eq!(at(400.0), 18.0, "past the edge, still full speed");
+    assert_eq!(at(-50.0), -18.0);
+}
+
+#[test]
+fn a_short_area_scrolls_within_a_third_of_its_span() {
+    use ui_behaviors::drag::edge_velocity;
+    assert_eq!(edge_velocity(15.0, 0.0, 90.0, 48.0, 18.0), -9.0);
+    assert_eq!(edge_velocity(45.0, 0.0, 90.0, 48.0, 18.0), 0.0);
+    assert_eq!(
+        edge_velocity(10.0, 0.0, 0.0, 48.0, 18.0),
+        0.0,
+        "an empty span"
+    );
+    assert_eq!(edge_velocity(f64::NAN, 0.0, 90.0, 48.0, 18.0), 0.0);
+}
+
+#[test]
+fn an_edge_band_or_point_that_isnt_finite_scrolls_nothing() {
+    use ui_behaviors::drag::edge_velocity;
+    assert_eq!(edge_velocity(1.0, 0.0, 100.0, f64::INFINITY, 18.0), 0.0);
+    assert_eq!(edge_velocity(1.0, 0.0, 100.0, 48.0, f64::INFINITY), 0.0);
+    assert_eq!(
+        edge_velocity(f64::NEG_INFINITY, 0.0, 100.0, 48.0, 18.0),
+        0.0
+    );
+}
