@@ -325,6 +325,10 @@ where
 
     /// The command list, to place in the page or in a dialog's content: what `layout` makes of
     /// the parts. `name` names the field and the list, as vercel's `aria-label` on the input.
+    /// Lists the rows once and builds every listed row, or with [`Command::virtual_rows`] the
+    /// rows in view. Listing also finds the opener of each page on the stack with
+    /// [`Collection::index_of`](ui_behaviors::Collection::index_of): O(rows + pages × index_of),
+    /// O(rows × (pages + 1)) with its default scan.
     pub fn view(
         &self,
         s: &S,
@@ -421,7 +425,8 @@ where
 
     /// Call from the app's one `poll`, every frame, through [`Window::poll_with`]. It reads text
     /// an input method committed, settles the highlight on rows the app changed, and says what
-    /// is due. Returns whether state changed.
+    /// is due. Returns whether state changed. Lists the rows once, twice for committed text, as
+    /// [`Command::view`] does: O(rows + pages × index_of).
     pub fn poll(&self, s: &mut S, now: f64, tx: &mut Tx) -> bool {
         let wiring = &self.wiring;
         let state = (wiring.lens.read)(s).1;
@@ -438,7 +443,9 @@ where
     /// For the app's `rt.on_key`: runs the enabled command whose shortcut ([`Commands::shortcut`],
     /// parsed as a [`Keybind`]) the key is, whatever page or text hides it, while the list was in
     /// the last view and no modal is open above it. A held key runs it once. Returns whether it
-    /// took the key. Reads every row's shortcut: O(rows).
+    /// took the key. Reads every row's shortcut, walks the open popups, and runs one input of
+    /// the machine, which lists the rows as [`Command::view`] does and looks through the pending
+    /// commands, those whose rows left included: O(rows + pages × index_of + pending + popups²).
     pub fn on_key(&self, s: &mut S, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let wiring = &self.wiring;
         let overlays = (wiring.window.read)(s);
@@ -466,7 +473,9 @@ where
     }
 
     /// For a Rune handler of the app's: highlight, set the text, open or close a page, run a
-    /// command, and say when a command's action ends ([`Action::Finished`]).
+    /// command, and say when a command's action ends ([`Action::Finished`]). One input of the
+    /// machine, as [`ui_behaviors::command`] says: O(rows + pages × index_of + pending), the
+    /// rows listed as [`Command::view`] lists them.
     pub fn dispatch(&self, s: &mut S, action: Action<C::Key>, tx: &mut Tx) {
         let _ = self
             .wiring
@@ -741,7 +750,8 @@ impl<S: 'static> CommandPalette<S> {
 
     /// For the app's `rt.on_key`: opens the palette on its shortcut while it is closed, the last
     /// view built it, and no modal is open above its trigger's level. A held key opens it once.
-    /// Returns whether it took the key.
+    /// Returns whether it took the key. Walks the open popups: O(popups²) at worst, a handful in
+    /// practice.
     pub fn on_key(&self, s: &mut S, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if tx.key_repeat() || !self.shortcut.matches_tx(ev, tx) {
             return false;
