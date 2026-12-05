@@ -13,6 +13,8 @@
 //! - [`Dialog`] (and its alert form) and [`Popover`]: popups that build their content with
 //!   their own [`Layer`] level. Popups built in that content nest in it, mount in the order
 //!   Rune needs, and close before it does.
+//! - [`Drawer`]: a dialog against an edge of the window that rests on snap points and follows
+//!   a drag, which can dismiss it. Its handle moves it between snap points by key and press.
 //! - [`Combobox`]: a text field and, while open, a non-modal list beside it. Focus stays in the
 //!   field, typing filters the list, and `ui-behaviors` owns every key but the editor's own. The
 //!   app also runs [`Combobox::poll`] from its `poll`.
@@ -176,6 +178,7 @@ mod combobox;
 mod context_menu;
 mod dialog;
 mod disclosure;
+mod drawer;
 mod grid;
 mod hover_card;
 mod keys;
@@ -205,6 +208,7 @@ pub use accordion::{Accordion, SectionParts, SectionView};
 pub use combobox::{ChipView, Combobox, ComboboxParts, ComboboxState};
 pub use context_menu::ContextMenu;
 pub use dialog::Dialog;
+pub use drawer::{Drawer, DrawerState};
 pub use grid::{CellView, Grid};
 pub use hover_card::HoverCard;
 pub use layer::{Layer, LayerError, PartKey, Poll, Window};

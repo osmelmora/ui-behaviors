@@ -532,9 +532,10 @@ fn a_refused_dismissal_stays_open_and_only_a_dismissal_can_be_refused() {
 }
 
 #[test]
-fn only_escape_and_an_outside_press_are_dismissals() {
+fn only_escape_an_outside_press_and_a_swipe_are_dismissals() {
     let dismissals = [
         CloseReason::Escape,
+        CloseReason::Swipe,
         BLOCKED,
         CloseReason::OutsidePress(OutsideTarget::Focusable),
         CloseReason::OutsidePress(OutsideTarget::NonFocusable),

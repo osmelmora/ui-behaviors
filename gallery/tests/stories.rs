@@ -78,6 +78,7 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Overlays/Dialog", "Dialog", Pass),
     ("Overlays/Dialog", "Alert dialog", Pass),
     ("Overlays/Dialog", "Select inside", Pass),
+    ("Overlays/Drawer", "Move goal", Pass),
     ("Overlays/Popover", "Flow", Pass),
     (
         "Overlays/Tooltip",

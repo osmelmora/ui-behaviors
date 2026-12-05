@@ -214,8 +214,9 @@ pub struct Polled {
     /// input the popup saw, so the element is likely in its content. The popup closes all the
     /// same. Reported once per window, for the host to tell the developer to key the control.
     pub unkeyed_focus: Option<PopupId>,
-    /// A popup's own timer rang ([`Overlays::tick_at`]), which its widget's view answers. A
-    /// host whose views run only when woken wakes for that answer.
+    /// A popup's own timer rang ([`Overlays::tick_at`], [`Overlays::tick_on_focus_moves`]),
+    /// which its widget's view answers. A host whose views run only when woken wakes for that
+    /// answer.
     pub ticked: bool,
     /// A widget's own poll just went missing ([`Overlays::widget_poll_missing`]): the view
     /// has to run to report it.
@@ -474,6 +475,7 @@ struct Open {
 struct Tick {
     due: Option<f64>,
     rung: u64,
+    on_focus_moves: bool,
 }
 
 impl Open {
@@ -878,8 +880,20 @@ impl Overlays {
         }
     }
 
-    /// How many times open popup `id`'s own timer has rung since it opened: 0 while closed.
-    /// A view that keys an element by it hears each ring once.
+    /// Open popup `id`'s widget hears focus come to rest on another element inside its
+    /// surface, as rings of its own timer ([`Overlays::ticks`]). Until `id` closes, each `poll`
+    /// that finds focus inside it on another key than the poll before found rings it once and
+    /// reports a change. Unkeyed elements all read alike, so a move between two goes unheard.
+    /// Ignored while `id` is closed.
+    pub fn tick_on_focus_moves(&mut self, id: PopupId) {
+        if let Some(open) = self.open.get_mut(id) {
+            open.tick.on_focus_moves = true;
+        }
+    }
+
+    /// How many times open popup `id`'s own timer has rung since it opened, focus moves
+    /// included ([`Overlays::tick_on_focus_moves`]): 0 while closed. A view that keys an element
+    /// by it hears each ring once.
     pub fn ticks(&self, id: PopupId) -> u64 {
         self.open.get(id).map_or(0, |open| open.tick.rung)
     }
@@ -1099,7 +1113,9 @@ impl Overlays {
     /// Escape, heard by the key handler of level `from` (the page's root, or a popup's
     /// surface). It goes to the topmost thing open in that level's subtree: the tooltip first,
     /// then the most recently opened popup, a popup's open descendants above it however its
-    /// subtree moved. O(open popups).
+    /// subtree moved. A non-modal popup that Escape closes only from inside
+    /// ([`Escape::DismissFromInside`](crate::popup::Escape::DismissFromInside)) stays open, and
+    /// nothing closes. O(open popups).
     pub fn escape(&mut self, from: Within, now: f64) -> Escaped {
         self.escape_heard(from, FocusAsHeard::Kept, now)
     }
@@ -1126,7 +1142,7 @@ impl Overlays {
         }
         match self.open.top(from.parent()) {
             Some(top) if from.parent() == Some(top.id) => Escaped::Own,
-            Some(top) if !top.policy.is_modal() => {
+            Some(top) if !top.policy.is_modal() && top.policy.escapes_from_beneath() => {
                 let (id, policy) = (top.id, top.policy);
                 self.close_subtree(id, CloseReason::Escape, now, &mut closed);
                 if let (FocusAsHeard::Cleared, Some(own)) = (focus, closed.last_mut()) {
@@ -1375,11 +1391,14 @@ impl Overlays {
         self.outside_presses(at, now, inside, &mut out);
 
         for open in self.open.parents_first_mut() {
-            if open.tick.due.is_some_and(|due| due <= now) {
-                open.tick = Tick {
-                    due: None,
-                    rung: open.tick.rung + 1,
-                };
+            let due = open.tick.due.is_some_and(|due| due <= now);
+            let focus_came =
+                open.tick.on_focus_moves && shifted && in_any_surface(at, inside, &[open.id]);
+            if due {
+                open.tick.due = None;
+            }
+            if due || focus_came {
+                open.tick.rung += 1;
                 out.ticked = true;
             }
         }

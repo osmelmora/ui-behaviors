@@ -44,6 +44,10 @@ pub enum Escape {
     Ignore,
     /// Escape dismisses it, which the app may refuse ([`Input::Dismiss`]).
     Dismiss,
+    /// Escape dismisses it, which the app may refuse, when its own level hears the key: focus
+    /// is inside it. An Escape the page or a popup beneath it hears leaves it open, as for a
+    /// non-modal drawer ([`drawer::policy`](crate::drawer::policy)).
+    DismissFromInside,
 }
 
 /// What a press outside an open popup does.
@@ -296,16 +300,22 @@ pub enum CloseReason {
     TriggerGone,
     /// The app closed it from its own code, such as a dialog's Close button.
     Programmatic,
+    /// A drag dismissed it: a drawer released past its smallest snap point, or flung toward
+    /// its edge ([`drawer`](crate::drawer)).
+    Swipe,
     /// Its widget was disabled. A tooltip also hides for it when its trigger is gone or lost its
     /// tooltip, and a hover card closes for it when the view builds its trigger with no card.
     Disabled,
 }
 
 impl CloseReason {
-    /// A user's attempt to dismiss, which the app may refuse ([`Input::Dismiss`]): Escape and an
-    /// outside press. Every other reason is the widget's or the app's own close.
+    /// A user's attempt to dismiss, which the app may refuse ([`Input::Dismiss`]): Escape, an
+    /// outside press and a swipe. Every other reason is the widget's or the app's own close.
     pub fn is_dismissal(self) -> bool {
-        matches!(self, CloseReason::Escape | CloseReason::OutsidePress(_))
+        matches!(
+            self,
+            CloseReason::Escape | CloseReason::OutsidePress(_) | CloseReason::Swipe
+        )
     }
 }
 
@@ -620,6 +630,7 @@ impl PopupPolicy {
             (_, FocusReturn::Always) => ReturnTarget::Trigger,
             (
                 CloseReason::Escape
+                | CloseReason::Swipe
                 | CloseReason::TriggerPress
                 | CloseReason::OutsidePress(OutsideTarget::Blocked | OutsideTarget::NonFocusable),
                 FocusReturn::ByReason,
@@ -652,19 +663,25 @@ impl PopupPolicy {
         }
     }
 
+    pub(crate) fn escapes_from_beneath(self) -> bool {
+        self.escape() == Escape::Dismiss
+    }
+
+    fn escape(self) -> Escape {
+        let (PopupPolicy::Modal {
+            dismiss: ModalDismissPolicy { escape, .. },
+            ..
+        }
+        | PopupPolicy::NonModal {
+            dismiss: DismissPolicy { escape, .. },
+            ..
+        }) = self;
+        escape
+    }
+
     fn allows(self, reason: CloseReason) -> bool {
         match reason {
-            CloseReason::Escape => {
-                let (PopupPolicy::Modal {
-                    dismiss: ModalDismissPolicy { escape, .. },
-                    ..
-                }
-                | PopupPolicy::NonModal {
-                    dismiss: DismissPolicy { escape, .. },
-                    ..
-                }) = self;
-                escape == Escape::Dismiss
-            }
+            CloseReason::Escape => self.escape() != Escape::Ignore,
             CloseReason::Tab(_) => matches!(self.tab_mode(), TabMode::Close | TabMode::Flow),
             CloseReason::OutsidePress(_) => self.outside_press() != OutsidePress::Ignore,
             CloseReason::FocusOut => match self {
@@ -679,6 +696,7 @@ impl PopupPolicy {
             | CloseReason::ParentClose
             | CloseReason::TriggerGone
             | CloseReason::Programmatic
+            | CloseReason::Swipe
             | CloseReason::Disabled => true,
         }
     }
