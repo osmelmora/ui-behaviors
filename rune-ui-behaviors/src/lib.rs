@@ -48,6 +48,7 @@
 //! - [`Grid`]: a data grid of cells in rows, every cell mounted. One Tab stop with
 //!   `active_descendant`, as in [`Tree`]; `ui-behaviors` owns every key. A page-level widget,
 //!   like [`Tabs`].
+//! - [`Reorder`]: a list whose items a handle moves, by the keys and by a pointer drag.
 //!
 //! # Group headers and separators
 //!
@@ -198,6 +199,7 @@ mod number_input;
 mod popover;
 mod popup;
 mod radio;
+mod reorder;
 mod row;
 mod select;
 mod slider;
@@ -228,6 +230,7 @@ pub use number_input::{NumberInput, NumberInputParts, NumberInputState};
 pub use popover::Popover;
 pub use popup::{Placement, TriggerView};
 pub use radio::{RadioGroup, RadioView};
+pub use reorder::{Reorder, ReorderItemView, ReorderState};
 pub use row::RowView;
 pub use select::Select;
 pub use slider::{InvalidThumbSize, Slider, SliderState, ThumbSize, ThumbView};

@@ -22,6 +22,7 @@ mod number_input;
 mod overlay;
 mod popup;
 mod radio;
+mod reorder;
 mod slider;
 mod splitter;
 mod tabs;
@@ -52,6 +53,7 @@ pub use popup::{
     ExpectedMenuItem, ExpectedMenuKind, MenuButtonPattern, PopupFixture, SelectPattern,
 };
 pub use radio::{AppCheck, RadioGroupPattern};
+pub use reorder::{ExpectedReorderItem, ReorderPattern};
 pub use slider::{ExpectedThumb, SliderPattern};
 pub use splitter::{ExpectedHandle, ExpectedPane, SplitterPattern};
 pub use tabs::{
@@ -342,6 +344,20 @@ pub enum Pattern {
     /// close buttons, Escape on a dismissible toast and on one that isn't, F6 into the toasts,
     /// and where focus goes when a focused toast closes.
     Toaster(Box<ToasterPattern>),
+    /// A reorderable list, by vercel's reorder specs, horizontal or vertical, left to right or
+    /// right to left: each handle a Tab stop, Space or Enter picking its item up, the arrow
+    /// across the list and ⌘ with an arrow moving nothing, the arrows along it, Home and End
+    /// moving it and no arrow past either end, Space or Enter dropping it, Escape putting it
+    /// back, Tab putting a moved item back and moving on, a drop the app refuses putting it
+    /// back, an assistive Click on a handle doing what Space does, a disabled item never picked
+    /// up and passed by another, a pointer drag only past 3 points, past an item's middle and
+    /// dropped on release, with a copy following the pointer out of the accessibility tree,
+    /// Escape and a window blur putting it back, and a click or a release within 3 points
+    /// moving nothing. After every step: the list, each item's role, name and place, each
+    /// handle's role and name inside its item, disabled for a disabled item and taking a click
+    /// otherwise, the order the app holds, focus and its ring, and what a reader heard, in
+    /// vercel's words.
+    Reorder(Box<ReorderPattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -445,6 +461,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::NumberInput(p) => number_input::check(rt, &p),
         Pattern::Grid(p) => grid::check(rt, &p),
         Pattern::Toaster(p) => toaster::check(rt, &p),
+        Pattern::Reorder(p) => reorder::check(rt, &p),
     }
 }
 
