@@ -24,6 +24,7 @@ mod popup;
 mod radio;
 mod slider;
 mod splitter;
+mod stick_to_bottom;
 mod tabs;
 mod toaster;
 mod toolbar;
@@ -54,6 +55,7 @@ pub use popup::{
 pub use radio::{AppCheck, RadioGroupPattern};
 pub use slider::{ExpectedThumb, SliderPattern};
 pub use splitter::{ExpectedHandle, ExpectedPane, SplitterPattern};
+pub use stick_to_bottom::StickToBottomPattern;
 pub use tabs::{
     AppSelect, ExpectedActivation, ExpectedOrientation, ExpectedPanel, ExpectedTab, TabsPattern,
 };
@@ -342,6 +344,20 @@ pub enum Pattern {
     /// close buttons, Escape on a dismissible toast and on one that isn't, F6 into the toasts,
     /// and where focus goes when a focused toast closes.
     Toaster(Box<ToasterPattern>),
+    /// A log that stays scrolled to its end, by vercel's stick-to-bottom behavior and its build
+    /// log and chat examples. Lines that arrive while the log follows take it to the new end.
+    /// Up, Page Up and Home on the log, and a scroll up that no handler hears, as a touch pan,
+    /// let go where they land away from the end and follow where they land within the
+    /// threshold, and lines then arrive below without moving a log that let go. Older lines
+    /// added above, at the log's very top too, and lines removed above, once a line is gone,
+    /// keep the first line in view where it is, and End follows again. The jump button is the Tab stop after the log,
+    /// and Enter and Space on it glide to the end, follow, and give focus back to the log. A
+    /// wheel turned up over the log lets go before its scroll lands, so a line that arrives in
+    /// the same frame stays below. After every step: the log a `log` with its name, read
+    /// politely and a Tab stop, how far it is scrolled from its end, the jump button a named
+    /// `button` and a Tab stop exactly while the log neither follows nor shows its end, and
+    /// focus with its ring.
+    StickToBottom(Box<StickToBottomPattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -445,6 +461,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::NumberInput(p) => number_input::check(rt, &p),
         Pattern::Grid(p) => grid::check(rt, &p),
         Pattern::Toaster(p) => toaster::check(rt, &p),
+        Pattern::StickToBottom(p) => stick_to_bottom::check(rt, &p),
     }
 }
 
