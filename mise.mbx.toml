@@ -1,0 +1,7 @@
+# Loaded on top of mise.toml when MISE_ENV=mbx. mise then runs every `cargo` it starts, in tasks,
+# `mise exec` and a shell with mise activated, as mbx's Cargo shim, which restores outputs from
+# mbx's shared store. Rust comes from rustup, so this is mise's wrapper rather than the Rust tool's
+# mr_boxington option. CONTRIBUTING.md, "Build through mbx".
+[wrappers.cargo]
+command = "mbx"
+env = { MBX_CARGO_SHIM_MODE = "1" }
