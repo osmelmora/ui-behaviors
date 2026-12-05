@@ -7,6 +7,7 @@ use rune::{
 };
 use ui_behaviors::LayoutDirection;
 use ui_behaviors::hover_card::CardTrigger;
+use ui_behaviors::navigation_menu::{Bar, ItemKind};
 use ui_behaviors::overlay::{Escaped, HeardTab, Landing, Overlays, PopupId, Site, Within};
 
 use crate::keys::{self, Keys};
@@ -161,9 +162,11 @@ fn triggers_report<S: 'static>(
     window: Window<S>,
     mut sites: Vec<(&'static str, Site)>,
     mut cards: Vec<(&'static str, CardTrigger)>,
+    mut bars: Vec<Bar>,
 ) -> El {
     sites.sort_unstable_by_key(|(key, _)| *key);
     cards.sort_unstable_by_key(|(key, _)| *key);
+    bars.sort_unstable_by_key(|bar| bar.menu);
     let mut digest = DefaultHasher::new();
     for (key, site) in &sites {
         (key, site.within, site.tooltip).hash(&mut digest);
@@ -172,15 +175,29 @@ fn triggers_report<S: 'static>(
         let timing = [trigger.policy.delay, trigger.policy.close_delay].map(f64::to_bits);
         (key, trigger.card, timing).hash(&mut digest);
     }
+    for bar in &bars {
+        let policy = bar.policy;
+        let timing = [policy.delay, policy.close_delay].map(f64::to_bits);
+        let horizontal = bar.orientation == ui_behaviors::Orientation::Horizontal;
+        (
+            bar.menu,
+            &bar.items,
+            horizontal,
+            timing,
+            policy.open_on_hover,
+        )
+            .hash(&mut digest);
+    }
     let key = format!("ui-behaviors/sites/{:016x}", digest.finish());
     report_on_the_next_frame(key, move |s: &mut S, tx: &mut Tx| {
         let overlays = (window.write)(s);
         let (shown, sites_changed) = overlays.set_sites(sites.iter().copied(), tx.clock());
         let cards_changed = overlays.set_card_triggers(cards.iter().copied(), tx.clock());
+        let bars_changed = overlays.set_navigation_menus(bars.iter().cloned(), tx.clock());
         if shown.is_some_and(|shown| shown.instant) {
             tx.instant();
         }
-        if !(sites_changed || cards_changed) {
+        if !(sites_changed || cards_changed || bars_changed) {
             tx.live_only();
         }
     })
@@ -291,8 +308,15 @@ pub(crate) struct Parts {
 ///       ├─ modal 0 (a Dialog)
 ///       ├─ its non-modal popups (a Popover, a Tooltip)
 ///       ├─ modal 1 (a Select opened in the Dialog)
-///       └─ …
+///       ├─ …
+///       └─ the toaster's region
 /// ```
+///
+/// Every popup mounts raised (`El::raise`). Rune paints a raised element and gives it the
+/// pointer above everything that isn't raised, and stacks raised elements in tree order. So the
+/// popups stack in the order above, over the page and over every element raised in it: a
+/// navigation menu's panel, or one of the app's. The toaster's region comes last, over every
+/// popup, modals too.
 ///
 /// A popup widget's `view` takes the level its trigger is built in and pushes its popup there,
 /// only while open. A container popup builds its content with a child level, handed to the
@@ -308,8 +332,10 @@ pub struct Layer<S> {
     within: Within,
     nonmodal: Vec<El>,
     modal: Option<ModalChain>,
+    on_top: Vec<El>,
     sites: Vec<(&'static str, Site)>,
     cards: Vec<(&'static str, CardTrigger)>,
+    bars: Vec<Bar>,
     parts: Parts,
     field_key: OnKey<S>,
     errors: Vec<LayerError>,
@@ -470,10 +496,15 @@ impl<S: 'static> Layer<S> {
         (self.window.read)(s)
     }
 
-    /// A non-modal overlay the kit builds itself (a toast), at this level. At a modal popup's
+    /// A non-modal overlay the kit builds itself (a tooltip), at this level. At a modal popup's
     /// level, it stays live only while it is anchored inside that popup.
     pub fn overlay(&mut self, overlay: El) {
         self.nonmodal.push(overlay);
+    }
+
+    /// A non-modal overlay the kit keeps over every popup, modals too: the toaster's region.
+    pub(crate) fn overlay_on_top(&mut self, overlay: El) {
+        self.on_top.push(overlay);
     }
 
     /// A key for an element of this popup's content, owned by the popup, so it can't collide
@@ -565,14 +596,15 @@ impl<S: 'static> Layer<S> {
             LayoutDirection::LeftToRight => el(),
             LayoutDirection::RightToLeft => el().dir(Direction::Rtl),
         };
+        let modal = self.modal.map(|chain| chain.0).unwrap_or_default();
+        let popups = (self.nonmodal.into_iter()).chain(modal).chain(self.on_top);
         Ok(root
             .key(WINDOW_FILLING_ROOT)
             .w_full()
             .h_full()
             .child(page.w_full().h_full())
-            .child(triggers_report(window, self.sites, self.cards))
-            .children(self.nonmodal)
-            .children(self.modal.map(|chain| chain.0).unwrap_or_default())
+            .child(triggers_report(window, self.sites, self.cards, self.bars))
+            .children(popups.map(El::raise).collect::<Vec<_>>())
             .on_window_focus(move |s: &mut S, focused: bool, tx: &mut Tx| {
                 let closed = (window.write)(s).window_focus(focused, tx.clock());
                 popup::carry_closed(tx, &closed);
@@ -639,12 +671,29 @@ impl<S: 'static> Layer<S> {
         self.cards.push((key, card));
     }
 
+    pub(crate) fn nav_bar(&mut self, bar: Bar) {
+        let shown_triggers = (bar.items.iter()).filter(|item| item.kind != ItemKind::Link);
+        for item in shown_triggers.filter(|item| !item.hidden) {
+            self.site(item.key, false);
+        }
+        self.bars.push(bar);
+    }
+
     pub(crate) fn push_nonmodal(&mut self, surface: El, inner: Layer<S>) {
         self.nonmodal.push(surface);
+        self.adopt(inner);
+    }
+
+    /// Takes in `inner`, the level of a non-modal popup open at this level, whose own surface
+    /// is already placed: a navigation menu's panel, which the view builds in its trigger's
+    /// list item. What opens in it mounts with this level's popups.
+    pub(crate) fn adopt(&mut self, inner: Layer<S>) {
         self.nonmodal.extend(inner.nonmodal);
+        self.on_top.extend(inner.on_top);
         self.errors.extend(inner.errors);
         self.sites.extend(inner.sites);
         self.cards.extend(inner.cards);
+        self.bars.extend(inner.bars);
         self.button_up.extend(inner.button_up);
         self.hoist_modal_opened_in_nonmodal(inner.modal);
     }
@@ -660,9 +709,11 @@ impl<S: 'static> Layer<S> {
     }
 
     pub(crate) fn push_modal(&mut self, modal: El, inner: Layer<S>) {
+        self.on_top.extend(inner.on_top);
         self.errors.extend(inner.errors);
         self.sites.extend(inner.sites);
         self.cards.extend(inner.cards);
+        self.bars.extend(inner.bars);
         self.button_up.extend(inner.button_up);
         self.set_modal(ModalChain::level(modal, inner.nonmodal, inner.modal));
     }
@@ -682,8 +733,10 @@ impl<S: 'static> Layer<S> {
             within,
             nonmodal: Vec::new(),
             modal: None,
+            on_top: Vec::new(),
             sites: Vec::new(),
             cards: Vec::new(),
+            bars: Vec::new(),
             parts: Parts::default(),
             field_key,
             errors: Vec::new(),

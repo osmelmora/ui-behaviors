@@ -34,6 +34,7 @@ browser with WebGPU.
 | `Combobox` | A text field with a list of options that typing filters, with or without inline completion, or that load for the typed text. |
 | `Tooltip` | A hint beside a trigger, on hover and keyboard focus. |
 | `HoverCard` | A preview beside a link, on hover and keyboard focus, whose content Tab reaches. Several links can share one card. |
+| `NavigationMenu` | A site's navigation: a bar of links and triggers, each trigger showing a panel of links, one at a time. |
 | `Toaster` | Short messages that stack in a corner, are read to a screen reader, and close on their own. |
 | `Tabs` | A strip of tabs and the selected tab's panel, with automatic or manual activation. |
 | `Toolbar` | A group of controls with one Tab stop, and arrows that move focus between them. |
