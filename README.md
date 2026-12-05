@@ -47,6 +47,7 @@ browser with WebGPU.
 | `Accordion` | Sections whose headers expand and collapse their panels, one or several at a time. One section is a collapsible. |
 | `Grid` | A data grid of cells in rows, with one Tab stop, keys in two dimensions and a rectangle selection. |
 | `Reorder` | A list or grid whose items a handle moves, by the keys or a pointer drag, with what a reader hears at each step. |
+| `TreeReorder` | A tree whose items a handle moves before, after or into other items, by the keys or a pointer drag, within a maximum depth, with what a reader hears at each step. |
 
 Popups nest and close in the right order, focus returns where it should, and every popup's state
 lives in one `Overlays` per window.

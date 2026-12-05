@@ -49,6 +49,8 @@
 //!   `active_descendant`, as in [`Tree`]; `ui-behaviors` owns every key. A page-level widget,
 //!   like [`Tabs`].
 //! - [`Reorder`]: a list whose items a handle moves, by the keys and by a pointer drag.
+//! - [`TreeReorder`]: a tree whose items a handle moves before, after or into other items, by
+//!   the keys and by a pointer drag.
 //!
 //! # Group headers and separators
 //!
@@ -210,6 +212,7 @@ mod toast;
 mod toolbar;
 mod tooltip;
 mod tree;
+mod tree_reorder;
 mod r#virtual;
 
 pub use accordion::{Accordion, SectionParts, SectionView};
@@ -240,4 +243,5 @@ pub use toast::{RegionView, ToastButton, ToastParts, ToastView, Toaster, Toaster
 pub use toolbar::{Toolbar, ToolbarRowView};
 pub use tooltip::Tooltip;
 pub use tree::{Tree, TreeRowView, TreeState};
+pub use tree_reorder::{TreeReorder, TreeReorderRowView, TreeReorderState};
 pub use r#virtual::{InvalidRowHeight, RowHeight, VirtualListbox, VirtualState};
