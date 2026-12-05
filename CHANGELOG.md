@@ -7,6 +7,132 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/osmelmora/ui-behaviors/compare/v0.2.0...v0.3.0) - 2026-12-05
+
+### Added
+
+- *(testing)* check a command list and its palette against vercel's command specs
+- *(command)* add a Rune command list and a palette a window shortcut opens
+- *(testing)* check a menubar against the APG menubar pattern
+- *(menubar)* add the Rune menubar adapter
+- *(menubar)* add a menubar machine over the menu tree
+- *(testing)* check a drawer against vercel's drawer specs
+- *(drawer)* add a Rune drawer built on the dialog
+- *(testing)* [**breaking**] check a multiple combobox and its chips against the combobox pattern
+- *(combobox)* draw a multiple combobox's values as chips in the Rune adapter
+- *(testing)* check a hover card against vercel's hover card specs
+- *(hover_card)* add a Rune hover card
+- *(toast)* add a toast story to the gallery
+- *(testing)* check a toaster against vercel's toast behavior
+- *(toast)* add a Rune toaster mounted as a raised region of the window
+- *(combobox)* hold any number of values, with keys for their chips
+- *(testing)* check a combobox whose options load against the combobox pattern
+- *(testing)* [**breaking**] check a multiple select against the select pattern
+- *(combobox)* show and say the loading, empty and error states of loaded options
+- *(combobox)* hand each option's matched text to the kit
+- *(combobox)* [**breaking**] rank fuzzy matches within their groups and mark matched text
+- *(select)* show a multiple select's values in the Rune adapter
+- *(grid)* check a grid against the WAI-ARIA grid pattern
+- *(grid)* add the Rune grid adapter with its facts and usage tests
+- *(testing)* [**breaking**] check group headers, separators and option places
+- *(listbox)* read group headers and separators in every list adapter
+- *(number_input)* check a number input against the spinbutton pattern
+- *(number_input)* bind the number input to Rune
+- *(tree)* draw and announce tree checkboxes in the Rune adapter
+- *(radio)* add the APG radio group checker
+- *(radio)* add the Rune RadioGroup adapter
+- *(toolbar)* check a toolbar against the APG toolbar pattern
+- *(toolbar)* bind the toolbar to Rune
+- *(testing)* check the accordion and disclosure patterns
+- *(accordion)* bind the accordion to Rune
+- *(splitter)* check the window splitter pattern
+- *(splitter)* bind the splitter to Rune
+- *(collection)* say what kind of row a collection row is
+- *(geometry)* [**breaking**] add f64 geometry and DragSession, migrate safe_area and slider
+- *(combobox)* [**breaking**] replace Field::caret_at_end with byte caret offset
+- *(command)* add a pure command list with pages, pending commands and announcements
+- *(drawer)* add a pure drawer that rests on snap points and follows a drag
+- *(hover_card)* run hover cards in the window's overlays
+- *(toast)* add a pure toaster with timers, pauses and announcements
+- *(async_options)* load a list's options for the typed text
+- *(select)* hold any number of values with Select::multiple
+- *(grid)* add a grid with 2D focus and a rectangle selection
+- *(selection)* read a rectangle's columns and rows
+- *(combobox)* list group headers and separators by vercel's data rule
+- *(number_input)* add the number input's pure machine
+- *(tree)* [**breaking**] add tri-state checkboxes over the outline
+- *(radio)* add RadioGroup, the APG radio group as a pure machine
+- *(toolbar)* add the pure toolbar machine
+- *(combobox)* add Filter::Fuzzy, which ranks options by fuzzy score
+- *(fuzzy)* add fuzzy scoring and match ranges
+- *(accordion)* add the accordion machine
+- *(splitter)* add the splitter machine for resizable panels
+- *(selection)* add Coverage and scoped select-all and toggle-all
+- *(selection)* add Rectangular for ranges over a grid's cells
+- *(selection)* add OutlineOrder for ranges over an outline
+- *(selection)* make Selection and Cursor public
+- *(number)* add an exact decimal grid, number text and key moves
+- *(input_history)* add shell-style input history for text fields
+- *(undo)* add UndoStack, an undo and redo history with grouped edits
+- *(drag)* mint DragId from the process-wide token counter
+
+### Fixed
+
+- *(command)* keep the dialog's return plan on the trigger's static key
+- *(testing)* hold an async combobox's replaced load to what it listed
+- *(testing)* let a heading whose option is the pinned highlight head others
+- *(select)* keep focus on an open select's option as it changes group
+- *(testing)* [**breaking**] tell groups apart by place and expect no header in a ranked list
+- *(listbox)* keep focus across a regroup and read no empty group
+- *(testing)* read a grid's cells inside that grid only
+- *(grid)* keep a range whose corner cell stops being selectable
+- *(combobox)* complete nothing when the typed text spells an option
+- *(number)* read a grid's own values back as their ticks
+
+### Other
+
+- Merge remote-tracking branch 'origin/main' into feat/wave-4-command
+- *(command)* name the cost of each Rune command call
+- Merge remote-tracking branch 'origin/main' into feat/wave-4-menubar
+- Merge remote-tracking branch 'origin/main' into feat/wave-4-drawer
+- *(drawer)* name two more differences from vercel
+- Merge remote-tracking branch 'origin/main' into feat/wave-3-combobox-chips
+- *(combobox)* say where the Rune chips differ from vercel's
+- Merge remote-tracking branch 'origin/main' into feat/wave-4-hover-card
+- Merge remote-tracking branch 'origin/main' into feat/wave-4-toaster
+- Merge remote-tracking branch 'origin/main' into feat/wave-3-async-options
+- *(async_options)* say what each call drops and where the messages differ from vercel
+- Merge remote-tracking branch 'origin/main' into feat/wave-3-multiple-select
+- Merge remote-tracking branch 'origin/main' into feat/wave-3-groups
+- *(listbox)* point the group headers section at the group builders
+- Merge remote-tracking branch 'origin/main' into feat/wave-3-grid
+- *(grid)* say Meta+A passes off macOS
+- Merge remote-tracking branch 'origin/main' into feat/wave-3-grid
+- Merge remote-tracking branch 'origin/main' into feat/wave-2-number-input
+- Merge remote-tracking branch 'origin/main' into feat/wave-2-radio
+- Merge remote-tracking branch 'origin/main' into feat/wave-2-toolbar
+- Merge remote-tracking branch 'origin/main' into feat/wave-2-accordion
+- Merge remote-tracking branch 'origin/main' into feat/wave-3-groups
+- Merge pull request #28 from osmelmora/feat/wave-2-tree-checkboxes
+- Merge remote-tracking branch 'origin/main' into feat/wave-2-radio
+- Merge remote-tracking branch 'origin/main' into feat/wave-2-accordion
+- Merge remote-tracking branch 'origin/main' into feat/wave-2-toolbar
+- Merge pull request #19 from osmelmora/feat/wave-1-nav-kind
+- *(tree)* check tree checkboxes against the pattern
+- Merge pull request #14 from osmelmora/feat/wave-1-geometry-and-drag
+- *(combobox)* name the rows that wait for the next listed option
+- Merge pull request #20 from osmelmora/feat/wave-2-number
+- Merge pull request #23 from osmelmora/feat/wave-2-fuzzy
+- Merge pull request #21 from osmelmora/feat/wave-1-selection-cursor
+- Merge remote-tracking branch 'origin/main' into feat/wave-2-number
+- Merge pull request #22 from osmelmora/feat/wave-2-splitter
+- Merge pull request #18 from osmelmora/feat/wave-2-input-history
+- Merge pull request #17 from osmelmora/feat/wave-2-undo
+- *(selection)* add the rows in place on an additive select-all
+- *(selection)* shrink the stored keys once most are removed
+- *(slider)* step through number::Grid and its key map
+- *(nav)* [**breaking**] land every highlight move in one private nav module
+
 ## [0.2.0](https://github.com/osmelmora/ui-behaviors/compare/v0.1.1...v0.2.0) - 2026-11-29
 
 ### Added
