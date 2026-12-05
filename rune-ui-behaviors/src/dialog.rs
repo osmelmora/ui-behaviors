@@ -49,6 +49,7 @@ pub struct Dialog<S> {
     dismissible: Option<Dismissible<S>>,
     refused: Option<OnRefused<S>>,
     opened: Option<OnOpened<S>>,
+    restores_focus: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -208,6 +209,7 @@ impl<S: 'static> Dialog<S> {
             dismissible: None,
             refused: None,
             opened: None,
+            restores_focus: false,
         }
     }
 
@@ -217,6 +219,11 @@ impl<S: 'static> Dialog<S> {
 
     pub(crate) fn drawer_modal(mut self, modal: bool) -> Self {
         self.kind = Kind::Drawer { modal };
+        self
+    }
+
+    pub(crate) fn returns_focus_where_it_was(mut self) -> Self {
+        self.restores_focus = true;
         self
     }
 
@@ -271,6 +278,10 @@ impl<S: 'static> Dialog<S> {
             dismissible: self.dismissible.clone(),
             refused: self.refused.clone(),
             opened: self.opened.clone(),
+            return_to: match self.restores_focus {
+                true => ReturnTo::ModalRestores,
+                false => ReturnTo::Trigger(self.keys.owner()),
+            },
         })
     }
 
@@ -350,6 +361,7 @@ pub(crate) struct Wiring<S> {
     dismissible: Option<Dismissible<S>>,
     refused: Option<OnRefused<S>>,
     opened: Option<OnOpened<S>>,
+    return_to: ReturnTo<'static>,
 }
 
 impl<S: 'static> Wiring<S> {
@@ -404,10 +416,7 @@ impl<S: 'static> Wiring<S> {
                     opened(s, &popup, tx);
                 }
             }
-            change => {
-                let to = ReturnTo::Trigger(self.keys.owner());
-                popup::carry_return(tx, to, self.spot.policy, change)
-            }
+            change => popup::carry_return(tx, self.return_to, self.spot.policy, change),
         }
     }
 

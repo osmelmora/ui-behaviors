@@ -10,6 +10,7 @@
 
 mod accordion;
 mod combobox;
+mod command;
 mod drawer;
 mod grid;
 mod hover_card;
@@ -32,6 +33,7 @@ pub use combobox::{
     AsyncComboboxPattern, ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase,
     MultipleCombobox,
 };
+pub use command::{CommandPattern, ExpectedCommand, ExpectedPage, ExpectedPalette};
 pub use drawer::{DrawerEdge, DrawerPattern};
 pub use grid::{ExpectedCell, ExpectedGridSelection, GridPattern};
 pub use hover_card::HoverCardPattern;
@@ -191,6 +193,24 @@ pub enum Pattern {
     /// `Combobox`, each read waiting for the loads to land, with the list's status and empty
     /// messages read as polite `status` regions in it.
     AsyncCombobox(Box<AsyncComboboxPattern>),
+    /// A command list, by vercel's command specs and the APG's combobox whose list stays open,
+    /// and the palette that holds it. After every step: the field an expanded editable
+    /// `combobox` with its name, `autoComplete` `list`, controlling the list, and the highlighted
+    /// command as its active descendant; the list a `listbox` named as the field; the commands
+    /// listed in order, each in its group, reading disabled and reading selected exactly while
+    /// highlighted; the groups shown, and no heading drawn for a group whose commands are all
+    /// hidden; the empty message while nothing is listed; and focus in the field with its ring.
+    /// The steps: the first command highlighted from the start, the arrows skipping disabled
+    /// commands and wrapping, Home, End, Left and Right leaving the highlight, Enter running the
+    /// highlighted command, each search listing and ranking its commands with the first match
+    /// highlighted and its count said once typing pauses, Enter running nothing when nothing is
+    /// highlighted, Escape clearing the text, each shortcut read and run while the text hides
+    /// its command and a disabled command's running nothing, the pointer highlighting and
+    /// running a command and a disabled one running nothing, a page opened by Enter and left by
+    /// Backspace and by Escape with the text typed below put back, and the palette opening with
+    /// focus in its field, closing with focus back where it was, leaving a page before it
+    /// closes, and closing once a command runs.
+    Command(Box<CommandPattern>),
     /// A tab strip and its panel, automatic or manual, horizontal or vertical, left to right
     /// or right to left, wrapping or not: the arrows along the axis only, disabled tabs
     /// focused and never selected, no typeahead, keys with a modifier left to the app, Enter
@@ -389,6 +409,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::ContextMenu(p) => menus::check_context_menu(rt, &p),
         Pattern::Combobox(p) => combobox::check(rt, &p),
         Pattern::AsyncCombobox(p) => combobox::check_loads(rt, &p),
+        Pattern::Command(p) => command::check(rt, &p),
         Pattern::Tabs(p) => tabs::check(rt, &p),
         Pattern::Toolbar(p) => toolbar::check(rt, &p),
         Pattern::Slider(p) => slider::check(rt, &p),

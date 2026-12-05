@@ -1012,7 +1012,7 @@ where
     }
 }
 
-fn virtual_rows_with_a_pinned_copy_of_the_highlight<S: 'static, K>(
+pub(crate) fn virtual_rows_with_a_pinned_copy_of_the_highlight<S: 'static, K>(
     s: &S,
     keys: Keys,
     view: &Rc<Presentation<K>>,

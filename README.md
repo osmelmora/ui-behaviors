@@ -32,6 +32,7 @@ browser with WebGPU.
 | `Drawer` | A dialog against an edge of the window that rests on snap points, follows a drag that can dismiss it, and has a handle. |
 | `Popover` | A popup of the app's own content, non-modal unless made modal. |
 | `Combobox` | A text field with a list of options that typing filters, with or without inline completion, or that load for the typed text. |
+| `Command` | A search field over an always-open list of commands that typing ranks, with pages, and its palette form in a dialog a shortcut opens. |
 | `Tooltip` | A hint beside a trigger, on hover and keyboard focus. |
 | `HoverCard` | A preview beside a link, on hover and keyboard focus, whose content Tab reaches. Several links can share one card. |
 | `Toaster` | Short messages that stack in a corner, are read to a screen reader, and close on their own. |

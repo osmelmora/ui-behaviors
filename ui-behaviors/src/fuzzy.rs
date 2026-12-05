@@ -30,8 +30,8 @@
 //!   can end inside an emoji.
 //! - The spaces trimmed are those `str::trim` removes. JavaScript's `trim` also removes U+FEFF
 //!   and keeps U+0085.
-//! - Only the label is scored. Vercel's command filter also scores an item's keywords, at 0.95
-//!   of their score.
+//! - Only the label is scored. Vercel's filter also scores an item's keywords, at 0.95 of their
+//!   score, and the [`command`](crate::command) list does so from its rows' keywords.
 //!
 //! [`Filter::Contains`]: crate::combobox::Filter::Contains
 //! [`Filter::Custom`]: crate::combobox::Filter::Custom
