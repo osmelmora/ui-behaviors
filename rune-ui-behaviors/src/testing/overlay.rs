@@ -552,8 +552,21 @@ pub(super) fn check_dialog<S: 'static>(
     p: &DialogPattern,
     alert: bool,
 ) -> Result<PatternReport, PatternError> {
+    check_dialog_waiting(rt, p, alert, 0.0)
+}
+
+/// [`check_dialog`] for a dialog that moves on a spring, as a drawer showing the control focus
+/// moves to: each step waits `spring_seconds` before it reads the window.
+pub(super) fn check_dialog_waiting<S: 'static>(
+    rt: &mut Runtime<S>,
+    p: &DialogPattern,
+    alert: bool,
+    spring_seconds: f64,
+) -> Result<PatternReport, PatternError> {
+    let mut run = PatternRun::new(rt);
+    run.settle_waits_first = spring_seconds;
     let mut check = DialogCheck {
-        run: PatternRun::new(rt),
+        run,
         p,
         role: if alert { ALERT_DIALOG } else { DIALOG },
         alert,

@@ -47,6 +47,7 @@ On the web the side column makes a variant's report when the variant is first sh
 | Menus | Menu button | Left to right, Right to left |
 | Menus | Context menu | Over an area |
 | Overlays | Dialog | Dialog, Alert dialog, Select inside |
+| Overlays | Drawer | Move goal |
 | Overlays | Popover | Flow |
 | Overlays | Tooltip | Two triggers |
 | Overlays | Hover card | Profiles |

@@ -10,6 +10,7 @@
 
 mod accordion;
 mod combobox;
+mod drawer;
 mod grid;
 mod hover_card;
 mod listbox;
@@ -30,6 +31,7 @@ pub use combobox::{
     AsyncComboboxPattern, ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase,
     MultipleCombobox,
 };
+pub use drawer::{DrawerEdge, DrawerPattern};
 pub use grid::{ExpectedCell, ExpectedGridSelection, GridPattern};
 pub use hover_card::HoverCardPattern;
 pub use listbox::{FocusModel, ListboxPattern, TypeaheadStep};
@@ -123,6 +125,20 @@ pub enum Pattern {
     /// An alert dialog: a dialog that no outside press closes and that opens on its cancel
     /// action. It ends as `Dialog` does.
     AlertDialog(DialogPattern),
+    /// A modal drawer, by vercel's drawer specs: every `Dialog` check, then its own steps.
+    /// Enter opens it at its first snap point. The handle's arrows along the axis step out and
+    /// back without wrapping, Home and End go to the ends, and Space and Enter go to the next
+    /// larger snap point and wrap. A short drag snaps back, a slow drag settles on the nearest
+    /// snap point, a drag across the axis moves nothing even while the pointer is down, and a
+    /// swipe the app refuses comes back. Closed at its largest snap point, it opens again at
+    /// its first. A short fast flick, a flick whose projection falls short of the edge, and a
+    /// slow drag past half its smallest snap point dismiss it. It runs the `Dialog` checks
+    /// waiting for the drawer's spring, so a fixture whose Tab stops its first snap point
+    /// leaves unshown passes too. After every step: one modal `dialog` named by its title and
+    /// described by its description, how much of it shows from its edge, the handle a `button`
+    /// with its name controlling the drawer, the snap point changes and refused dismissals the
+    /// app heard, and focus with its ring, or once closed the trigger and focus on it.
+    Drawer(Box<DrawerPattern>),
     /// A tooltip on hover and keyboard focus, with the warm group and a second trigger. It
     /// ends in `UnsupportedSemantics` listing `TooltipReadOnce`, which no headless run can
     /// verify.
@@ -353,6 +369,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Popover(p) => overlay::check_popover(rt, &p),
         Pattern::Dialog(p) => overlay::check_dialog(rt, &p, false),
         Pattern::AlertDialog(p) => overlay::check_dialog(rt, &p, true),
+        Pattern::Drawer(p) => drawer::check(rt, &p),
         Pattern::Tooltip(p) => overlay::check_tooltip(rt, &p),
         Pattern::HoverCard(p) => hover_card::check(rt, &p),
         Pattern::SelectInDialog(p) => overlay::check_select_in_dialog(rt, &p),

@@ -28,6 +28,7 @@ browser with WebGPU.
 | `MenuButton` | A trigger that opens a menu, with submenus to any depth. |
 | `ContextMenu` | The same menu, opened from an area by a right-click, the Menu key or Shift+F10. |
 | `Dialog` | A modal dialog, or its alert form. |
+| `Drawer` | A dialog against an edge of the window that rests on snap points, follows a drag that can dismiss it, and has a handle. |
 | `Popover` | A popup of the app's own content, non-modal unless made modal. |
 | `Combobox` | A text field with a list of options that typing filters, with or without inline completion, or that load for the typed text. |
 | `Tooltip` | A hint beside a trigger, on hover and keyboard focus. |

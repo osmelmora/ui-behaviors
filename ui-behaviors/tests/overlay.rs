@@ -1,4 +1,5 @@
 use ui_behaviors::Direction;
+use ui_behaviors::drawer;
 use ui_behaviors::overlay::{
     Cascaded, Closed, Edge, Escaped, FocusAt, FocusMove, Landing, Overlay, Overlays, Part, Polled,
     PopupId, Site, Within,
@@ -788,6 +789,29 @@ fn escape_goes_to_the_topmost_non_modal_popup_in_the_levels_subtree() {
 }
 
 #[test]
+fn escape_beneath_a_non_modal_drawer_leaves_it_open_and_from_inside_is_its_own() {
+    let mut overlays = Overlays::new();
+    open(
+        &mut overlays,
+        "sheet",
+        PAGE,
+        drawer::policy(false),
+        Opener::Press,
+    );
+    assert_eq!(overlays.escape(PAGE, 0.0), Escaped::Nothing);
+    assert_eq!(overlays.escape(within("sheet"), 0.0), Escaped::Own);
+    assert_eq!(tree(&overlays), [("sheet", None)]);
+
+    open(&mut overlays, "filters", within("sheet"), popover(), ENTER);
+    assert_eq!(
+        overlays.escape(PAGE, 0.0),
+        Escaped::Closed(vec![gone("filters", ENTER, CloseReason::Escape)]),
+        "a popover open above it still closes"
+    );
+    assert_eq!(tree(&overlays), [("sheet", None)]);
+}
+
+#[test]
 fn window_blur_closes_what_the_presets_say_children_first() {
     let mut overlays = Overlays::new();
     open(&mut overlays, "filters", PAGE, popover(), Opener::Press);
@@ -1379,6 +1403,70 @@ fn a_popups_timer_and_its_count_die_with_the_open() {
         assert_eq!(overlays.ticks(EDIT), 0, "the next open counts from nothing");
         assert!(!poll(&mut overlays, 3.0).ticked);
     }
+}
+
+#[test]
+fn a_popup_that_hears_focus_moves_rings_once_for_each_new_rest_inside_its_surface() {
+    const SHEET: PopupId = PopupId("sheet");
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "sheet", PAGE, drawer::policy(true), ENTER);
+    let ring = |overlays: &mut Overlays, now: f64, at: FocusAt<'_>, inside: bool| {
+        let polled = overlays.poll_within(now, at, true, |id| inside && id == SHEET);
+        (polled.ticked, polled.changed, overlays.ticks(SHEET))
+    };
+    let handle = content("sheet", "sheet/handle");
+    let submit = content("sheet", "sheet/submit");
+
+    assert_eq!(
+        ring(&mut overlays, 0.1, handle, true),
+        (false, false, 0),
+        "not asked yet"
+    );
+    overlays.tick_on_focus_moves(SHEET);
+    assert_eq!(
+        ring(&mut overlays, 0.2, handle, true),
+        (false, false, 0),
+        "focus stayed"
+    );
+    assert_eq!(ring(&mut overlays, 0.3, submit, true), (true, true, 1));
+    assert_eq!(ring(&mut overlays, 0.4, submit, true), (false, false, 1));
+    assert_eq!(
+        ring(&mut overlays, 0.5, el("page"), false),
+        (false, false, 1),
+        "outside"
+    );
+    assert_eq!(
+        ring(&mut overlays, 0.6, submit, true),
+        (true, true, 2),
+        "back inside"
+    );
+    assert_eq!(
+        ring(&mut overlays, 0.7, FocusAt::Unkeyed, true),
+        (true, true, 3)
+    );
+    let unkeyed = ring(&mut overlays, 0.8, FocusAt::Unkeyed, true);
+    assert_eq!(
+        unkeyed,
+        (false, false, 3),
+        "two unkeyed elements read alike"
+    );
+    assert_eq!(
+        ring(&mut overlays, 0.9, FocusAt::Nothing, false),
+        (false, false, 3)
+    );
+
+    close(
+        &mut overlays,
+        "sheet",
+        drawer::policy(true),
+        CloseReason::Escape,
+    );
+    open(&mut overlays, "sheet", PAGE, drawer::policy(true), ENTER);
+    assert_eq!(
+        ring(&mut overlays, 1.0, submit, true),
+        (false, false, 0),
+        "asked per open"
+    );
 }
 
 #[test]
