@@ -14,6 +14,7 @@ mod navigation_menu;
 mod number_input;
 mod overlays;
 mod radio;
+mod reorder;
 mod select;
 mod slider;
 mod splitter;
@@ -43,6 +44,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &listbox::VIRTUAL,
         &tree::DEF,
         &grid::DEF,
+        &reorder::DEF,
         &stick_to_bottom::DEF,
         &menus::MENU_BUTTON,
         &menus::CONTEXT_MENU,

@@ -46,6 +46,7 @@ On the web the side column makes a variant's report when the variant is first sh
 | Lists | Virtual listbox | Single, Multiple |
 | Lists | Tree | Single, Multiple, Right to left, Checkboxes, Ten thousand rows |
 | Lists | Data grid | Sheet, Seats, Right to left |
+| Lists | Reorder | Playlist, Right to left |
 | Lists | Stick to bottom | Build log, Wide threshold |
 | Menus | Menu button | Left to right, Right to left |
 | Menus | Context menu | Over an area |
