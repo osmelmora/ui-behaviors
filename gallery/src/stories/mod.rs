@@ -17,6 +17,7 @@ mod radio;
 mod select;
 mod slider;
 mod splitter;
+mod stick_to_bottom;
 mod tabs;
 mod toast;
 mod toolbar;
@@ -42,6 +43,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &listbox::VIRTUAL,
         &tree::DEF,
         &grid::DEF,
+        &stick_to_bottom::DEF,
         &menus::MENU_BUTTON,
         &menus::CONTEXT_MENU,
         &menubar::DEF,
