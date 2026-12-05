@@ -90,6 +90,7 @@ pub fn rows() -> Vec<Row> {
         },
         Row {
             disabled: true,
+            shortcut: Some("mod+g"),
             ..command_row("calculator", "Calculator")
         },
         Row {
@@ -140,6 +141,8 @@ pub struct App {
     pub log: Vec<String>,
     pub slow: bool,
     pub rtl: bool,
+    /// A command's key and the words its row draws under its label.
+    pub subtitle: Option<(&'static str, &'static str)>,
 }
 
 fn heard(s: &mut App, key: String, _: &mut Tx) -> Ran {
@@ -155,7 +158,15 @@ fn wired(command: Command<App, Vec<Row>>) -> Command<App, Vec<Row>> {
     command
         .field(|_, field| field.size(220.0, 24.0))
         .surface(|_| col().w(240.0))
-        .row(|_, row| text(row.label.to_string()).h(24.0))
+        .row(|s, row| {
+            let label = text(row.label.to_string());
+            match s.subtitle {
+                Some((key, words)) if row.key.as_str() == key => (col().h(24.0))
+                    .child(label)
+                    .child(text(words).a11y_hidden()),
+                _ => label.h(24.0),
+            }
+        })
         .empty_message(|_| text(EMPTY).h(24.0))
         .on_highlight(|s: &mut App, key, reason: Reason, _| {
             s.last_highlight = format!("{}:{reason:?}", key.unwrap_or_default());
@@ -193,7 +204,7 @@ pub fn long() -> Command<App, Vec<Row>> {
 pub fn palette() -> CommandPalette<App> {
     CommandPalette::new("palette", WINDOW, Keybind::new("mod+k"))
         .transition(Transition::none())
-        .surface(|_| col().w(300.0))
+        .surface(|_| col().w(300.0).instant_changes())
 }
 
 pub fn button(key: &str) -> El {
@@ -225,7 +236,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .child(button(&inner.key("close")))
         })
     });
-    let mut page = col().gap(4.0).child(button("before"));
+    let mut page = col().gap(4.0).instant_changes().child(button("before"));
     if s.show_inline {
         page = page.child(inline().view(s, FIELD_NAME, &mut layer, laid));
     }
@@ -260,6 +271,7 @@ pub fn app(config: Config) -> App {
         log: Vec::new(),
         slow: false,
         rtl: false,
+        subtitle: None,
     }
 }
 
