@@ -318,6 +318,11 @@ pub(crate) struct Parts {
 /// navigation menu's panel, or one of the app's. The toaster's region comes last, over every
 /// popup, modals too.
 ///
+/// A raised element leaves its ancestors' group compositing, so a `layer_opacity` or a blur
+/// on the root or the page doesn't reach the popups: a root faded to 0 still shows an open
+/// popover. A popup's own `paint_order` doesn't move it among the others either; they stack in
+/// the order above.
+///
 /// A popup widget's `view` takes the level its trigger is built in and pushes its popup there,
 /// only while open. A container popup builds its content with a child level, handed to the
 /// content closure. The outer level is borrowed for that call, so a widget built inside can
