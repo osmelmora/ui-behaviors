@@ -74,6 +74,7 @@ pub mod menu;
 mod menu_tree;
 pub mod menubar;
 mod nav;
+pub mod navigation_menu;
 pub mod number;
 pub mod number_input;
 pub mod overlay;

@@ -34,6 +34,11 @@ pub enum PopupKind {
     /// flows from its trigger into it and out to what follows the trigger. Focus leaving it,
     /// Escape, a press outside and the window losing focus close it.
     HoverCard,
+    /// A navigation menu's panel ([`navigation_menu`](crate::navigation_menu)). Non-modal, and it
+    /// opens with focus where it is. Tab is the host's, which places the panel right after its
+    /// trigger. Focus leaving the menu, Escape and a press outside it close it, and the window
+    /// losing focus leaves it open.
+    NavigationMenu,
 }
 
 /// What the Escape key does to an open popup.
@@ -506,6 +511,12 @@ impl PopupPolicy {
             PopupKind::HoverCard => PopupPolicy::NonModal {
                 dismiss: dismiss(true, true),
                 tab: NonModalTab::Flow,
+                focus_on_open: FocusOnOpen::Fixed(InitialFocus::Keep),
+                focus_return: FocusReturn::ByReason,
+            },
+            PopupKind::NavigationMenu => PopupPolicy::NonModal {
+                dismiss: dismiss(true, false),
+                tab: NonModalTab::Native,
                 focus_on_open: FocusOnOpen::Fixed(InitialFocus::Keep),
                 focus_return: FocusReturn::ByReason,
             },
