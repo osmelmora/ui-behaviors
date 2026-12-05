@@ -2,7 +2,9 @@ use std::rc::Rc;
 
 use rune::{Cx, El, HasPopup, Key, KeyEvent, Transition, Tx};
 use ui_behaviors::overlay::Within;
-use ui_behaviors::popup::{Change, CloseReason, Input, Opener, OpeningKey, PopupKind, PopupPolicy};
+use ui_behaviors::popup::{
+    Change, CloseReason, InitialFocus, Input, Opener, OpeningKey, Popup, PopupKind, PopupPolicy,
+};
 
 use crate::keys::Keys;
 use crate::layer::{self, EscapeAt, Layer, LayerError, OnKey, PartKey, Window};
@@ -11,6 +13,7 @@ use crate::tooltip::{self, Tooltip};
 
 type Dismissible<S> = Rc<dyn Fn(&S) -> bool>;
 type OnRefused<S> = Rc<dyn Fn(&mut S, CloseReason, &mut Tx)>;
+type OnOpened<S> = Rc<dyn Fn(&mut S, &Popup, &mut Tx)>;
 
 /// A modal dialog, or an alert dialog ([`Dialog::alert`]), with a trigger button. A cheap
 /// descriptor: build it where needed.
@@ -45,12 +48,19 @@ pub struct Dialog<S> {
     tooltip: Option<Tooltip<S>>,
     dismissible: Option<Dismissible<S>>,
     refused: Option<OnRefused<S>>,
+    opened: Option<OnOpened<S>>,
 }
 
 #[derive(Clone, Copy)]
 enum Kind {
     Dialog,
     Alert { cancel: PartKey },
+    Drawer { modal: bool },
+}
+
+pub(crate) struct Surface<S> {
+    pub(crate) el: El,
+    pub(crate) level: Layer<S>,
 }
 
 impl<S: 'static> Dialog<S> {
@@ -118,18 +128,20 @@ impl<S: 'static> Dialog<S> {
     ) -> El {
         let within = layer.within();
         let open = layer.overlays(s).is_open(self.keys.id());
+        let trigger = self.trigger_view(s, name, layer, open);
+        if let Some(Surface { el, level }) = self.surface_view(s, cx, layer, content) {
+            let modal = self.modal(el, within);
+            layer.push_modal(popup::centered(modal), level);
+        }
+        trigger
+    }
+
+    pub(crate) fn trigger_view(&self, s: &S, name: &str, layer: &mut Layer<S>, open: bool) -> El {
+        let within = layer.within();
         let trigger =
             popup::button_trigger(&self.trigger, s, self.keys, name, open, HasPopup::Dialog);
         let tooltip = self.tooltip.as_ref();
         let trigger = tooltip::place_trigger(trigger, s, layer, self.keys, tooltip);
-        if open {
-            let on_key = self.wiring(within).on_key();
-            let mut inner = layer.nest(self.keys.id(), on_key.clone());
-            let body = content(s, cx, &mut inner);
-            self.fail_mount_on_missing_parts(&mut inner);
-            let modal = self.modal(s, body, &inner, on_key, within);
-            layer.push_modal(popup::centered(modal), inner);
-        }
         let (on_press, on_return) = (self.wiring(within), self.wiring(within));
         trigger
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
@@ -149,14 +161,33 @@ impl<S: 'static> Dialog<S> {
             })
     }
 
+    pub(crate) fn surface_view(
+        &self,
+        s: &S,
+        cx: &mut Cx<S>,
+        layer: &Layer<S>,
+        content: impl FnOnce(&S, &mut Cx<S>, &mut Layer<S>) -> El,
+    ) -> Option<Surface<S>> {
+        if !layer.overlays(s).is_open(self.keys.id()) {
+            return None;
+        }
+        let on_key = self.wiring(layer.within()).on_key();
+        let on_key = match self.kind {
+            Kind::Drawer { .. } => polls_after_each_key(on_key),
+            Kind::Dialog | Kind::Alert { .. } => on_key,
+        };
+        let mut level = layer.nest(self.keys.id(), on_key.clone());
+        let body = content(s, cx, &mut level);
+        self.fail_mount_on_missing_parts(&mut level);
+        let el = self.around(s, body, &level, on_key);
+        Some(Surface { el, level })
+    }
+
     /// For a Rune handler of the app's: `Input::Close(CloseReason::Programmatic)` from a Close
     /// button in the content, `Input::Open(Opener::Programmatic)` from a menu item. An open
     /// nests where the trigger was last laid out, else at the page.
     pub fn dispatch(&self, s: &mut S, input: Input, tx: &mut Tx) {
-        let within = (self.window.read)(s)
-            .site(self.keys.owner())
-            .map_or(Within::PAGE, |site| site.within);
-        self.dispatch_within(s, within, input, tx)
+        self.dispatch_within(s, self.trigger_level(s), input, tx)
     }
 
     /// [`Dialog::dispatch`] nesting under `within`, for a dialog whose trigger isn't on
@@ -176,14 +207,48 @@ impl<S: 'static> Dialog<S> {
             tooltip: None,
             dismissible: None,
             refused: None,
+            opened: None,
         }
     }
 
+    pub(crate) fn drawer(scope: &'static str, window: Window<S>, modal: bool) -> Self {
+        Dialog::of(scope, window, Kind::Drawer { modal })
+    }
+
+    pub(crate) fn drawer_modal(mut self, modal: bool) -> Self {
+        self.kind = Kind::Drawer { modal };
+        self
+    }
+
+    pub(crate) fn on_opened(mut self, opened: impl Fn(&mut S, &Popup, &mut Tx) + 'static) -> Self {
+        self.opened = Some(Rc::new(opened));
+        self
+    }
+
+    pub(crate) fn keys(&self) -> Keys {
+        self.keys
+    }
+
+    pub(crate) fn trigger_level(&self, s: &S) -> Within {
+        (self.window.read)(s)
+            .site(self.keys.owner())
+            .map_or(Within::PAGE, |site| site.within)
+    }
+
     fn policy(&self) -> PopupPolicy {
-        PopupPolicy::preset(match self.kind {
-            Kind::Dialog => PopupKind::Dialog,
-            Kind::Alert { .. } => PopupKind::AlertDialog,
-        })
+        match self.kind {
+            Kind::Dialog => PopupPolicy::preset(PopupKind::Dialog),
+            Kind::Alert { .. } => PopupPolicy::preset(PopupKind::AlertDialog),
+            Kind::Drawer { modal } => ui_behaviors::drawer::policy(modal),
+        }
+    }
+
+    pub(crate) fn is_modal(&self) -> bool {
+        self.policy().is_modal()
+    }
+
+    pub(crate) fn popup(&self, s: &S) -> Popup {
+        (self.window.read)(s).popup(self.keys.id(), self.policy())
     }
 
     fn spot(&self, within: Within) -> Spot<S> {
@@ -195,16 +260,17 @@ impl<S: 'static> Dialog<S> {
         }
     }
 
-    fn wiring(&self, within: Within) -> Rc<Wiring<S>> {
+    pub(crate) fn wiring(&self, within: Within) -> Rc<Wiring<S>> {
         Rc::new(Wiring {
             keys: self.keys,
             spot: self.spot(within),
             cancel: match self.kind {
-                Kind::Dialog => None,
+                Kind::Dialog | Kind::Drawer { .. } => None,
                 Kind::Alert { cancel } => Some(cancel),
             },
             dismissible: self.dismissible.clone(),
             refused: self.refused.clone(),
+            opened: self.opened.clone(),
         })
     }
 
@@ -230,9 +296,9 @@ impl<S: 'static> Dialog<S> {
         }
     }
 
-    fn modal(&self, s: &S, body: El, inner: &Layer<S>, on_key: OnKey<S>, within: Within) -> El {
+    fn around(&self, s: &S, body: El, inner: &Layer<S>, on_key: OnKey<S>) -> El {
         let role = match self.kind {
-            Kind::Dialog => "dialog",
+            Kind::Dialog | Kind::Drawer { .. } => "dialog",
             Kind::Alert { .. } => "alertdialog",
         };
         let surface = (self.surface)(s)
@@ -251,8 +317,10 @@ impl<S: 'static> Dialog<S> {
             Some(transition) => surface.transition(transition),
             None => surface,
         };
-        let surface =
-            surface.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key(s, ev, tx));
+        surface.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key(s, ev, tx))
+    }
+
+    pub(crate) fn modal(&self, surface: El, within: Within) -> El {
         let on_dismiss = self.wiring(within);
         popup::modal(
             surface,
@@ -262,12 +330,26 @@ impl<S: 'static> Dialog<S> {
     }
 }
 
-struct Wiring<S> {
+/// Asks for the next frame on every key the drawer hears. Rune runs the window's poll before a
+/// frame's input and asks for no other frame after a key moves focus, so the poll that finds
+/// focus moved inside the drawer ([`Overlays::tick_on_focus_moves`]) would wait for the next
+/// input.
+///
+/// [`Overlays::tick_on_focus_moves`]: ui_behaviors::Overlays::tick_on_focus_moves
+fn polls_after_each_key<S: 'static>(on_key: OnKey<S>) -> OnKey<S> {
+    Rc::new(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+        tx.wake_at(tx.clock());
+        on_key(s, ev, tx)
+    })
+}
+
+pub(crate) struct Wiring<S> {
     keys: Keys,
     spot: Spot<S>,
     cancel: Option<PartKey>,
     dismissible: Option<Dismissible<S>>,
     refused: Option<OnRefused<S>>,
+    opened: Option<OnOpened<S>>,
 }
 
 impl<S: 'static> Wiring<S> {
@@ -275,7 +357,7 @@ impl<S: 'static> Wiring<S> {
     /// Escape goes to a tooltip or popover open inside the dialog first, then to the dialog,
     /// and is consumed either way: left to Rune's dismissal it would clear focus before the
     /// app could refuse it.
-    fn on_key(self: Rc<Self>) -> OnKey<S> {
+    pub(crate) fn on_key(self: Rc<Self>) -> OnKey<S> {
         Rc::new(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
             if ev.key != Key::Escape {
                 return false;
@@ -286,6 +368,14 @@ impl<S: 'static> Wiring<S> {
             }
             true
         })
+    }
+
+    pub(crate) fn popup(&self, s: &S) -> Popup {
+        (self.spot.window.read)(s).popup(self.spot.id, self.spot.policy)
+    }
+
+    pub(crate) fn dismissible_now(&self, s: &S) -> bool {
+        self.dismissible.as_ref().is_none_or(|allowed| allowed(s))
     }
 
     fn open(&self, s: &mut S, by: Opener, tx: &mut Tx) {
@@ -301,11 +391,17 @@ impl<S: 'static> Wiring<S> {
                     refused(s, reason, tx);
                 }
             }
-            Some(Change::Opened { visible, .. }) => {
+            Some(Change::Opened { focus, visible, .. }) => {
                 // Asked for here, focus lands on the cancel part even when the content marks
                 // something before it `autofocus`, which Rune's modal would open on.
                 if let Some(PartKey(cancel)) = self.cancel {
                     tx.focus_when_shown(self.keys.part(cancel), visible);
+                } else if focus == InitialFocus::Surface {
+                    tx.focus_when_shown(self.keys.popup(), visible);
+                }
+                if let Some(opened) = &self.opened {
+                    let popup = self.popup(s);
+                    opened(s, &popup, tx);
                 }
             }
             change => {
@@ -316,8 +412,17 @@ impl<S: 'static> Wiring<S> {
     }
 
     /// The user asks to close it. The app may refuse, which keeps it open and is reported.
-    fn dismiss(&self, s: &mut S, reason: CloseReason, tx: &mut Tx) {
-        let dismissible = self.dismissible.as_ref().is_none_or(|allowed| allowed(s));
+    pub(crate) fn dismiss(&self, s: &mut S, reason: CloseReason, tx: &mut Tx) {
+        self.dismiss_as(s, reason, self.dismissible_now(s), tx);
+    }
+
+    pub(crate) fn dismiss_as(
+        &self,
+        s: &mut S,
+        reason: CloseReason,
+        dismissible: bool,
+        tx: &mut Tx,
+    ) {
         self.apply(
             s,
             Input::Dismiss {

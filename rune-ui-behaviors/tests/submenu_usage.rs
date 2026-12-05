@@ -737,3 +737,25 @@ fn two_rows_with_one_key_in_the_open_levels_stop_the_mount() {
     });
     keys(&mut rt, &[Key::Down, Key::Right]);
 }
+
+#[test]
+fn space_while_typing_in_a_menu_buttons_menu_adds_to_the_search() {
+    let entries = vec![leaf("New Tab"), leaf("New Window"), leaf("Print")];
+    let mut rt = runtime(App {
+        entries,
+        ..App::default()
+    });
+    focus(&mut rt, "edit");
+    plain(&mut rt, Key::Down);
+    for letter in ["n", "e", "w"] {
+        common::drive::typed(&mut rt, letter);
+    }
+    space(&mut rt);
+    assert!(has(&rt, "edit-popup"), "\"new \" matches New Tab");
+    assert_eq!(rt.state.log, Vec::<String>::new());
+    assert_eq!(focused(&rt), "edit/row/New Tab(ring)");
+    common::drive::typed(&mut rt, "w");
+    space(&mut rt);
+    assert_eq!(rt.state.log, ["New Window"], "\"new w \" matches nothing");
+    assert!(!has(&rt, "edit-popup"));
+}

@@ -27,10 +27,14 @@ browser with WebGPU.
 | `Select` | A trigger that opens a listbox of options. |
 | `MenuButton` | A trigger that opens a menu, with submenus to any depth. |
 | `ContextMenu` | The same menu, opened from an area by a right-click, the Menu key or Shift+F10. |
+| `Menubar` | A row of items with one Tab stop, each opening the same menu, with the arrows and the pointer moving between menus. |
 | `Dialog` | A modal dialog, or its alert form. |
+| `Drawer` | A dialog against an edge of the window that rests on snap points, follows a drag that can dismiss it, and has a handle. |
 | `Popover` | A popup of the app's own content, non-modal unless made modal. |
 | `Combobox` | A text field with a list of options that typing filters, with or without inline completion, or that load for the typed text. |
 | `Tooltip` | A hint beside a trigger, on hover and keyboard focus. |
+| `HoverCard` | A preview beside a link, on hover and keyboard focus, whose content Tab reaches. Several links can share one card. |
+| `Toaster` | Short messages that stack in a corner, are read to a screen reader, and close on their own. |
 | `Tabs` | A strip of tabs and the selected tab's panel, with automatic or manual activation. |
 | `Toolbar` | A group of controls with one Tab stop, and arrows that move focus between them. |
 | `Slider` | A track with one or more thumbs. |

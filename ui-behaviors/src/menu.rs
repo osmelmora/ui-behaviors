@@ -594,8 +594,8 @@ where
         }
     }
 
-    /// A key on the closed trigger: Enter, Space and Down open on the first item, Up on the
-    /// last.
+    /// A key on the closed trigger: Enter, Space and Down open on the first item, a disabled
+    /// one included, as vercel's does, and Up on the last.
     pub fn on_trigger_key<C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &mut self,
         rows: &C,
@@ -634,7 +634,8 @@ where
     /// A disabled submenu row takes those keys and opens nothing. Moving the highlight off a
     /// row whose submenu is open closes that submenu. A key for a level that isn't open
     /// passes through. Typed text is consumed even when it matches nothing, so no host
-    /// typeahead sees it.
+    /// typeahead sees it. While a typeahead query is live, Space adds a space to it, as
+    /// vercel's does, and activates only when no item matches the longer query.
     pub fn on_popup_key<C: MenuCollection<Key = K, Group = G> + ?Sized>(
         &mut self,
         rows: &C,
@@ -669,6 +670,16 @@ where
             LayoutDirection::LeftToRight => (KeyName::Right, KeyName::Left),
             LayoutDirection::RightToLeft => (KeyName::Left, KeyName::Right),
         };
+        if press.key == KeyName::Space && plain && !state.typeahead.query(press.now).is_empty() {
+            let query = state.typeahead.push(" ", press.now);
+            if let Some(to) = find(rows, query, at, Policy::MENU.disabled) {
+                return Outcome {
+                    effects: self.move_to(rows, popup, depth, Some(to), true),
+                    ..Outcome::taken()
+                };
+            }
+            state.typeahead.clear();
+        }
         match press.key {
             KeyName::Escape if !primary && !alt && !secondary && depth == 0 => Outcome {
                 consume: true,
@@ -928,6 +939,45 @@ where
             effects,
             ..Outcome::passed()
         }
+    }
+
+    pub(crate) fn open_child_of_root<C: MenuCollection<Key = K, Group = G> + ?Sized>(
+        &mut self,
+        rows: &C,
+        popup: &Popup,
+        i: usize,
+        focus: InitialFocus,
+        visible: bool,
+    ) -> Vec<Effect<Target<K>>> {
+        let key = rows.key(i);
+        let Some(child) = child_rows(rows, &key) else {
+            return Vec::new();
+        };
+        let root = &mut self.tree(popup).root;
+        root.close_child();
+        root.open_child(Cursor::from_trusted_index(rows, i));
+        let to = match focus {
+            InitialFocus::First => Policy::MENU.land(child, None, &Navigation::First),
+            InitialFocus::Last => Policy::MENU.land(child, None, &Navigation::Last),
+            _ => None,
+        };
+        match to {
+            Some(_) => self.move_to(child, popup, 1, to, visible),
+            None => vec![Effect::Focus {
+                target: Target::Submenu(key),
+                visible,
+            }],
+        }
+    }
+
+    pub(crate) fn laid_out(&self, popup: &Popup, level: &Level<K>) -> Option<Rect> {
+        let laid_out = self.laid_out.get(&popup.session().popup())?;
+        laid_out.levels.get(level).copied()
+    }
+
+    pub(crate) fn pointer_over_a_row(&self, popup: &Popup) -> bool {
+        self.tree_of(popup)
+            .is_some_and(|tree| tree.pointer.over.is_some())
     }
 
     fn secondary_press<C: MenuCollection<Key = K, Group = G> + ?Sized>(

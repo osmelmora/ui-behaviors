@@ -6,9 +6,10 @@ use crate::nav::{self, Disabled};
 use crate::{Collection, Coverage, RangeMode, Selection};
 
 #[derive(Clone, Debug)]
-pub(super) struct Many<K> {
+pub(crate) struct Many<K> {
     selection: Selection<K>,
     chosen: Vec<Chosen<K>>,
+    max: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -17,10 +18,23 @@ struct Chosen<K> {
     last_seen_label: Option<String>,
 }
 
+impl<K> Chosen<K> {
+    fn label<'a, C: Collection + ?Sized>(
+        &'a self,
+        rows: &'a C,
+        holding: Option<usize>,
+    ) -> Option<Cow<'a, str>> {
+        match holding {
+            Some(row) => Some(rows.label(row)),
+            None => self.last_seen_label.as_deref().map(Cow::Borrowed),
+        }
+    }
+}
+
 /// Whether a write changed the values: which keys they are, or the keys' order.
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Write {
+pub(crate) enum Write {
     Same,
     Changed,
 }
@@ -31,48 +45,83 @@ struct ValueRow {
 }
 
 impl<K: Clone + Eq + Hash> Many<K> {
-    pub(super) fn new(keys: impl IntoIterator<Item = K>) -> Self {
+    pub(crate) fn new(keys: impl IntoIterator<Item = K>, max: Option<usize>) -> Self {
         let mut many = Many {
             selection: Selection::multi(false),
             chosen: Vec::new(),
+            max,
         };
         let _ = many.replace(keys);
         many
     }
 
-    pub(super) fn keys(&self) -> impl Iterator<Item = &K> {
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &K> {
         self.chosen.iter().map(|chosen| &chosen.key)
     }
 
-    pub(super) fn contains(&self, key: &K) -> bool {
+    pub(crate) fn max(&self) -> Option<usize> {
+        self.max
+    }
+
+    pub(crate) fn contains(&self, key: &K) -> bool {
         self.selection.stored_contains(key)
     }
 
-    pub(super) fn coverage<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Coverage {
+    pub(crate) fn place_of(&self, key: &K) -> Option<usize> {
+        self.keys().position(|held| held == key)
+    }
+
+    pub(crate) fn at(&self, place: usize) -> Option<&K> {
+        self.chosen.get(place).map(|chosen| &chosen.key)
+    }
+
+    pub(crate) fn last(&self) -> Option<&K> {
+        self.chosen.last().map(|chosen| &chosen.key)
+    }
+
+    pub(crate) fn blocks(&self, key: &K) -> bool {
+        self.is_full() && !self.contains(key)
+    }
+
+    fn is_full(&self) -> bool {
+        self.max.is_some_and(|max| self.chosen.len() >= max)
+    }
+
+    pub(crate) fn coverage<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Coverage {
         self.selection.coverage(rows)
     }
 
-    pub(super) fn first_enabled<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Option<usize> {
+    pub(crate) fn first_enabled<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Option<usize> {
         self.selection.first(rows)
     }
 
-    pub(super) fn labels<'a, C: Collection<Key = K> + ?Sized>(
+    pub(crate) fn labels<'a, C: Collection<Key = K> + ?Sized>(
         &'a self,
         rows: &'a C,
     ) -> Vec<(&'a K, Option<Cow<'a, str>>)> {
-        let mut labels: Vec<_> = (self.chosen.iter())
-            .map(|chosen| {
-                let seen = chosen.last_seen_label.as_deref().map(Cow::Borrowed);
-                (&chosen.key, seen)
-            })
-            .collect();
+        let mut holding = vec![None; self.chosen.len()];
         for ValueRow { place, row } in self.value_rows(rows) {
-            labels[place].1 = Some(rows.label(row));
+            holding[place] = Some(row);
         }
-        labels
+        (self.chosen.iter().zip(holding))
+            .map(|(chosen, row)| (&chosen.key, chosen.label(rows, row)))
+            .collect()
     }
 
-    pub(super) fn set<C: Collection<Key = K> + ?Sized>(
+    pub(crate) fn label<'a, C: Collection<Key = K> + ?Sized>(
+        &'a self,
+        rows: &'a C,
+        key: &K,
+    ) -> Option<Cow<'a, str>> {
+        let chosen = self.chosen.iter().find(|chosen| chosen.key == *key)?;
+        let row = rows.index_of(key);
+        chosen.label(
+            rows,
+            row.filter(|&row| nav::takes(Disabled::Focus, rows, row)),
+        )
+    }
+
+    pub(crate) fn set<C: Collection<Key = K> + ?Sized>(
         &mut self,
         rows: &C,
         keys: impl IntoIterator<Item = K>,
@@ -84,7 +133,11 @@ impl<K: Clone + Eq + Hash> Many<K> {
         write
     }
 
-    pub(super) fn toggle<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C, at: usize) -> Write {
+    pub(crate) fn toggle<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C, at: usize) -> Write {
+        let adds = !self.contains(&rows.key(at));
+        if adds && self.is_full() {
+            return Write::Same;
+        }
         if !self.selection.toggle_at(rows, at) {
             return Write::Same;
         }
@@ -101,7 +154,15 @@ impl<K: Clone + Eq + Hash> Many<K> {
         Write::Changed
     }
 
-    pub(super) fn toggle_all<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C) -> Write {
+    pub(crate) fn toggle_all<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C) -> Write {
+        let pickable = || (0..rows.len()).filter(|&i| nav::pickable(rows, i));
+        let missing = pickable().filter(|&i| !self.contains(&rows.key(i))).count();
+        let fits = self
+            .max
+            .is_none_or(|max| self.chosen.len() + missing <= max);
+        if missing > 0 && !fits {
+            return Write::Same;
+        }
         if !self.selection.toggle_all(rows, RangeMode::Add) {
             return Write::Same;
         }
@@ -109,7 +170,7 @@ impl<K: Clone + Eq + Hash> Many<K> {
         self.chosen
             .retain(|chosen| selection.stored_contains(&chosen.key));
         let listed: HashSet<K> = self.keys().cloned().collect();
-        for i in (0..rows.len()).filter(|&i| nav::pickable(rows, i)) {
+        for i in pickable() {
             let key = rows.key(i);
             if selection.stored_contains(&key) && !listed.contains(&key) {
                 self.chosen.push(Chosen {
@@ -122,13 +183,23 @@ impl<K: Clone + Eq + Hash> Many<K> {
         Write::Changed
     }
 
-    pub(super) fn store_row_labels<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C) {
+    pub(crate) fn remove(&mut self, key: &K) -> Write {
+        if !self.contains(key) {
+            return Write::Same;
+        }
+        self.chosen.retain(|chosen| chosen.key != *key);
+        let kept: Vec<K> = self.keys().cloned().collect();
+        self.selection.replace_validated(kept);
+        Write::Changed
+    }
+
+    pub(crate) fn store_row_labels<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C) {
         for ValueRow { place, row } in self.value_rows(rows) {
             self.chosen[place].last_seen_label = Some(rows.label(row).into_owned());
         }
     }
 
-    fn replace(&mut self, keys: impl IntoIterator<Item = K>) -> Write {
+    pub(crate) fn replace(&mut self, keys: impl IntoIterator<Item = K>) -> Write {
         let mut seen = HashSet::new();
         let keys: Vec<K> = keys
             .into_iter()

@@ -1,4 +1,5 @@
 use ui_behaviors::Direction;
+use ui_behaviors::drawer;
 use ui_behaviors::overlay::{
     Cascaded, Closed, Edge, Escaped, FocusAt, FocusMove, Landing, Overlay, Overlays, Part, Polled,
     PopupId, Site, Within,
@@ -788,6 +789,29 @@ fn escape_goes_to_the_topmost_non_modal_popup_in_the_levels_subtree() {
 }
 
 #[test]
+fn escape_beneath_a_non_modal_drawer_leaves_it_open_and_from_inside_is_its_own() {
+    let mut overlays = Overlays::new();
+    open(
+        &mut overlays,
+        "sheet",
+        PAGE,
+        drawer::policy(false),
+        Opener::Press,
+    );
+    assert_eq!(overlays.escape(PAGE, 0.0), Escaped::Nothing);
+    assert_eq!(overlays.escape(within("sheet"), 0.0), Escaped::Own);
+    assert_eq!(tree(&overlays), [("sheet", None)]);
+
+    open(&mut overlays, "filters", within("sheet"), popover(), ENTER);
+    assert_eq!(
+        overlays.escape(PAGE, 0.0),
+        Escaped::Closed(vec![gone("filters", ENTER, CloseReason::Escape)]),
+        "a popover open above it still closes"
+    );
+    assert_eq!(tree(&overlays), [("sheet", None)]);
+}
+
+#[test]
 fn window_blur_closes_what_the_presets_say_children_first() {
     let mut overlays = Overlays::new();
     open(&mut overlays, "filters", PAGE, popover(), Opener::Press);
@@ -947,6 +971,140 @@ fn an_open_popup_follows_its_trigger_to_another_level() {
         ]
         .map(cascaded),
         "the dialog's close takes the popover that moved into it"
+    );
+}
+
+#[test]
+fn a_subtree_that_moves_under_a_later_popup_keeps_escape_on_its_most_recent_popup() {
+    let mut overlays = Overlays::new();
+    let _ = overlays.set_sites([("moving", built_in(PAGE))], 0.0);
+    open(&mut overlays, "moving", PAGE, popover(), Opener::Press);
+    open(
+        &mut overlays,
+        "older",
+        within("moving"),
+        popover(),
+        Opener::Press,
+    );
+    open(
+        &mut overlays,
+        "middle",
+        within("moving"),
+        popover(),
+        Opener::Press,
+    );
+    open(
+        &mut overlays,
+        "newest",
+        within("older"),
+        popover(),
+        Opener::Press,
+    );
+    open(&mut overlays, "destination", PAGE, popover(), Opener::Press);
+
+    let _ = overlays.set_sites([("moving", built_in(within("destination")))], 1.0);
+    assert_eq!(
+        tree(&overlays),
+        [
+            ("destination", None),
+            ("moving", Some("destination")),
+            ("older", Some("moving")),
+            ("middle", Some("moving")),
+            ("newest", Some("older")),
+        ],
+        "the subtree keeps its open order after its new parent"
+    );
+    assert_eq!(
+        overlays.escape(within("destination"), 1.0),
+        Escaped::Closed(vec![gone("newest", Opener::Press, CloseReason::Escape)]),
+        "Escape still closes the popup opened last"
+    );
+    open(
+        &mut overlays,
+        "latest",
+        within("older"),
+        popover(),
+        Opener::Press,
+    );
+    let closed = close(&mut overlays, "destination", popover(), CloseReason::Escape);
+    let parent_closed = |id| cascaded(gone(id, Opener::Press, CloseReason::ParentClose));
+    assert_eq!(
+        closed,
+        ["latest", "middle", "older", "moving"].map(parent_closed),
+        "the most recent first, each before its parent"
+    );
+    assert_eq!(tree(&overlays), []);
+}
+
+#[test]
+fn a_popup_whose_trigger_moves_into_its_own_subtree_hangs_off_the_page() {
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "outer", PAGE, popover(), Opener::Press);
+    open(
+        &mut overlays,
+        "inner",
+        within("outer"),
+        popover(),
+        Opener::Press,
+    );
+    let _ = overlays.set_sites([("outer", built_in(within("inner")))], 0.0);
+    assert_eq!(tree(&overlays), [("outer", None), ("inner", Some("outer"))]);
+}
+
+#[test]
+fn a_subtree_moved_under_a_later_popup_and_back_leaves_escape_on_the_popup_opened_last() {
+    let mut overlays = Overlays::new();
+    let _ = overlays.set_sites([("moving", built_in(PAGE))], 0.0);
+    open(&mut overlays, "outer", PAGE, popover(), Opener::Press);
+    let moving = within("outer");
+    open(&mut overlays, "moving", moving, popover(), Opener::Press);
+    open(
+        &mut overlays,
+        "leaf",
+        within("moving"),
+        popover(),
+        Opener::Press,
+    );
+    open(&mut overlays, "newer", PAGE, popover(), Opener::Press);
+    let _ = overlays.set_sites([("moving", built_in(within("newer")))], 1.0);
+    let _ = overlays.set_sites([("moving", built_in(PAGE))], 1.1);
+    assert_eq!(
+        overlays.escape(PAGE, 2.0),
+        Escaped::Closed(vec![gone("newer", Opener::Press, CloseReason::Escape)]),
+        "newer opened last, wherever moving went"
+    );
+}
+
+#[test]
+fn one_site_table_moves_a_parent_and_its_new_child_at_once() {
+    let mut overlays = Overlays::new();
+    let _ = overlays.set_sites([("a", built_in(PAGE)), ("b", built_in(within("a")))], 0.0);
+    open(&mut overlays, "a", PAGE, popover(), Opener::Press);
+    open(&mut overlays, "b", within("a"), popover(), Opener::Press);
+    open(&mut overlays, "leaf", within("a"), popover(), Opener::Press);
+    let swapped = [("a", built_in(within("b"))), ("b", built_in(PAGE))];
+    let _ = overlays.set_sites(swapped, 1.0);
+    assert_eq!(
+        tree(&overlays),
+        [("b", None), ("a", Some("b")), ("leaf", Some("a"))]
+    );
+    let closed = close(&mut overlays, "b", popover(), CloseReason::Escape);
+    let parent_closed = |id| cascaded(gone(id, Opener::Press, CloseReason::ParentClose));
+    assert_eq!(
+        closed,
+        ["leaf", "a"].map(parent_closed),
+        "b took its subtree"
+    );
+    assert_eq!(tree(&overlays), []);
+
+    open(&mut overlays, "a", PAGE, popover(), Opener::Press);
+    open(&mut overlays, "b", PAGE, popover(), Opener::Press);
+    let looped = [("a", built_in(within("b"))), ("b", built_in(within("a")))];
+    let _ = overlays.set_sites(looped, 2.0);
+    assert_eq!(
+        tree(&overlays),
+        [("a", None), ("b", Some("a"))],
+        "a loop hangs its earliest opened popup off the page"
     );
 }
 
@@ -1245,6 +1403,70 @@ fn a_popups_timer_and_its_count_die_with_the_open() {
         assert_eq!(overlays.ticks(EDIT), 0, "the next open counts from nothing");
         assert!(!poll(&mut overlays, 3.0).ticked);
     }
+}
+
+#[test]
+fn a_popup_that_hears_focus_moves_rings_once_for_each_new_rest_inside_its_surface() {
+    const SHEET: PopupId = PopupId("sheet");
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "sheet", PAGE, drawer::policy(true), ENTER);
+    let ring = |overlays: &mut Overlays, now: f64, at: FocusAt<'_>, inside: bool| {
+        let polled = overlays.poll_within(now, at, true, |id| inside && id == SHEET);
+        (polled.ticked, polled.changed, overlays.ticks(SHEET))
+    };
+    let handle = content("sheet", "sheet/handle");
+    let submit = content("sheet", "sheet/submit");
+
+    assert_eq!(
+        ring(&mut overlays, 0.1, handle, true),
+        (false, false, 0),
+        "not asked yet"
+    );
+    overlays.tick_on_focus_moves(SHEET);
+    assert_eq!(
+        ring(&mut overlays, 0.2, handle, true),
+        (false, false, 0),
+        "focus stayed"
+    );
+    assert_eq!(ring(&mut overlays, 0.3, submit, true), (true, true, 1));
+    assert_eq!(ring(&mut overlays, 0.4, submit, true), (false, false, 1));
+    assert_eq!(
+        ring(&mut overlays, 0.5, el("page"), false),
+        (false, false, 1),
+        "outside"
+    );
+    assert_eq!(
+        ring(&mut overlays, 0.6, submit, true),
+        (true, true, 2),
+        "back inside"
+    );
+    assert_eq!(
+        ring(&mut overlays, 0.7, FocusAt::Unkeyed, true),
+        (true, true, 3)
+    );
+    let unkeyed = ring(&mut overlays, 0.8, FocusAt::Unkeyed, true);
+    assert_eq!(
+        unkeyed,
+        (false, false, 3),
+        "two unkeyed elements read alike"
+    );
+    assert_eq!(
+        ring(&mut overlays, 0.9, FocusAt::Nothing, false),
+        (false, false, 3)
+    );
+
+    close(
+        &mut overlays,
+        "sheet",
+        drawer::policy(true),
+        CloseReason::Escape,
+    );
+    open(&mut overlays, "sheet", PAGE, drawer::policy(true), ENTER);
+    assert_eq!(
+        ring(&mut overlays, 1.0, submit, true),
+        (false, false, 0),
+        "asked per open"
+    );
 }
 
 #[test]

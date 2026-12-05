@@ -343,6 +343,7 @@ fn pattern(s: &AsyncComboboxStory) -> Pattern {
         inline: None,
         virtual_rows: false,
         page_down_from_first: "Cherry".into(),
+        multiple: None,
     };
     Pattern::AsyncCombobox(Box::new(AsyncComboboxPattern {
         combobox,

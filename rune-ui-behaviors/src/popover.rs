@@ -206,18 +206,11 @@ impl<S: 'static> Popover<S> {
             });
         }
         let Spot { window, id, .. } = wiring.spot;
-        // Rune's own Tab would leave a root-mounted popup for the wrong place, so both ways
-        // out pass an edge stop the window's poll knows. `focus_return` covers an unmount
-        // with focus still inside.
-        surface
-            .focus_return(keys.owner())
-            .on_hover_change(move |s: &mut S, over: bool, tx: &mut Tx| {
-                (window.write)(s).pointer_over(id, over, tx.clock());
-                tx.live_only();
-            })
-            .child(popup::edge(keys, Edge::Start))
-            .child(body)
-            .child(popup::edge(keys, Edge::End))
+        let surface = surface.on_hover_change(move |s: &mut S, over: bool, tx: &mut Tx| {
+            (window.write)(s).pointer_over(id, over, tx.clock());
+            tx.live_only();
+        });
+        popup::flow_surface(surface, keys, body, keys.owner())
     }
 }
 
@@ -273,23 +266,12 @@ impl<S: 'static> Wiring<S> {
             self.toggle(s, Opener::Keyboard(OpeningKey::Enter), tx);
             return true;
         }
-        let Spot { window, id, .. } = self.spot;
-        if self.modal || ev.key != Key::Tab || !(window.read)(s).is_open(id) {
+        if self.modal {
             return false;
         }
-        if ev.mods.shift {
-            // From a level's first stop Rune wraps Shift-Tab to the last one in tree order,
-            // the popover's end edge, which reads as Tab leaving it forward. Closing first
-            // lets the replayed key walk a tree without the popover.
+        popup::flow_trigger_tab(self.spot, self.keys, s, ev, tx, |s, tx| {
             self.apply(s, Input::Close(CloseReason::Tab(Direction::Backward)), tx);
-        } else {
-            (window.write)(s).entering(id, tx.clock());
-            tx.focus(self.keys.edge(Edge::Start), true);
-            tx.send_key(KeyEvent {
-                key: Key::Tab,
-                mods: ev.mods,
-            });
-        }
-        true
+            true
+        })
     }
 }

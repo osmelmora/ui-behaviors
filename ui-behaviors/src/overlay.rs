@@ -10,12 +10,14 @@
 //! Everything here is plain data. Keys are strings the host chose, time is seconds on the
 //! host's clock, and focus comes in as a [`FocusAt`] the host parsed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::Direction;
+use crate::hover::Held;
+use crate::hover_card::{CardTrigger, Due, Gone, HandOver, HoverCards, Left};
 use crate::popup::{
-    Change, CloseReason, Input, Opener, OutsidePress, OutsideTarget, Phase, Popup, PopupPolicy,
-    ReturnPlan, ReturnTarget, Session, TabMode,
+    Change, CloseReason, Input, Opener, OutsidePress, OutsideTarget, Phase, Popup, PopupKind,
+    PopupPolicy, ReturnPlan, ReturnTarget, Session, TabMode,
 };
 use crate::tooltip::{TipChange, TipPart, TooltipGroup, TooltipPolicy};
 
@@ -58,7 +60,8 @@ pub struct Landing {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Overlay {
-    /// A popup widget, by its id.
+    /// A popup widget, by its id. An open hover card's id is the key of the trigger it shows
+    /// from.
     Popup(PopupId),
     /// The tooltip of the trigger with this key.
     Tooltip(&'static str),
@@ -157,9 +160,12 @@ pub struct Cascaded {
 /// A focus move `poll` asks of the host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FocusMove {
-    /// Replay Tab from where focus is: a flow popup's start edge on to its first stop.
+    /// Replay Tab from where focus is: a flow popup's start edge on to its first stop, or,
+    /// after [`FocusMove::Trigger`], a hover card's trigger on to what follows it, which
+    /// [`Overlays::heard_tab`] tells from the user's Tab.
     Tab,
-    /// Focus the popup's trigger: Shift-Tab left a flow popup's first stop for its start edge.
+    /// Focus the popup's trigger: Shift-Tab left a flow popup's first stop for its start edge,
+    /// or Tab left a hover card's last stop and goes on from the trigger ([`FocusMove::Tab`]).
     Trigger {
         /// The popup whose trigger takes focus.
         id: PopupId,
@@ -170,7 +176,7 @@ pub enum FocusMove {
     Surface {
         /// The popup whose surface takes focus.
         id: PopupId,
-        /// Whether focus shows its ring, as it does when the keyboard opened the popup.
+        /// Whether focus shows its ring, as it does when a key opened the popup.
         ring: bool,
     },
     /// Keep focus where it is and hide its ring: the replayed Tab showed one after a press
@@ -198,14 +204,19 @@ pub struct Polled {
     pub moves: Vec<FocusMove>,
     /// The tooltip that started showing in this poll.
     pub shown: Option<Shown>,
+    /// A hover card moved to another of its triggers in this poll, as keyboard focus arrived
+    /// there or its wait ran out. The host shows the new content whole at once, as it does for
+    /// a move the pointer or the app makes: the card's motion is for its open and its close.
+    pub card_moved: bool,
     /// When to run `poll` again for a timer, on the same clock as `now`.
     pub wake: Option<f64>,
     /// Focus left this popup for an element the host can't name ([`FocusAt::Unkeyed`]) on an
     /// input the popup saw, so the element is likely in its content. The popup closes all the
     /// same. Reported once per window, for the host to tell the developer to key the control.
     pub unkeyed_focus: Option<PopupId>,
-    /// A popup's own timer rang ([`Overlays::tick_at`]), which its widget's view answers. A
-    /// host whose views run only when woken wakes for that answer.
+    /// A popup's own timer rang ([`Overlays::tick_at`], [`Overlays::tick_on_focus_moves`]),
+    /// which its widget's view answers. A host whose views run only when woken wakes for that
+    /// answer.
     pub ticked: bool,
     /// A widget's own poll just went missing ([`Overlays::widget_poll_missing`]): the view
     /// has to run to report it.
@@ -237,6 +248,8 @@ pub struct Overlays {
     sessions: HashMap<PopupId, Session>,
     sites: HashMap<&'static str, Site>,
     tooltips: TooltipGroup,
+    cards: HoverCards,
+    tab_on: Option<TabOn>,
     at_last_poll: FocusAtLastPoll,
     health: Health,
     owed_polls: HashMap<PopupId, Owed>,
@@ -250,56 +263,194 @@ enum Owed {
     PollMissing,
 }
 
-/// The open popups in open order: a popup joins after its parent.
+/// The open popups, a parent before its children, else in the order they opened as far as the
+/// levels allow. Each knows when it opened ([`Open::seq`]), wherever its subtree moved since.
+/// Finding one by its id is O(1), and every change that reorders them is O(open popups).
 #[derive(Clone, Debug, Default)]
-struct OpenTree(Vec<Open>);
+struct OpenTree {
+    opens: Vec<Open>,
+    at: HashMap<PopupId, usize>,
+    opened: u64,
+}
 
 impl OpenTree {
     fn parents_first(&self) -> impl Iterator<Item = &Open> {
-        self.0.iter()
+        self.opens.iter()
     }
 
     fn parents_first_mut(&mut self) -> impl Iterator<Item = &mut Open> {
-        self.0.iter_mut()
+        self.opens.iter_mut()
     }
 
     fn children_first(&self) -> impl Iterator<Item = &Open> {
-        self.0.iter().rev()
+        self.opens.iter().rev()
     }
 
     fn get(&self, id: PopupId) -> Option<&Open> {
-        self.0.iter().find(|open| open.id == id)
+        self.at.get(&id).map(|&at| &self.opens[at])
     }
 
     fn get_mut(&mut self, id: PopupId) -> Option<&mut Open> {
-        self.0.iter_mut().find(|open| open.id == id)
+        let at = *self.at.get(&id)?;
+        Some(&mut self.opens[at])
     }
 
-    fn join(&mut self, open: Open) {
-        self.0.push(open);
+    fn join(&mut self, mut open: Open) {
+        self.opened += 1;
+        open.seq = self.opened;
+        self.at.insert(open.id, self.opens.len());
+        self.opens.push(open);
+    }
+
+    /// The topmost popup at level `from` (`None`: the page): from there down, the child whose
+    /// subtree holds the most recently opened popup, until one with no open children. A popup's
+    /// open descendants sit above it, so they come first however its subtree moved. `None`
+    /// when nothing is open at the page, and `from`'s own popup when nothing is open above it.
+    /// O(open popups).
+    fn top(&self, from: Option<PopupId>) -> Option<&Open> {
+        let parents: Vec<Option<usize>> = (self.opens.iter())
+            .map(|open| open.parent.and_then(|parent| self.at.get(&parent).copied()))
+            .collect();
+        let mut latest: Vec<u64> = self.opens.iter().map(|open| open.seq).collect();
+        for at in (0..parents.len()).rev() {
+            if let Some(parent) = parents[at] {
+                latest[parent] = latest[parent].max(latest[at]);
+            }
+        }
+        let mut on_top: Vec<Option<usize>> = vec![None; parents.len()];
+        let mut on_top_of_page = None;
+        for (at, parent) in parents.iter().enumerate() {
+            let best = match parent {
+                Some(parent) => &mut on_top[*parent],
+                None => &mut on_top_of_page,
+            };
+            if best.is_none_or(|best| latest[best] < latest[at]) {
+                *best = Some(at);
+            }
+        }
+        let mut top = match from {
+            Some(from) => *self.at.get(&from)?,
+            None => on_top_of_page?,
+        };
+        while let Some(above) = on_top[top] {
+            top = above;
+        }
+        Some(&self.opens[top])
     }
 
     fn leave(&mut self, id: PopupId) {
-        self.0.retain(|open| open.id != id);
+        if self.at.remove(&id).is_some() {
+            self.opens.retain(|open| open.id != id);
+            self.index();
+        }
     }
 
-    /// Hangs `id` under `parent`, then moves whatever now comes before its parent to just
-    /// after it. A popup left with no open parent hangs off the page.
-    fn move_under(&mut self, id: PopupId, parent: Option<PopupId>) {
-        let mut waiting = std::mem::take(&mut self.0);
-        for open in waiting.iter_mut().filter(|open| open.id == id) {
-            open.parent = parent;
+    fn leave_all(&mut self, ids: &HashSet<PopupId>) {
+        if !ids.is_empty() {
+            self.opens.retain(|open| !ids.contains(&open.id));
+            self.index();
         }
-        while let Some(next) = waiting
-            .iter()
-            .position(|open| open.parent.is_none_or(|parent| self.get(parent).is_some()))
-        {
-            self.0.push(waiting.remove(next));
+    }
+
+    fn rename(&mut self, from: PopupId, to: PopupId) {
+        if let Some(at) = self.at.remove(&from) {
+            self.opens[at].id = to;
+            self.at.insert(to, at);
         }
-        for mut open in waiting {
-            open.parent = None;
-            self.0.push(open);
+    }
+
+    /// `id`'s open descendants, in open order.
+    fn descendants(&self, id: PopupId) -> Vec<PopupId> {
+        let Some(&at) = self.at.get(&id) else {
+            return Vec::new();
+        };
+        let mut under = HashSet::from([id]);
+        let mut found = Vec::new();
+        for open in &self.opens[at + 1..] {
+            if open.parent.is_some_and(|parent| under.contains(&parent)) {
+                under.insert(open.id);
+                found.push(open.id);
+            }
         }
+        found
+    }
+
+    /// Hangs each popup of `moves` under its new parent (`None`: the page), all in one step, so
+    /// a parent that moves in the same step counts where it goes, and a close takes the subtree
+    /// along. Where the new levels close a loop, the loop's earliest opened popup whose level
+    /// changed hangs off the page instead. A popup whose parent comes after it moves to just
+    /// after that parent, with its subtree. Returns whether a parent changed. O(open popups).
+    fn reparent(&mut self, moves: &[(PopupId, Option<PopupId>)]) -> bool {
+        if moves.is_empty() {
+            return false;
+        }
+        let place = |id: &PopupId| self.at.get(id).copied();
+        let was: Vec<Option<usize>> = (self.opens.iter())
+            .map(|open| open.parent.as_ref().and_then(place))
+            .collect();
+        let mut parents = was.clone();
+        let mut changed = vec![false; parents.len()];
+        for (id, parent) in moves {
+            if let Some(at) = place(id) {
+                parents[at] = parent.as_ref().and_then(place);
+                changed[at] = true;
+            }
+        }
+        self.break_loops(&mut parents, &changed);
+        if parents == was {
+            return false;
+        }
+        let order = parents_first(&parents);
+        let ids: Vec<PopupId> = self.opens.iter().map(|open| open.id).collect();
+        let mut opens: Vec<Option<Open>> = std::mem::take(&mut self.opens)
+            .into_iter()
+            .map(Some)
+            .collect();
+        for at in order {
+            if let Some(mut open) = opens[at].take() {
+                open.parent = parents[at].map(|parent| ids[parent]);
+                self.opens.push(open);
+            }
+        }
+        self.index();
+        true
+    }
+
+    /// Cuts every loop in `parents` (indexes into the list), each at its earliest opened popup
+    /// whose level changed. One walk up from each popup, so each popup is passed once.
+    fn break_loops(&self, parents: &mut [Option<usize>], changed: &[bool]) {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Seen {
+            Not,
+            OnThisWalk,
+            Done,
+        }
+        let mut seen = vec![Seen::Not; parents.len()];
+        let mut walk = Vec::new();
+        for start in 0..parents.len() {
+            let mut at = Some(start);
+            while let Some(here) = at.filter(|&here| seen[here] == Seen::Not) {
+                seen[here] = Seen::OnThisWalk;
+                walk.push(here);
+                at = parents[here];
+            }
+            if let Some(closes) = at.filter(|&here| seen[here] == Seen::OnThisWalk) {
+                let from = walk.iter().position(|&here| here == closes).unwrap_or(0);
+                let in_loop = walk[from..].iter().copied();
+                let cut = (in_loop.filter(|&here| changed[here]))
+                    .min_by_key(|&here| self.opens[here].seq)
+                    .unwrap_or(closes);
+                parents[cut] = None;
+            }
+            for here in walk.drain(..) {
+                seen[here] = Seen::Done;
+            }
+        }
+    }
+
+    fn index(&mut self) {
+        let ids = self.opens.iter().enumerate();
+        self.at = ids.map(|(at, open)| (open.id, at)).collect();
     }
 }
 
@@ -313,12 +464,18 @@ struct Open {
     watch: Watch,
     tick: Tick,
     settled_by_poll: bool,
+    /// When it opened, counted across the window: Escape closes the highest.
+    seq: u64,
+    /// The triggers a hover card moved from since the last poll. Until the host's view builds
+    /// the new trigger's content, its surface can still be the one it had at any of them.
+    moved_from: Vec<PopupId>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Tick {
     due: Option<f64>,
     rung: u64,
+    on_focus_moves: bool,
 }
 
 impl Open {
@@ -346,6 +503,9 @@ enum Flow {
     EdgesLeave,
     TabFromStart,
     TabInFlight(NoStops),
+    /// A hover card's end edge sent focus to its trigger to Tab on from there, and the card
+    /// stays until that Tab lands.
+    TabbingOnFromTrigger,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -360,6 +520,28 @@ enum FocusAsHeard {
     Cleared,
 }
 
+/// What showing a hover card did: kept it where it shows, moved it there from another of its
+/// triggers, or opened it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CardShown {
+    Kept,
+    Moved,
+    Opened,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CardSpot {
+    trigger: &'static str,
+    within: Within,
+    card: CardTrigger,
+}
+
+#[derive(Clone, Copy)]
+enum FocusSeen<'a> {
+    ThisPoll(FocusAt<'a>, &'a Inside<'a>),
+    NotPolled,
+}
+
 /// How [`Overlays::poll`] tells focus inside a popup's surface: from the host, or by the
 /// observed guess.
 enum Inside<'a> {
@@ -370,6 +552,7 @@ enum Inside<'a> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct FocusAtLastPoll {
     key: Option<String>,
+    unkeyed: bool,
     ring: bool,
 }
 
@@ -404,6 +587,96 @@ const NO_MOVE: ReturnPlan = ReturnPlan {
     visible: false,
 };
 
+/// The Tab `poll` asked the host to send on from a hover card's trigger
+/// ([`FocusMove::Trigger`], then [`FocusMove::Tab`]), until a handler hears it or the second
+/// poll after the ask.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TabOn {
+    trigger: PopupId,
+    cancelled: bool,
+    polls_since: u8,
+}
+
+/// What a Tab the host hears is while a Tab that `poll` asked for ([`FocusMove::Tab`]) is on
+/// its way from a hover card's trigger ([`Overlays::heard_tab`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeardTab {
+    /// No such Tab is on its way: the handler acts on it as on any Tab.
+    Own,
+    /// It is that Tab, at the trigger it goes on from: the trigger lets it pass, past the
+    /// open card, to what follows the trigger.
+    PassOn,
+    /// It is that Tab, but a close, a move or an input since the ask ended its purpose, or it
+    /// reached another trigger: the handler takes it and does nothing, so focus stays where the
+    /// close, the input or the app left it.
+    Drop,
+}
+
+/// Whether focus `at` is in the surface popup `ids` has or had, by the host's answers, else by
+/// a part keyed under one of them.
+fn in_any_surface(at: FocusAt<'_>, judged: &Inside<'_>, ids: &[PopupId]) -> bool {
+    match judged {
+        Inside::Told(in_surface) => ids.iter().any(|id| in_surface(*id)),
+        Inside::Guessed => match at {
+            FocusAt::Element {
+                part: Part::Edge(scope, _) | Part::Surface(scope) | Part::Content(scope),
+                ..
+            } => ids.iter().any(|id| id.0 == scope),
+            _ => false,
+        },
+    }
+}
+
+/// The indexes of `parents` (each a parent's index, `None` for the page, with no loops) in an
+/// order where each comes after its parent and otherwise keeps its place: each sits at the
+/// later of its own place and its parent's, those that meet at one place by depth, then by
+/// place. So a subtree whose new parent comes later moves just after it, in its own order.
+/// O(popups).
+fn parents_first(parents: &[Option<usize>]) -> Vec<usize> {
+    let n = parents.len();
+    let (mut place, mut depth) = (vec![None; n], vec![0; n]);
+    let mut walk = Vec::new();
+    for start in 0..n {
+        let mut at = Some(start);
+        while let Some(here) = at.filter(|&here| place[here].is_none()) {
+            walk.push(here);
+            at = parents[here];
+        }
+        while let Some(here) = walk.pop() {
+            let parent = parents[here].and_then(|parent| Some((place[parent]?, depth[parent])));
+            (place[here], depth[here]) = match parent {
+                Some((at, above)) => (Some(here.max(at)), above + 1),
+                None => (Some(here), 0),
+            };
+        }
+    }
+    let by_depth = sorted_by(0..n, n, |at| depth[at]);
+    sorted_by(by_depth, n, |at| place[at].unwrap_or(at))
+}
+
+/// `items`, each below `n`, stably sorted by `key`, which is below `n` too. O(n).
+fn sorted_by(
+    items: impl IntoIterator<Item = usize>,
+    n: usize,
+    key: impl Fn(usize) -> usize,
+) -> Vec<usize> {
+    let items: Vec<usize> = items.into_iter().collect();
+    let mut starts = vec![0; n + 1];
+    for &item in &items {
+        starts[key(item) + 1] += 1;
+    }
+    for at in 1..=n {
+        starts[at] += starts[at - 1];
+    }
+    let mut sorted = vec![0; items.len()];
+    for &item in &items {
+        let at = &mut starts[key(item)];
+        sorted[*at] = item;
+        *at += 1;
+    }
+    sorted
+}
+
 impl Overlays {
     /// A window with nothing open and the default [`TooltipPolicy`].
     pub fn new() -> Self {
@@ -436,8 +709,8 @@ impl Overlays {
         self.open.get(id).is_some()
     }
 
-    /// The open popups in open order, each with the level it opened from. A parent comes
-    /// before its children.
+    /// The open popups, each with the level it opened from: a parent before its children, and
+    /// otherwise in the order they opened, as far as their levels allow.
     pub fn opened(&self) -> impl Iterator<Item = (PopupId, Within)> + '_ {
         self.open
             .parents_first()
@@ -454,13 +727,146 @@ impl Overlays {
         self.sites.get(key).copied()
     }
 
-    /// The earliest timer due, on the clock `poll` gets: the tooltips', and each open popup's
-    /// own ([`Overlays::tick_at`]).
+    /// The earliest timer due, on the clock `poll` gets: the tooltips', the hover cards', and
+    /// each open popup's own ([`Overlays::tick_at`]).
     pub fn next_wake(&self) -> Option<f64> {
         let ticks = self.open.parents_first().filter_map(|open| open.tick.due);
         ticks
             .chain(self.tooltips.next_wake())
+            .chain(self.cards.next_wake())
             .min_by(f64::total_cmp)
+    }
+
+    /// The key of the trigger that hover card `card` shows from, `None` while it is closed.
+    /// O(open cards).
+    pub fn hover_card(&self, card: &str) -> Option<&'static str> {
+        self.cards.showing(card).map(|id| id.0)
+    }
+
+    /// A plain Tab reached a key handler: hover card trigger `trigger`'s (`Some`), or the
+    /// window's root, which hears the keys a focused element passes on (`None`). Tells whether it
+    /// is the Tab `poll` asked the host to send on from a card's trigger as Tab left the card's
+    /// last stop ([`FocusMove::Trigger`], then [`FocusMove::Tab`]). That Tab is the first plain
+    /// Tab a handler hears after the ask, and only the first: this call takes it.
+    ///
+    /// - At the trigger it goes on from, it passes ([`HeardTab::PassOn`]): the trigger lets it
+    ///   go on past the open card, where Tab would otherwise go into the card.
+    /// - It drops ([`HeardTab::Drop`]) after the card closed for any reason or moved to another
+    ///   trigger, Escape, or a press since the ask, and anywhere but at that trigger, where only
+    ///   a focus move since the ask can have put it. Focus stays where the close or the input
+    ///   left it.
+    ///
+    /// The ask lapses at the second poll after it, by which the host has sent the Tab.
+    pub fn heard_tab(&mut self, trigger: Option<PopupId>) -> HeardTab {
+        let Some(tab) = self.tab_on.take() else {
+            return HeardTab::Own;
+        };
+        match !tab.cancelled && trigger == Some(tab.trigger) {
+            true => HeardTab::PassOn,
+            false => HeardTab::Drop,
+        }
+    }
+
+    /// The view built these hover card triggers, and no others: the frame's whole table, which
+    /// replaces the last one. The host reports each one as a [`Site`] too
+    /// ([`Overlays::set_sites`]), which gives its level, and reports both tables in that order.
+    ///
+    /// - A card open from a trigger that is no longer in the table closes (`Disabled`).
+    /// - A card open from a trigger that now names another card closes (`TriggerGone`): the
+    ///   view builds no trigger of it there.
+    /// - An open waiting on a trigger that is gone or names another card is dropped.
+    ///
+    /// Returns whether state the view reads changed. O(triggers + cards that close × open
+    /// popups).
+    pub fn set_card_triggers(
+        &mut self,
+        triggers: impl IntoIterator<Item = (&'static str, CardTrigger)>,
+        now: f64,
+    ) -> bool {
+        self.health.input(now);
+        let gone = self.cards.set_triggers(triggers);
+        let mut closed = Vec::new();
+        for (id, reason) in gone {
+            self.close_subtree(id, reason, now, &mut closed);
+        }
+        !closed.is_empty()
+    }
+
+    /// The pointer entered or left a hover card's trigger keyed `trigger`, built at level
+    /// `within`, or the card that shows from it ([`TipPart::Content`]). The host reports the two
+    /// separately, and the card stays while either holds it.
+    ///
+    /// - Entering a trigger of a closed card starts its open delay, and leaving it first drops
+    ///   the open. Entering a trigger the last [`Overlays::set_card_triggers`] didn't list for
+    ///   `card` does nothing.
+    /// - Entering another trigger of an open card moves the card there at once, and the popups
+    ///   open inside it close (`ParentClose`). Keyboard focus inside the card stays inside: the
+    ///   host moves it to the element of the new content that has the focused element's key,
+    ///   else to the card's surface. Focus anywhere else stays where it is. Focus on the trigger
+    ///   the card left would move it back.
+    /// - Leaving both the trigger and the card of a card the pointer opened starts its close
+    ///   delay. Entering either again within it keeps the card.
+    ///
+    /// The card's surface counts as under the pointer for `poll`'s focus rule, as
+    /// [`Overlays::pointer_over`] says. Returns whether state the view reads changed; re-arm the
+    /// wake from [`Overlays::next_wake`]. O(open cards + open popups), however many popups the
+    /// move closes.
+    pub fn card_hover(
+        &mut self,
+        trigger: &'static str,
+        card: CardTrigger,
+        within: Within,
+        part: TipPart,
+        inside: bool,
+        now: f64,
+    ) -> bool {
+        self.health.input(now);
+        if part == TipPart::Content
+            && let Some(open) = self.open.get_mut(PopupId(trigger))
+        {
+            open.watch.pointer_over = inside;
+        }
+        let Some(HandOver { from, to, within }) =
+            self.cards.pointer(trigger, card, within, part, inside, now)
+        else {
+            return false;
+        };
+        let held = Held {
+            pointer_on_trigger: true,
+            pointer_on_content: false,
+            focus: self.cards.held(from).focus,
+        };
+        let to = CardSpot {
+            trigger: to,
+            within,
+            card,
+        };
+        let mut closed = Vec::new();
+        self.move_card(from, to, Opener::Hover, held, now, &mut closed);
+        true
+    }
+
+    /// Opens hover card trigger `trigger`'s card from the app's code (`Programmatic`), at the
+    /// level of the trigger's [`Site`]. An open card of the same name moves there instead, and
+    /// keyboard focus inside it stays inside, as [`Overlays::card_hover`] says. Either way every
+    /// open waiting for the card is dropped, the pointer's and keyboard focus's. The pointer
+    /// never closes a card the app opened. Ignored for a key the last
+    /// [`Overlays::set_card_triggers`] didn't have. Returns whether state the view reads
+    /// changed. O(open cards + open popups).
+    pub fn open_card(&mut self, trigger: &'static str, now: f64) -> bool {
+        self.health.input(now);
+        let Some((trigger, card)) = self.cards.trigger(Some(trigger)) else {
+            return false;
+        };
+        let within = self.site(trigger).map_or(Within::PAGE, |site| site.within);
+        let spot = CardSpot {
+            trigger,
+            within,
+            card,
+        };
+        let mut closed = Vec::new();
+        let by = Opener::Programmatic;
+        self.show_card(spot, by, FocusSeen::NotPolled, now, &mut closed) != CardShown::Kept
     }
 
     /// Open popup `id`'s widget has a timer of its own due at `due`, or none. `poll` wakes
@@ -474,8 +880,20 @@ impl Overlays {
         }
     }
 
-    /// How many times open popup `id`'s own timer has rung since it opened: 0 while closed.
-    /// A view that keys an element by it hears each ring once.
+    /// Open popup `id`'s widget hears focus come to rest on another element inside its
+    /// surface, as rings of its own timer ([`Overlays::ticks`]). Until `id` closes, each `poll`
+    /// that finds focus inside it on another key than the poll before found rings it once and
+    /// reports a change. Unkeyed elements all read alike, so a move between two goes unheard.
+    /// Ignored while `id` is closed.
+    pub fn tick_on_focus_moves(&mut self, id: PopupId) {
+        if let Some(open) = self.open.get_mut(id) {
+            open.tick.on_focus_moves = true;
+        }
+    }
+
+    /// How many times open popup `id`'s own timer has rung since it opened, focus moves
+    /// included ([`Overlays::tick_on_focus_moves`]): 0 while closed. A view that keys an element
+    /// by it hears each ring once.
     pub fn ticks(&self, id: PopupId) -> u64 {
         self.open.get(id).map_or(0, |open| open.tick.rung)
     }
@@ -541,6 +959,8 @@ impl Overlays {
                     },
                     tick: Tick::default(),
                     settled_by_poll: false,
+                    seq: 0,
+                    moved_from: Vec::new(),
                 });
             }
             (Some(open), Phase::Open { by }) => {
@@ -551,7 +971,7 @@ impl Overlays {
             (Some(_), Phase::Closed) => {
                 self.note_input(Within::popup(id));
                 self.close_descendants(id, now, &mut closed);
-                self.leave(id);
+                self.leave(id, None);
             }
             (None, Phase::Closed) => {}
         }
@@ -574,8 +994,10 @@ impl Overlays {
     ///   (`TriggerGone`), its open descendants first (`ParentClose`). No focus moves: the view
     ///   builds the popup only where it builds the trigger, so the popup left the view too.
     /// - An open popup whose trigger moved to another level moves under that level's popup, so
-    ///   that popup's close takes it along. A popup opened with no trigger in the view keeps
-    ///   the level it was committed with.
+    ///   that popup's close takes it along. The table moves them all at once, so a popup and
+    ///   its new parent can both move. Where the new levels close a loop, the loop's earliest
+    ///   opened popup whose level changed hangs off the page instead. A popup opened with no
+    ///   trigger in the view keeps the level it was committed with. O(open popups).
     /// - Keyboard focus resting on a trigger that now has a tooltip shows it, as `poll` would.
     ///
     /// Returns the tooltip that started showing and whether state the view reads changed.
@@ -645,6 +1067,7 @@ impl Overlays {
     /// that reports one press twice changes nothing.
     pub fn press_seen(&mut self, id: PopupId, landed: Option<Landing>, now: f64) {
         self.health.input(now);
+        self.cancel_tab_on(None);
         let inside = landed
             .is_some_and(|at| at.popup == id || self.in_subtree(at.within, Within::popup(id)));
         if let Some(open) = self.open.get_mut(id) {
@@ -689,7 +1112,10 @@ impl Overlays {
 
     /// Escape, heard by the key handler of level `from` (the page's root, or a popup's
     /// surface). It goes to the topmost thing open in that level's subtree: the tooltip first,
-    /// then the most recently opened popup.
+    /// then the most recently opened popup, a popup's open descendants above it however its
+    /// subtree moved. A non-modal popup that Escape closes only from inside
+    /// ([`Escape::DismissFromInside`](crate::popup::Escape::DismissFromInside)) stays open, and
+    /// nothing closes. O(open popups).
     pub fn escape(&mut self, from: Within, now: f64) -> Escaped {
         self.escape_heard(from, FocusAsHeard::Kept, now)
     }
@@ -704,6 +1130,7 @@ impl Overlays {
 
     fn escape_heard(&mut self, from: Within, focus: FocusAsHeard, now: f64) -> Escaped {
         self.health.input(now);
+        self.cancel_tab_on(None);
         let mut closed = Vec::new();
         if let Some((_, level)) = self.tooltips.shown()
             && self.in_subtree(level, from)
@@ -713,13 +1140,9 @@ impl Overlays {
                 return Escaped::Closed(closed);
             }
         }
-        let top = self
-            .open
-            .children_first()
-            .find(|open| self.in_subtree(Within::popup(open.id), from));
-        match top {
+        match self.open.top(from.parent()) {
             Some(top) if from.parent() == Some(top.id) => Escaped::Own,
-            Some(top) if !top.policy.is_modal() => {
+            Some(top) if !top.policy.is_modal() && top.policy.escapes_from_beneath() => {
                 let (id, policy) = (top.id, top.policy);
                 self.close_subtree(id, CloseReason::Escape, now, &mut closed);
                 if let (FocusAsHeard::Cleared, Some(own)) = (focus, closed.last_mut()) {
@@ -781,10 +1204,12 @@ impl Overlays {
     }
 
     /// The window lost focus: every open popup whose policy says so closes, children first,
-    /// and the tooltip hides. No focus moves.
+    /// and the tooltip hides. No focus moves. A hover card waiting for keyboard focus to rest on
+    /// its trigger opens no more.
     pub fn window_blur(&mut self, now: f64) -> Vec<Closed> {
         self.window_blurred = true;
         self.health.input(now);
+        self.cards.focus_moved(None);
         let mut closed = Vec::new();
         let blurred: Vec<PopupId> = self
             .open
@@ -806,29 +1231,50 @@ impl Overlays {
     /// 1. **Flow edges.** Focus on a flow popup's start edge replays Tab into it after an open,
     ///    or goes back to the trigger after Shift-Tab left its first stop. Focus on its end
     ///    edge closes it with `Tab(Forward)` (plan: the trigger, then Tab on), or, when the Tab
-    ///    that entered it found no stops, rests on its surface.
+    ///    that entered it found no stops, rests on its surface. Focus that went straight from
+    ///    the trigger to the end edge is Shift-Tab wrapping around the first stop of its level:
+    ///    it closes with `Tab(Backward)` (plan: the trigger, then Shift-Tab on). A hover card
+    ///    stays open as Tab reaches its end edge, and focus goes to its trigger to Tab on from
+    ///    there ([`FocusMove::Trigger`], then [`FocusMove::Tab`]). Rules 2 and 5 then judge
+    ///    where that Tab lands, so a card whose next stop is another of its triggers moves there
+    ///    with no frame closed. A Tab on that wraps around into the card closes it with
+    ///    `Tab(Forward)` (plan: the trigger, then Tab on). The card closing or moving to another
+    ///    trigger, Escape or a press before that Tab arrives cancels it, and the host drops it
+    ///    ([`Overlays::heard_tab`]).
     /// 2. **Focus out.** A non-modal popup with a focus rule closes (`FocusOut`, no focus
     ///    move) when focus was inside it at the last poll and isn't now. So a popup opened
     ///    without focus moving in stays until focus has been inside once. Inside is:
     ///    - **owned:** its trigger, surface, edges and content keyed under it, a library
     ///      trigger built within it ([`Overlays::set_sites`]), or anything inside an open
-    ///      descendant, which is everything while a modal descendant is open;
+    ///      descendant, which is everything while a modal descendant is open. With the host's
+    ///      answers ([`Overlays::poll_within`]), a hover card owns no part by its key, only its
+    ///      triggers. A hover card that moved to another trigger since the last poll still
+    ///      holds the focus that poll found in it while focus stays there, or with the host's
+    ///      answers focus in the surface it had at a trigger it left: the host's view builds
+    ///      the new trigger's content after the move;
     ///    - **observed:** focus moved since the last poll, onto an element the host can name,
     ///      and the popup saw the input that moved it. Either its surface heard a key
     ///      ([`Overlays::heard_key`]), or a popup open inside it heard one or was closed by
     ///      its widget ([`Overlays::commit`]), or the pointer was over its surface
-    ///      ([`Overlays::pointer_over`]) and focus arrived without the ring. The verdict
-    ///      holds while focus stays on that element.
+    ///      ([`Overlays::pointer_over`]) and focus arrived without the ring, unless its
+    ///      observer saw a press land outside it ([`Overlays::press_seen`]). The verdict holds
+    ///      while focus stays on that element.
     ///
     ///    Anything else is outside, no focus at all included. So is an element the host
     ///    can't name ([`FocusAt::Unkeyed`]), wherever it is: nothing tells it from the same
     ///    name elsewhere, and a verdict kept for it would hold on the page too.
+    ///
+    ///    A hover card whose observer saw a press land outside it is left to rule 3, so it
+    ///    closes for the press, as vercel's does, whatever the press did to focus.
     /// 3. **Outside press.** A non-modal popup that dismisses on an outside press closes
     ///    (`OutsidePress`) when its observer saw a press land outside it since the last poll
     ///    ([`Overlays::press_seen`]), and focus leaving it didn't close it first. That
     ///    catches a press that moves no focus. When focus is still inside, the press took
     ///    none (`NonFocusable`), and focus goes back by the popup's policy; otherwise it stays
-    ///    where it is (`Focusable`).
+    ///    where it is (`Focusable`). Without the host's answers ([`Overlays::poll`]), that
+    ///    press is no sign that focus came from inside, so focus on an element of the content
+    ///    that the host doesn't key under the popup reads as a focusable spot outside, and no
+    ///    focus goes back.
     /// 4. **Tooltip focus.** Keyboard focus resting on a tooltip trigger shows its tooltip at
     ///    once, whenever the trigger's site is known. Once that tooltip hides for any reason
     ///    (Escape, a press, a takeover), it stays hidden until focus moves. Focus arriving
@@ -836,11 +1282,32 @@ impl Overlays {
     ///    tooltip hides when focus leaves its trigger, unless the pointer holds it. The ring
     ///    is judged as this poll leaves it: a ring that [`FocusMove::HideRing`] takes away
     ///    in the same poll is no ring.
-    /// 5. **Timers.** A tooltip's open delay and leave grace, and each open popup's own timer
-    ///    ([`Overlays::tick_at`]), which rings once it is due. A popup that rule 2 or 3 closed
-    ///    rings none.
+    /// 5. **Hover card focus.** Focus moving to an element outside an open hover card closes
+    ///    it (`FocusOut`); its triggers count as inside. Keyboard focus arriving on a card
+    ///    trigger moves an open card of its name there at once, and makes a card the pointer
+    ///    opened the keyboard's, which the pointer no longer closes. With no card of its name
+    ///    open, the card opens after its delay unless focus leaves first, and at once on another
+    ///    of its triggers when Tab just closed that card (`Tab(_)`) and went on from its
+    ///    trigger. Focus arriving without the ring opens nothing. Nor does focus that a card's
+    ///    close sent back to its trigger, until focus leaves the trigger and comes back: focus
+    ///    the card's close found in its content goes back there. Polls may still find focus
+    ///    where the close found it or in that content, when the close came after the host's
+    ///    view last ran. Focus resting anywhere else first ends that, [`FocusAt::Unkeyed`] and
+    ///    [`FocusAt::Nothing`] too, so focus arriving on the trigger later opens the card after
+    ///    its delay.
+    /// 6. **Timers.** A tooltip's open delay and leave grace, a hover card's open delay and
+    ///    close delay, and each open popup's own timer ([`Overlays::tick_at`]), which rings
+    ///    once it is due. A popup that rule 2 or 3 closed rings none. A hover card the pointer
+    ///    opens closes the other cards the pointer opened, unless its trigger or keyboard focus
+    ///    is inside them (`Takeover`). A card whose close delay runs out while focus is in it
+    ///    stays, held by focus from then on. A card that opens, moves or closes drops the
+    ///    pointer's wait for it, and one that closes or that the app opens or moves
+    ///    ([`Overlays::open_card`]) drops keyboard focus's too. A focus wait the pointer's open
+    ///    or move left running moves the card to its trigger once it runs out, as vercel's does.
     ///
     /// Outermost popups are judged first, so a parent's close takes its children with it.
+    /// O(open popups² × nesting depth): rules 2, 3 and 5 ask of each open popup whether focus is
+    /// inside it, which looks through the open popups.
     pub fn poll(&mut self, now: f64, at: FocusAt<'_>, ring: bool) -> Polled {
         self.poll_judged(now, at, ring, &Inside::Guessed)
     }
@@ -850,6 +1317,14 @@ impl Overlays {
     /// for each open popup, and replaces the **observed** guess: focus on an element inside a
     /// popup's surface is inside, keyed or not, and focus anywhere else is inside only as
     /// **owned** says, on its trigger or in an open descendant.
+    ///
+    /// A hover card has no part outside its surface, so the answer alone tells focus in it,
+    /// and a page control keyed like its content is the page's. For a card that moved to
+    /// another trigger since the last poll, `in_surface` is asked of each trigger it left since
+    /// then too: until the host's view builds the new content, the surface the card had there
+    /// is the one that shows. After a card closed with focus in it, `in_surface` is asked of
+    /// the triggers whose surface it could show then, until focus lands on its trigger or
+    /// rests outside them (rule 5).
     pub fn poll_within(
         &mut self,
         now: f64,
@@ -875,7 +1350,19 @@ impl Overlays {
                 out.poll_went_missing = true;
             }
         }
+        self.tab_on = (self.tab_on)
+            .filter(|tab| tab.polls_since == 0)
+            .map(|tab| TabOn {
+                polls_since: 1,
+                ..tab
+            });
         let moved = at.key() != self.at_last_poll.key.as_deref();
+        // Unkeyed focus and no focus share no key, yet focus going from one to the other
+        // rested somewhere new.
+        let shifted = moved || (at == FocusAt::Unkeyed) != self.at_last_poll.unkeyed;
+        let left = (self.cards).take_left(at.key(), shifted, |shown_at| {
+            in_any_surface(at, inside, shown_at)
+        });
 
         for open in self.open.parents_first_mut() {
             let saw = open.watch.observe(at, ring, moved);
@@ -904,24 +1391,44 @@ impl Overlays {
         self.outside_presses(at, now, inside, &mut out);
 
         for open in self.open.parents_first_mut() {
-            if open.tick.due.is_some_and(|due| due <= now) {
-                open.tick = Tick {
-                    due: None,
-                    rung: open.tick.rung + 1,
-                };
+            let due = open.tick.due.is_some_and(|due| due <= now);
+            let focus_came =
+                open.tick.on_focus_moves && shifted && in_any_surface(at, inside, &[open.id]);
+            if due {
+                open.tick.due = None;
+            }
+            if due || focus_came {
+                open.tick.rung += 1;
                 out.ticked = true;
             }
         }
 
         let ring_this_poll_leaves = ring && !out.moves.contains(&FocusMove::HideRing);
+        let mut cards = Vec::new();
+        if moved {
+            let ring = ring_this_poll_leaves;
+            cards.extend(self.card_focus(at, ring, left.as_ref(), now, inside, &mut out));
+        }
+        cards.extend(self.card_timers(at, now, inside, &mut out));
+        out.card_moved = cards.contains(&CardShown::Moved);
         let mut tips = Vec::new();
         self.tooltip_focus(at, ring_this_poll_leaves, moved, now, &mut tips);
         self.tooltips.tick(now, &mut tips);
         out.shown = shown(&tips);
         out.closed.extend(tips.into_iter().filter_map(hidden));
 
+        let guessed = matches!(inside, Inside::Guessed);
+        for open in self.open.parents_first_mut() {
+            // A moved card that still holds the focus the poll before found in it holds it on
+            // while focus stays there, as an observed verdict does.
+            if guessed && !moved && open.watch.had_focus && !open.moved_from.is_empty() {
+                open.watch.observed = at.key().map(str::to_owned);
+            }
+            open.moved_from.clear();
+        }
         self.at_last_poll = FocusAtLastPoll {
             key: at.key().map(str::to_owned),
+            unkeyed: at == FocusAt::Unkeyed,
             ring: ring_this_poll_leaves,
         };
         for owed in self.owed_polls.values_mut() {
@@ -930,9 +1437,182 @@ impl Overlays {
             }
         }
         out.wake = self.next_wake();
-        out.changed =
-            !out.closed.is_empty() || out.shown.is_some() || out.ticked || out.poll_went_missing;
+        out.changed = !out.closed.is_empty()
+            || out.shown.is_some()
+            || out.ticked
+            || out.poll_went_missing
+            || cards.iter().any(|shown| *shown != CardShown::Kept);
         out
+    }
+
+    fn card_focus(
+        &mut self,
+        at: FocusAt<'_>,
+        ring: bool,
+        left: Option<&Left>,
+        now: f64,
+        judged: &Inside<'_>,
+        out: &mut Polled,
+    ) -> Option<CardShown> {
+        self.cards.focus_moved(at.key());
+        if matches!(at, FocusAt::Element { .. } | FocusAt::Unkeyed) {
+            for id in self.cards.open_cards() {
+                if self.is_open(id) && !self.focus_is_inside(id, at, judged) {
+                    self.close_subtree(id, CloseReason::FocusOut, now, &mut out.closed);
+                }
+            }
+        }
+        let (trigger, card) = self.cards.trigger(at.key()).filter(|_| ring)?;
+        let within = self.site(trigger).map_or(Within::PAGE, |site| site.within);
+        if !self.cards.focus_arrived(trigger, card, within, left, now) {
+            return None;
+        }
+        let spot = CardSpot {
+            trigger,
+            within,
+            card,
+        };
+        let focus = FocusSeen::ThisPoll(at, judged);
+        Some(self.show_card(spot, Opener::Focus, focus, now, &mut out.closed))
+    }
+
+    fn card_timers(
+        &mut self,
+        at: FocusAt<'_>,
+        now: f64,
+        judged: &Inside<'_>,
+        out: &mut Polled,
+    ) -> Vec<CardShown> {
+        let mut shown = Vec::new();
+        let Due { focus, pointer } = self.cards.due(now);
+        for (due, by) in [(focus, Opener::Focus), (pointer, Opener::Hover)] {
+            if let Some(due) = due {
+                let spot = CardSpot {
+                    trigger: due.waiting.trigger,
+                    within: due.waiting.within,
+                    card: due.card,
+                };
+                let focus = FocusSeen::ThisPoll(at, judged);
+                shown.push(self.show_card(spot, by, focus, now, &mut out.closed));
+            }
+        }
+        for id in self.cards.rested_out(now) {
+            let on_a_trigger = at
+                .key()
+                .is_some_and(|key| key == id.0 || self.cards.is_trigger_of(key, id));
+            if self.focus_is_inside(id, at, judged) && !on_a_trigger {
+                self.cards.hold(id, |held| held.focus = true, now);
+            } else {
+                self.close_subtree(id, CloseReason::HoverLeave, now, &mut out.closed);
+            }
+        }
+        shown
+    }
+
+    fn show_card(
+        &mut self,
+        spot: CardSpot,
+        by: Opener,
+        focus: FocusSeen<'_>,
+        now: f64,
+        out: &mut Vec<Closed>,
+    ) -> CardShown {
+        let CardSpot {
+            trigger,
+            within,
+            card,
+        } = spot;
+        let id = PopupId(trigger);
+        let by_pointer = by == Opener::Hover;
+        if let Some(open) = self.cards.showing(card.card) {
+            let moves = open != id;
+            if moves {
+                let held = Held {
+                    pointer_on_trigger: by_pointer,
+                    pointer_on_content: false,
+                    focus: !by_pointer || self.cards.held(open).focus,
+                };
+                self.move_card(open, spot, by, held, now, out);
+            } else {
+                let held = |held: &mut Held| match by_pointer {
+                    true => held.pointer_on_trigger = true,
+                    false => held.focus = true,
+                };
+                self.cards.hold(id, held, now);
+                self.cards.shown_by(card.card, by);
+            }
+            if let Some(open) = self.open.get_mut(id)
+                && open.opened_by == Opener::Hover
+                && !by_pointer
+            {
+                open.opened_by = by;
+            }
+            return match moves {
+                true => CardShown::Moved,
+                false => CardShown::Kept,
+            };
+        }
+        if by_pointer {
+            self.close_other_hovered(within, focus, now, out);
+        }
+        let mut popup = self.popup(id, PopupPolicy::preset(PopupKind::HoverCard));
+        popup.apply(Input::Open(by));
+        let _ = self.commit(id, within, popup, now);
+        let held = Held {
+            pointer_on_trigger: by_pointer,
+            pointer_on_content: false,
+            focus: !by_pointer,
+        };
+        self.cards.opened(id, card, held, by);
+        CardShown::Opened
+    }
+
+    fn close_other_hovered(
+        &mut self,
+        within: Within,
+        focus: FocusSeen<'_>,
+        now: f64,
+        out: &mut Vec<Closed>,
+    ) {
+        let others = self.cards.open_cards().into_iter().filter(|other| {
+            let opened_by = self.open.get(*other).map(|open| open.opened_by);
+            let focus_in = match focus {
+                FocusSeen::ThisPoll(at, judged) => self.focus_is_inside(*other, at, judged),
+                FocusSeen::NotPolled => false,
+            };
+            opened_by == Some(Opener::Hover)
+                && !self.in_subtree(within, Within::popup(*other))
+                && !focus_in
+        });
+        for other in others.collect::<Vec<_>>() {
+            self.close_subtree(other, CloseReason::Takeover, now, out);
+        }
+    }
+
+    fn move_card(
+        &mut self,
+        from: PopupId,
+        to: CardSpot,
+        by: Opener,
+        held: Held,
+        now: f64,
+        out: &mut Vec<Closed>,
+    ) {
+        self.cancel_tab_on(Some(from));
+        self.close_descendants(from, now, out);
+        let id = PopupId(to.trigger);
+        let parent = to.within.parent().filter(|parent| self.is_open(*parent));
+        self.open.rename(from, id);
+        if let Some(open) = self.open.get_mut(id) {
+            open.session = open.session.for_popup(id);
+            open.moved_from.push(from);
+            if open.watch.flow == Flow::TabbingOnFromTrigger {
+                open.watch.flow = Flow::EdgesLeave;
+            }
+            self.sessions.insert(id, open.session);
+        }
+        self.open.reparent(&[(id, parent)]);
+        self.cards.moved(from, id, held, by);
     }
 
     fn outside_presses(
@@ -983,6 +1663,11 @@ impl Overlays {
         out: &mut Polled,
     ) {
         let inside = self.focus_is_inside(id, at, judged);
+        let last_key = self.at_last_poll.key.as_deref();
+        let from_trigger =
+            last_key.is_some_and(|key| key == id.0 || self.cards.is_trigger_of(key, id));
+        let landed = at.key() != last_key;
+        let card = self.cards.is_card(id);
         let Some(open) = self.open.get_mut(id) else {
             return;
         };
@@ -996,7 +1681,18 @@ impl Overlays {
             } if scope == id.0 => Some(edge),
             _ => None,
         };
+        let arrived_on_trigger = landed && at.key() == Some(id.0);
+        let mut tabs_on = false;
+        if watch.flow == Flow::TabbingOnFromTrigger && edge.is_none() && !arrived_on_trigger {
+            watch.flow = Flow::EdgesLeave;
+        }
         let close = match (watch.flow, edge) {
+            // The Tab on from the trigger wrapped around into the card: it closes, and the
+            // trigger sends Tab on again past it.
+            (Flow::TabbingOnFromTrigger, Some(_)) if landed => {
+                Some(CloseReason::Tab(Direction::Forward))
+            }
+            (Flow::TabbingOnFromTrigger, _) => None,
             (Flow::TabFromStart, Some(Edge::Start)) => {
                 watch.flow = Flow::TabInFlight(NoStops::RestOnSurface);
                 watch.had_focus = true;
@@ -1014,6 +1710,20 @@ impl Overlays {
                 out.moves.push(FocusMove::Trigger { id, ring: true });
                 None
             }
+            (Flow::TabFromStart | Flow::EdgesLeave, Some(Edge::End)) if from_trigger => {
+                Some(CloseReason::Tab(Direction::Backward))
+            }
+            (
+                Flow::TabFromStart | Flow::TabInFlight(NoStops::TabPastTrigger) | Flow::EdgesLeave,
+                Some(Edge::End),
+            ) if card => {
+                watch.flow = Flow::TabbingOnFromTrigger;
+                watch.had_focus = true;
+                out.moves.push(FocusMove::Trigger { id, ring: true });
+                out.moves.push(FocusMove::Tab);
+                tabs_on = true;
+                None
+            }
             (
                 Flow::TabFromStart | Flow::TabInFlight(NoStops::TabPastTrigger) | Flow::EdgesLeave,
                 Some(Edge::End),
@@ -1026,11 +1736,18 @@ impl Overlays {
                         out.moves.push(FocusMove::HideRing);
                     }
                 }
-                let left = watch.had_focus && !inside;
+                let left = watch.had_focus && !inside && !(card && watch.pressed_outside);
                 watch.had_focus = inside;
                 left.then_some(CloseReason::FocusOut)
             }
         };
+        if tabs_on {
+            self.tab_on = Some(TabOn {
+                trigger: id,
+                cancelled: false,
+                polls_since: 0,
+            });
+        }
         if let Some(reason) = close {
             let from = out.closed.len();
             self.close_subtree(id, reason, now, &mut out.closed);
@@ -1046,9 +1763,14 @@ impl Overlays {
             .open
             .parents_first()
             .filter(|open| self.in_subtree(Within::popup(open.id), level));
+        let unmoved = at.key() == self.at_last_poll.key.as_deref();
         let in_surface = |open: &Open| match judged {
-            Inside::Told(in_surface) => in_surface(open.id),
-            Inside::Guessed => false,
+            Inside::Told(in_surface) => {
+                in_surface(open.id) || open.moved_from.iter().any(|from| in_surface(*from))
+            }
+            // A card that moved since the last poll still holds the focus that poll found in
+            // it, while focus stays there.
+            Inside::Guessed => unmoved && open.watch.had_focus && !open.moved_from.is_empty(),
         };
         let FocusAt::Element { key, part } = at else {
             return subtree
@@ -1058,15 +1780,22 @@ impl Overlays {
             Inside::Told(_) => false,
             Inside::Guessed => open.watch.observed.as_deref() == Some(key),
         };
+        // The host's answer covers all of a card, which has no part outside its surface: a key
+        // that only looks like one of its parts is the page's.
+        let parts_count = |open: &Open| match judged {
+            Inside::Told(_) => !self.cards.is_card(open.id),
+            Inside::Guessed => true,
+        };
         subtree.any(|open| {
             in_surface(open)
-                || open.owns(key, part)
+                || open.owns(key, part, parts_count(open))
                 || observed(open)
                 || (open.id != id && open.policy.is_modal())
         }) || self
             .sites
             .get(key)
             .is_some_and(|site| self.in_subtree(site.within, level))
+            || self.cards.is_trigger_of(key, id)
     }
 
     fn note_input(&mut self, level: Within) {
@@ -1104,7 +1833,7 @@ impl Overlays {
     }
 
     fn follow_triggers(&mut self) -> bool {
-        let moved: Vec<(PopupId, Option<PopupId>)> = self
+        let moves: Vec<(PopupId, Option<PopupId>)> = self
             .open
             .parents_first()
             .filter_map(|open| {
@@ -1113,10 +1842,7 @@ impl Overlays {
                 (parent != open.parent).then_some((open.id, parent))
             })
             .collect();
-        for (id, parent) in &moved {
-            self.open.move_under(*id, *parent);
-        }
-        !moved.is_empty()
+        self.open.reparent(&moves)
     }
 
     fn modals_taken_over_under(&self, parent: Option<PopupId>) -> Vec<PopupId> {
@@ -1130,31 +1856,86 @@ impl Overlays {
     }
 
     fn close_subtree(&mut self, id: PopupId, reason: CloseReason, now: f64, out: &mut Vec<Closed>) {
-        let Some(open) = self.open.get(id) else {
+        let closes = self.open.get(id).is_some_and(|open| {
+            let close = open.popup().apply(Input::Close(reason));
+            matches!(close, Some(Change::Closed { .. }))
+        });
+        if !closes {
             return;
+        }
+        self.close_descendants(id, now, out);
+        if self.retire(id, reason, out) {
+            self.open.leave(id);
+        }
+    }
+
+    /// Closes open popup `id` for `reason` once its descendants have closed, and reports it,
+    /// but leaves it in the tree for the caller to remove. Returns whether it closed.
+    fn retire(&mut self, id: PopupId, reason: CloseReason, out: &mut Vec<Closed>) -> bool {
+        let Some(open) = self.open.get(id) else {
+            return false;
         };
         let mut popup = open.popup();
         let Some(Change::Closed { opened_by, .. }) = popup.apply(Input::Close(reason)) else {
-            return;
+            return false;
         };
-        self.close_descendants(id, now, out);
         self.sessions.insert(id, popup.session());
-        self.leave(id);
+        self.forget(id, Some(reason));
         out.push(Closed {
             overlay: Overlay::Popup(id),
             opened_by,
             reason,
             plan: NO_MOVE,
         });
+        true
     }
 
-    fn leave(&mut self, id: PopupId) {
-        if self.open.get(id).is_some_and(|open| open.settled_by_poll) {
-            self.owed_polls.entry(id).or_insert(Owed::NoWindowPollYet);
-        }
+    fn leave(&mut self, id: PopupId, reason: Option<CloseReason>) {
+        self.forget(id, reason);
         self.open.leave(id);
     }
 
+    fn forget(&mut self, id: PopupId, reason: Option<CloseReason>) {
+        self.cancel_tab_on(Some(id));
+        let Some(open) = self.open.get(id) else {
+            return;
+        };
+        if open.settled_by_poll {
+            self.owed_polls.entry(id).or_insert(Owed::NoWindowPollYet);
+        }
+        // A widget closes its own popup for a key or its app's code, which hands focus back.
+        let target = reason.map_or(ReturnTarget::Trigger, |reason| {
+            open.policy
+                .return_plan(open.opened_by, reason, false)
+                .target
+        });
+        let on_trigger = (self.at_last_poll.key.as_deref())
+            .is_some_and(|key| key == id.0 || self.cards.is_trigger_of(key, id));
+        let gone = match (target, open.watch.had_focus) {
+            (ReturnTarget::ContinueTab(_), _) => Gone::TabbedOut,
+            (ReturnTarget::Trigger | ReturnTarget::UnlessMoved, true) => Gone::UnderFocus,
+            // Focus in the content of a card that closes with no plan goes to the trigger
+            // where the host's view hands it back as the content goes.
+            (ReturnTarget::None, true) if !on_trigger => Gone::UnderFocus,
+            (ReturnTarget::Trigger | ReturnTarget::UnlessMoved | ReturnTarget::None, _) => {
+                Gone::Unfocused
+            }
+        };
+        self.cards.closed(id, gone, &open.moved_from);
+    }
+
+    /// Cancels the Tab on its way from a hover card's trigger ([`Overlays::heard_tab`]): any
+    /// for `None`, else only one from `trigger`.
+    fn cancel_tab_on(&mut self, trigger: Option<PopupId>) {
+        if let Some(tab) = &mut self.tab_on
+            && trigger.is_none_or(|trigger| trigger == tab.trigger)
+        {
+            tab.cancelled = true;
+        }
+    }
+
+    /// Closes `id`'s open descendants, deepest first (`ParentClose`), with a tooltip inside
+    /// it. One pass over the open popups, however many close.
     fn close_descendants(&mut self, id: PopupId, now: f64, out: &mut Vec<Closed>) {
         let level = Within::popup(id);
         if self
@@ -1171,15 +1952,11 @@ impl Overlays {
         {
             self.tooltips.forget_pointer();
         }
-        let descendants: Vec<PopupId> = self
-            .open
-            .children_first()
-            .filter(|open| open.id != id && self.in_subtree(Within::popup(open.id), level))
-            .map(|open| open.id)
-            .collect();
-        for child in descendants {
-            self.close_subtree(child, CloseReason::ParentClose, now, out);
+        let descendants = self.open.descendants(id);
+        for &child in descendants.iter().rev() {
+            self.retire(child, CloseReason::ParentClose, out);
         }
+        self.open.leave_all(&descendants.into_iter().collect());
     }
 
     fn close_tooltip(&mut self, reason: CloseReason, now: f64, out: &mut Vec<Closed>) {
@@ -1203,10 +1980,12 @@ impl Overlays {
 }
 
 impl Open {
-    fn owns(&self, key: &str, part: Part<'_>) -> bool {
+    /// Whether focus on `key` is on this popup's trigger, or, where `parts` count, on a part
+    /// keyed under its scope.
+    fn owns(&self, key: &str, part: Part<'_>, parts: bool) -> bool {
         match part {
             Part::Edge(scope, _) | Part::Surface(scope) | Part::Content(scope) => {
-                scope == self.id.0
+                parts && scope == self.id.0
             }
             Part::Other => key == self.id.0,
         }
@@ -1215,7 +1994,10 @@ impl Open {
 
 impl Watch {
     fn observe(&mut self, at: FocusAt<'_>, ring: bool, moved: bool) -> bool {
-        let saw = moved && (self.saw_input || (self.pointer_over && !ring));
+        // Focus arriving without the ring while the pointer is over the surface came from a
+        // press there, unless the observer saw the press land outside.
+        let pressed_here = self.pointer_over && !ring && !self.pressed_outside;
+        let saw = moved && (self.saw_input || pressed_here);
         if moved {
             self.observed = at.key().filter(|_| saw).map(str::to_owned);
         }

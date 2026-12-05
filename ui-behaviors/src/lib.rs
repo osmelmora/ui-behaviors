@@ -1,7 +1,7 @@
 //! The app owns its rows ([`Collection`]); a widget stores only keys and re-reads the rows on
-//! every call, so data can change between calls with no notification. The one label a widget
-//! keeps is a combobox's chosen option's. Time comes in with each input as seconds on the
-//! renderer's clock.
+//! every call, so data can change between calls with no notification. The labels a widget
+//! keeps are a combobox's chosen option's and the values' of a multiple select or combobox. Time
+//! comes in with each input as seconds on the renderer's clock.
 //!
 //! # Example
 //!
@@ -59,15 +59,20 @@ mod collection;
 pub mod combobox;
 mod cursor;
 pub mod drag;
+pub mod drawer;
 mod effects;
 pub mod fuzzy;
 pub mod geometry;
 pub mod grid;
+mod hover;
+pub mod hover_card;
 mod input;
 pub mod input_history;
 pub mod listbox;
+mod many;
 pub mod menu;
 mod menu_tree;
+pub mod menubar;
 mod nav;
 pub mod number;
 pub mod number_input;
@@ -81,6 +86,7 @@ mod selection;
 pub mod slider;
 pub mod splitter;
 pub mod tabs;
+pub mod toast;
 mod token;
 pub mod toolbar;
 pub mod tooltip;
@@ -99,6 +105,7 @@ pub use grid::Grid;
 pub use input::{Direction, KeyName, KeyPress, KeyRelease, LayoutDirection, Mods, Navigation};
 pub use listbox::{Edge, Listbox};
 pub use menu::{Menu, MenuCollection, MenuItem};
+pub use menubar::Menubar;
 pub use nav::Disabled;
 pub use number_input::NumberInput;
 pub use overlay::{Overlays, PopupId, Within};
@@ -110,6 +117,7 @@ pub use selection::{Ordered, OutlineOrder, RangeOrder, RectangleError, Rectangul
 pub use slider::Slider;
 pub use splitter::Splitter;
 pub use tabs::Tabs;
+pub use toast::Toaster;
 pub use toolbar::Toolbar;
 pub use tree::{Outline, Tree};
 pub use typeahead::{TypeaheadPolicy, search};

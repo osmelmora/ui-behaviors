@@ -29,6 +29,11 @@ pub enum PopupKind {
     AlertDialog,
     /// A tooltip. Focus never moves into it or back.
     Tooltip,
+    /// A hover card: a preview the pointer or keyboard focus resting on its trigger opens
+    /// ([`hover_card`](crate::hover_card)). Non-modal, and it opens with focus where it is. Tab
+    /// flows from its trigger into it and out to what follows the trigger. Focus leaving it,
+    /// Escape, a press outside and the window losing focus close it.
+    HoverCard,
 }
 
 /// What the Escape key does to an open popup.
@@ -39,6 +44,10 @@ pub enum Escape {
     Ignore,
     /// Escape dismisses it, which the app may refuse ([`Input::Dismiss`]).
     Dismiss,
+    /// Escape dismisses it, which the app may refuse, when its own level hears the key: focus
+    /// is inside it. An Escape the page or a popup beneath it hears leaves it open, as for a
+    /// non-modal drawer ([`drawer::policy`](crate::drawer::policy)).
+    DismissFromInside,
 }
 
 /// What a press outside an open popup does.
@@ -123,7 +132,8 @@ pub enum OpeningKey {
     ContextMenu,
 }
 
-/// What opened a popup. It decides whether focus shows its ring, and for a menu or a select
+/// What opened a popup. It decides whether focus shows its ring, on the way in and on the way
+/// back to the trigger ([`PopupPolicy::return_plan`]), and for a menu or a select
 /// where focus lands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -135,9 +145,12 @@ pub enum Opener {
     Keyboard(OpeningKey),
     /// A pointer press on the trigger, or on a context menu's area.
     Press,
-    /// The pointer rested on the trigger (a tooltip's open delay ran out, or the group was warm).
+    /// The pointer rested on the trigger (a tooltip's or a hover card's open delay ran out, or
+    /// the tooltip group was warm).
     Hover,
-    /// The trigger took keyboard focus (a tooltip).
+    /// The trigger took keyboard focus (a tooltip, a hover card). Like a key's open, it shows
+    /// the ring on focus a key's close gives back, where the popup's policy gives focus back
+    /// ([`PopupPolicy::return_plan`]): a tooltip and a combobox give none back.
     Focus,
     /// The app opened it from its own code, such as a menu item that opens a dialog.
     Programmatic,
@@ -274,28 +287,35 @@ pub enum CloseReason {
     FocusOut,
     /// The window lost focus.
     WindowBlur,
-    /// The pointer left both the trigger and the popup (a hover-opened tooltip).
+    /// The pointer left both the trigger and the popup (a hover-opened tooltip or hover card).
     HoverLeave,
     /// Another popup took its place: a tooltip opening while this one shows, a modal opening
-    /// beside this one.
+    /// beside this one, a hover card the pointer opened while this one, which the pointer
+    /// opened too, shows.
     Takeover,
     /// Its parent popup closed; children close first, so their focus returns inside the parent.
     ParentClose,
     /// The view stopped building its trigger, and with it the popup: it closes and no focus
-    /// moves.
+    /// moves. A hover card closes for it too when the view builds its trigger for another card.
     TriggerGone,
     /// The app closed it from its own code, such as a dialog's Close button.
     Programmatic,
+    /// A drag dismissed it: a drawer released past its smallest snap point, or flung toward
+    /// its edge ([`drawer`](crate::drawer)).
+    Swipe,
     /// Its widget was disabled. A tooltip also hides for it when its trigger is gone or lost its
-    /// tooltip.
+    /// tooltip, and a hover card closes for it when the view builds its trigger with no card.
     Disabled,
 }
 
 impl CloseReason {
-    /// A user's attempt to dismiss, which the app may refuse ([`Input::Dismiss`]): Escape and an
-    /// outside press. Every other reason is the widget's or the app's own close.
+    /// A user's attempt to dismiss, which the app may refuse ([`Input::Dismiss`]): Escape, an
+    /// outside press and a swipe. Every other reason is the widget's or the app's own close.
     pub fn is_dismissal(self) -> bool {
-        matches!(self, CloseReason::Escape | CloseReason::OutsidePress(_))
+        matches!(
+            self,
+            CloseReason::Escape | CloseReason::OutsidePress(_) | CloseReason::Swipe
+        )
     }
 }
 
@@ -318,7 +338,8 @@ pub enum ReturnTarget {
 pub struct ReturnPlan {
     /// Where focus goes.
     pub target: ReturnTarget,
-    /// Show the focus ring: a key closed the popup, and Tab closed it or the keyboard opened it.
+    /// Show the focus ring: a key closed the popup, and Tab closed it or the keyboard opened it,
+    /// with a key ([`Opener::Keyboard`]) or by focusing the trigger ([`Opener::Focus`]).
     pub visible: bool,
 }
 
@@ -424,7 +445,7 @@ pub enum Change {
         by: Opener,
         /// Where focus goes, by the policy and `by`.
         focus: InitialFocus,
-        /// Show the focus ring: the keyboard opened it.
+        /// Show the focus ring: a key opened it ([`Opener::Keyboard`]).
         visible: bool,
     },
     /// It closed. [`PopupPolicy::return_plan`] says where focus goes.
@@ -482,6 +503,12 @@ impl PopupPolicy {
             PopupKind::Menu => list(FocusOnOpen::Menu),
             PopupKind::Select => list(FocusOnOpen::Select),
             PopupKind::Combobox | PopupKind::Tooltip => hint,
+            PopupKind::HoverCard => PopupPolicy::NonModal {
+                dismiss: dismiss(true, true),
+                tab: NonModalTab::Flow,
+                focus_on_open: FocusOnOpen::Fixed(InitialFocus::Keep),
+                focus_return: FocusReturn::ByReason,
+            },
             PopupKind::Popover => PopupPolicy::NonModal {
                 dismiss: dismiss(true, false),
                 tab: NonModalTab::Flow,
@@ -578,7 +605,10 @@ impl PopupPolicy {
     }
 
     /// Where focus goes, and with what ring, as a popup opened by `opened_by` closes for
-    /// `reason`, by a key when `closed_by_key`.
+    /// `reason`, by a key when `closed_by_key`. Focus going back to the trigger after a key
+    /// closed it shows its ring when the keyboard opened the popup: a key's open
+    /// ([`Opener::Keyboard`]) or keyboard focus on its trigger ([`Opener::Focus`]), for every
+    /// kind of popup.
     ///
     /// Tab always restores the trigger and continues from it, whatever `focus_return` says.
     /// For the other reasons `Never` and `Always` are flat, and `ByReason` returns to the trigger after Escape, a
@@ -600,6 +630,7 @@ impl PopupPolicy {
             (_, FocusReturn::Always) => ReturnTarget::Trigger,
             (
                 CloseReason::Escape
+                | CloseReason::Swipe
                 | CloseReason::TriggerPress
                 | CloseReason::OutsidePress(OutsideTarget::Blocked | OutsideTarget::NonFocusable),
                 FocusReturn::ByReason,
@@ -623,7 +654,7 @@ impl PopupPolicy {
             ReturnTarget::None => false,
             ReturnTarget::ContinueTab(_) => true,
             ReturnTarget::Trigger | ReturnTarget::UnlessMoved => {
-                matches!(opened_by, Opener::Keyboard(_))
+                matches!(opened_by, Opener::Keyboard(_) | Opener::Focus)
             }
         };
         ReturnPlan {
@@ -632,19 +663,25 @@ impl PopupPolicy {
         }
     }
 
+    pub(crate) fn escapes_from_beneath(self) -> bool {
+        self.escape() == Escape::Dismiss
+    }
+
+    fn escape(self) -> Escape {
+        let (PopupPolicy::Modal {
+            dismiss: ModalDismissPolicy { escape, .. },
+            ..
+        }
+        | PopupPolicy::NonModal {
+            dismiss: DismissPolicy { escape, .. },
+            ..
+        }) = self;
+        escape
+    }
+
     fn allows(self, reason: CloseReason) -> bool {
         match reason {
-            CloseReason::Escape => {
-                let (PopupPolicy::Modal {
-                    dismiss: ModalDismissPolicy { escape, .. },
-                    ..
-                }
-                | PopupPolicy::NonModal {
-                    dismiss: DismissPolicy { escape, .. },
-                    ..
-                }) = self;
-                escape == Escape::Dismiss
-            }
+            CloseReason::Escape => self.escape() != Escape::Ignore,
             CloseReason::Tab(_) => matches!(self.tab_mode(), TabMode::Close | TabMode::Flow),
             CloseReason::OutsidePress(_) => self.outside_press() != OutsidePress::Ignore,
             CloseReason::FocusOut => match self {
@@ -659,6 +696,7 @@ impl PopupPolicy {
             | CloseReason::ParentClose
             | CloseReason::TriggerGone
             | CloseReason::Programmatic
+            | CloseReason::Swipe
             | CloseReason::Disabled => true,
         }
     }

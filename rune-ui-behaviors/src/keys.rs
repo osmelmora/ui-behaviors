@@ -173,7 +173,7 @@ impl Keys {
     }
 
     pub(crate) fn popup(self) -> String {
-        format!("{}{SURFACE}", self.scope)
+        surface_of(self.scope)
     }
 
     pub(crate) fn stack(self) -> String {
@@ -182,6 +182,14 @@ impl Keys {
 
     pub(crate) fn row(self, id: &impl Display) -> String {
         format!("{}/row/{id}", self.scope)
+    }
+
+    pub(crate) fn chip(self, id: &impl Display) -> String {
+        format!("{}/chip/{id}", self.scope)
+    }
+
+    pub(crate) fn chip_remove(self, id: &impl Display) -> String {
+        format!("{}/chip-remove/{id}", self.scope)
     }
 
     pub(crate) fn group(self, header: &impl Display) -> String {
@@ -223,6 +231,16 @@ impl Keys {
     pub(crate) fn tick(self, n: u64) -> String {
         format!("{}/tick/{n}", self.scope)
     }
+}
+
+pub(crate) fn surface_of(scope: &str) -> String {
+    format!("{scope}{SURFACE}")
+}
+
+/// One element holds a hover card wherever it shows, so a surface that unmounts as the card
+/// moves to another trigger hands focus to the new surface, not to the trigger it left.
+pub(crate) fn hover_card(card: &str) -> String {
+    format!("ui-behaviors/hover-card/{card}")
 }
 
 /// Rune names an unkeyed element `#n`, its index among its siblings, so two of them under

@@ -10,8 +10,11 @@
 
 mod accordion;
 mod combobox;
+mod drawer;
 mod grid;
+mod hover_card;
 mod listbox;
+mod menubar;
 mod menus;
 mod number_input;
 mod overlay;
@@ -20,15 +23,20 @@ mod radio;
 mod slider;
 mod splitter;
 mod tabs;
+mod toaster;
 mod toolbar;
 mod tree;
 
 pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
 pub use combobox::{
     AsyncComboboxPattern, ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase,
+    MultipleCombobox,
 };
+pub use drawer::{DrawerEdge, DrawerPattern};
 pub use grid::{ExpectedCell, ExpectedGridSelection, GridPattern};
+pub use hover_card::HoverCardPattern;
 pub use listbox::{FocusModel, ListboxPattern, TypeaheadStep};
+pub use menubar::{ExpectedBarItem, MenubarPattern};
 pub use menus::{ContextMenuPattern, SubmenuPattern};
 pub use number_input::NumberInputPattern;
 pub use overlay::{
@@ -43,6 +51,7 @@ pub use splitter::{ExpectedHandle, ExpectedPane, SplitterPattern};
 pub use tabs::{
     AppSelect, ExpectedActivation, ExpectedOrientation, ExpectedPanel, ExpectedTab, TabsPattern,
 };
+pub use toaster::{ExpectedToast, ExpectedToastButton, ToasterPattern};
 pub use toolbar::{ExpectedDisabledItems, ExpectedToolbarItem, ToolbarPattern};
 pub use tree::{
     AppCollapse, CheckboxMarks, CheckboxTreePattern, ExpectedTreeItem, ExpectedTreeSelection,
@@ -118,10 +127,34 @@ pub enum Pattern {
     /// An alert dialog: a dialog that no outside press closes and that opens on its cancel
     /// action. It ends as `Dialog` does.
     AlertDialog(DialogPattern),
+    /// A modal drawer, by vercel's drawer specs: every `Dialog` check, then its own steps.
+    /// Enter opens it at its first snap point. The handle's arrows along the axis step out and
+    /// back without wrapping, Home and End go to the ends, and Space and Enter go to the next
+    /// larger snap point and wrap. A short drag snaps back, a slow drag settles on the nearest
+    /// snap point, a drag across the axis moves nothing even while the pointer is down, and a
+    /// swipe the app refuses comes back. Closed at its largest snap point, it opens again at
+    /// its first. A short fast flick, a flick whose projection falls short of the edge, and a
+    /// slow drag past half its smallest snap point dismiss it. It runs the `Dialog` checks
+    /// waiting for the drawer's spring, so a fixture whose Tab stops its first snap point
+    /// leaves unshown passes too. After every step: one modal `dialog` named by its title and
+    /// described by its description, how much of it shows from its edge, the handle a `button`
+    /// with its name controlling the drawer, the snap point changes and refused dismissals the
+    /// app heard, and focus with its ring, or once closed the trigger and focus on it.
+    Drawer(Box<DrawerPattern>),
     /// A tooltip on hover and keyboard focus, with the warm group and a second trigger. It
     /// ends in `UnsupportedSemantics` listing `TooltipReadOnce`, which no headless run can
     /// verify.
     Tooltip(TooltipPattern),
+    /// A hover card shared by two links, by vercel's hover card specs: the pointer and keyboard
+    /// focus opening it after its delay and a press not, the pointer crossing the gap to it,
+    /// its close delay, the open card moving to the other link at once for the pointer and for
+    /// keyboard focus, Tab into it, through it and on past its link, Shift-Tab back, Escape on
+    /// the link and inside it, keyboard focus keeping a card the pointer opened and focus in it
+    /// keeping it, a press outside going through and closing it, and the window losing focus.
+    /// After every step, key release and pointer release: each link's role and name and no
+    /// `hasPopup`, `controls`, description or expanded state, which card content is in the tree
+    /// and that it sits below the link it shows from, and focus with its ring.
+    HoverCard(HoverCardPattern),
     /// A select inside a dialog: two modals, one level of Escape each, Tab moving on inside
     /// the dialog, both closing in one commit, the dialog staying in the tree under the open
     /// list, and the select's `hasPopup` and, while open, its `expanded` and `controls`.
@@ -132,6 +165,15 @@ pub enum Pattern {
     /// the trigger's `expanded` and `controls` while open, and the item owning its open
     /// submenu. Left to right or right to left.
     Submenu(SubmenuPattern),
+    /// A menubar of items that open menus, by the APG menubar pattern and vercel's menubar
+    /// specs, horizontal or vertical, left to right or right to left, wrapping or not: one Tab
+    /// stop on the item used last, the arrows along the bar, Home, End and typed text, disabled
+    /// items focused and opening nothing, each item's menu checked as `MenuButton` checks one,
+    /// the arrows in an open menu moving to the next or previous item's menu, a submenu inside
+    /// one, the pointer switching menus and a crossing toward the open menu. Every item's role,
+    /// name, place, disabled and expanded state, the open menus, and focus with its ring are read
+    /// after every step, and the Tab stop after every step that leaves the bar closed.
+    Menubar(Box<MenubarPattern>),
     /// A context menu over an area: a right-click and the keyboard open it, hiding what's
     /// outside it, Escape gives focus back, a right-click over it does nothing, and one
     /// elsewhere follows Rune's rule for the platform: it closes the menu, and on Windows
@@ -142,7 +184,8 @@ pub enum Pattern {
     /// moves no focus closing the list, a press on the text opening it, composition, and,
     /// where the fixture has them, inline completion, a virtual list and a dialog around it,
     /// and the field as the combobox, with its `hasPopup`, its `autoComplete` (`list`, or
-    /// `both` with inline completion) and, while open, its `controls`.
+    /// `both` with inline completion) and, while open, its `controls`. A multiple combobox
+    /// toggles instead of committing, and its chips are checked as [`MultipleCombobox`] says.
     Combobox(Box<ComboboxPattern>),
     /// An editable combobox whose options the app loads for the typed text: every check of
     /// `Combobox`, each read waiting for the loads to land, with the list's status and empty
@@ -248,6 +291,17 @@ pub enum Pattern {
     /// size each change says, and the keys it passes on, with every cell read after every press
     /// and release.
     Grid(Box<GridPattern>),
+    /// A toaster's region and its toasts, after every frame: the region a `region` landmark
+    /// named and advertising F6 while it holds toasts, and nothing while empty, at most the
+    /// most toasts that show, each a focusable `list-item` named by its title and described by
+    /// its description, with its buttons named. What a reader hears and how: each toast once
+    /// as it shows, title then description with one sentence stop, assertive for an error, two
+    /// shown together read once newest first, and one shown again after a newer closed not read
+    /// again. When each closes on its own, and its time held by the pointer, by focus, by a
+    /// hidden window and by an inactive window, going on with the time left. The action and
+    /// close buttons, Escape on a dismissible toast and on one that isn't, F6 into the toasts,
+    /// and where focus goes when a focused toast closes.
+    Toaster(Box<ToasterPattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -326,9 +380,12 @@ pub fn check_pattern<S: 'static>(
         Pattern::Popover(p) => overlay::check_popover(rt, &p),
         Pattern::Dialog(p) => overlay::check_dialog(rt, &p, false),
         Pattern::AlertDialog(p) => overlay::check_dialog(rt, &p, true),
+        Pattern::Drawer(p) => drawer::check(rt, &p),
         Pattern::Tooltip(p) => overlay::check_tooltip(rt, &p),
+        Pattern::HoverCard(p) => hover_card::check(rt, &p),
         Pattern::SelectInDialog(p) => overlay::check_select_in_dialog(rt, &p),
         Pattern::Submenu(p) => menus::check_submenu(rt, &p),
+        Pattern::Menubar(p) => menubar::check(rt, &p),
         Pattern::ContextMenu(p) => menus::check_context_menu(rt, &p),
         Pattern::Combobox(p) => combobox::check(rt, &p),
         Pattern::AsyncCombobox(p) => combobox::check_loads(rt, &p),
@@ -342,6 +399,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::RadioGroup(p) => radio::check(rt, &p),
         Pattern::NumberInput(p) => number_input::check(rt, &p),
         Pattern::Grid(p) => grid::check(rt, &p),
+        Pattern::Toaster(p) => toaster::check(rt, &p),
     }
 }
 
@@ -349,6 +407,9 @@ const FRAME: f64 = 1.0 / 60.0;
 const SETTLE_FRAMES: usize = 12;
 /// Longer than the one-second pause after which Rune core and `ui-behaviors` start a new query.
 const PAUSE: f64 = 1.5;
+/// A crossing's triangle runs this far past the ends of the menu it heads for, as
+/// `ui_behaviors::safe_area::EDGE_PAD`.
+const EDGE_PAD: f32 = 8.0;
 
 const LISTBOX: &str = "list-box";
 const OPTION: &str = "list-box-option";

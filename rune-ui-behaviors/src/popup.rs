@@ -194,19 +194,28 @@ pub(crate) fn carry_effects<T>(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ReturnTo {
-    Trigger(&'static str),
+pub(crate) enum ReturnTo<'a> {
+    Trigger(&'a str),
     ModalRestores,
 }
 
-pub(crate) fn carry_return(tx: &mut Tx, to: ReturnTo, policy: PopupPolicy, change: Option<Change>) {
+pub(crate) fn carry_return(
+    tx: &mut Tx,
+    to: ReturnTo<'_>,
+    policy: PopupPolicy,
+    change: Option<Change>,
+) {
     let Some(Change::Closed { opened_by, reason }) = change else {
         return;
     };
     carry_plan(tx, to, policy.return_plan(opened_by, reason, tx.by_keys()));
 }
 
-fn carry_plan(tx: &mut Tx, to: ReturnTo, ReturnPlan { target, visible }: ReturnPlan) {
+pub(crate) fn carry_plan(
+    tx: &mut Tx,
+    to: ReturnTo<'_>,
+    ReturnPlan { target, visible }: ReturnPlan,
+) {
     match (target, to) {
         (ReturnTarget::None, _)
         | (ReturnTarget::Trigger | ReturnTarget::UnlessMoved, ReturnTo::ModalRestores) => {}
@@ -287,7 +296,8 @@ pub(crate) fn carry_polled(tx: &mut Tx, polled: Polled) -> bool {
             }
         }
     }
-    if polled.shown.is_some_and(|shown| shown.instant) {
+    // Rune would fade each element of a moved card's new content in.
+    if polled.card_moved || polled.shown.is_some_and(|shown| shown.instant) {
         tx.instant();
     }
     if let Some(due) = polled.wake {
@@ -334,6 +344,45 @@ pub(crate) fn edge(keys: Keys, edge: Edge) -> El {
         .size(1.0, 1.0)
         .a11y_hidden();
     crate::layer::polls_when_focus_moves(stop)
+}
+
+pub(crate) fn flow_surface(surface: El, keys: Keys, body: El, returns_to: &str) -> El {
+    // Rune's own Tab would leave a root-mounted popup for the wrong place, so both ways out
+    // pass an edge stop the window's poll knows.
+    surface
+        .focus_return(returns_to)
+        .child(edge(keys, Edge::Start))
+        .child(body)
+        .child(edge(keys, Edge::End))
+}
+
+pub(crate) fn flow_trigger_tab<S>(
+    spot: Spot<S>,
+    keys: Keys,
+    s: &mut S,
+    ev: &KeyEvent,
+    tx: &mut Tx,
+    shift_tab: impl FnOnce(&mut S, &mut Tx) -> bool,
+) -> bool {
+    let Spot { window, id, .. } = spot;
+    if ev.key != Key::Tab || !(window.read)(s).is_open(id) {
+        return false;
+    }
+    if ev.mods.shift {
+        // From a level's first stop Rune wraps Shift-Tab to the last one in tree order, the
+        // popup's end edge, which reads as Tab leaving it forward. A popup that closes here
+        // first lets the replayed key walk a tree without it. One that lets the key through
+        // leaves the wrap to the window's poll, which reads focus going straight from the
+        // trigger to the end edge as Shift-Tab.
+        return shift_tab(s, tx);
+    }
+    (window.write)(s).entering(id, tx.clock());
+    tx.focus(keys.edge(Edge::Start), true);
+    tx.send_key(KeyEvent {
+        key: Key::Tab,
+        mods: ev.mods,
+    });
+    true
 }
 
 /// Whether `ev` is a plain Return, not a repeat. Rune presses a focused button on Space only

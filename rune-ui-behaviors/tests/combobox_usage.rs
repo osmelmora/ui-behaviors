@@ -6,6 +6,8 @@ use rune::accesskit::{Action as Ak, ActionData};
 use rune::{Ime, Key, KeyEvent, Mods, Runtime};
 use rune_ui_behaviors::ComboboxState;
 use ui_behaviors::combobox::{Action, Combobox as Machine, Config, Filter, InvalidValue, Value};
+use ui_behaviors::overlay::{PopupId, Within};
+use ui_behaviors::popup::CloseReason;
 
 const STRICT: Config = Config {
     allow_custom_value: false,
@@ -1308,7 +1310,7 @@ fn an_app_that_filters_its_own_rows_does_it_before_they_are_read() {
 }
 
 #[test]
-fn a_value_the_app_sets_wins_over_text_typed_in_the_same_frame() {
+fn a_value_the_app_sets_keeps_text_typed_in_the_same_frame() {
     let mut rt = focused_in(STRICT, Value::Empty);
     queue_text(&mut rt, "b");
     rt.frame(FRAME);
@@ -1317,11 +1319,19 @@ fn a_value_the_app_sets_wins_over_text_typed_in_the_same_frame() {
         assert_eq!(set, Ok(()));
     });
     frames(&mut rt, 4);
-    assert_eq!(shown(&rt, "fruit"), "Cherry");
-    assert!(
-        !is_open(&rt, "fruit"),
-        "the typed character opens nothing afterwards"
+    assert_eq!(
+        shown(&rt, "fruit"),
+        "b",
+        "what the user typed stays, as vercel's"
     );
+    assert_eq!(rt.state.fruit.filter_query(), "b");
+    assert_eq!(
+        options(&rt, "fruit"),
+        ["Banana", "Blueberry"],
+        "the typed character opens the list it filters"
+    );
+    plain(&mut rt, Key::Escape);
+    assert_eq!(shown(&rt, "fruit"), "Cherry");
     assert!(rt.state.log.is_empty());
 }
 
@@ -1334,12 +1344,27 @@ fn the_app_sets_the_value_and_dispatches_actions() {
         assert_eq!(set, Ok(()));
     });
     frames(&mut rt, 3);
-    assert_eq!(shown(&rt, "fruit"), "Cherry");
+    assert_eq!(
+        shown(&rt, "fruit"),
+        "b",
+        "what the user typed stays, as vercel's"
+    );
+    assert_eq!(
+        options(&rt, "fruit"),
+        ["Banana", "Blueberry"],
+        "and filters"
+    );
+    plain(&mut rt, Key::Escape);
+    assert_eq!(
+        shown(&rt, "fruit"),
+        "Cherry",
+        "a close shows the value the app set"
+    );
     assert!(
         rt.state.log.is_empty(),
         "the app is not told of its own change"
     );
-    assert_eq!(options(&rt, "fruit").len(), 5, "what was typed is dropped");
+    key(&mut rt, Key::Down, ALT);
     assert_eq!(selected(&rt, "fruit"), ["Cherry"]);
 
     rt.update(|s, tx| {
@@ -1394,6 +1419,149 @@ fn the_app_sets_the_value_and_dispatches_actions() {
         ["empty"],
         "a clear the app dispatches is the user's"
     );
+}
+
+#[test]
+fn a_value_the_app_sets_while_an_input_method_composes_keeps_the_composition() {
+    for multiple in [false, true] {
+        for set_values in [false, true] {
+            for committed in [true, false] {
+                let case = format!(
+                    "multiple: {multiple}, set_values: {set_values}, committed: {committed}"
+                );
+                let mut app = app(STRICT, Value::Empty);
+                if multiple {
+                    let machine = Machine::multiple(&app.fruits, [], None, Config::default());
+                    app.fruit = ComboboxState::new(machine);
+                }
+                let mut rt = runtime(app);
+                focus(&mut rt, "fruit");
+                ime(&mut rt, preedit("b"));
+                rt.update(|s, tx| match set_values {
+                    true => fruit().set_values(s, ["Cherry"], tx).unwrap(),
+                    false => fruit().set_value(s, Value::Option("Cherry"), tx).unwrap(),
+                });
+                settle(&mut rt);
+                assert!(!is_open(&rt, "fruit"), "{case}: a preedit is no text yet");
+                match committed {
+                    true => ime(&mut rt, Ime::Commit("b".into())),
+                    false => ime(&mut rt, preedit("")),
+                }
+                settle(&mut rt);
+                let values: Vec<_> = rt.state.fruit.values().copied().collect();
+                assert_eq!(values, ["Cherry"], "{case}");
+                if committed {
+                    assert_eq!(shown(&rt, "fruit"), "b", "{case}: as vercel's");
+                    assert_eq!(rt.state.fruit.filter_query(), "b", "{case}");
+                    assert_eq!(options(&rt, "fruit"), ["Banana", "Blueberry"], "{case}");
+                } else {
+                    let value_text = if multiple { "" } else { "Cherry" };
+                    assert_eq!(shown(&rt, "fruit"), value_text, "{case}: nothing typed");
+                    assert_eq!(rt.state.fruit.filter_query(), "", "{case}");
+                    assert!(!is_open(&rt, "fruit"), "{case}");
+                }
+                assert!(rt.state.log.is_empty(), "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_commit_right_after_an_emptied_preedit_is_all_the_field_holds() {
+    for multiple in [false, true] {
+        for set_values in [false, true] {
+            for committed in ["b", "Cherry"] {
+                let case = format!(
+                    "multiple: {multiple}, set_values: {set_values}, committed: {committed}"
+                );
+                let mut app = app(STRICT, Value::Empty);
+                if multiple {
+                    let machine = Machine::multiple(&app.fruits, [], None, Config::default());
+                    app.fruit = ComboboxState::new(machine);
+                }
+                let mut rt = runtime(app);
+                focus(&mut rt, "fruit");
+                ime(&mut rt, preedit(committed));
+                rt.update(|s, tx| match set_values {
+                    true => fruit().set_values(s, ["Cherry"], tx).unwrap(),
+                    false => fruit().set_value(s, Value::Option("Cherry"), tx).unwrap(),
+                });
+                settle(&mut rt);
+                // winit on macOS and Windows empties the preedit right before each commit.
+                rt.ime(preedit(""));
+                rt.ime(Ime::Commit(committed.into()));
+                rt.frame(FRAME);
+                settle(&mut rt);
+                let values: Vec<_> = rt.state.fruit.values().copied().collect();
+                assert_eq!(values, ["Cherry"], "{case}");
+                assert_eq!(shown(&rt, "fruit"), committed, "{case}");
+                assert_eq!(rt.state.fruit.filter_query(), committed, "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_composition_that_ends_with_no_text_shows_the_value_set_during_it_by_the_next_frame() {
+    for set_values in [false, true] {
+        let mut rt = focused_in(STRICT, Value::Empty);
+        ime(&mut rt, preedit("b"));
+        rt.update(|s, tx| match set_values {
+            true => fruit().set_values(s, ["Cherry"], tx).unwrap(),
+            false => fruit().set_value(s, Value::Option("Cherry"), tx).unwrap(),
+        });
+        settle(&mut rt);
+        assert_eq!(
+            shown(&rt, "fruit"),
+            "b",
+            "set_values: {set_values}: the composition stays"
+        );
+        resting(&mut rt, |rt| rt.ime(preedit("")));
+        assert_eq!(
+            shown(&rt, "fruit"),
+            "Cherry",
+            "set_values: {set_values}: a resting window draws the frame that shows it"
+        );
+        settle(&mut rt);
+        assert_eq!(shown(&rt, "fruit"), "Cherry", "set_values: {set_values}");
+        assert_eq!(
+            rt.state.fruit.filter_query(),
+            "",
+            "set_values: {set_values}"
+        );
+        assert!(!is_open(&rt, "fruit"), "set_values: {set_values}");
+        assert!(rt.state.log.is_empty(), "set_values: {set_values}");
+    }
+}
+
+#[test]
+fn a_value_the_app_sets_after_a_close_it_never_saw_follows_that_close() {
+    for (set, shows) in [
+        (Value::Custom("Durian".into()), "Durian"),
+        (Value::Option("Apple"), "Apple"),
+    ] {
+        let mut rt = focused_in(CUSTOM, Value::Empty);
+        type_text(&mut rt, "Durian");
+        assert!(is_open(&rt, "fruit"));
+        let value = set.clone();
+        rt.update(move |s, tx| {
+            let id = PopupId("fruit");
+            let mut popup = s.overlays.popup(id, Machine::<&str>::policy());
+            let close = ui_behaviors::popup::Input::Close(CloseReason::Programmatic);
+            assert!(popup.apply(close).is_some());
+            s.overlays.commit(id, Within::PAGE, popup, tx.clock());
+            fruit().set_value(s, value, tx).unwrap();
+        });
+        settle(&mut rt);
+        assert_eq!(
+            rt.state.log,
+            ["custom:Durian"],
+            "the close kept the typed text, the user's change, and came first"
+        );
+        assert_eq!(rt.state.fruit.value(), set.as_ref());
+        assert_eq!(shown(&rt, "fruit"), shows);
+        assert!(!is_open(&rt, "fruit"));
+    }
 }
 
 #[test]
