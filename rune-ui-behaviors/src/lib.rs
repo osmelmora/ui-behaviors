@@ -25,6 +25,8 @@
 //! - [`HoverCard`]: a preview beside a trigger, such as a link, that the pointer or keyboard
 //!   focus resting on the trigger opens. Tab reaches its content, and several triggers can
 //!   share one card.
+//! - [`NavigationMenu`]: a site's navigation, a bar of links and triggers whose panels of links
+//!   the pointer or a press opens, one at a time.
 //! - [`Tabs`]: a strip of tabs and the selected tab's panel. Every tab is mounted and takes
 //!   real focus; `ui-behaviors` owns every key, through a handler on each tab, in both activation
 //!   modes. A page-level widget: it needs no [`Layer`], only the window's layout direction.
@@ -191,6 +193,7 @@ mod menu;
 mod menubar;
 mod messages;
 mod native;
+mod navigation_menu;
 mod number_input;
 mod popover;
 mod popup;
@@ -220,6 +223,7 @@ pub use lens::Lens;
 pub use menu::{MenuButton, MenuItemView};
 pub use menubar::{Menubar, MenubarItemView};
 pub use native::{NativeListbox, NativeState};
+pub use navigation_menu::{NavItem, NavItemView, NavLink, NavPanel, NavTrigger, NavigationMenu};
 pub use number_input::{NumberInput, NumberInputParts, NumberInputState};
 pub use popover::Popover;
 pub use popup::{Placement, TriggerView};

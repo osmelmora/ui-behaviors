@@ -393,11 +393,10 @@ where
         };
         let region = (self.region)(s, &region_view)
             .key(keys.owner())
-            .raise()
             .on_hover_change(self.wiring.pauser(Pause::Hover))
             .on_focus_within_change(self.wiring.focus_watch())
             .children((!shown.is_empty()).then_some(list));
-        layer.overlay(match shown.is_empty() {
+        layer.overlay_on_top(match shown.is_empty() {
             true => region,
             false => region
                 .role("region")

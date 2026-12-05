@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 use crate::Direction;
 use crate::hover::Held;
 use crate::hover_card::{CardTrigger, Due, Gone, HandOver, HoverCards, Left};
+use crate::navigation_menu::{Act, Bar, NavMenus, NavPointer};
 use crate::popup::{
     Change, CloseReason, Input, Opener, OutsidePress, OutsideTarget, Phase, Popup, PopupKind,
     PopupPolicy, ReturnPlan, ReturnTarget, Session, TabMode,
@@ -249,6 +250,7 @@ pub struct Overlays {
     sites: HashMap<&'static str, Site>,
     tooltips: TooltipGroup,
     cards: HoverCards,
+    navs: NavMenus,
     tab_on: Option<TabOn>,
     at_last_poll: FocusAtLastPoll,
     health: Health,
@@ -495,6 +497,8 @@ struct Watch {
     observed: Option<String>,
     /// Its observer saw a press land outside it since the last poll.
     pressed_outside: bool,
+    /// A poll has judged it since it opened.
+    polled: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -727,13 +731,14 @@ impl Overlays {
         self.sites.get(key).copied()
     }
 
-    /// The earliest timer due, on the clock `poll` gets: the tooltips', the hover cards', and
-    /// each open popup's own ([`Overlays::tick_at`]).
+    /// The earliest timer due, on the clock `poll` gets: the tooltips', the hover cards', the
+    /// navigation menus', and each open popup's own ([`Overlays::tick_at`]).
     pub fn next_wake(&self) -> Option<f64> {
         let ticks = self.open.parents_first().filter_map(|open| open.tick.due);
         ticks
             .chain(self.tooltips.next_wake())
             .chain(self.cards.next_wake())
+            .chain(self.navs.next_wake())
             .min_by(f64::total_cmp)
     }
 
@@ -869,6 +874,130 @@ impl Overlays {
         self.show_card(spot, by, FocusSeen::NotPolled, now, &mut closed) != CardShown::Kept
     }
 
+    /// The view built these navigation menus' bars, and no others: the frame's whole table,
+    /// which replaces the last one. The host reports each trigger as a [`Site`] too
+    /// ([`Overlays::set_sites`]), which gives its level, and reports both tables in that order.
+    ///
+    /// - A panel open from a trigger that no bar holds now closes (`TriggerGone`), and one open
+    ///   from a trigger now disabled closes (`Disabled`).
+    /// - A bar that holds more than one open panel, as when the app moved an open trigger to
+    ///   another bar, keeps the one that opened last. The others close (`Takeover`).
+    /// - The pointer's wait on a trigger that no longer opens is dropped.
+    ///
+    /// Returns whether state the view reads changed. O(items + panels that close × open
+    /// popups).
+    pub fn set_navigation_menus(&mut self, bars: impl IntoIterator<Item = Bar>, now: f64) -> bool {
+        self.health.input(now);
+        let gone = self.navs.set_bars(bars);
+        let mut closed = Vec::new();
+        for (id, reason) in gone {
+            self.close_subtree(id, reason, now, &mut closed);
+        }
+        for id in self.older_panels_per_bar() {
+            self.close_subtree(id, CloseReason::Takeover, now, &mut closed);
+        }
+        !closed.is_empty()
+    }
+
+    /// The key of the trigger whose panel shows in navigation menu `menu`, `None` while every
+    /// panel of it is closed. O(items).
+    pub fn navigation_menu(&self, menu: &str) -> Option<&'static str> {
+        self.nav_open(menu).map(|(trigger, _)| trigger)
+    }
+
+    /// The navigation menu whose bar holds the trigger keyed `trigger`, as the last
+    /// [`Overlays::set_navigation_menus`] has it. O(1).
+    pub fn navigation_menu_of(&self, trigger: &str) -> Option<&'static str> {
+        self.navs.menu_of(trigger)
+    }
+
+    /// The pointer's input over navigation menu `menu` ([`NavPointer`]), as
+    /// [`navigation_menu`](crate::navigation_menu) says:
+    ///
+    /// - Arriving on a trigger while every panel is closed starts its open delay, which leaving
+    ///   it drops. Within [`WARM_FOR`](crate::navigation_menu::WARM_FOR) of a close it opens
+    ///   the panel at once.
+    /// - Arriving on another trigger while a panel shows switches to its panel at once: the
+    ///   panel that showed closes (`Takeover`) with the popups open in it (`ParentClose`), and
+    ///   the next opens. A pointer crossing it on its way to the panel switches nothing while
+    ///   the safe area holds it, nor while it rests on it short of
+    ///   [`REST`](crate::navigation_menu::REST), unless it moves along the bar.
+    /// - Leaving the triggers and the panel of a panel the pointer opened starts its close
+    ///   delay. Arriving on a trigger or entering the panel again keeps the panel.
+    ///
+    /// The panel counts as under the pointer for `poll`'s focus rule, as
+    /// [`Overlays::pointer_over`] says. Returns whether state the view reads changed; re-arm
+    /// the wake from [`Overlays::next_wake`]. O(items + open popups), however many popups the
+    /// switch closes.
+    pub fn navigation_pointer(&mut self, menu: &str, input: NavPointer, now: f64) -> bool {
+        self.health.input(now);
+        let open = self.nav_open(menu);
+        if let (NavPointer::Panel(inside), Some((trigger, _))) = (input, open)
+            && let Some(open) = self.open.get_mut(PopupId(trigger))
+        {
+            open.watch.pointer_over = inside;
+        }
+        let within = match input {
+            NavPointer::Over { item, .. } => self.site(item).map_or(Within::PAGE, |s| s.within),
+            _ => Within::PAGE,
+        };
+        let open = open.map(|(trigger, _)| trigger);
+        let act = self.navs.pointer(menu, input, within, open, now);
+        let mut closed = Vec::new();
+        act.is_some_and(|act| self.nav_act(act, now, &mut closed))
+    }
+
+    /// A press on navigation menu trigger `trigger`, by the pointer ([`Opener::Press`]) or by
+    /// Enter or Space ([`Opener::Keyboard`]).
+    ///
+    /// - On a closed trigger it opens the panel at the level of the trigger's [`Site`],
+    ///   switching from another panel of its menu at once (`Takeover`).
+    /// - On the open trigger it closes the panel (`TriggerPress`), its open descendants first
+    ///   (`ParentClose`). A pointer press on a panel the pointer opened keeps it instead, and
+    ///   the pointer no longer closes it.
+    ///
+    /// Returns the change of `trigger`'s panel, for the host to carry out its focus: `None`
+    /// when it stays, or when the trigger opens nothing (disabled, hidden, or in no bar).
+    /// O(items + open popups).
+    pub fn press_navigation(
+        &mut self,
+        trigger: &'static str,
+        by: Opener,
+        now: f64,
+    ) -> Option<Change> {
+        self.health.input(now);
+        let menu = self.navs.menu_of(trigger)?;
+        let id = PopupId(trigger);
+        match self.nav_open(menu) {
+            Some((open, Opener::Hover)) if open == trigger && by == Opener::Press => {
+                self.take_from_pointer(trigger, by);
+                None
+            }
+            Some((open, _)) if open == trigger => {
+                let policy = PopupPolicy::preset(PopupKind::NavigationMenu);
+                let mut popup = self.popup(id, policy);
+                let change = popup.apply(Input::Close(CloseReason::TriggerPress));
+                let _ = self.commit(id, Within::PAGE, popup, now);
+                change
+            }
+            _ => self.show_nav(trigger, by, now, &mut Vec::new()),
+        }
+    }
+
+    /// Opens navigation menu trigger `trigger`'s panel by `by`, a key's open
+    /// ([`Opener::Keyboard`]) or the app's ([`Opener::Programmatic`]), at the level of the
+    /// trigger's [`Site`], switching from another panel of its menu at once (`Takeover`). The
+    /// panel of the trigger already open stays, and the pointer no longer closes it. Ignored for
+    /// a trigger that opens nothing. Returns whether a panel opened. O(items + open popups).
+    pub fn open_navigation(&mut self, trigger: &'static str, by: Opener, now: f64) -> bool {
+        self.health.input(now);
+        if self.is_open(PopupId(trigger)) {
+            self.take_from_pointer(trigger, by);
+            return false;
+        }
+        self.show_nav(trigger, by, now, &mut Vec::new()).is_some()
+    }
+
     /// Open popup `id`'s widget has a timer of its own due at `due`, or none. `poll` wakes
     /// for it and, once it is due, rings it: [`Overlays::ticks`] goes up by one, `poll`
     /// reports a change, and the widget's view answers. The last call wins, so a widget
@@ -971,7 +1100,7 @@ impl Overlays {
             (Some(_), Phase::Closed) => {
                 self.note_input(Within::popup(id));
                 self.close_descendants(id, now, &mut closed);
-                self.leave(id, None);
+                self.leave(id, None, now);
             }
             (None, Phase::Closed) => {}
         }
@@ -1245,8 +1374,10 @@ impl Overlays {
     ///    move) when focus was inside it at the last poll and isn't now. So a popup opened
     ///    without focus moving in stays until focus has been inside once. Inside is:
     ///    - **owned:** its trigger, surface, edges and content keyed under it, a library
-    ///      trigger built within it ([`Overlays::set_sites`]), or anything inside an open
-    ///      descendant, which is everything while a modal descendant is open. With the host's
+    ///      trigger built within it ([`Overlays::set_sites`]), the top-level items of a
+    ///      navigation menu's bar for the panel of one of its triggers
+    ///      ([`Overlays::set_navigation_menus`]), or anything inside an open descendant, which
+    ///      is everything while a modal descendant is open. With the host's
     ///      answers ([`Overlays::poll_within`]), a hover card owns no part by its key, only its
     ///      triggers. A hover card that moved to another trigger since the last poll still
     ///      holds the focus that poll found in it while focus stays there, or with the host's
@@ -1264,8 +1395,12 @@ impl Overlays {
     ///    can't name ([`FocusAt::Unkeyed`]), wherever it is: nothing tells it from the same
     ///    name elsewhere, and a verdict kept for it would hold on the page too.
     ///
-    ///    A hover card whose observer saw a press land outside it is left to rule 3, so it
-    ///    closes for the press, as vercel's does, whatever the press did to focus.
+    ///    A navigation menu's panel also closes when focus moves to an element outside it after
+    ///    a poll found it open, though focus was never inside, as vercel's does.
+    ///
+    ///    A hover card or a navigation menu's panel whose observer saw a press land outside it is
+    ///    left to rule 3, so it closes for the press, as vercel's does, whatever the press did to
+    ///    focus.
     /// 3. **Outside press.** A non-modal popup that dismisses on an outside press closes
     ///    (`OutsidePress`) when its observer saw a press land outside it since the last poll
     ///    ([`Overlays::press_seen`]), and focus leaving it didn't close it first. That
@@ -1304,6 +1439,9 @@ impl Overlays {
     ///    pointer's wait for it, and one that closes or that the app opens or moves
     ///    ([`Overlays::open_card`]) drops keyboard focus's too. A focus wait the pointer's open
     ///    or move left running moves the card to its trigger once it runs out, as vercel's does.
+    ///    A navigation menu's open delay, its close delay and its crossing's rest
+    ///    ([`Overlays::navigation_pointer`]). A close delay that runs out with focus in the
+    ///    panel's surface, or in a popup open inside it, keeps the panel.
     ///
     /// Outermost popups are judged first, so a parent's close takes its children with it.
     /// O(open popups² × nesting depth): rules 2, 3 and 5 ask of each open popup whether focus is
@@ -1411,6 +1549,7 @@ impl Overlays {
         }
         cards.extend(self.card_timers(at, now, inside, &mut out));
         out.card_moved = cards.contains(&CardShown::Moved);
+        let navs = self.nav_timers(at, now, inside, &mut out);
         let mut tips = Vec::new();
         self.tooltip_focus(at, ring_this_poll_leaves, moved, now, &mut tips);
         self.tooltips.tick(now, &mut tips);
@@ -1441,6 +1580,7 @@ impl Overlays {
             || out.shown.is_some()
             || out.ticked
             || out.poll_went_missing
+            || navs
             || cards.iter().any(|shown| *shown != CardShown::Kept);
         out
     }
@@ -1615,6 +1755,103 @@ impl Overlays {
         self.cards.moved(from, id, held, by);
     }
 
+    fn nav_open(&self, menu: &str) -> Option<(&'static str, Opener)> {
+        let bar = self.navs.bar(menu)?;
+        (bar.items.iter()).find_map(|item| {
+            self.open
+                .get(PopupId(item.key))
+                .map(|open| (item.key, open.opened_by))
+        })
+    }
+
+    fn show_nav(
+        &mut self,
+        trigger: &'static str,
+        by: Opener,
+        now: f64,
+        out: &mut Vec<Closed>,
+    ) -> Option<Change> {
+        let menu = self
+            .navs
+            .menu_of(trigger)
+            .filter(|_| self.navs.opens(trigger))?;
+        if let Some((open, _)) = self.nav_open(menu) {
+            if open == trigger {
+                return None;
+            }
+            self.close_subtree(PopupId(open), CloseReason::Takeover, now, out);
+        }
+        let id = PopupId(trigger);
+        let within = self.site(trigger).map_or(Within::PAGE, |site| site.within);
+        let mut popup = self.popup(id, PopupPolicy::preset(PopupKind::NavigationMenu));
+        let change = popup.apply(Input::Open(by));
+        let _ = self.commit(id, within, popup, now);
+        self.navs.opened(trigger, by, now);
+        change
+    }
+
+    fn take_from_pointer(&mut self, trigger: &'static str, by: Opener) {
+        if by == Opener::Hover {
+            return;
+        }
+        if let Some(open) = self.open.get_mut(PopupId(trigger))
+            && open.opened_by == Opener::Hover
+        {
+            open.opened_by = by;
+            self.navs.taken_from_pointer(trigger);
+        }
+    }
+
+    fn older_panels_per_bar(&self) -> Vec<PopupId> {
+        let mut extra = Vec::new();
+        for bar in self.navs.bars() {
+            let mut open: Vec<(u64, PopupId)> = (bar.items.iter())
+                .filter_map(|item| self.open.get(PopupId(item.key)))
+                .map(|open| (open.seq, open.id))
+                .collect();
+            open.sort_unstable_by_key(|(seq, _)| *seq);
+            open.pop();
+            extra.extend(open.into_iter().map(|(_, id)| id));
+        }
+        extra
+    }
+
+    fn nav_act(&mut self, act: Act, now: f64, out: &mut Vec<Closed>) -> bool {
+        match act {
+            Act::Open(trigger) => self.show_nav(trigger, Opener::Hover, now, out).is_some(),
+            Act::Close(trigger) => {
+                let from = out.len();
+                self.close_subtree(PopupId(trigger), CloseReason::HoverLeave, now, out);
+                out.len() > from
+            }
+        }
+    }
+
+    fn nav_timers(
+        &mut self,
+        at: FocusAt<'_>,
+        now: f64,
+        judged: &Inside<'_>,
+        out: &mut Polled,
+    ) -> bool {
+        let open = &self.open;
+        let showing = |bar: &Bar| {
+            (bar.items.iter())
+                .find_map(|item| open.get(PopupId(item.key)).map(|o| (item.key, o.opened_by)))
+        };
+        let focus_in_panel = |trigger: &'static str| {
+            let mut panels = open.descendants(PopupId(trigger));
+            panels.push(PopupId(trigger));
+            in_any_surface(at, judged, &panels)
+        };
+        let acts = self.navs.due(now, showing, focus_in_panel);
+        let mut changed = false;
+        for act in acts {
+            changed |= self.nav_act(act, now, &mut out.closed);
+        }
+        changed
+    }
+
     fn outside_presses(
         &mut self,
         at: FocusAt<'_>,
@@ -1668,12 +1905,14 @@ impl Overlays {
             last_key.is_some_and(|key| key == id.0 || self.cards.is_trigger_of(key, id));
         let landed = at.key() != last_key;
         let card = self.cards.is_card(id);
+        let nav = self.navs.menu_of(id.0).is_some();
         let Some(open) = self.open.get_mut(id) else {
             return;
         };
         let policy = open.policy;
         let by_keys = matches!(open.opened_by, Opener::Keyboard(_));
         let watch = &mut open.watch;
+        let polled = std::mem::replace(&mut watch.polled, true);
         let edge = match at {
             FocusAt::Element {
                 part: Part::Edge(scope, edge),
@@ -1736,7 +1975,9 @@ impl Overlays {
                         out.moves.push(FocusMove::HideRing);
                     }
                 }
-                let left = watch.had_focus && !inside && !(card && watch.pressed_outside);
+                let landed_outside = nav && polled && landed && at != FocusAt::Nothing;
+                let pressed = (card || nav) && watch.pressed_outside;
+                let left = (watch.had_focus || landed_outside) && !inside && !pressed;
                 watch.had_focus = inside;
                 left.then_some(CloseReason::FocusOut)
             }
@@ -1796,6 +2037,7 @@ impl Overlays {
             .get(key)
             .is_some_and(|site| self.in_subtree(site.within, level))
             || self.cards.is_trigger_of(key, id)
+            || self.navs.is_item_of(key, id.0)
     }
 
     fn note_input(&mut self, level: Within) {
@@ -1864,14 +2106,20 @@ impl Overlays {
             return;
         }
         self.close_descendants(id, now, out);
-        if self.retire(id, reason, out) {
+        if self.retire(id, reason, now, out) {
             self.open.leave(id);
         }
     }
 
     /// Closes open popup `id` for `reason` once its descendants have closed, and reports it,
     /// but leaves it in the tree for the caller to remove. Returns whether it closed.
-    fn retire(&mut self, id: PopupId, reason: CloseReason, out: &mut Vec<Closed>) -> bool {
+    fn retire(
+        &mut self,
+        id: PopupId,
+        reason: CloseReason,
+        now: f64,
+        out: &mut Vec<Closed>,
+    ) -> bool {
         let Some(open) = self.open.get(id) else {
             return false;
         };
@@ -1880,7 +2128,7 @@ impl Overlays {
             return false;
         };
         self.sessions.insert(id, popup.session());
-        self.forget(id, Some(reason));
+        self.forget(id, Some(reason), now);
         out.push(Closed {
             overlay: Overlay::Popup(id),
             opened_by,
@@ -1890,13 +2138,14 @@ impl Overlays {
         true
     }
 
-    fn leave(&mut self, id: PopupId, reason: Option<CloseReason>) {
-        self.forget(id, reason);
+    fn leave(&mut self, id: PopupId, reason: Option<CloseReason>, now: f64) {
+        self.forget(id, reason, now);
         self.open.leave(id);
     }
 
-    fn forget(&mut self, id: PopupId, reason: Option<CloseReason>) {
+    fn forget(&mut self, id: PopupId, reason: Option<CloseReason>, now: f64) {
         self.cancel_tab_on(Some(id));
+        self.navs.closed(id.0, now);
         let Some(open) = self.open.get(id) else {
             return;
         };
@@ -1954,7 +2203,7 @@ impl Overlays {
         }
         let descendants = self.open.descendants(id);
         for &child in descendants.iter().rev() {
-            self.retire(child, CloseReason::ParentClose, out);
+            self.retire(child, CloseReason::ParentClose, now, out);
         }
         self.open.leave_all(&descendants.into_iter().collect());
     }

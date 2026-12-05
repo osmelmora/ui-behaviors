@@ -35,6 +35,7 @@ browser with WebGPU.
 | `Command` | A search field over an always-open list of commands that typing ranks, with pages, and its palette form in a dialog a shortcut opens. |
 | `Tooltip` | A hint beside a trigger, on hover and keyboard focus. |
 | `HoverCard` | A preview beside a link, on hover and keyboard focus, whose content Tab reaches. Several links can share one card. |
+| `NavigationMenu` | A site's navigation: a bar of links and triggers, each trigger showing a panel of links, one at a time. |
 | `Toaster` | Short messages that stack in a corner, are read to a screen reader, and close on their own. |
 | `Tabs` | A strip of tabs and the selected tab's panel, with automatic or manual activation. |
 | `Toolbar` | A group of controls with one Tab stop, and arrows that move focus between them. |
@@ -58,8 +59,8 @@ lives in one `Overlays` per window.
 - **Where it runs.** All the tests run on macOS on Apple Silicon, and CI runs them on Linux arm64.
   Windows is untested.
 - **What Rune can't say yet.** The pattern check reports the properties a pattern requires that
-  this Rune revision can't expose. Today there is one: whether a screen reader reads a tooltip
-  once.
+  this Rune revision can't expose. Today there are two: whether a screen reader reads a tooltip
+  once, and that a navigation menu's link is the current page.
 - **Oldest Rust.** `ui-behaviors` builds on Rust 1.88, and `rune-ui-behaviors` on 1.95, as Rune
   does.
 

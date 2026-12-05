@@ -380,6 +380,16 @@ fn a_toast_shown_while_a_modal_dialog_is_open_is_read_and_its_buttons_wait_for_t
     assert_eq!(heard, [polite("Saved in the background")]);
     let tree = rt.accessibility_json();
     assert!(find(&tree, &toast_key(9)).is_none(), "the dialog hides it");
+    let toast = (rt.elements().into_iter())
+        .find(|e| e.key.as_deref() == Some(toast_key(9).as_str()))
+        .expect("the toast")
+        .rect;
+    let in_its_padding = rt.element_at(toast[0] + 2.0, toast[1] + 2.0);
+    assert_eq!(
+        in_its_padding.and_then(|top| top.key().map(str::to_owned)),
+        Some(toast_key(9)),
+        "it draws above the dialog"
+    );
 
     rt.accessibility_action("toasts/toast/9/action", Ak::Click, None);
     rt.frame(FRAME);
