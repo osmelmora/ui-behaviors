@@ -16,6 +16,7 @@ mod hover_card;
 mod listbox;
 mod menubar;
 mod menus;
+mod navigation_menu;
 mod number_input;
 mod overlay;
 mod popup;
@@ -38,6 +39,9 @@ pub use hover_card::HoverCardPattern;
 pub use listbox::{FocusModel, ListboxPattern, TypeaheadStep};
 pub use menubar::{ExpectedBarItem, MenubarPattern};
 pub use menus::{ContextMenuPattern, SubmenuPattern};
+pub use navigation_menu::{
+    ExpectedNavItem, ExpectedNavLink, ExpectedNavTrigger, NavigationMenuPattern,
+};
 pub use number_input::NumberInputPattern;
 pub use overlay::{
     DialogPattern, OverlayFixture, PopoverPattern, SelectInDialogPattern, TooltipPattern,
@@ -155,6 +159,22 @@ pub enum Pattern {
     /// `hasPopup`, `controls`, description or expanded state, which card content is in the tree
     /// and that it sits below the link it shows from, and focus with its ring.
     HoverCard(HoverCardPattern),
+    /// A navigation menu's bar of triggers and links, by vercel's navigation menu specs and the
+    /// WAI-ARIA disclosure navigation menu: the pointer opening a panel after its delay, the
+    /// pointer moving to another trigger switching at once, along the bar too, a crossing on
+    /// the way to the open panel switching only once the pointer rests, the close delay, the
+    /// pointer in the panel and focus in it keeping it, focus moving to another control outside
+    /// closing a panel it was never in, a press toggling and keeping a panel the pointer opened,
+    /// a press outside going through and closing it, Escape, and the window losing focus leaving
+    /// it. Tab through the bar, into an open panel, past it to the next item and back in with
+    /// Shift-Tab, out of the bar closing it, Enter and Space, Escape on another item giving focus
+    /// back to the open trigger, the arrows along the bar and in a panel, and following a link.
+    /// After every step, key release and pointer release: the landmark and its list of items,
+    /// each trigger's role, name, expanded state, Tab stop and what it controls, each link's
+    /// role, name and Tab stop, the open panel's links, that it sits in its trigger's list item
+    /// after the trigger, and where it is laid out, no menu roles, and focus with its ring. A
+    /// current link ends it in `UnsupportedSemantics` listing `CurrentPage`.
+    NavigationMenu(Box<NavigationMenuPattern>),
     /// A select inside a dialog: two modals, one level of Escape each, Tab moving on inside
     /// the dialog, both closing in one commit, the dialog staying in the tree under the open
     /// list, and the select's `hasPopup` and, while open, its `expanded` and `controls`.
@@ -311,6 +331,9 @@ pub enum MissingSemantics {
     /// Unverified, not known to be missing: whether a screen reader reads a tooltip's words
     /// once. The tooltip is in the tree as an element and again as its trigger's description.
     TooltipReadOnce,
+    /// That a link is the current page (`aria-current="page"`): this Rune revision has no way to
+    /// say it.
+    CurrentPage,
 }
 
 /// One property a pattern requires and the tree doesn't have.
@@ -383,6 +406,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Drawer(p) => drawer::check(rt, &p),
         Pattern::Tooltip(p) => overlay::check_tooltip(rt, &p),
         Pattern::HoverCard(p) => hover_card::check(rt, &p),
+        Pattern::NavigationMenu(p) => navigation_menu::check(rt, &p),
         Pattern::SelectInDialog(p) => overlay::check_select_in_dialog(rt, &p),
         Pattern::Submenu(p) => menus::check_submenu(rt, &p),
         Pattern::Menubar(p) => menubar::check(rt, &p),
