@@ -48,6 +48,7 @@
 //! - [`Grid`]: a data grid of cells in rows, every cell mounted. One Tab stop with
 //!   `active_descendant`, as in [`Tree`]; `ui-behaviors` owns every key. A page-level widget,
 //!   like [`Tabs`].
+//! - [`StickToBottom`]: a log that follows its content's end until the reader scrolls up.
 //!
 //! # Group headers and separators
 //!
@@ -202,6 +203,7 @@ mod row;
 mod select;
 mod slider;
 mod splitter;
+mod stick_to_bottom;
 mod tabs;
 pub mod testing;
 mod toast;
@@ -232,6 +234,7 @@ pub use row::RowView;
 pub use select::Select;
 pub use slider::{InvalidThumbSize, Slider, SliderState, ThumbSize, ThumbView};
 pub use splitter::{HandleView, Splitter, SplitterState};
+pub use stick_to_bottom::{JumpView, StickToBottom, StickToBottomParts, StickToBottomState};
 pub use tabs::{Panel, TabView, Tabs, TabsParts};
 pub use toast::{RegionView, ToastButton, ToastParts, ToastView, Toaster, ToasterState};
 pub use toolbar::{Toolbar, ToolbarRowView};
