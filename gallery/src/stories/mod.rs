@@ -3,6 +3,7 @@
 mod accordion;
 mod async_combobox;
 mod combobox;
+mod command;
 mod drawer;
 mod grid;
 mod hover_card;
@@ -33,6 +34,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &number_input::DEF,
         &combobox::DEF,
         &async_combobox::DEF,
+        &command::DEF,
         &select::DEF,
         &radio::RADIO_GROUP,
         &radio::SEGMENTED_CONTROL,

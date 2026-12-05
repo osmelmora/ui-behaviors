@@ -48,4 +48,6 @@ pub enum Announcement {
     ResultCount(std::num::NonZeroUsize),
     /// A combobox's filter now lists nothing.
     NoResults,
+    /// A command's action has run for a second and still runs, as vercel's "Loading".
+    Pending,
 }

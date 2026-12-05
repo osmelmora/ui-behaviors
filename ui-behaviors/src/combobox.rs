@@ -784,14 +784,15 @@ impl<K: Clone + Eq + Hash + Debug> Presentation<K> {
 
     /// The option holding the committed value, when it is listed. True for a disabled one, and
     /// never a group header or a separator. `None` in a multiple combobox, whose options
-    /// [`Presentation::is_selected`] reads one by one.
+    /// [`Presentation::is_selected`] reads one by one. In a [command](crate::command), the
+    /// highlighted command.
     pub fn selected(&self) -> Option<usize> {
         self.selected
     }
 
     /// Whether listed row `index` holds a value: the committed value's option, or one of a
     /// multiple combobox's values. True for a disabled one too, and never for a group header or
-    /// a separator.
+    /// a separator. In a [command](crate::command), true for the highlighted command only.
     pub fn is_selected(&self, index: usize) -> bool {
         self.listed[index].selected
     }
@@ -803,7 +804,7 @@ impl<K: Clone + Eq + Hash + Debug> Presentation<K> {
         self.listed[index].blocked
     }
 
-    fn options(&self) -> usize {
+    pub(crate) fn options(&self) -> usize {
         let kinds = self.listed.iter().map(|row| row.kind);
         kinds.filter(|&kind| kind == RowKind::Choice).count()
     }
@@ -812,9 +813,18 @@ impl<K: Clone + Eq + Hash + Debug> Presentation<K> {
         self.index_of(key).filter(|&index| self.takes(index))
     }
 
-    fn takes(&self, index: usize) -> bool {
+    pub(crate) fn takes(&self, index: usize) -> bool {
         let row = &self.listed[index];
         nav::takes_row(Disabled::Skip, row.kind, || row.disabled)
+    }
+
+    pub(crate) fn open_highlighting_and_selecting(&mut self, index: Option<usize>) {
+        self.open = true;
+        self.highlighted = index;
+        self.selected = index;
+        if let Some(index) = index {
+            self.listed[index].selected = true;
+        }
     }
 
     fn resolve(&self, highlight: &Highlight<K>) -> Option<usize> {
@@ -826,9 +836,9 @@ impl<K: Clone + Eq + Hash + Debug> Presentation<K> {
     }
 }
 
-struct Projected<'a, C: Collection + ?Sized> {
-    rows: &'a C,
-    view: &'a Presentation<C::Key>,
+pub(crate) struct Projected<'a, C: Collection + ?Sized> {
+    pub(crate) rows: &'a C,
+    pub(crate) view: &'a Presentation<C::Key>,
 }
 
 impl<C: Collection + ?Sized> Collection for Projected<'_, C> {
@@ -1764,51 +1774,61 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
     }
 
     fn scan<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Presentation<K> {
-        let query = self.filter_query();
-        let row = |source, matched| Listed {
-            source,
-            key: rows.key(source),
-            disabled: rows.disabled(source),
-            kind: rows.row_kind(source),
-            matched,
-            selected: false,
-            blocked: false,
-        };
-        let listed: Vec<Listed<K>> = match self.filter.filters(query) {
-            false => (0..rows.len())
-                .map(|source| row(source, Vec::new()))
-                .collect(),
-            true => {
-                let marks = |source| self.filter.marks(&rows.label(source), query);
-                let mut listed = Vec::new();
-                for entry in listed_entries(rows, self.filter, query) {
-                    listed.extend(entry.separator.map(|source| row(source, Vec::new())));
-                    match entry.rows {
-                        EntryRows::OptionInNoGroup(source) => {
-                            listed.push(row(source, marks(source)));
-                        }
-                        EntryRows::Group { header, options } => {
-                            listed.push(row(header, Vec::new()));
-                            let options = options.into_iter();
-                            listed.extend(options.map(|source| row(source, marks(source))));
-                        }
+        let (filter, query) = (self.filter, self.filter_query());
+        let folded = fold(query.trim());
+        let score = |source| filter.score(&rows.label(source), query, &folded);
+        listing(rows, 0..rows.len(), filter, query, score)
+    }
+}
+
+pub(crate) fn listing<C: Collection + ?Sized>(
+    rows: &C,
+    sources: impl Iterator<Item = usize>,
+    filter: Filter,
+    query: &str,
+    score: impl Fn(usize) -> Option<f64>,
+) -> Presentation<C::Key> {
+    let row = |source, matched| Listed {
+        source,
+        key: rows.key(source),
+        disabled: rows.disabled(source),
+        kind: rows.row_kind(source),
+        matched,
+        selected: false,
+        blocked: false,
+    };
+    let listed: Vec<Listed<C::Key>> = match filter.filters(query) {
+        false => sources.map(|source| row(source, Vec::new())).collect(),
+        true => {
+            let marks = |source| filter.marks(&rows.label(source), query);
+            let mut listed = Vec::new();
+            for entry in listed_entries(rows, sources, score) {
+                listed.extend(entry.separator.map(|source| row(source, Vec::new())));
+                match entry.rows {
+                    EntryRows::OptionInNoGroup(source) => {
+                        listed.push(row(source, marks(source)));
+                    }
+                    EntryRows::Group { header, options } => {
+                        listed.push(row(header, Vec::new()));
+                        let options = options.into_iter();
+                        listed.extend(options.map(|source| row(source, marks(source))));
                     }
                 }
-                listed
             }
-        };
-        let by_key = listed
-            .iter()
-            .enumerate()
-            .map(|(index, row)| (row.key.clone(), index))
-            .collect();
-        Presentation {
-            listed,
-            by_key,
-            open: false,
-            highlighted: None,
-            selected: None,
+            listed
         }
+    };
+    let by_key = listed
+        .iter()
+        .enumerate()
+        .map(|(index, row)| (row.key.clone(), index))
+        .collect();
+    Presentation {
+        listed,
+        by_key,
+        open: false,
+        highlighted: None,
+        selected: None,
     }
 }
 
@@ -1854,11 +1874,14 @@ fn an_entry_beats_the_one_before(entries: &[Entry]) -> bool {
     entries.windows(2).any(|pair| pair[1].best > pair[0].best)
 }
 
-fn listed_entries<C: Collection + ?Sized>(rows: &C, filter: Filter, query: &str) -> Vec<Entry> {
-    let folded = fold(query.trim());
+fn listed_entries<C: Collection + ?Sized>(
+    rows: &C,
+    sources: impl Iterator<Item = usize>,
+    score: impl Fn(usize) -> Option<f64>,
+) -> Vec<Entry> {
     let mut entries = Entries::default();
     let mut group: Option<(usize, Vec<(f64, usize)>)> = None;
-    for source in 0..rows.len() {
+    for source in sources {
         let kind = rows.row_kind(source);
         if kind != RowKind::Choice
             && let Some((header, options)) = group.take()
@@ -1869,7 +1892,7 @@ fn listed_entries<C: Collection + ?Sized>(rows: &C, filter: Filter, query: &str)
             RowKind::Separator => entries.separator_awaiting_entry = Some(source),
             RowKind::GroupHeader => group = Some((source, Vec::new())),
             RowKind::Choice => {
-                let Some(score) = filter.score(&rows.label(source), query, &folded) else {
+                let Some(score) = score(source) else {
                     continue;
                 };
                 match &mut group {
@@ -1903,7 +1926,7 @@ impl Filter {
         }
     }
 
-    fn score(self, label: &str, query: &str, folded: &str) -> Option<f64> {
+    pub(crate) fn score(self, label: &str, query: &str, folded: &str) -> Option<f64> {
         match self {
             Filter::Contains => fold(label).contains(folded).then_some(1.0),
             Filter::Custom(matches) => matches(label, query).then_some(1.0),
@@ -1921,7 +1944,7 @@ impl Filter {
     }
 }
 
-fn fold(text: &str) -> String {
+pub(crate) fn fold(text: &str) -> String {
     text.chars().flat_map(char::to_lowercase).collect()
 }
 
