@@ -17,6 +17,8 @@
 //! - [`Combobox`]: a text field and, while open, a non-modal list beside it. Focus stays in the
 //!   field, typing filters the list, and `ui-behaviors` owns every key but the editor's own. The
 //!   app also runs [`Combobox::poll`] from its `poll`.
+//! - [`Command`] and [`CommandPalette`]: a search field over an always-open list of commands, on
+//!   the page or in a dialog that a window-level shortcut opens.
 //! - [`Tooltip`]: a hint beside a trigger, on hover and keyboard focus. It goes on any
 //!   element, and on a library widget's trigger through the widget's `.tooltip(..)`.
 //! - [`HoverCard`]: a preview beside a trigger, such as a link, that the pointer or keyboard
@@ -174,6 +176,7 @@ pub use ui_behaviors;
 
 mod accordion;
 mod combobox;
+mod command;
 mod context_menu;
 mod dialog;
 mod disclosure;
@@ -204,6 +207,7 @@ mod r#virtual;
 
 pub use accordion::{Accordion, SectionParts, SectionView};
 pub use combobox::{ChipView, Combobox, ComboboxParts, ComboboxState};
+pub use command::{Command, CommandPalette, CommandParts, CommandRow, CommandState, Ran};
 pub use context_menu::ContextMenu;
 pub use dialog::Dialog;
 pub use drawer::{Drawer, DrawerState};

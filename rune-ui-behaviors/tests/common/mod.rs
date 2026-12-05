@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 pub mod combobox;
+pub mod command;
 pub mod drive;
 pub mod menus;
 pub mod tree;
