@@ -9,6 +9,7 @@ mod hover_card;
 mod listbox;
 mod menubar;
 mod menus;
+mod navigation_menu;
 mod number_input;
 mod overlays;
 mod radio;
@@ -27,6 +28,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
     vec![
         &tabs::DEF,
         &toolbar::DEF,
+        &navigation_menu::DEF,
         &slider::DEF,
         &number_input::DEF,
         &combobox::DEF,
