@@ -209,9 +209,56 @@ pub(super) fn check_menu<S: 'static>(
         d: Driver::new(rt, &p.fixture, BUTTON, MENU),
         p,
         checked,
+        trigger: MenuTrigger::Button,
     };
     check.run()?;
     check.d.report.result()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum MenuTrigger {
+    Button,
+    HorizontalBarItem,
+    VerticalBarItem(Key),
+}
+
+pub(super) struct BarMenu {
+    pub(super) fixture: PopupFixture,
+    pub(super) items: Vec<ExpectedMenuItem>,
+    pub(super) typeahead: Vec<TypeaheadStep>,
+    pub(super) trigger: MenuTrigger,
+    pub(super) log: Vec<String>,
+}
+
+pub(super) fn check_bar_menu<S: 'static>(
+    rt: &mut Runtime<S>,
+    menu: BarMenu,
+) -> Result<(usize, Vec<String>), PatternError> {
+    let p = MenuButtonPattern {
+        fixture: menu.fixture,
+        items: menu.items,
+        typeahead: menu.typeahead,
+    };
+    let checked =
+        p.items
+            .iter()
+            .map(|item| match item.kind {
+                ExpectedMenuKind::Action | ExpectedMenuKind::Submenu(_) => None,
+                ExpectedMenuKind::Checkbox { checked }
+                | ExpectedMenuKind::Radio { checked, .. } => Some(checked),
+            })
+            .collect();
+    let mut d = Driver::new(rt, &p.fixture, MENU_ITEM, MENU);
+    d.inert_while_open = false;
+    d.log = menu.log;
+    let mut check = MenuCheck {
+        d,
+        p: &p,
+        checked,
+        trigger: menu.trigger,
+    };
+    check.run()?;
+    Ok((check.d.report.assertions, check.d.log))
 }
 
 struct Driver<'a, S: 'static> {
@@ -219,6 +266,7 @@ struct Driver<'a, S: 'static> {
     fixture: &'a PopupFixture,
     trigger_role: &'static str,
     popup_role: &'static str,
+    inert_while_open: bool,
     report: PatternReport,
     log: Vec<String>,
 }
@@ -241,6 +289,7 @@ impl<'a, S: 'static> Driver<'a, S> {
             fixture,
             trigger_role,
             popup_role,
+            inert_while_open: true,
             report: PatternReport {
                 assertions: 0,
                 unsupported: Vec::new(),
@@ -385,11 +434,12 @@ impl<'a, S: 'static> Driver<'a, S> {
             popup,
             named(trigger, "controls"),
         )?;
-        // The popup is modal. Rune keeps its trigger in the tree, readable but inert.
+        // The popup is modal. Rune keeps its trigger in the tree, readable but inert, and a
+        // menubar's item, inside the bar that holds the modal, live.
         self.check(
             &format!("{step}: the popup leaves the trigger inert"),
-            Vec::<&str>::new(),
-            actions(trigger),
+            self.inert_while_open,
+            actions(trigger).is_empty(),
         )?;
         Ok(tree)
     }
@@ -1093,6 +1143,7 @@ struct MenuCheck<'a, S: 'static> {
     d: Driver<'a, S>,
     p: &'a MenuButtonPattern,
     checked: Vec<Option<bool>>,
+    trigger: MenuTrigger,
 }
 
 impl<'a, S: 'static> MenuCheck<'a, S> {
@@ -1132,6 +1183,11 @@ impl<'a, S: 'static> MenuCheck<'a, S> {
 
     fn last(&self) -> usize {
         self.p.items.len() - 1
+    }
+
+    fn activates(&self, i: usize) -> bool {
+        let item = &self.p.items[i];
+        item.enabled && !matches!(item.kind, ExpectedMenuKind::Submenu(_))
     }
 
     fn open(&mut self, step: &str, at: usize, ring: bool) -> Result<Value, PatternError> {
@@ -1197,12 +1253,16 @@ impl<'a, S: 'static> MenuCheck<'a, S> {
     }
 
     fn opening_keys(&mut self) -> Result<(), PatternError> {
-        let keys = [
+        let mut keys = vec![
             ("Enter", Key::Enter, 0),
             ("Space", Key::Text(" ".into()), 0),
             ("Down", Key::Down, 0),
             ("Up", Key::Up, self.last()),
         ];
+        if let MenuTrigger::VerticalBarItem(toward) = &self.trigger {
+            keys.truncate(2);
+            keys.push(("the arrow toward the menu", toward.clone(), 0));
+        }
         for (name, key, at) in keys {
             self.d.focus_trigger();
             self.d.press(key, PLAIN);
@@ -1293,7 +1353,10 @@ impl<'a, S: 'static> MenuCheck<'a, S> {
 
     fn activation(&mut self) -> Result<(), PatternError> {
         for (name, key) in [("Enter", Key::Enter), ("Space", Key::Text(" ".into()))] {
-            for at in (0..self.p.items.len()).filter(|&i| self.p.items[i].enabled) {
+            let activated: Vec<usize> = (0..self.p.items.len())
+                .filter(|&i| self.activates(i))
+                .collect();
+            for at in activated {
                 let item = self.name(at);
                 self.go_to(&format!("moving to {item}"), at)?;
                 self.d.press(key.clone(), PLAIN);
@@ -1308,8 +1371,44 @@ impl<'a, S: 'static> MenuCheck<'a, S> {
                 }
             }
         }
+        self.submenus_open_without_a_call()?;
         self.d.press(Key::Escape, PLAIN);
         self.d.closed("Escape after activating").map(|_| ())
+    }
+
+    fn submenus_open_without_a_call(&mut self) -> Result<(), PatternError> {
+        let p = self.p;
+        for (at, item) in p.items.iter().enumerate() {
+            let ExpectedMenuKind::Submenu(sub) = &item.kind else {
+                continue;
+            };
+            let Some(first) = sub.iter().find(|sub| sub.enabled).filter(|_| item.enabled) else {
+                continue;
+            };
+            self.go_to(&format!("moving to {}", item.name), at)?;
+            self.d.press(Key::Enter, PLAIN);
+            let step = format!("Enter on {} opens its submenu", item.name);
+            let tree = self.d.open(&step)?;
+            let submenus = all(&tree, |n| {
+                n["role"] == MENU && n["name"] == item.name.as_str()
+            });
+            self.d
+                .check(&format!("{step}: the submenu, by name"), 1, submenus.len())?;
+            let focus = all(&tree, |n| {
+                n["name"] == first.name.as_str()
+                    && [MENU_ITEM, MENU_CHECKBOX, MENU_RADIO]
+                        .contains(&n["role"].as_str().unwrap_or_default())
+            });
+            let first_key = focus
+                .first()
+                .and_then(|n| n["key"].as_str())
+                .unwrap_or_default();
+            let first_key = first_key.to_owned();
+            self.d.focused_key(&step, &tree, &first_key)?;
+            self.d.press(Key::Escape, PLAIN);
+            self.open(&format!("Escape in {}'s submenu", item.name), at, true)?;
+        }
+        Ok(())
     }
 
     fn pointer(&mut self) -> Result<(), PatternError> {
@@ -1344,9 +1443,12 @@ impl<'a, S: 'static> MenuCheck<'a, S> {
             let tree = self.d.open(step)?;
             self.structure(step, &tree)?;
         }
-        let at = (0..self.p.items.len())
-            .find(|&i| self.p.items[i].enabled && self.p.items[i].closes)
-            .unwrap_or(0);
+        let pressed = (0..self.p.items.len())
+            .find(|&i| self.activates(i) && self.p.items[i].closes)
+            .or_else(|| (0..self.p.items.len()).find(|&i| self.activates(i)));
+        let Some(at) = pressed else {
+            return Ok(());
+        };
         self.d.click(&item(self.name(at)));
         self.expect_activation(at);
         let step = format!("a press on {}", self.name(at));

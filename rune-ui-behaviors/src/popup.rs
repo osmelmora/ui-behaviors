@@ -194,19 +194,28 @@ pub(crate) fn carry_effects<T>(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ReturnTo {
-    Trigger(&'static str),
+pub(crate) enum ReturnTo<'a> {
+    Trigger(&'a str),
     ModalRestores,
 }
 
-pub(crate) fn carry_return(tx: &mut Tx, to: ReturnTo, policy: PopupPolicy, change: Option<Change>) {
+pub(crate) fn carry_return(
+    tx: &mut Tx,
+    to: ReturnTo<'_>,
+    policy: PopupPolicy,
+    change: Option<Change>,
+) {
     let Some(Change::Closed { opened_by, reason }) = change else {
         return;
     };
     carry_plan(tx, to, policy.return_plan(opened_by, reason, tx.by_keys()));
 }
 
-fn carry_plan(tx: &mut Tx, to: ReturnTo, ReturnPlan { target, visible }: ReturnPlan) {
+pub(crate) fn carry_plan(
+    tx: &mut Tx,
+    to: ReturnTo<'_>,
+    ReturnPlan { target, visible }: ReturnPlan,
+) {
     match (target, to) {
         (ReturnTarget::None, _)
         | (ReturnTarget::Trigger | ReturnTarget::UnlessMoved, ReturnTo::ModalRestores) => {}

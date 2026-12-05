@@ -15,6 +15,9 @@ shellcheck = "0.11.0"
 # wasm-bindgen in Cargo.lock.
 python = "3.15.2"
 "github:wasm-bindgen/wasm-bindgen" = "0.2.130"
+# mbx, the build cache CI's build jobs run every Cargo command through, at the version
+# jdx/mr-boxington-action installs there. `MISE_ENV=mbx` builds through it locally (mise.mbx.toml).
+mr-boxington = "2.0.0"
 
 [tasks.setup]
 description = "Install the git hooks from hk.pkl: rustfmt, the lint checks and the commit message"

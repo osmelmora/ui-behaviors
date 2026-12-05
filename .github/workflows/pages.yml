@@ -53,11 +53,21 @@ jobs:
       - uses: jdx/mise-action@v5.2.10
         with:
           install_args: python github:wasm-bindgen/wasm-bindgen
-      - uses: Swatinem/rust-cache@v2.9.3
+      # As in CI's Linux arm64 job: target/ and Cargo's registry from main's newest entry, saved
+      # from pushes to main only, under a cache-generation of its own for the wasm release build.
+      - uses: jdx/mr-boxington-action@v1.8.0
         with:
-          key: ${{ hashFiles('Cargo.toml') }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: mise run gallery-web
+          version: 2.0.0
+          cache-generation: gallery-web-v1
+      # mbx's Cargo shim first on PATH, as in CI.
+      - run: |
+          mbx setup
+          shims=${XDG_DATA_HOME:-$HOME/.local/share}/mbx/bin
+          test -x "$shims/cargo"
+          echo "$shims" >> "$GITHUB_PATH"
+      # Rune's web-build.sh runs the toolchain's own cargo, skipping any wrapper on PATH, unless
+      # CARGO names one. Here CARGO names mbx's shim, so the wasm build goes through mbx too.
+      - run: CARGO="$(command -v cargo)" mise run gallery-web
       - uses: actions/upload-pages-artifact@v5.0.0
         with:
           path: out/gallery-web

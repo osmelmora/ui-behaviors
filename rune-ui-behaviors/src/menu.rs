@@ -4,13 +4,15 @@ use std::fmt::Display;
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 
-use rune::{Align, Color, Cx, El, HasPopup, KeyEvent, Side, Transition, Tx, el, text};
+use rune::{
+    Align, Color, Cx, El, HasPopup, KeyEvent, PointerEvent, Side, Transition, Tx, el, text,
+};
 use ui_behaviors::menu::{
     Input, Invocation, ItemKind, Level, OpenLevel, Outcome, PointerInput, Target,
 };
 use ui_behaviors::overlay::Within;
 use ui_behaviors::popup::{Opener, Popup};
-use ui_behaviors::{Effect, LayoutDirection, Menu as State, MenuCollection, Point, Rect};
+use ui_behaviors::{Effect, KeyPress, LayoutDirection, Menu as State, MenuCollection, Point, Rect};
 
 use crate::keys::{self, Keys};
 use crate::layer::{self, Layer, LayerError, Window};
@@ -57,24 +59,148 @@ pub struct MenuItemView<'a, K, G> {
 pub(crate) type Render<S, K, G> = Rc<dyn for<'a> Fn(&S, &MenuItemView<'a, K, G>) -> El>;
 pub(crate) type OnInvoke<S, K, G> = Rc<dyn Fn(&mut S, Invocation<K, G>, &mut Tx)>;
 
+pub(crate) trait Drive<S, K> {
+    fn apply(&self, s: &mut S, within: Within, input: Input<K>, tx: &mut Tx);
+
+    fn pointer(&self, s: &mut S, tx: &mut Tx, within: Within, input: PointerInput<K>) -> bool;
+
+    /// A move with no button held at `at`, heard by the item `over` or, with `None`, by an
+    /// element around the items.
+    fn released(
+        &self,
+        s: &mut S,
+        tx: &mut Tx,
+        within: Within,
+        at: Point,
+        over: Option<&K>,
+    ) -> Release {
+        let _ = (s, tx, within, at, over);
+        Release::NotAwaited
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn key(
+        &self,
+        s: &mut S,
+        tx: &mut Tx,
+        within: Within,
+        level: &Level<K>,
+        focused: Focused<K>,
+        press: &KeyPress<'_>,
+        dir: LayoutDirection,
+    ) -> bool;
+}
+
+pub(crate) enum Focused<K> {
+    Elsewhere,
+    Surface,
+    Row(K),
+}
+
+impl<K> Focused<K> {
+    pub(crate) fn observed(&self) -> Option<Option<&K>> {
+        match self {
+            Focused::Elsewhere => None,
+            Focused::Surface => Some(None),
+            Focused::Row(key) => Some(Some(key)),
+        }
+    }
+}
+
+/// What a move with no button held did with a press that awaits its release.
+pub(crate) enum Release {
+    /// No press awaits one: the move is only a move.
+    NotAwaited,
+    /// The release ran in this handler, over the item that heard it.
+    Ran { changed: bool },
+    /// A hit test after this handler finds what the release is over, and the move goes no
+    /// further.
+    Later,
+}
+
+/// Rune reports a release as a move with no button held, wherever the pointer is, to every
+/// element under the point that hears moves. While a press awaits its release, an item that
+/// hears that move runs the release over itself in its own handler, then takes the move; an
+/// element around the items hands the release to a hit test after its handler
+/// ([`Release::Later`]).
+pub(crate) fn pointer_moved<S, K, D: Drive<S, K> + ?Sized>(
+    drive: &D,
+    s: &mut S,
+    tx: &mut Tx,
+    within: Within,
+    ev: &PointerEvent,
+    input: PointerInput<K>,
+) {
+    let at = Point::from_f32([ev.window_x, ev.window_y]);
+    let over = match &input {
+        PointerInput::Over { row, .. } => Some(row),
+        _ => None,
+    };
+    let release = match ev.pressing {
+        true => Release::NotAwaited,
+        false => drive.released(s, tx, within, at, over),
+    };
+    let released = match release {
+        Release::Later => return,
+        Release::Ran { changed } => changed,
+        Release::NotAwaited => false,
+    };
+    if !drive.pointer(s, tx, within, input) && !released {
+        tx.live_only();
+    }
+}
+
+/// The element key of the menu row a picked element is in: [`rune::Picked::data`] finds it from
+/// any element inside the row.
+pub(crate) struct RowElement(pub(crate) String);
+
+pub(crate) fn pointer_left<S, K, D: Drive<S, K> + ?Sized>(
+    drive: &D,
+    s: &mut S,
+    tx: &mut Tx,
+    within: Within,
+    row: K,
+) {
+    if !drive.pointer(s, tx, within, PointerInput::Left(row)) {
+        tx.live_only();
+    }
+}
+
+pub(crate) struct MenuLook<S, K, G> {
+    pub(crate) surface: Rc<dyn Fn(&S) -> El>,
+    pub(crate) item: ItemRenderer<S, K, G>,
+    pub(crate) transition: Option<Transition>,
+}
+
+impl<S, K, G> Default for MenuLook<S, K, G> {
+    fn default() -> Self {
+        MenuLook {
+            surface: Rc::new(|_| rune::col()),
+            item: ItemRenderer::FilledWithFocusColorWhileActive,
+            transition: None,
+        }
+    }
+}
+
 /// A menu button over the items `C` in the app's root state `S`, its state a
 /// [`ui_behaviors::Menu`] the app stores. A cheap descriptor: build it where needed.
 ///
 /// The trigger is a `button` with `expanded`. While open, the menu is a modal `menu` named by
 /// the trigger, anchored to it and mounted through the [`Layer`], with real focus on the
 /// highlighted item, or on the menu itself after a press opened it. The pure machine owns
-/// every key: on the trigger Enter, Space and Down open on the first item and Up on the last;
-/// in the menu the arrows wrap over every item, disabled ones included, Home, End and
-/// typeahead move, Enter and Space activate, Escape closes and Tab closes and moves on. A
-/// press outside, the open trigger included, closes and reaches nothing.
+/// every key: on the trigger Enter, Space and Down open the menu on its first item, a disabled
+/// one included, as vercel's does, and Up on its last; in the menu the arrows wrap over every
+/// item, disabled ones included, Home, End and typeahead move, Enter and Space activate,
+/// Escape closes and Tab closes and moves on. A press outside, the open trigger included,
+/// closes and reaches nothing.
 ///
 /// **Submenus.** An [`ItemKind::Submenu`] row opens a nested `menu`, named by the row and
-/// placed beside it (to its left under [`Layer::rtl`]), to any depth. Right (Left right to
-/// left), Enter and Space open it on its first enabled item. A press opens it, and so does
-/// the pointer once it has come to rest on the row, both with focus staying on the row. A
-/// pointer still moving over the row opens nothing. Left (Right) and Escape close one level.
-/// A pointer that leaves the row for its open submenu and crosses other rows on the way
-/// changes nothing while it heads there, even if it slips off the menus for a moment, and
+/// placed beside it (to its left under [`Layer::rtl`]), to any depth. On the row, Right (Left
+/// right to left), Enter and Space open the submenu on its first enabled item. A press opens
+/// it, and so does the pointer once it has come to rest on the row, both with focus staying on
+/// the row. A pointer still moving over the row opens nothing. Left (Right) and Escape close
+/// one level. A pointer that leaves the row for its open submenu and crosses other rows on the
+/// way changes nothing while it heads there, even if it slips off the menus for a moment, and
 /// resting gives the crossing up. Activating an action at any level closes the whole menu and
 /// focus returns to the trigger. Tab at any level closes it and moves on. Row keys are unique
 /// across the menu and its submenus.
@@ -128,7 +254,7 @@ where
     /// plain column. Give it some area of its own, as for
     /// [`Select::surface`](crate::Select::surface).
     pub fn surface(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
-        self.menu.surface = Rc::new(render);
+        self.menu.look.surface = Rc::new(render);
         self
     }
 
@@ -138,7 +264,7 @@ where
         mut self,
         render: impl Fn(&S, &MenuItemView<'_, C::Key, C::Group>) -> El + 'static,
     ) -> Self {
-        self.menu.item = ItemRenderer::Kit(Rc::new(render));
+        self.menu.look.item = ItemRenderer::Kit(Rc::new(render));
         self
     }
 
@@ -150,7 +276,7 @@ where
 
     /// The menu's motion; see [`Select::transition`](crate::Select::transition).
     pub fn transition(mut self, transition: Transition) -> Self {
-        self.menu.transition = Some(transition);
+        self.menu.look.transition = Some(transition);
         self
     }
 
@@ -223,6 +349,7 @@ where
 struct OpenMenu<'a, S, C: MenuCollection + ?Sized> {
     s: &'a S,
     opened_from: OpenedFrom<'a>,
+    root_placement: Placement,
     menu: &'a State<C::Key, C::Group>,
     row_key_by_element: Rc<HashMap<String, C::Key>>,
     within: Within,
@@ -240,6 +367,7 @@ const WINDOW_MARGIN: f32 = 8.0;
 pub(crate) enum OpenedFrom<'a> {
     Trigger,
     Area { name: &'a str, anchor: &'a str },
+    Bar,
 }
 
 pub(crate) enum ItemRenderer<S, K, G> {
@@ -249,10 +377,8 @@ pub(crate) enum ItemRenderer<S, K, G> {
 
 pub(crate) struct MenuPopup<S, C: MenuCollection + ?Sized> {
     pub(crate) wiring: Wiring<S, C>,
-    pub(crate) surface: Rc<dyn Fn(&S) -> El>,
-    pub(crate) item: ItemRenderer<S, C::Key, C::Group>,
+    pub(crate) look: MenuLook<S, C::Key, C::Group>,
     pub(crate) root_placement: Placement,
-    pub(crate) transition: Option<Transition>,
 }
 
 impl<S: 'static, C> MenuPopup<S, C>
@@ -266,7 +392,7 @@ where
         window: Window<S>,
         lens: Lens<S, C, State<C::Key, C::Group>>,
         root_placement: Placement,
-        return_to: ReturnTo,
+        return_to: ReturnTo<'static>,
     ) -> Self {
         MenuPopup {
             wiring: Wiring {
@@ -276,10 +402,8 @@ where
                 invoke: None,
                 return_to,
             },
-            surface: Rc::new(|_| rune::col()),
-            item: ItemRenderer::FilledWithFocusColorWhileActive,
+            look: MenuLook::default(),
             root_placement,
-            transition: None,
         }
     }
 
@@ -299,35 +423,21 @@ where
         let keys = wiring.keys;
         let (rows, menu) = (wiring.lens.read)(s);
         let levels = menu.levels(rows, popup);
-        let mut row_key_by_element = HashMap::new();
-        for (level, i) in levels
-            .iter()
-            .flat_map(|level| (0..level.rows.len()).map(move |i| (level, i)))
-        {
-            let (key, row) = (level.rows.key(i), keys.row(&level.rows.key(i)));
-            if row_key_by_element.insert(row.clone(), key).is_some() {
-                layer.fail(LayerError::DuplicateMenuRow {
-                    menu: keys.owner(),
-                    row,
-                });
-            }
-        }
-        let open = OpenMenu {
+        let drive: Rc<dyn Drive<S, C::Key>> = Rc::new(wiring.clone());
+        let surfaces = open_surfaces(
+            &self.look,
+            drive,
+            keys,
             s,
-            opened_from,
+            cx,
             menu,
-            row_key_by_element: Rc::new(row_key_by_element),
+            &levels,
             within,
-            dir: layer.direction(),
-            render: match &self.item {
-                ItemRenderer::Kit(render) => render.clone(),
-                ItemRenderer::FilledWithFocusColorWhileActive => filled_with(cx.focus_color()),
-            },
-            submenu_max_height: cx
-                .layout_size(layer::WINDOW_FILLING_ROOT)
-                .map(|[_, height]| height - 2.0 * WINDOW_MARGIN),
-        };
-        let mut surfaces = levels.iter().map(|level| self.level(&open, level));
+            opened_from,
+            self.root_placement,
+            layer,
+        );
+        let mut surfaces = surfaces.into_iter();
         let Some(root) = surfaces.next() else {
             return;
         };
@@ -356,108 +466,173 @@ where
         layer.push_modal(modal, inside);
     }
 
-    fn level(&self, menu: &OpenMenu<'_, S, C>, open: &OpenLevel<'_, C>) -> El {
-        let wiring = &self.wiring;
-        let keys = wiring.keys;
-        let (within, dir) = (menu.within, menu.dir);
-        let (rows, len) = (open.rows, open.rows.len());
-        let items = (0..len).map(|i| {
-            let key = rows.key(i);
-            let kind = rows.kind(i);
-            let active = open.active == Some(i);
-            let view = MenuItemView {
-                index: i,
-                key: &key,
-                label: rows.label(i),
-                checked: menu.menu.checked(rows, i),
-                active,
-                expanded: (kind == ItemKind::Submenu).then_some(active && open.expanded),
-                kind,
-                disabled: rows.disabled(i),
-            };
-            item((menu.render)(menu.s, &view), &view, len, wiring, within)
-        });
-        let surface = (self.surface)(menu.s);
-        let (own, anchor, placement, surface) = match (&open.level, menu.opened_from) {
-            (Level::Root, OpenedFrom::Trigger) => (
-                keys.popup(),
-                keys.owner().to_owned(),
-                self.root_placement,
-                surface.labelled_by(keys.owner()),
-            ),
-            (Level::Root, OpenedFrom::Area { name, anchor }) => (
-                keys.popup(),
-                anchor.to_owned(),
-                self.root_placement,
-                surface.label(name),
-            ),
-            (Level::Sub(trigger), _) => {
-                let surface = surface.labelled_by(keys.row(trigger));
-                let surface = match menu.submenu_max_height {
-                    Some(height) => surface.max_h(height),
-                    None => surface,
-                };
-                (
-                    keys.submenu(trigger),
-                    keys.row(trigger),
-                    BESIDE_ITS_ROW,
-                    surface,
-                )
-            }
-        };
-        let surface = popup::list_surface(
-            surface,
-            own.clone(),
-            "menu",
-            &anchor,
-            placement,
-            self.transition,
-        );
-        let (on_key, on_layout, on_move) = (wiring.clone(), wiring.clone(), wiring.clone());
-        let (heard_in, laid_out) = (open.level.clone(), open.level.clone());
-        let row_key_by_element = menu.row_key_by_element.clone();
-        surface
-            .children(items)
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                let Some(press) = keys::press(ev, tx) else {
-                    return false;
-                };
-                let focused = tx.focused();
-                let observed = if focused == Some(own.as_str()) {
-                    Some(None)
-                } else {
-                    focused
-                        .and_then(|element| row_key_by_element.get(element))
-                        .map(|row| Some(row.clone()))
-                };
-                let told = on_key.run(s, tx, within, |rows, menu, popup| {
-                    if let Some(row) = &observed {
-                        menu.observe_focus(rows, popup, &heard_in, row.as_ref());
-                    }
-                    menu.on_popup_key(rows, popup, &heard_in, &press, PAGE, dir)
-                });
-                told.consume
-            })
-            .on_layout_tx(move |s: &mut S, rect: [f32; 4], tx: &mut Tx| {
-                let input = Input::LaidOut {
-                    level: laid_out.clone(),
-                    rect: Rect::from_xywh_f32(rect),
-                };
-                on_layout.apply(s, within, input, tx);
-                tx.live_only();
-            })
-            .on_pointer_move_local(move |s: &mut S, ev, tx: &mut Tx| {
-                let at = Point::from_f32([ev.window_x, ev.window_y]);
-                on_move.pointer(s, tx, within, PointerInput::Moved(at));
-            })
-    }
-
     pub(crate) fn dispatch(&self, s: &mut S, input: Input<C::Key>, tx: &mut Tx) {
         let within = (self.wiring.window.read)(s)
             .site(self.wiring.keys.owner())
             .map_or(Within::PAGE, |site| site.within);
         self.wiring.apply(s, within, input, tx)
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn open_surfaces<S: 'static, C>(
+    look: &MenuLook<S, C::Key, C::Group>,
+    drive: Rc<dyn Drive<S, C::Key>>,
+    keys: Keys,
+    s: &S,
+    cx: &Cx<S>,
+    menu: &State<C::Key, C::Group>,
+    levels: &[OpenLevel<'_, C>],
+    within: Within,
+    opened_from: OpenedFrom<'_>,
+    root_placement: Placement,
+    layer: &mut Layer<S>,
+) -> Vec<El>
+where
+    C: MenuCollection + ?Sized + 'static,
+    C::Key: Display + 'static,
+    C::Group: 'static,
+{
+    let mut row_key_by_element = HashMap::new();
+    for (level, i) in levels
+        .iter()
+        .flat_map(|level| (0..level.rows.len()).map(move |i| (level, i)))
+    {
+        let (key, row) = (level.rows.key(i), keys.row(&level.rows.key(i)));
+        if row_key_by_element.insert(row.clone(), key).is_some() {
+            layer.fail(LayerError::DuplicateMenuRow {
+                menu: keys.owner(),
+                row,
+            });
+        }
+    }
+    let open = OpenMenu {
+        s,
+        opened_from,
+        root_placement,
+        menu,
+        row_key_by_element: Rc::new(row_key_by_element),
+        within,
+        dir: layer.direction(),
+        render: match &look.item {
+            ItemRenderer::Kit(render) => render.clone(),
+            ItemRenderer::FilledWithFocusColorWhileActive => filled_with(cx.focus_color()),
+        },
+        submenu_max_height: cx
+            .layout_size(layer::WINDOW_FILLING_ROOT)
+            .map(|[_, height]| height - 2.0 * WINDOW_MARGIN),
+    };
+    levels
+        .iter()
+        .enumerate()
+        .map(|(depth, level)| surface(look, &drive, keys, &open, level, depth))
+        .collect()
+}
+
+fn surface<S: 'static, C>(
+    look: &MenuLook<S, C::Key, C::Group>,
+    drive: &Rc<dyn Drive<S, C::Key>>,
+    keys: Keys,
+    menu: &OpenMenu<'_, S, C>,
+    open: &OpenLevel<'_, C>,
+    depth: usize,
+) -> El
+where
+    C: MenuCollection + ?Sized + 'static,
+    C::Key: Display + 'static,
+    C::Group: 'static,
+{
+    let (within, dir) = (menu.within, menu.dir);
+    let (rows, len) = (open.rows, open.rows.len());
+    let items = (0..len).map(|i| {
+        let key = rows.key(i);
+        let kind = rows.kind(i);
+        let active = open.active == Some(i);
+        let view = MenuItemView {
+            index: i,
+            key: &key,
+            label: rows.label(i),
+            checked: menu.menu.checked(rows, i),
+            active,
+            expanded: (kind == ItemKind::Submenu).then_some(active && open.expanded),
+            kind,
+            disabled: rows.disabled(i),
+        };
+        item::<S, C>(
+            (menu.render)(menu.s, &view),
+            &view,
+            len,
+            drive,
+            keys,
+            within,
+        )
+    });
+    let surface = (look.surface)(menu.s);
+    let (own, anchor, placement, surface) = match (&open.level, menu.opened_from) {
+        (Level::Sub(trigger), opened_from) => {
+            let surface = surface.labelled_by(keys.row(trigger));
+            let surface = match menu.submenu_max_height {
+                Some(height) => surface.max_h(height),
+                None => surface,
+            };
+            let placement = match opened_from {
+                OpenedFrom::Bar if depth == 0 => menu.root_placement,
+                _ => BESIDE_ITS_ROW,
+            };
+            (keys.submenu(trigger), keys.row(trigger), placement, surface)
+        }
+        (Level::Root, OpenedFrom::Area { name, anchor }) => (
+            keys.popup(),
+            anchor.to_owned(),
+            menu.root_placement,
+            surface.label(name),
+        ),
+        (Level::Root, OpenedFrom::Trigger | OpenedFrom::Bar) => (
+            keys.popup(),
+            keys.owner().to_owned(),
+            menu.root_placement,
+            surface.labelled_by(keys.owner()),
+        ),
+    };
+    let surface = popup::list_surface(
+        surface,
+        own.clone(),
+        "menu",
+        &anchor,
+        placement,
+        look.transition,
+    );
+    let (on_key, on_layout, on_move) = (drive.clone(), drive.clone(), drive.clone());
+    let (heard_in, laid_out) = (open.level.clone(), open.level.clone());
+    let row_key_by_element = menu.row_key_by_element.clone();
+    surface
+        .children(items)
+        .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+            let Some(press) = keys::press(ev, tx) else {
+                return false;
+            };
+            let focused = match tx.focused() {
+                Some(element) if element == own => Focused::Surface,
+                Some(element) => match row_key_by_element.get(element) {
+                    Some(row) => Focused::Row(row.clone()),
+                    None => Focused::Elsewhere,
+                },
+                None => Focused::Elsewhere,
+            };
+            on_key.key(s, tx, within, &heard_in, focused, &press, dir)
+        })
+        .on_layout_tx(move |s: &mut S, rect: [f32; 4], tx: &mut Tx| {
+            let input = Input::LaidOut {
+                level: laid_out.clone(),
+                rect: Rect::from_xywh_f32(rect),
+            };
+            on_layout.apply(s, within, input, tx);
+            tx.live_only();
+        })
+        .on_pointer_move_local(move |s: &mut S, ev, tx: &mut Tx| {
+            let at = Point::from_f32([ev.window_x, ev.window_y]);
+            pointer_moved(&*on_move, s, tx, within, &ev, PointerInput::Moved(at));
+        })
 }
 
 fn filled_with<S, K, G>(highlight: Color) -> Render<S, K, G> {
@@ -478,7 +653,8 @@ fn item<S: 'static, C>(
     el: El,
     view: &MenuItemView<'_, C::Key, C::Group>,
     len: usize,
-    wiring: &Wiring<S, C>,
+    drive: &Rc<dyn Drive<S, C::Key>>,
+    keys: Keys,
     within: Within,
 ) -> El
 where
@@ -492,7 +668,7 @@ where
         ItemKind::Radio { .. } => "menuitemradio",
     };
     let el = el
-        .key(wiring.keys.row(view.key))
+        .key(keys.row(view.key))
         .role(role)
         .label(view.label.to_string())
         .position_in_set(view.index + 1, len);
@@ -502,30 +678,31 @@ where
         (None, Some(expanded)) => el
             .expanded(expanded)
             .has_popup(HasPopup::Menu)
-            .owns(wiring.keys.submenu(view.key)),
+            .owns(keys.submenu(view.key)),
         (None, None) => el,
     };
-    let (on_move, on_leave) = (wiring.clone(), wiring.clone());
+    let (on_move, on_leave) = (drive.clone(), drive.clone());
     let (moved_over, left) = (view.key.clone(), view.key.clone());
     let el = el
         // A disabled item still takes focus (APG), so it's only `aria_disabled`.
         .focusable(true)
         .aria_disabled(view.disabled)
+        .data(RowElement(keys.row(view.key)))
         .on_pointer_move_local(move |s: &mut S, ev, tx: &mut Tx| {
             let input = PointerInput::Over {
                 row: moved_over.clone(),
                 at: Point::from_f32([ev.window_x, ev.window_y]),
             };
-            on_move.pointer(s, tx, within, input);
+            pointer_moved(&*on_move, s, tx, within, &ev, input);
         })
         .on_hover_change(move |s: &mut S, inside: bool, tx: &mut Tx| match inside {
             true => tx.live_only(),
-            false => on_leave.pointer(s, tx, within, PointerInput::Left(left.clone())),
+            false => pointer_left(&*on_leave, s, tx, within, left.clone()),
         });
     if view.disabled {
         return el;
     }
-    let (on_press, key) = (wiring.clone(), view.key.clone());
+    let (on_press, key) = (drive.clone(), view.key.clone());
     el.on_press_tx(move |s: &mut S, tx: &mut Tx| {
         on_press.apply(s, within, Input::Activate(key.clone()), tx)
     })
@@ -536,12 +713,49 @@ struct Told {
     changed: bool,
 }
 
+impl<S: 'static, C> Drive<S, C::Key> for Wiring<S, C>
+where
+    C: MenuCollection + ?Sized,
+    C::Key: Display,
+{
+    fn apply(&self, s: &mut S, within: Within, input: Input<C::Key>, tx: &mut Tx) {
+        Wiring::apply(self, s, within, input, tx)
+    }
+
+    fn pointer(&self, s: &mut S, tx: &mut Tx, within: Within, input: PointerInput<C::Key>) -> bool {
+        let now = tx.clock();
+        let told = self.run(s, tx, within, |rows, menu, popup| {
+            menu.pointer(rows, popup, input, now)
+        });
+        told.changed
+    }
+
+    fn key(
+        &self,
+        s: &mut S,
+        tx: &mut Tx,
+        within: Within,
+        level: &Level<C::Key>,
+        focused: Focused<C::Key>,
+        press: &KeyPress<'_>,
+        dir: LayoutDirection,
+    ) -> bool {
+        let told = self.run(s, tx, within, |rows, menu, popup| {
+            if let Some(row) = focused.observed() {
+                menu.observe_focus(rows, popup, level, row);
+            }
+            menu.on_popup_key(rows, popup, level, press, PAGE, dir)
+        });
+        told.consume
+    }
+}
+
 pub(crate) struct Wiring<S, C: MenuCollection + ?Sized> {
     pub(crate) keys: Keys,
     pub(crate) window: Window<S>,
     pub(crate) lens: Lens<S, C, State<C::Key, C::Group>>,
     pub(crate) invoke: Option<OnInvoke<S, C::Key, C::Group>>,
-    return_to: ReturnTo,
+    return_to: ReturnTo<'static>,
 }
 
 impl<S, C: MenuCollection + ?Sized> Clone for Wiring<S, C> {
@@ -565,16 +779,6 @@ where
         self.run(s, tx, within, |rows, menu, popup| {
             menu.apply(rows, popup, input)
         });
-    }
-
-    fn pointer(&self, s: &mut S, tx: &mut Tx, within: Within, input: PointerInput<C::Key>) {
-        let now = tx.clock();
-        let told = self.run(s, tx, within, |rows, menu, popup| {
-            menu.pointer(rows, popup, input, now)
-        });
-        if !told.changed {
-            tx.live_only();
-        }
     }
 
     fn tick(&self, s: &mut S, tx: &mut Tx, within: Within) {

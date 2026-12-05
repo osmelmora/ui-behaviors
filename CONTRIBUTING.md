@@ -9,8 +9,9 @@ This guide covers setting up a checkout, what each check proves, and how a chang
   the checkout installs it. `scripts/msrv.sh` also installs Rust 1.88 and 1.95, the oldest each
   crate names.
 - **mise** for the other tools. [mise](https://mise.jdx.dev) installs them at the versions
-  `mise.toml` pins: hk, release-plz, cargo-semver-checks, cargo-deny, actionlint and ShellCheck.
-  The gallery's web build also needs Python and the wasm-bindgen CLI, which mise pins too.
+  `mise.toml` pins: hk, release-plz, cargo-semver-checks, cargo-deny, actionlint, ShellCheck and
+  mbx, the build cache. The gallery's web build also needs Python and the wasm-bindgen CLI, which
+  mise pins too.
 - **git and a network** for the first build, which fetches Rune from GitHub.
 
 Where it works:
@@ -32,6 +33,27 @@ mise run setup      # the git hooks from hk.pkl
 
 The hooks run rustfmt, the licence check, actionlint and ShellCheck before each commit, and check
 that the commit message follows [Conventional Commits](https://www.conventionalcommits.org).
+
+### Build through mbx
+
+[mbx](https://mr-boxington.jdx.dev) keeps one store of compiler outputs for every checkout on
+the machine and restores matching ones instead of compiling them again, so a new worktree's first
+build reuses what another one compiled. It also collects build outputs no build uses any more. CI's
+Linux arm64 and gallery jobs run their Cargo commands through it. Using it locally is optional,
+and needs no change outside the checkout:
+
+```sh
+MISE_ENV=mbx mise run check     # one command
+export MISE_ENV=mbx             # every mise task and hook in this shell, and a bare `cargo`
+                                # where mise is activated
+```
+
+`MISE_ENV=mbx` loads `mise.mbx.toml`, which has mise run `cargo` as mbx's Cargo shim. Rust comes
+from rustup, so it uses mise's Cargo wrapper, not the `mr_boxington` option of mise's Rust tool.
+`mbx doctor` checks the setup, and `mbx stats` reports what the cache saved. Rune's web build
+skips any `cargo` wrapper on `PATH` unless `CARGO` names one, so `mise run gallery-web` builds
+without mbx unless `CARGO` names mbx's shim. Without mise, run `mbx` in place of `cargo`, as in
+`mbx test --workspace`. CI's outputs never reach a local store.
 
 ## Everyday commands
 

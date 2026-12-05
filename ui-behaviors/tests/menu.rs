@@ -1026,3 +1026,38 @@ fn a_checked_item_that_becomes_a_group_header_or_a_separator_reads_no_check() {
         assert_eq!(m.radio(&rows, &Group::Sort), None, "{kind:?}");
     }
 }
+
+#[test]
+fn space_while_typing_adds_to_the_search_and_activates_once_nothing_matches() {
+    let rows = vec![
+        entry("New Tab", ItemKind::Action, false),
+        entry("New Window", ItemKind::Action, false),
+        entry("Print", ItemKind::Action, false),
+    ];
+    let mut m = State::new();
+    let _ = run(&mut m, &rows, Open(ENTER));
+    for (text, now) in [("n", 0.0), ("e", 0.1), ("w", 0.2)] {
+        let _ = m.on_popup_key(&rows, &press(KeyName::Text(text), now), PAGE);
+    }
+    let out = m.on_popup_key(&rows, &press(KeyName::Space, 0.3), PAGE);
+    assert!(out.consume);
+    assert_eq!(out.invocation, None, "\"new \" matches New Tab");
+    assert!(m.popup().is_open());
+    assert_eq!(active(&m, &rows), Some("New Tab"));
+    let _ = m.on_popup_key(&rows, &press(KeyName::Text("w"), 0.4), PAGE);
+    assert_eq!(active(&m, &rows), Some("New Window"));
+    let out = m.on_popup_key(&rows, &press(KeyName::Space, 0.5), PAGE);
+    assert_eq!(
+        out.invocation,
+        Some(Invocation::Action("New Window")),
+        "\"new w \" matches nothing"
+    );
+    assert!(!m.popup().is_open());
+    let _ = run(&mut m, &rows, Open(ENTER));
+    let out = m.on_popup_key(&rows, &press(KeyName::Space, 2.0), PAGE);
+    assert_eq!(
+        out.invocation,
+        Some(Invocation::Action("New Tab")),
+        "with no search under way Space activates"
+    );
+}
