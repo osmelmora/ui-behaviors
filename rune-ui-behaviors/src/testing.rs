@@ -14,6 +14,7 @@ mod drawer;
 mod grid;
 mod hover_card;
 mod listbox;
+mod menubar;
 mod menus;
 mod number_input;
 mod overlay;
@@ -35,6 +36,7 @@ pub use drawer::{DrawerEdge, DrawerPattern};
 pub use grid::{ExpectedCell, ExpectedGridSelection, GridPattern};
 pub use hover_card::HoverCardPattern;
 pub use listbox::{FocusModel, ListboxPattern, TypeaheadStep};
+pub use menubar::{ExpectedBarItem, MenubarPattern};
 pub use menus::{ContextMenuPattern, SubmenuPattern};
 pub use number_input::NumberInputPattern;
 pub use overlay::{
@@ -163,6 +165,15 @@ pub enum Pattern {
     /// the trigger's `expanded` and `controls` while open, and the item owning its open
     /// submenu. Left to right or right to left.
     Submenu(SubmenuPattern),
+    /// A menubar of items that open menus, by the APG menubar pattern and vercel's menubar
+    /// specs, horizontal or vertical, left to right or right to left, wrapping or not: one Tab
+    /// stop on the item used last, the arrows along the bar, Home, End and typed text, disabled
+    /// items focused and opening nothing, each item's menu checked as `MenuButton` checks one,
+    /// the arrows in an open menu moving to the next or previous item's menu, a submenu inside
+    /// one, the pointer switching menus and a crossing toward the open menu. Every item's role,
+    /// name, place, disabled and expanded state, the open menus, and focus with its ring are read
+    /// after every step, and the Tab stop after every step that leaves the bar closed.
+    Menubar(Box<MenubarPattern>),
     /// A context menu over an area: a right-click and the keyboard open it, hiding what's
     /// outside it, Escape gives focus back, a right-click over it does nothing, and one
     /// elsewhere follows Rune's rule for the platform: it closes the menu, and on Windows
@@ -374,6 +385,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::HoverCard(p) => hover_card::check(rt, &p),
         Pattern::SelectInDialog(p) => overlay::check_select_in_dialog(rt, &p),
         Pattern::Submenu(p) => menus::check_submenu(rt, &p),
+        Pattern::Menubar(p) => menubar::check(rt, &p),
         Pattern::ContextMenu(p) => menus::check_context_menu(rt, &p),
         Pattern::Combobox(p) => combobox::check(rt, &p),
         Pattern::AsyncCombobox(p) => combobox::check_loads(rt, &p),
@@ -395,6 +407,9 @@ const FRAME: f64 = 1.0 / 60.0;
 const SETTLE_FRAMES: usize = 12;
 /// Longer than the one-second pause after which Rune core and `ui-behaviors` start a new query.
 const PAUSE: f64 = 1.5;
+/// A crossing's triangle runs this far past the ends of the menu it heads for, as
+/// `ui_behaviors::safe_area::EDGE_PAD`.
+const EDGE_PAD: f32 = 8.0;
 
 const LISTBOX: &str = "list-box";
 const OPTION: &str = "list-box-option";

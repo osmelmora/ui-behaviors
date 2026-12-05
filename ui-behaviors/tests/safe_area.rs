@@ -799,3 +799,103 @@ fn a_move_that_left_or_arrived_leaves_no_timer_behind() {
     );
     assert_eq!(area.rests_at(), None);
 }
+
+const BELOW: Rect = Rect {
+    x: 40.0,
+    y: 30.0,
+    w: 120.0,
+    h: 100.0,
+};
+
+const ON_THE_ITEMS_BOTTOM_EDGE: Point = pt(50.0, 20.0);
+
+#[test]
+fn a_vertical_crossing_heads_down_to_the_menus_top_edge() {
+    use ui_behaviors::Orientation::Vertical;
+    let apex = ON_THE_ITEMS_BOTTOM_EDGE;
+    let start = || SafeArea::start_along(apex, Vertical);
+    let halfway_down = (apex.y + BELOW.y) / 2.0;
+    let padded_left = BELOW.x - EDGE_PAD;
+    let padded_right = BELOW.x + BELOW.w + EDGE_PAD;
+    let (left_side, right_side) = ((apex.x + padded_left) / 2.0, (apex.x + padded_right) / 2.0);
+    let cases = [
+        ("straight down", pt(apex.x, halfway_down), Verdict::Holds),
+        (
+            "down and right, inside",
+            pt(right_side - 1.0, halfway_down),
+            Verdict::Holds,
+        ),
+        (
+            "down and right, past the side",
+            pt(right_side + 1.0, halfway_down),
+            Verdict::Left,
+        ),
+        (
+            "down and left, inside",
+            pt(left_side + 1.0, halfway_down),
+            Verdict::Holds,
+        ),
+        (
+            "sideways along the bar",
+            pt(150.0, apex.y + 1.0),
+            Verdict::Left,
+        ),
+        (
+            "into the menu",
+            pt(apex.x + 10.0, BELOW.y + 10.0),
+            Verdict::Arrived,
+        ),
+        (
+            "up, away from the menu",
+            pt(apex.x, apex.y - 10.0),
+            Verdict::Left,
+        ),
+    ];
+    for (what, p, verdict) in cases {
+        assert_eq!(start().track(p, BELOW, 1.0, REST), verdict, "{what}");
+    }
+}
+
+#[test]
+fn a_vertical_crossing_that_backs_off_up_is_left() {
+    let mut area = SafeArea::start_along(
+        ON_THE_ITEMS_BOTTOM_EDGE,
+        ui_behaviors::Orientation::Vertical,
+    );
+    assert_eq!(area.track(pt(52.0, 26.0), BELOW, 1.0, REST), Verdict::Holds);
+    assert_eq!(area.rests_at(), Some(1.0 + REST));
+    let within_the_slack = 26.0 - PROGRESS_SLACK;
+    assert_eq!(
+        area.track(pt(52.0, within_the_slack), BELOW, 1.1, REST),
+        Verdict::Holds
+    );
+    assert_eq!(
+        area.track(
+            pt(52.0, within_the_slack - PROGRESS_SLACK - 0.5),
+            BELOW,
+            1.2,
+            REST
+        ),
+        Verdict::Left,
+        "half a point more than the slack farther from the top edge than the last move"
+    );
+}
+
+#[test]
+fn a_horizontal_crossing_along_the_x_axis_is_the_submenu_crossing() {
+    let start = pt(10.0, 50.0);
+    let menu = Rect {
+        x: 100.0,
+        y: 0.0,
+        w: 50.0,
+        h: 100.0,
+    };
+    for p in [pt(30.0, 50.0), pt(30.0, 150.0), pt(120.0, 50.0)] {
+        assert_eq!(
+            SafeArea::start_along(start, ui_behaviors::Orientation::Horizontal)
+                .track(p, menu, 1.0, REST),
+            SafeArea::start(start).track(p, menu, 1.0, REST),
+            "{p:?}"
+        );
+    }
+}

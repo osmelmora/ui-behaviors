@@ -7,6 +7,7 @@ mod drawer;
 mod grid;
 mod hover_card;
 mod listbox;
+mod menubar;
 mod menus;
 mod number_input;
 mod overlays;
@@ -39,6 +40,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &grid::DEF,
         &menus::MENU_BUTTON,
         &menus::CONTEXT_MENU,
+        &menubar::DEF,
         &overlays::DIALOG,
         &drawer::DEF,
         &overlays::POPOVER,
