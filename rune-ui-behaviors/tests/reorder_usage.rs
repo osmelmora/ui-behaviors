@@ -1,0 +1,488 @@
+mod common;
+
+use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use common::drive::{FRAME, center, focus, focused, node, plain, space, states};
+use rune::accesskit::Action;
+use rune::{Cx, El, Env, Key, KeyEvent, Runtime, Tx, col, el, row, text};
+use rune_ui_behaviors::{Reorder, ReorderState, lens};
+use serde_json::Value;
+use ui_behaviors::reorder::{Layout, MessageKind, Reason};
+use ui_behaviors::{Item, LayoutDirection, Reorder as Model};
+
+const ITEM_WIDTH: f32 = 100.0;
+const ITEM_HEIGHT: f32 = 40.0;
+const LIST_WIDTH: f32 = 300.0;
+
+struct Task {
+    name: &'static str,
+    pinned: bool,
+}
+
+impl Item for Task {
+    type Key = &'static str;
+    fn key(&self) -> &'static str {
+        self.name
+    }
+    fn label(&self) -> &str {
+        self.name
+    }
+    fn disabled(&self) -> bool {
+        self.pinned
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Setup {
+    Takes,
+    Refuses,
+    Groups,
+    OwnWords,
+    MixedWidths,
+    WholeItem,
+}
+
+struct App {
+    tasks: Vec<Task>,
+    reorder: ReorderState<&'static str>,
+    setup: Setup,
+    heard: Vec<(Vec<&'static str>, Reason)>,
+    selection: Vec<&'static str>,
+    group_reads: Cell<usize>,
+    group_saw_press: Cell<Option<bool>>,
+    group_fails: Cell<bool>,
+    keys_past_the_list: usize,
+}
+
+fn width(setup: Setup, key: &str) -> f32 {
+    match (setup, key) {
+        (Setup::MixedWidths, "a" | "b") => 160.0,
+        (Setup::MixedWidths, "f") => 100.0,
+        (Setup::MixedWidths, _) => 70.0,
+        _ => ITEM_WIDTH,
+    }
+}
+
+fn list(setup: Setup) -> Reorder<App, Vec<Task>> {
+    let list = Reorder::new("tasks", lens!(App => tasks, reorder))
+        .item(move |_, item, handle| {
+            row()
+                .size(width(setup, item.key), ITEM_HEIGHT)
+                .child(handle)
+                .child(text(item.label.to_string()))
+        })
+        .on_reorder(|s: &mut App, order, reason, _: &mut Tx| {
+            s.heard.push((order.clone(), reason));
+            if s.setup == Setup::Refuses {
+                return false;
+            }
+            s.tasks
+                .sort_by_key(|t| order.iter().position(|k| *k == t.name));
+            true
+        });
+    match setup {
+        Setup::Groups => list.group(|s: &App, key| {
+            assert!(!s.group_fails.get(), "the app's group failed");
+            s.group_reads.set(s.group_reads.get() + 1);
+            let press = s.reorder.model().drag_id().is_some();
+            s.group_saw_press.set(Some(press));
+            match s.selection.contains(key) {
+                true => s.selection.clone(),
+                false => vec![*key],
+            }
+        }),
+        Setup::OwnWords => list.message(|_, message, label| match message.kind {
+            MessageKind::Move => format!("{label}, track {}.", message.position),
+            _ => format!("{label} {:?}", message.kind),
+        }),
+        Setup::WholeItem => list.drag_whole_item(),
+        Setup::Takes | Setup::Refuses | Setup::MixedWidths => list,
+    }
+}
+
+fn view(s: &App, cx: &mut Cx<App>) -> El {
+    col()
+        .size(LIST_WIDTH, 400.0)
+        .on_key(|s: &mut App, _: &KeyEvent, _: &mut Tx| {
+            s.keys_past_the_list += 1;
+            false
+        })
+        .child(list(s.setup).view(s, cx, "Tasks", LayoutDirection::LeftToRight))
+        .child(el().key("after").focusable(true).size(10.0, 10.0))
+}
+
+fn run(setup: Setup, layout: Layout) -> Runtime<App> {
+    let app = App {
+        tasks: ["a", "b", "c", "d", "e", "f"]
+            .map(|name| Task {
+                name,
+                pinned: false,
+            })
+            .into(),
+        reorder: ReorderState::new(Model::new(layout)),
+        setup,
+        heard: Vec::new(),
+        selection: vec!["a", "c"],
+        group_reads: Cell::new(0),
+        group_saw_press: Cell::new(None),
+        group_fails: Cell::new(false),
+        keys_past_the_list: 0,
+    };
+    let mut rt = Runtime::new(app, view, (LIST_WIDTH, 400.0), Env::default());
+    tick(&mut rt);
+    rt
+}
+
+fn tick(rt: &mut Runtime<App>) {
+    for _ in 0..3 {
+        rt.frame(FRAME);
+    }
+}
+
+fn said(rt: &Runtime<App>) -> String {
+    fn find(v: &Value) -> Option<String> {
+        if v["role"] == "status" && v.get("key").is_none() {
+            return v["name"]
+                .as_str()
+                .map(|s| s.trim_end_matches('\u{200B}').to_owned());
+        }
+        v["children"].as_array()?.iter().find_map(find)
+    }
+    find(&rt.accessibility_json()).unwrap_or_default()
+}
+
+fn order(rt: &Runtime<App>) -> Vec<&'static str> {
+    rt.state.tasks.iter().map(|t| t.name).collect()
+}
+
+fn shown(rt: &Runtime<App>) -> Vec<&'static str> {
+    rt.state.reorder.model().order(&rt.state.tasks)
+}
+
+fn press(rt: &mut Runtime<App>, key: &str) -> (f32, f32) {
+    let (x, y) = center(rt, key);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    tick(rt);
+    (x, y)
+}
+
+fn move_to(rt: &mut Runtime<App>, x: f32, y: f32) {
+    rt.pointer_move(x, y);
+    tick(rt);
+}
+
+fn release(rt: &mut Runtime<App>, x: f32, y: f32) {
+    rt.pointer_up(x, y);
+    tick(rt);
+}
+
+fn actions(v: &Value) -> Vec<&str> {
+    v["actions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+#[test]
+fn a_drop_the_app_takes_reorders_its_rows_once_with_the_reason() {
+    let mut rt = run(Setup::Takes, Layout::Vertical);
+    focus(&mut rt, "tasks/handle/a");
+    space(&mut rt);
+    plain(&mut rt, Key::Down);
+    assert!(rt.state.heard.is_empty(), "nothing commits before the drop");
+    space(&mut rt);
+    assert_eq!(
+        rt.state.heard,
+        [(vec!["b", "a", "c", "d", "e", "f"], Reason::Key)]
+    );
+    assert_eq!(order(&rt), ["b", "a", "c", "d", "e", "f"]);
+    assert_eq!(said(&rt), "Dropped a at position 2 of 6.");
+    assert_eq!(focused(&rt), "tasks/handle/a(ring)");
+}
+
+#[test]
+fn a_drop_the_app_refuses_keeps_the_order_and_says_the_item_moved_back() {
+    let mut rt = run(Setup::Refuses, Layout::Vertical);
+    focus(&mut rt, "tasks/handle/a");
+    space(&mut rt);
+    plain(&mut rt, Key::Down);
+    space(&mut rt);
+    assert_eq!(rt.state.heard.len(), 1);
+    assert_eq!(order(&rt), ["a", "b", "c", "d", "e", "f"]);
+    assert_eq!(
+        shown(&rt),
+        order(&rt),
+        "the list shows the app's order again"
+    );
+    assert_eq!(said(&rt), "Moved a back to position 1 of 6.");
+}
+
+#[test]
+fn a_group_moves_as_one_block_and_says_how_many_items_move() {
+    let mut rt = run(Setup::Groups, Layout::Vertical);
+    focus(&mut rt, "tasks/handle/c");
+    space(&mut rt);
+    assert_eq!(said(&rt), "Picked up 2 items, position 3 of 6.");
+    assert_eq!(
+        focused(&rt),
+        "tasks/handle/c(ring)",
+        "focus follows the gathered item"
+    );
+    plain(&mut rt, Key::End);
+    space(&mut rt);
+    assert_eq!(order(&rt), ["b", "d", "e", "f", "a", "c"]);
+    assert_eq!(said(&rt), "Dropped 2 items at position 6 of 6.");
+}
+
+#[test]
+fn the_apps_words_replace_vercels() {
+    let mut rt = run(Setup::OwnWords, Layout::Vertical);
+    focus(&mut rt, "tasks/handle/b");
+    space(&mut rt);
+    assert_eq!(said(&rt), "b Grab");
+    plain(&mut rt, Key::Home);
+    assert_eq!(said(&rt), "b, track 1.");
+}
+
+#[test]
+fn in_a_grid_down_moves_an_item_a_row_of_the_drawn_columns() {
+    let mut rt = run(Setup::Takes, Layout::Grid);
+    focus(&mut rt, "tasks/handle/a");
+    space(&mut rt);
+    plain(&mut rt, Key::Down);
+    space(&mut rt);
+    assert_eq!(order(&rt), ["b", "c", "d", "a", "e", "f"]);
+}
+
+#[test]
+fn a_release_in_a_grid_of_mixed_widths_drops_where_the_last_move_showed_it() {
+    let mut rt = run(Setup::MixedWidths, Layout::Grid);
+    press(&mut rt, "tasks/handle/a");
+    move_to(&mut rt, 201.0, 41.0);
+    let shown = shown(&rt);
+    assert_eq!(shown, ["b", "c", "a", "d", "e", "f"]);
+    release(&mut rt, 201.0, 41.0);
+    assert_eq!(rt.state.heard, [(shown, Reason::Drag)]);
+}
+
+#[test]
+fn a_press_released_within_the_threshold_drags_nothing() {
+    let mut rt = run(Setup::Takes, Layout::Vertical);
+    let (x, y) = press(&mut rt, "tasks/handle/a");
+    move_to(&mut rt, x, y + 2.0);
+    release(&mut rt, x, y + 2.0);
+    assert!(rt.state.heard.is_empty());
+    assert_eq!(said(&rt), "");
+}
+
+#[test]
+fn a_drag_gathers_its_group_before_it_finds_the_place() {
+    let mut rt = run(Setup::Groups, Layout::Vertical);
+    let (x, _) = press(&mut rt, "tasks/handle/c");
+    move_to(&mut rt, x, ITEM_HEIGHT);
+    release(&mut rt, x, ITEM_HEIGHT);
+    assert_eq!(
+        rt.state.heard,
+        [(vec!["b", "a", "c", "d", "e", "f"], Reason::Drag)]
+    );
+}
+
+#[test]
+fn a_key_reads_the_group_once_when_it_picks_the_item_up() {
+    let mut rt = run(Setup::Groups, Layout::Vertical);
+    focus(&mut rt, "tasks/handle/a");
+    plain(&mut rt, Key::Down);
+    assert_eq!(rt.state.group_reads.get(), 0);
+    space(&mut rt);
+    plain(&mut rt, Key::Down);
+    plain(&mut rt, Key::Escape);
+    assert_eq!(rt.state.group_reads.get(), 1);
+}
+
+#[test]
+fn a_drag_reads_the_group_once_when_it_crosses_the_threshold() {
+    let mut rt = run(Setup::Groups, Layout::Vertical);
+    rt.update(|s, _| s.selection.clear());
+    let (x, y) = press(&mut rt, "tasks/handle/a");
+    rt.update(|s, _| s.selection = vec!["a", "c"]);
+    tick(&mut rt);
+    move_to(&mut rt, x, y + 90.0);
+    move_to(&mut rt, x, y + 130.0);
+    let moving = rt.state.reorder.model().moving(&rt.state.tasks).unwrap();
+    assert_eq!(moving.keys, ["a", "c"]);
+    assert_eq!(rt.state.group_reads.get(), 1);
+}
+
+#[test]
+fn an_assistive_click_on_a_handle_does_what_space_does() {
+    let mut rt = run(Setup::Takes, Layout::Vertical);
+    assert!(actions(&node(&rt, "tasks/handle/a")).contains(&"click"));
+    assert!(rt.accessibility_action("tasks/handle/a", Action::Click, None));
+    tick(&mut rt);
+    assert_eq!(said(&rt), "Picked up a, position 1 of 6.");
+    assert!(rt.accessibility_action("tasks/handle/a", Action::Click, None));
+    tick(&mut rt);
+    assert_eq!(said(&rt), "Dropped a at position 1 of 6.");
+    assert_eq!(shown(&rt), order(&rt));
+}
+
+#[test]
+fn an_assistive_click_focuses_the_handle_so_the_arrows_move_its_item() {
+    let mut rt = run(Setup::Takes, Layout::Vertical);
+    focus(&mut rt, "after");
+    assert!(rt.accessibility_action("tasks/handle/a", Action::Click, None));
+    tick(&mut rt);
+    assert_eq!(focused(&rt), "tasks/handle/a(ring)");
+    plain(&mut rt, Key::Down);
+    assert_eq!(shown(&rt), ["b", "a", "c", "d", "e", "f"]);
+}
+
+#[test]
+fn the_group_reads_the_open_press_in_the_apps_state() {
+    let mut rt = run(Setup::Groups, Layout::Vertical);
+    press(&mut rt, "tasks/handle/a");
+    space(&mut rt);
+    assert_eq!(
+        rt.state.group_saw_press.get(),
+        Some(true),
+        "a key during a press"
+    );
+    let mut rt = run(Setup::Groups, Layout::Vertical);
+    let (x, y) = press(&mut rt, "tasks/handle/a");
+    move_to(&mut rt, x, y + 20.0);
+    assert_eq!(
+        rt.state.group_saw_press.get(),
+        Some(true),
+        "a drag past the threshold"
+    );
+}
+
+#[test]
+fn a_group_that_panics_leaves_the_reorder_as_it_was() {
+    let mut rt = run(Setup::Groups, Layout::Vertical);
+    let (x, y) = press(&mut rt, "tasks/handle/a");
+    let id = rt.state.reorder.model().drag_id();
+    assert!(id.is_some());
+    rt.state.group_fails.set(true);
+    rt.pointer_move(x, y + 20.0);
+    let frame = catch_unwind(AssertUnwindSafe(|| rt.frame(FRAME)));
+    assert!(frame.is_err());
+    assert_eq!(rt.state.reorder.model().drag_id(), id);
+    assert_eq!(rt.state.reorder.model().moving(&rt.state.tasks), None);
+}
+
+#[test]
+fn a_whole_item_drag_starts_on_its_handle_too() {
+    let mut rt = run(Setup::WholeItem, Layout::Vertical);
+    let (x, _) = press(&mut rt, "tasks/handle/a");
+    let (_, y) = center(&rt, "tasks/row/b");
+    move_to(&mut rt, x, y + 1.0);
+    release(&mut rt, x, y + 1.0);
+    assert_eq!(
+        rt.state.heard,
+        [(vec!["b", "a", "c", "d", "e", "f"], Reason::Drag)]
+    );
+}
+
+#[test]
+fn a_pinned_tasks_handle_reads_as_disabled_and_takes_no_click() {
+    let mut rt = run(Setup::Takes, Layout::Vertical);
+    rt.update(|s, _| s.tasks[3].pinned = true);
+    tick(&mut rt);
+    let pinned = node(&rt, "tasks/handle/d");
+    assert!(states(&pinned).contains(&"disabled"), "{pinned}");
+    assert!(!actions(&pinned).contains(&"click"), "{pinned}");
+    assert!(!rt.accessibility_action("tasks/handle/d", Action::Click, None));
+    assert!(!states(&node(&rt, "tasks/handle/c")).contains(&"disabled"));
+    focus(&mut rt, "tasks/handle/d");
+    assert_eq!(focused(&rt), "tasks/handle/d(ring)", "it stays a Tab stop");
+}
+
+#[test]
+fn a_key_the_list_doesnt_know_stays_with_it_while_an_item_is_up() {
+    let mut rt = run(Setup::Takes, Layout::Vertical);
+    focus(&mut rt, "tasks/handle/a");
+    plain(&mut rt, Key::Function(13));
+    assert_eq!(rt.state.keys_past_the_list, 1, "before a pickup it passes");
+    space(&mut rt);
+    plain(&mut rt, Key::Function(13));
+    assert_eq!(rt.state.keys_past_the_list, 1);
+}
+
+thread_local! {
+    static COMPARED: Cell<usize> = const { Cell::new(0) };
+}
+
+#[derive(Clone, Copy, Debug, Eq)]
+struct CountedKey(usize);
+
+impl std::hash::Hash for CountedKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
+
+impl PartialEq for CountedKey {
+    fn eq(&self, other: &Self) -> bool {
+        COMPARED.with(|n| n.set(n.get() + 1));
+        self.0 == other.0
+    }
+}
+
+impl std::fmt::Display for CountedKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+struct Numbered(CountedKey);
+
+impl Item for Numbered {
+    type Key = CountedKey;
+    fn key(&self) -> CountedKey {
+        self.0
+    }
+    fn label(&self) -> &str {
+        "Item"
+    }
+}
+
+struct Many {
+    rows: Vec<Numbered>,
+    reorder: ReorderState<CountedKey>,
+}
+
+fn many(s: &Many, cx: &mut Cx<Many>) -> El {
+    Reorder::new("many", lens!(Many => rows, reorder))
+        .group(|s: &Many, _| s.rows.iter().map(Item::key).collect())
+        .item(|_, _, handle| row().size(ITEM_WIDTH, 30.0).child(handle))
+        .view(s, cx, "Many", LayoutDirection::LeftToRight)
+}
+
+fn comparisons_in_a_grouped_drag_frame(n: usize) -> usize {
+    let app = Many {
+        rows: (0..n).map(|i| Numbered(CountedKey(i))).collect(),
+        reorder: ReorderState::new(Model::default()),
+    };
+    let mut rt = Runtime::new(app, many, (LIST_WIDTH, 300.0), Env::default());
+    rt.frame(FRAME);
+    let (x, y) = center(&rt, "many/handle/0");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(FRAME);
+    COMPARED.with(|n| n.set(0));
+    rt.pointer_move(x, y + 5.0);
+    rt.frame(FRAME);
+    COMPARED.with(Cell::get)
+}
+
+#[test]
+fn a_drag_frame_grows_linearly_with_the_group() {
+    let small = comparisons_in_a_grouped_drag_frame(512);
+    let large = comparisons_in_a_grouped_drag_frame(1024);
+    assert!(large < 3 * small, "{small} comparisons, then {large}");
+}
