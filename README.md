@@ -48,6 +48,7 @@ browser with WebGPU.
 | `Grid` | A data grid of cells in rows, with one Tab stop, keys in two dimensions and a rectangle selection. |
 | `Reorder` | A list or grid whose items a handle moves, by the keys or a pointer drag, with what a reader hears at each step. |
 | `StickToBottom` | A log that follows new lines at its end until the reader scrolls up, with a button back to the end. |
+| `Transfer` | Lists whose items a handle moves within and between them, by the keys or a pointer drag, with lists that refuse an item and what a reader hears at each step. |
 
 Popups nest and close in the right order, focus returns where it should, and every popup's state
 lives in one `Overlays` per window.
