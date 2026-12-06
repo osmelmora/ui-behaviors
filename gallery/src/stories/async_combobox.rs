@@ -192,16 +192,7 @@ fn fruit(
     p: Pal,
 ) -> Combobox<AsyncComboboxStory, AsyncOptions<Fruit, String>> {
     shared_by_poll_and_view(s.status_and_empty_messages)
-        .field(move |_, field| {
-            field
-                .w(200.0)
-                .h(look::CONTROL)
-                .px(8.0)
-                .radius(look::RADIUS)
-                .fill(p.sunken)
-                .color(p.text)
-                .focus_within_ring(2.0, 0.0, p.accent)
-        })
+        .field(move |_, field| look::field(p, field).w(200.0))
         .surface(move |_| look::surface(p).w(240.0))
         .row(move |_, r| look::any_row(p, r.kind, &r.label, r.selected, r.active, r.disabled))
         .trigger_button(move |_, open| {

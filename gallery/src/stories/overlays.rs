@@ -332,17 +332,11 @@ staged!(PopoverStory);
 const POPOVER_WINDOW: Window<PopoverStory> = window!(PopoverStory => overlays);
 
 fn field(p: Pal, key: &str, words: &str, edit: &TextEdit) -> El {
-    text_input(edit, look::BODY)
+    let input = text_input(edit, look::BODY)
         .key(key.to_owned())
         .label(words.to_owned())
-        .single_line()
-        .w(200.0)
-        .h(look::CONTROL)
-        .px(8.0)
-        .radius(look::RADIUS)
-        .fill(p.sunken)
-        .color(p.text)
-        .focus_within_ring(2.0, 0.0, p.accent)
+        .single_line();
+    look::field(p, input).w(200.0)
 }
 
 fn popover_view(s: &PopoverStory, cx: &mut Cx<PopoverStory>) -> El {
