@@ -10,6 +10,7 @@ mod hover_card;
 mod listbox;
 mod menubar;
 mod menus;
+mod moving;
 mod navigation_menu;
 mod number_input;
 mod overlays;
@@ -58,6 +59,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &hover_card::DEF,
         &toast::DEF,
         &splitter::DEF,
+        &moving::DEF,
         &accordion::ACCORDION,
         &accordion::COLLAPSIBLE,
     ]
