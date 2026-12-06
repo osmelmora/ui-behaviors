@@ -95,6 +95,7 @@ mod token;
 pub mod toolbar;
 pub mod tooltip;
 pub mod tree;
+pub mod tree_reorder;
 mod typeahead;
 pub mod undo;
 
@@ -127,5 +128,6 @@ pub use tabs::Tabs;
 pub use toast::Toaster;
 pub use toolbar::Toolbar;
 pub use tree::{Outline, Tree};
+pub use tree_reorder::TreeReorder;
 pub use typeahead::{TypeaheadPolicy, search};
 pub use undo::UndoStack;
