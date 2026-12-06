@@ -1,5 +1,5 @@
-use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rune::{Cx, El, Key, KeyEvent, ScrollPos, ScrollSource, ScrollSpec, Tx, WheelEvent, col};
 use ui_behaviors::stick_to_bottom::{Intent, Metrics, Options, Outcome, Scroll, Status};
@@ -8,14 +8,30 @@ use crate::keys::Keys;
 use crate::lens::Lens;
 
 /// A log's state, stored by the app: the pure [`ui_behaviors::StickToBottom`] and what the
-/// adapter last measured of its scroller. Drive it through [`StickToBottom`].
+/// adapter last measured of its scroller. Drive it through [`StickToBottom`]. It is `Send` and
+/// `Sync`, so a host may prepare it on another thread and hand it to Rune's `AppHandle::update`.
 #[derive(Debug)]
 pub struct StickToBottomState {
     log: ui_behaviors::StickToBottom,
     viewport: Option<[f32; 4]>,
     content: Option<[f32; 4]>,
     last: Option<Metrics>,
-    observed: Rc<Cell<Observed>>,
+    observed: Shared,
+}
+
+/// The [`Observed`] the state shares with Rune's observer, as a clone of it does. Rune runs both
+/// on its UI thread, so a `Cell` would do, but a `Mutex` keeps the state `Send` and `Sync`.
+#[derive(Clone, Debug, Default)]
+struct Shared(Arc<Mutex<Observed>>);
+
+impl Shared {
+    fn get(&self) -> Observed {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set(&self, observed: Observed) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = observed;
+    }
 }
 
 /// What Rune's scroll observer on the log told since the last layout report. Its callback can't
@@ -62,7 +78,7 @@ impl Clone for StickToBottomState {
             viewport: self.viewport,
             content: self.content,
             last: self.last,
-            observed: Rc::new(Cell::new(self.observed.get())),
+            observed: Shared(Arc::new(Mutex::new(self.observed.get()))),
         }
     }
 }
@@ -75,7 +91,7 @@ impl StickToBottomState {
             viewport: None,
             content: None,
             last: None,
-            observed: Rc::default(),
+            observed: Shared::default(),
         }
     }
 

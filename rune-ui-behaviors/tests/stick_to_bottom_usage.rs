@@ -1,6 +1,6 @@
 use rune::{
-    Cx, El, Env, Key, KeyEvent, Mods, Runtime, ScrollSpec, TouchPhase, Tx, WheelEvent, col, el,
-    text,
+    AppHandle, Cx, El, Env, Key, KeyEvent, Mods, Runtime, ScrollSpec, TouchPhase, Tx, WheelEvent,
+    col, el, text,
 };
 use rune_ui_behaviors::ui_behaviors::stick_to_bottom::Options;
 use rune_ui_behaviors::{StickToBottom, StickToBottomState, lens};
@@ -756,4 +756,19 @@ fn up_on_a_button_inside_the_log_leaves_a_later_touch_pan_to_be_judged_on_its_ow
         &[],
         false,
     );
+}
+
+#[test]
+fn a_host_can_prepare_the_log_state_on_another_thread_and_hand_it_to_rune() {
+    fn send_and_sync<T: Send + Sync>() {}
+    /// Rune's `AppHandle::update` takes only a `Send` closure.
+    fn hand_over(handle: &AppHandle<Option<StickToBottomState>>, log: StickToBottomState) {
+        handle.update(move |state, _| *state = Some(log));
+    }
+    send_and_sync::<StickToBottomState>();
+    let _ = hand_over;
+    let log = std::thread::spawn(StickToBottomState::default)
+        .join()
+        .expect("the thread prepares the state");
+    assert!(log.status().following);
 }
