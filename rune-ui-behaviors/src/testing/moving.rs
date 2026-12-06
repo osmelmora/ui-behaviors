@@ -103,7 +103,7 @@ pub(super) fn check<S: 'static>(
     c.run.report.result()
 }
 
-fn js_round(v: f64) -> f64 {
+pub(super) fn js_round(v: f64) -> f64 {
     let r = v.round();
     match v - r == 0.5 {
         true => r + 1.0,
@@ -123,15 +123,60 @@ fn heard(name: &str, count: usize, (x, y): (f64, f64)) -> Option<String> {
     ))
 }
 
-/// `v` as vercel's message prints it: JavaScript prints -0 as "0".
-fn js_number(v: f64) -> String {
-    match v == 0.0 {
-        true => "0".to_owned(),
-        false => v.to_string(),
+/// `v` as vercel's message prints it, as JavaScript's `String(v)` writes it: the fewest digits
+/// that read back as `v`, the nearer of two and the even one of two as near, with an exponent
+/// below 1e-6 and from 1e21 up, and -0 as "0".
+pub(super) fn js_number(v: f64) -> String {
+    if v == 0.0 {
+        return "0".to_owned();
     }
+    let sign = if v < 0.0 { "-" } else { "" };
+    if !v.is_finite() {
+        return match v.is_nan() {
+            true => "NaN".to_owned(),
+            false => format!("{sign}Infinity"),
+        };
+    }
+    let size = v.abs();
+    let Some((digits, exponent)) = (0..17).find_map(|after| reading_back(size, after)) else {
+        return v.to_string();
+    };
+    let point = exponent + 1;
+    let body = if !(-6..21).contains(&exponent) {
+        let (first, rest) = digits.split_at(1);
+        let dot = if rest.is_empty() { "" } else { "." };
+        let towards = if exponent < 0 { "-" } else { "+" };
+        format!("{first}{dot}{rest}e{towards}{}", exponent.abs())
+    } else if point <= 0 {
+        format!("0.{}{digits}", "0".repeat(-point as usize))
+    } else if digits.len() as i32 <= point {
+        format!(
+            "{digits}{}",
+            "0".repeat((point - digits.len() as i32) as usize)
+        )
+    } else {
+        let (whole, fraction) = digits.split_at(point as usize);
+        format!("{whole}.{fraction}")
+    };
+    format!("{sign}{body}")
 }
 
-fn said_assertively(tree: &Value) -> bool {
+/// The digits, `after + 1` of them, that read back as `size`, and the power of ten of the first:
+/// Rust's nearest, rounded half to even, else its neighbour across `size`.
+fn reading_back(size: f64, after: usize) -> Option<(String, i32)> {
+    let nearest = format!("{size:.after$e}");
+    let (mantissa, exponent) = nearest.split_once('e')?;
+    let scale = exponent.parse::<i32>().ok()? - after as i32;
+    let n: u64 = mantissa.replace('.', "").parse().ok()?;
+    let found = [n, n - 1, n + 1]
+        .into_iter()
+        .find(|n| format!("{n}e{scale}").parse::<f64>() == Ok(size))?;
+    let digits = found.to_string();
+    let exponent = scale + digits.len() as i32 - 1;
+    Some((digits.trim_end_matches('0').to_owned(), exponent))
+}
+
+pub(super) fn said_assertively(tree: &Value) -> bool {
     all(tree, |n| n["role"] == "status" && n.get("key").is_none())
         .first()
         .is_some_and(|n| states(n).contains(&"live-assertive"))

@@ -113,6 +113,8 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Layout/Splitter", "Stacked", Pass),
     ("Direct manipulation/Move", "Stickers", Pass),
     ("Direct manipulation/Move", "Notes on a grid", Pass),
+    ("Direct manipulation/Resize", "Frames", Pass),
+    ("Direct manipulation/Resize", "Windows", Pass),
     ("Disclosure/Accordion", "Single", Pass),
     ("Disclosure/Accordion", "Multiple", Pass),
     ("Disclosure/Accordion", "One always open", Pass),

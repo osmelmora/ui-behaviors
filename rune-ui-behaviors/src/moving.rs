@@ -8,6 +8,7 @@ use ui_behaviors::drag::{DragEnd, DragId};
 use ui_behaviors::moving::{Board, Commit, Message, Reason};
 use ui_behaviors::{Move as Model, Point};
 
+use crate::js;
 use crate::keys::{self, Keys};
 use crate::lens::Lens;
 
@@ -334,14 +335,6 @@ fn words<K>(message: &Message<K>, label: &str) -> String {
         0 | 1 => label.to_owned(),
         count => format!("{count} items"),
     };
-    let x = without_minus_zero(message.at.x);
-    let y = without_minus_zero(message.at.y);
+    let (x, y) = (js::number(message.at.x), js::number(message.at.y));
     format!("{name} moved to {x}, {y}.")
-}
-
-fn without_minus_zero(v: f64) -> f64 {
-    match v == 0.0 {
-        true => 0.0,
-        false => v,
-    }
 }

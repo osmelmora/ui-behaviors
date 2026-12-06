@@ -1,0 +1,126 @@
+mod common;
+
+use common::drive::{FRAME, focus, focused, node, rect};
+use rune::accesskit::Action;
+use rune::{Cx, Drag, El, Env, Mods, Phase, PhysicalInput, Runtime, Tx, col, el};
+use serde_json::Value;
+
+#[derive(Default)]
+struct Rig {
+    log: Vec<(&'static str, Phase, bool, bool)>,
+}
+
+fn logged(who: &'static str) -> impl Fn(&mut Rig, &mut Drag, &mut Tx) + 'static {
+    move |s: &mut Rig, d: &mut Drag, tx: &mut Tx| {
+        s.log.push((who, d.phase, d.cancelled(), tx.mods().shift));
+    }
+}
+
+fn view(_: &Rig, _: &mut Cx<Rig>) -> El {
+    let handle = el()
+        .key("handle")
+        .role("button")
+        .label("Resize bottom right")
+        .focusable(true)
+        .absolute(94.0, 54.0)
+        .size(12.0, 12.0)
+        .on_drag(logged("handle"));
+    let boxed = el()
+        .key("box")
+        .role("group")
+        .label("Frame")
+        .absolute(20.0, 20.0)
+        .size(80.0, 40.0)
+        .on_drag(logged("box"))
+        .child(handle);
+    col()
+        .child(el().key("before").focusable(true).size(10.0, 10.0))
+        .child(el().key("area").size(300.0, 200.0).child(boxed))
+}
+
+fn run() -> Runtime<Rig> {
+    let mut rt = Runtime::new(Rig::default(), view, (300.0, 220.0), Env::default());
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    rt
+}
+
+fn press_and_drag(rt: &mut Runtime<Rig>, at: (f32, f32)) {
+    rt.pointer_move(at.0, at.1);
+    rt.pointer_down(at.0, at.1);
+    rt.frame(FRAME);
+    rt.pointer_move(at.0 + 20.0, at.1 + 10.0);
+    rt.frame(FRAME);
+    rt.pointer_up(at.0 + 20.0, at.1 + 10.0);
+    rt.frame(FRAME);
+}
+
+fn actions(v: &Value) -> Vec<&str> {
+    v["actions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+fn down(who: &'static str, shift: bool) -> [(&'static str, Phase, bool, bool); 3] {
+    [
+        (who, Phase::Down, false, shift),
+        (who, Phase::Move, false, shift),
+        (who, Phase::Up, false, shift),
+    ]
+}
+
+#[test]
+fn a_press_on_a_handle_in_a_draggable_box_drags_only_the_handle_and_focuses_it_without_a_ring() {
+    let mut rt = run();
+    focus(&mut rt, "before");
+    let [x, y, w, h] = rect(&rt, "handle");
+    press_and_drag(&mut rt, (x + w / 2.0, y + h / 2.0));
+    assert_eq!(rt.state.log, down("handle", false));
+    assert_eq!(focused(&rt), "handle");
+}
+
+#[test]
+fn a_handle_takes_presses_on_its_part_outside_its_box() {
+    let mut rt = run();
+    let [bx, by, bw, bh] = rect(&rt, "box");
+    let [x, y, w, h] = rect(&rt, "handle");
+    let outside = (x + w - 1.0, y + h - 1.0);
+    assert!(outside.0 > bx + bw && outside.1 > by + bh);
+    press_and_drag(&mut rt, outside);
+    assert_eq!(rt.state.log, down("handle", false));
+}
+
+#[test]
+fn a_press_on_a_box_that_takes_no_focus_clears_focus_as_a_browser_press_does() {
+    let mut rt = run();
+    focus(&mut rt, "handle");
+    let [bx, by, _, _] = rect(&rt, "box");
+    press_and_drag(&mut rt, (bx + 10.0, by + 10.0));
+    assert_eq!(rt.state.log, down("box", false));
+    assert_eq!(focused(&rt), "");
+}
+
+#[test]
+fn a_drag_handler_reads_shift_held_during_the_drag() {
+    let mut rt = run();
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    rt.physical_input(PhysicalInput::Modifiers(shift));
+    let [bx, by, _, _] = rect(&rt, "box");
+    press_and_drag(&mut rt, (bx + 10.0, by + 10.0));
+    assert_eq!(rt.state.log, down("box", true));
+}
+
+#[test]
+fn a_focusable_button_with_no_press_offers_focus_and_no_click() {
+    let mut rt = run();
+    let handle = node(&rt, "handle");
+    assert_eq!(handle["role"], "button");
+    assert_eq!(actions(&handle), ["focus"]);
+    assert!(!rt.accessibility_action("handle", Action::Click, None));
+}

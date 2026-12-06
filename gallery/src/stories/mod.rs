@@ -16,6 +16,7 @@ mod number_input;
 mod overlays;
 mod radio;
 mod reorder;
+mod resize;
 mod select;
 mod slider;
 mod splitter;
@@ -62,6 +63,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &toast::DEF,
         &splitter::DEF,
         &moving::DEF,
+        &resize::DEF,
         &accordion::ACCORDION,
         &accordion::COLLAPSIBLE,
     ]

@@ -451,7 +451,7 @@ impl<K: Clone + Eq + Hash> Move<K> {
     }
 }
 
-fn arrow(key: KeyName<'_>) -> Option<(f64, f64)> {
+pub(crate) fn arrow(key: KeyName<'_>) -> Option<(f64, f64)> {
     Some(match key {
         KeyName::Up => (0.0, -1.0),
         KeyName::Down => (0.0, 1.0),
@@ -477,7 +477,7 @@ fn members<B: Board + ?Sized>(
         .collect()
 }
 
-fn snap_half_up(v: f64, grid: f64) -> f64 {
+pub(crate) fn snap_half_up(v: f64, grid: f64) -> f64 {
     let units = v / grid;
     let floor = units.floor();
     let rounded = match units - floor >= 0.5 {

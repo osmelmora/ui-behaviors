@@ -24,6 +24,7 @@ mod overlay;
 mod popup;
 mod radio;
 mod reorder;
+mod resize;
 mod slider;
 mod splitter;
 mod stick_to_bottom;
@@ -59,6 +60,7 @@ pub use popup::{
 };
 pub use radio::{AppCheck, RadioGroupPattern};
 pub use reorder::{ExpectedReorderItem, ReorderPattern};
+pub use resize::{ExpectedResizeBox, ExpectedResizeHandle, ResizePattern};
 pub use slider::{ExpectedThumb, SliderPattern};
 pub use splitter::{ExpectedHandle, ExpectedPane, SplitterPattern};
 pub use stick_to_bottom::StickToBottomPattern;
@@ -429,6 +431,23 @@ pub enum Pattern {
     /// moved by a drag, the positions the app holds, focus and its ring, and what a reader
     /// heard, said assertively in vercel's words.
     Move(Box<MovePattern>),
+    /// Boxes resized by handles on their edges and corners, by vercel's `createResize` and
+    /// `resizeBox` and its resize, resize ratio and resize windows specs: each handle a `button`
+    /// named for its place and a Tab stop, the arrows on every handle moving its edges by a step,
+    /// an edge passing on the arrows across it, Shift with an arrow moving the large step, Alt,
+    /// ⌘ or Control with an arrow changing nothing, Shift and an arrow stopping at the greatest
+    /// width, the bounds and the least width and height, a fixed aspect kept by keys and drags, a
+    /// disabled box that no key or drag changes, an assistive Click that each handle refuses, a
+    /// pointer drag of corners and edges only past 3 points, drawn with the pointer and dropped
+    /// on the step's grid, a click and a release within 3 points changing nothing, Escape and a
+    /// window blur putting a drag back, Shift held during a drag keeping the box's ratio, a press
+    /// on a box dragging it whole, a drag on the area drawn zoomed following the pointer, and a
+    /// key and a drop the app refuses staying put. After every step: the area a `group` with its
+    /// name, each box a `group` with its name and disabled state, drawn where the app holds it or
+    /// where a drag shows it, each handle in its box with its role, name, disabled state, Tab
+    /// stop and no click, sitting on its edge or corner, the boxes the app holds, focus and its
+    /// ring, and what a reader heard, said assertively in vercel's words.
+    Resize(Box<ResizePattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -537,6 +556,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::StickToBottom(p) => stick_to_bottom::check(rt, &p),
         Pattern::Transfer(p) => transfer::check(rt, &p),
         Pattern::Move(p) => moving::check(rt, &p),
+        Pattern::Resize(p) => resize::check(rt, &p),
     }
 }
 
