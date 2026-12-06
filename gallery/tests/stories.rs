@@ -83,6 +83,8 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Lists/Data grid", "Right to left", Pass),
     ("Lists/Reorder", "Playlist", Pass),
     ("Lists/Reorder", "Right to left", Pass),
+    ("Lists/Tree reorder", "Pages", Pass),
+    ("Lists/Tree reorder", "Right to left", Pass),
     ("Menus/Menu button", "Left to right", Pass),
     ("Menus/Menu button", "Right to left", Pass),
     ("Menus/Context menu", "Over an area", Pass),
