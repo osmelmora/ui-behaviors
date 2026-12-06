@@ -1,4 +1,4 @@
-use rune::{Cx, El, Transition, Tx, row, text};
+use rune::{Align, Cx, El, Transition, Tx, row, text};
 use rune_ui_behaviors::testing::{
     AsyncComboboxPattern, ComboboxFixture, ComboboxPattern, ExpectedOption, FilterCase, Pattern,
 };
@@ -153,7 +153,11 @@ fn said(value: &Value<&'static str>) -> String {
 }
 
 fn message(words: String) -> El {
-    text(words).font(look::BODY).px(8.0).h(look::CONTROL)
+    text(words)
+        .font(look::BODY)
+        .px(8.0)
+        .h(look::CONTROL)
+        .align_y(Align::Center)
 }
 
 fn shared_by_poll_and_view(
@@ -192,16 +196,7 @@ fn fruit(
     p: Pal,
 ) -> Combobox<AsyncComboboxStory, AsyncOptions<Fruit, String>> {
     shared_by_poll_and_view(s.status_and_empty_messages)
-        .field(move |_, field| {
-            field
-                .w(200.0)
-                .h(look::CONTROL)
-                .px(8.0)
-                .radius(look::RADIUS)
-                .fill(p.sunken)
-                .color(p.text)
-                .focus_within_ring(2.0, 0.0, p.accent)
-        })
+        .field(move |_, field| look::field(p, field).w(200.0))
         .surface(move |_| look::surface(p).w(240.0))
         .row(move |_, r| look::any_row(p, r.kind, &r.label, r.selected, r.active, r.disabled))
         .trigger_button(move |_, open| {

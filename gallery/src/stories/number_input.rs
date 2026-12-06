@@ -127,16 +127,7 @@ fn stepper(p: Pal, sign: &'static str) -> impl Fn(&NumberInputStory, bool) -> El
 fn input(p: Pal, name: &str) -> NumberInput<NumberInputStory> {
     let lower = name.to_lowercase();
     NumberInput::new("number", lens!(NumberInputStory => input))
-        .field(move |_, field| {
-            field
-                .w(140.0)
-                .h(look::CONTROL)
-                .px(8.0)
-                .radius(look::RADIUS)
-                .fill(p.sunken)
-                .color(p.text)
-                .focus_within_ring(2.0, 0.0, p.accent)
-        })
+        .field(move |_, field| look::field(p, field).w(140.0))
         .text_style(look::BODY)
         .increment(format!("Increase {lower}"), stepper(p, "+"))
         .decrement(format!("Decrease {lower}"), stepper(p, "−"))
