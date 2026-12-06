@@ -31,6 +31,7 @@ mod toaster;
 mod toolbar;
 mod transfer;
 mod tree;
+mod tree_reorder;
 
 pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
 pub use combobox::{
@@ -69,6 +70,7 @@ pub use tree::{
     AppCollapse, CheckboxMarks, CheckboxTreePattern, ExpectedTreeItem, ExpectedTreeSelection,
     LazyBranch, TreePattern,
 };
+pub use tree_reorder::{ExpectedTreeReorderRow, TreeReorderPattern};
 
 use rune::Runtime;
 use serde_json::Value;
@@ -362,6 +364,24 @@ pub enum Pattern {
     /// otherwise, the order the app holds, focus and its ring, and what a reader heard, in
     /// vercel's words.
     Reorder(Box<ReorderPattern>),
+    /// A tree whose items a handle moves, by vercel's tree reorder specs and its
+    /// `createTreeReorder` rules, left to right or right to left: each handle of a row that
+    /// shows a Tab stop, Space or Enter picking the row up with the rows under it, Up and Down
+    /// moving it among the rows that show at the depth it aims for, into a branch below it and
+    /// past it, the arrow in a level and out one, Home and End, nothing past either end, the
+    /// arrow in a level at the top and ⌘ with an arrow moving nothing, Space or Enter dropping
+    /// it, Escape putting it back, Tab putting it back and moving on, a move into a collapsed row
+    /// going after its hidden rows, the maximum depth stopping a move in, a drop the app refuses
+    /// putting it back, an assistive Click on a handle doing what Space does, a disabled row never
+    /// picked up and passed by another, a pointer drag only past 3 points, past a row's middle
+    /// and a level in for an indent sideways, then back beside the row, dropped on release, with a
+    /// copy following the pointer out of the accessibility tree, Escape and a window blur putting
+    /// it back, and a click or a release within 3 points moving nothing. After every step: the
+    /// tree, each row that shows as a tree item with its name, level, place among its siblings,
+    /// their count and its expanded state, each handle's role and name inside its row, disabled
+    /// for a disabled row and taking a click otherwise, the rows the app holds, focus and its
+    /// ring, and what a reader heard, in vercel's words.
+    TreeReorder(Box<TreeReorderPattern>),
     /// A log that stays scrolled to its end, by vercel's stick-to-bottom behavior and its build
     /// log and chat examples. Lines that arrive while the log follows take it to the new end.
     /// Up, Page Up and Home on the log, and a scroll up that no handler hears, as a touch pan,
@@ -497,6 +517,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Grid(p) => grid::check(rt, &p),
         Pattern::Toaster(p) => toaster::check(rt, &p),
         Pattern::Reorder(p) => reorder::check(rt, &p),
+        Pattern::TreeReorder(p) => tree_reorder::check(rt, &p),
         Pattern::StickToBottom(p) => stick_to_bottom::check(rt, &p),
         Pattern::Transfer(p) => transfer::check(rt, &p),
     }

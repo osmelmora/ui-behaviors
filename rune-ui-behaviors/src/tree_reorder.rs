@@ -1,0 +1,607 @@
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::fmt::{Debug, Display};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
+
+use rune::{Cursor, Cx, Drag, El, KeyEvent, LiveRegion, Phase, Tx, col, el, row, text};
+use ui_behaviors::drag::{DragEnd, DragId};
+use ui_behaviors::reorder::MessageKind;
+use ui_behaviors::tree_reorder::{Commit, Message, Nested, Outcome, Row, TreeReorder as Model};
+use ui_behaviors::{Collection, KeyName, KeyPress, LayoutDirection, Mods, Point, Rect};
+
+use crate::keys::{self, Keys, rune_dir};
+use crate::lens::Lens;
+
+/// A reorderable tree's state for the app to store. It holds the
+/// [`ui_behaviors::TreeReorder`] and what the adapter keeps for a pointer drag.
+pub struct TreeReorderState<K> {
+    model: Model<K>,
+    capture: Option<Capture<K>>,
+}
+
+impl<K: Clone + Eq + Hash> TreeReorderState<K> {
+    /// Wraps `model`, with no drag.
+    pub fn new(model: Model<K>) -> Self {
+        TreeReorderState {
+            model,
+            capture: None,
+        }
+    }
+
+    /// The model, read-only.
+    pub fn model(&self) -> &Model<K> {
+        &self.model
+    }
+}
+
+struct Capture<K> {
+    id: DragId,
+    key: K,
+    start_rect: Option<Rect>,
+    travel: [f32; 2],
+}
+
+/// One row, for the kit's renderer.
+#[non_exhaustive]
+pub struct TreeReorderRowView<'a, K> {
+    /// The row's key.
+    pub key: &'a K,
+    /// Its label, which names the row.
+    pub label: Cow<'a, str>,
+    /// Its level, from 1. Indent the row by it.
+    pub level: usize,
+    /// Whether the rows under it show, `None` for a row with no rows under it. Draw a chevron
+    /// by it.
+    pub expanded: Option<bool>,
+    /// It can't be picked up. Other rows move past it.
+    pub disabled: bool,
+    /// It is picked up, by itself or as a row under the item picked up.
+    pub moving: bool,
+    /// A pointer drags it. It stays where it would drop, and a copy of the picked-up row follows
+    /// the pointer.
+    pub dragging: bool,
+    /// This is the copy that follows the pointer, which takes no input and isn't read.
+    pub preview: bool,
+}
+
+type RowRender<S, K> = Rc<dyn for<'a> Fn(&S, &TreeReorderRowView<'a, K>, El) -> El>;
+type HandleRender<S, K> = Rc<dyn for<'a> Fn(&S, &TreeReorderRowView<'a, K>) -> El>;
+type HandleWords<S, K> = Rc<dyn for<'a> Fn(&S, &TreeReorderRowView<'a, K>) -> String>;
+type MessageWords<S, K> = Rc<dyn Fn(&S, &Message<K>, &str, Option<&str>) -> String>;
+type OnMove<S, K> = Rc<dyn Fn(&mut S, &Commit<K>, &mut Tx) -> bool>;
+type Rects<K> = Rc<HashMap<K, Rect>>;
+
+/// A tree whose items the user moves before, after or into other items, over the rows `C` in
+/// the app's root state `S`, its state a [`TreeReorderState`] the app stores. The rows are the
+/// tree, each with its depth ([`Nested`]). The adapter shows the rows
+/// [`ui_behaviors::TreeReorder::shown`] lists, and a drop hands the new rows to
+/// [`TreeReorder::on_move`]. A cheap descriptor: build it where needed, in `view` and in a
+/// handler.
+///
+/// The tree is a `tree` named by the app, and each row that shows a `treeitem` named by its
+/// label, with its level, its place among its siblings and their count, and `expanded` when
+/// rows are under it. A row under a collapsed row isn't built. The app owns which rows are
+/// collapsed ([`Nested::collapsed`]) and draws what toggles them. Every `treeitem` is a child of
+/// the tree, and no `group` holds a row's children, as in the [`Tree`](crate::Tree) adapter: a
+/// row's nesting reads from its level, its place among its siblings and their count, which
+/// ARIA allows for a tree.
+///
+/// The app may change its rows while an item is up. The move follows each change the view
+/// shows, as [`ui_behaviors::TreeReorder::rebase`] says, and an item the app removes ends its
+/// move for good. While an item is up or pressed, the tree holds an empty, inert element out of
+/// the accessibility tree, keyed by every row's key and depth as the view drew them, whose
+/// `on_mount` rebases the move on those rows when they change. A change no view shows, such as
+/// one the app's own `on_mount` callbacks make and undo in one frame, leaves the move as it is.
+///
+/// Each row holds a handle, a `button` named "Reorder" and the row's label unless the app says
+/// otherwise. Every handle is a Tab stop with real focus, and `ui-behaviors` owns its keys
+/// ([`ui_behaviors::tree_reorder`]). Space or Enter picks the item up with the rows under it,
+/// Up and Down move it among the rows that show, Home and End to either end, Right in a level
+/// and Left out one (swapped right to left), Space or Enter drops it, Escape puts it back, and
+/// Tab puts it back and moves on. Every other key is swallowed while an item is up. Focus stays
+/// on the moved item's handle, with its ring. Before a pickup, Space or Enter with Alt, ⌘ or
+/// Control picks nothing up and reaches the app. While an item is up, an arrow, Home or End
+/// with one of them moves nothing, and Space, Enter, Escape and Tab with one do what they do
+/// without it, as in vercel.
+///
+/// A press on the handle drags the item once the pointer travels 3 points. It goes after every
+/// row whose middle the pointer passed, and one level in for every
+/// [`ui_behaviors::TreeReorder::indent`] points the pointer went right of the press, left right
+/// to left. A press on a handle focuses it, without the ring, as a browser's press focuses a
+/// button. The rows stay in the tree where they would drop, painting
+/// [`TreeReorderRowView::dragging`], and a copy of the picked-up row follows the pointer,
+/// raised, inert and out of the accessibility tree. A release drops the item. Escape, a window
+/// blur, a modal opening or the handle leaving the view cancel the drag, as Rune ends it with a
+/// cancelled release. A press while a drag is still open cancels that drag first. Touch drags at
+/// once.
+///
+/// What a reader hears at each step is said assertively: "Picked up Site, level 2 in Projects,
+/// position 1 of 2.", "Site, level 2 in Projects, position 2 of 2.", "Dropped Site at level 2
+/// in Projects, position 2 of 2." and "Moved Site back to level 2 in Projects, position 1 of
+/// 2.", vercel's words, with no "in" part at the top level, which [`TreeReorder::message`]
+/// replaces. A drop the app refuses says the item moved back.
+///
+/// Each row's element key is `scope/row/` followed by its key's `Display` text, and its handle's
+/// `scope/handle/` followed by it, as in every adapter in this crate. Keys must display uniquely.
+///
+/// An assistive Click on a handle focuses it, with the ring, and does what Space does, so the
+/// arrows then move the item it picked up. A disabled row's handle reads as disabled and stays a
+/// Tab stop.
+///
+/// The handle takes `on_key`, `on_drag`, `on_press`, `aria_disabled`, `focus_return` and the
+/// grab cursor. The row takes `level`, `position_in_set` and `expanded`. The kit's looks set none
+/// of those.
+///
+/// Where this differs from vercel:
+///
+/// - The keys and the drag are on a handle `button` in each `treeitem`, as the [`Reorder`]
+///   adapter's are. Vercel's example makes the whole row the one focus target with roving focus
+///   and drags it from anywhere on the row, which this adapter doesn't build.
+/// - A drop that puts the item under a collapsed row hides it with the rows under that row, and
+///   Rune hands focus to the next handle in the tree, else the one before it. Vercel leaves what
+///   renders to the app. An app that keeps the item in view expands its new parent in
+///   [`TreeReorder::on_move`].
+/// - The copy that follows the pointer is the kit's look of the picked-up row built again, as a
+///   child of the tree, so the tree's clip clips it. Vercel's `preview` clones the element into
+///   the top layer. The copy is raised, and Rune stacks raised elements in tree order, so it
+///   stacks under every popup the window's [`Layer`](crate::Layer) mounts.
+/// - A drag scrolls nothing. Vercel's auto-scroll near a scroll area's edge is left out.
+/// - A release away from the last move reaches the drag as a move to that point, then the
+///   release, as in the [`Reorder`] adapter.
+///
+/// [`Reorder`]: crate::Reorder
+pub struct TreeReorder<S, C: Nested + ?Sized> {
+    wiring: Wiring<S, C>,
+    row: RowRender<S, C::Key>,
+    handle: HandleRender<S, C::Key>,
+    handle_label: HandleWords<S, C::Key>,
+}
+
+struct Wiring<S, C: Nested + ?Sized> {
+    keys: Keys,
+    lens: Lens<S, C, TreeReorderState<C::Key>>,
+    on_move: Option<OnMove<S, C::Key>>,
+    message: MessageWords<S, C::Key>,
+}
+
+impl<S, C: Nested + ?Sized> Clone for Wiring<S, C> {
+    fn clone(&self) -> Self {
+        Wiring {
+            keys: self.keys,
+            lens: self.lens,
+            on_move: self.on_move.clone(),
+            message: self.message.clone(),
+        }
+    }
+}
+
+impl<S: 'static, C> TreeReorder<S, C>
+where
+    C: Nested + ?Sized + 'static,
+    C::Key: Display + 'static,
+{
+    /// `scope` keys the tree and prefixes its rows' and handles' keys; unique in the window. A
+    /// debug build panics on a scope that holds a `/` or ends in `-popup`, `-start`, `-end` or
+    /// `-tooltip`.
+    pub fn new(scope: &'static str, lens: Lens<S, C, TreeReorderState<C::Key>>) -> Self {
+        TreeReorder {
+            wiring: Wiring {
+                keys: Keys::new(scope),
+                lens,
+                on_move: None,
+                message: Rc::new(|_, message, label, parent| words(message, label, parent)),
+            },
+            row: Rc::new(|_, view, handle| {
+                row()
+                    .center_y()
+                    .gap(8.0)
+                    .pl(16.0 * view.level.saturating_sub(1) as f32)
+                    .child(handle)
+                    .child(text(view.label.to_string()))
+            }),
+            handle: Rc::new(|_, _| el().size(16.0, 16.0)),
+            handle_label: Rc::new(|_, row| format!("Reorder {}", row.label)),
+        }
+    }
+
+    /// The kit's look for one row, around `handle`, the handle the adapter built, which it
+    /// places. It indents the row by [`TreeReorderRowView::level`] and paints
+    /// [`TreeReorderRowView::expanded`], [`TreeReorderRowView::moving`],
+    /// [`TreeReorderRowView::dragging`] and [`TreeReorderRowView::disabled`]. The copy that
+    /// follows the pointer is this look too, with [`TreeReorderRowView::preview`]. Default: the
+    /// row indented 16 points a level, the handle, then the label as text.
+    pub fn row(
+        mut self,
+        render: impl for<'a> Fn(&S, &TreeReorderRowView<'a, C::Key>, El) -> El + 'static,
+    ) -> Self {
+        self.row = Rc::new(render);
+        self
+    }
+
+    /// The kit's look for one row's handle. Default: an empty 16-point square.
+    pub fn handle(
+        mut self,
+        render: impl for<'a> Fn(&S, &TreeReorderRowView<'a, C::Key>) -> El + 'static,
+    ) -> Self {
+        self.handle = Rc::new(render);
+        self
+    }
+
+    /// Each handle's accessible name. Default: "Reorder" and the row's label.
+    pub fn handle_label(
+        mut self,
+        words: impl for<'a> Fn(&S, &TreeReorderRowView<'a, C::Key>) -> String + 'static,
+    ) -> Self {
+        self.handle_label = Rc::new(words);
+        self
+    }
+
+    /// The words a reader hears for `message`, with `label` the picked-up item's label and
+    /// `parent` its parent's, `None` at the top level. Default: vercel's English, as
+    /// [`TreeReorder`] lists.
+    pub fn message(
+        mut self,
+        words: impl Fn(&S, &Message<C::Key>, &str, Option<&str>) -> String + 'static,
+    ) -> Self {
+        self.wiring.message = Rc::new(words);
+        self
+    }
+
+    /// Called with the new rows when a drop changes them, with the item that moved, its new
+    /// parent and place, and why. The app changes its rows to [`Commit::rows`] and returns
+    /// `true`, or keeps them and returns `false`, which a reader hears as the item moving back.
+    /// Without it, nothing moves.
+    pub fn on_move(
+        mut self,
+        on_move: impl Fn(&mut S, &Commit<C::Key>, &mut Tx) -> bool + 'static,
+    ) -> Self {
+        self.wiring.on_move = Some(Rc::new(on_move));
+        self
+    }
+
+    /// The tree named `name`, holding the rows that show in the order to show. `dir` is the
+    /// window's layout direction, which lays the tree out and reads its arrows and a drag's
+    /// sideways travel. `cx` pins `S` to the view's root state.
+    ///
+    /// While an item is picked up or pressed, the view reads every row's rect with
+    /// `rune::memo::window_layout`, so it runs again when a row moves or the tree scrolls.
+    /// It also copies every row's key and depth into the element that rebases the move, and
+    /// keys that element by a hash of them. The cost is O(n) in the rows per build, and one map
+    /// lookup per row for each pointer move.
+    pub fn view(&self, s: &S, _cx: &Cx<S>, name: &str, dir: LayoutDirection) -> El {
+        let (rows, state) = (self.wiring.lens.read)(s);
+        let shown = state.model.shown(rows);
+        let keys = self.wiring.keys;
+        let measured = state.model.is_active();
+        let rects: Rects<C::Key> = Rc::new(match measured {
+            true => (shown.iter())
+                .filter_map(|r| {
+                    let rect = rune::memo::window_layout(&keys.row(&r.key))?;
+                    Some((r.key.clone(), Rect::from_xywh_f32(rect)))
+                })
+                .collect(),
+            false => HashMap::new(),
+        });
+        let index: HashMap<C::Key, usize> = (0..rows.len()).map(|i| (rows.key(i), i)).collect();
+        let mut items = Vec::with_capacity(shown.len() + 1);
+        for line in &shown {
+            let Some(&at) = index.get(&line.key) else {
+                continue;
+            };
+            let view = TreeReorderRowView {
+                key: &line.key,
+                label: rows.label(at),
+                level: line.level,
+                expanded: line.expanded,
+                disabled: rows.disabled(at),
+                moving: line.moving,
+                dragging: line.dragging,
+                preview: false,
+            };
+            let handle = self.handle_element(s, &view, dir, &rects);
+            let mut item = (self.row)(s, &view, handle)
+                .key(keys.row(view.key))
+                .role("treeitem")
+                .label(view.label.to_string())
+                .level(line.level as u32)
+                .position_in_set(line.position, line.set_size);
+            if let Some(open) = line.expanded {
+                item = item.expanded(open);
+            }
+            items.push(item);
+        }
+        let mut tree = col()
+            .key(keys.owner())
+            .role("tree")
+            .label(name)
+            .dir(rune_dir(dir))
+            .children(items);
+        if let Some(copy) = self.preview(s, state, &index, measured) {
+            tree = tree.child(copy);
+        }
+        if measured {
+            tree = tree.child(self.rebaser(rows));
+        }
+        tree
+    }
+
+    /// Rune runs an element's `on_mount` once per key, in the frame it mounts and before
+    /// drawing, so a key made from the rows mounts it again in the frame they change. It runs in
+    /// tree order with the app's own `on_mount` callbacks, which may change the rows before it
+    /// and change them back after it, so it rebases on the rows this build drew.
+    fn rebaser(&self, rows: &C) -> El {
+        let drawn = Drawn(
+            (0..rows.len())
+                .map(|i| Row {
+                    key: rows.key(i),
+                    depth: rows.depth(i),
+                })
+                .collect(),
+        );
+        let mut hasher = DefaultHasher::new();
+        drawn.0.hash(&mut hasher);
+        let lens = self.wiring.lens;
+        el().key(
+            self.wiring
+                .keys
+                .part(&format!("rebase/{:016x}", hasher.finish())),
+        )
+        .absolute(0.0, 0.0)
+        .inert()
+        .a11y_hidden()
+        .on_mount(move |s: &mut S, _: &mut Tx| {
+            (lens.split)(s).1.model.rebase(&drawn);
+        })
+    }
+
+    fn handle_element(
+        &self,
+        s: &S,
+        view: &TreeReorderRowView<'_, C::Key>,
+        dir: LayoutDirection,
+        rects: &Rects<C::Key>,
+    ) -> El {
+        let handle_key = handle_key(self.wiring.keys, view.key);
+        let (on_key, on) = (self.wiring.clone(), view.key.clone());
+        let drag = {
+            let (wiring, on, rects) = (self.wiring.clone(), view.key.clone(), rects.clone());
+            move |s: &mut S, d: &mut Drag, tx: &mut Tx| wiring.drag(s, &on, d, tx, dir, &rects)
+        };
+        let handle = (self.handle)(s, view)
+            .key(handle_key.clone())
+            .role("button")
+            .label((self.handle_label)(s, view))
+            .focusable(true)
+            .focus_return(handle_key)
+            .cursor(Cursor::Grab)
+            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key.key(s, &on, ev, tx, dir))
+            .on_drag(drag)
+            .touch_drags_at_once();
+        match view.disabled {
+            true => handle.aria_disabled(true),
+            false => {
+                let (wiring, on) = (self.wiring.clone(), view.key.clone());
+                handle.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    if tx.press_point().is_none() && !tx.by_keys() {
+                        wiring.assistive_click(s, &on, tx, dir);
+                    }
+                })
+            }
+        }
+    }
+
+    fn preview(
+        &self,
+        s: &S,
+        state: &TreeReorderState<C::Key>,
+        index: &HashMap<C::Key, usize>,
+        measured: bool,
+    ) -> Option<El> {
+        let (rows, _) = (self.wiring.lens.read)(s);
+        let capture = state.capture.as_ref()?;
+        let start = capture.start_rect?;
+        let moving = state.model.moving(rows).filter(|m| m.pointer)?;
+        let tree = measured
+            .then(|| rune::memo::window_layout(self.wiring.keys.owner()))
+            .flatten()?;
+        let &at = index.get(&moving.key)?;
+        let head = moving.rows.iter().find(|r| r.key == moving.key)?;
+        let view = TreeReorderRowView {
+            key: &moving.key,
+            label: rows.label(at),
+            level: head.depth + 1,
+            expanded: None,
+            disabled: false,
+            moving: false,
+            dragging: false,
+            preview: true,
+        };
+        let [dx, dy] = capture.travel;
+        let x = start.x as f32 - tree[0] + dx;
+        let y = start.y as f32 - tree[1] + dy;
+        let handle = (self.handle)(s, &view);
+        let copy = (self.row)(s, &view, handle)
+            .key(self.wiring.keys.part("preview"))
+            .absolute(x, y)
+            .unmirrored()
+            .size(start.w as f32, start.h as f32)
+            .raise()
+            .inert()
+            .a11y_hidden();
+        Some(copy)
+    }
+}
+
+impl<S: 'static, C> Wiring<S, C>
+where
+    C: Nested + ?Sized + 'static,
+    C::Key: Display + 'static,
+{
+    fn key(
+        &self,
+        s: &mut S,
+        on: &C::Key,
+        ev: &KeyEvent,
+        tx: &mut Tx,
+        dir: LayoutDirection,
+    ) -> bool {
+        let Some(press) = keys::press(ev, tx) else {
+            let (rows, state) = (self.lens.read)(s);
+            return state.model.moving(rows).is_some();
+        };
+        self.key_press(s, on, &press, tx, dir)
+    }
+
+    fn assistive_click(&self, s: &mut S, on: &C::Key, tx: &mut Tx, dir: LayoutDirection) {
+        tx.focus(handle_key(self.keys, on), true);
+        let space = KeyPress {
+            key: KeyName::Space,
+            mods: Mods::NONE,
+            repeat: false,
+            now: tx.clock(),
+        };
+        self.key_press(s, on, &space, tx, dir);
+    }
+
+    fn key_press(
+        &self,
+        s: &mut S,
+        on: &C::Key,
+        press: &KeyPress<'_>,
+        tx: &mut Tx,
+        dir: LayoutDirection,
+    ) -> bool {
+        let (rows, state) = (self.lens.split)(s);
+        let out = state.model.on_key(rows, on, press, dir);
+        self.carry(s, out, tx)
+    }
+
+    fn drag(
+        &self,
+        s: &mut S,
+        on: &C::Key,
+        d: &Drag,
+        tx: &mut Tx,
+        dir: LayoutDirection,
+        rects: &Rects<C::Key>,
+    ) {
+        let at = Point::from_f32(d.window_point());
+        let rect = |k: &C::Key| rects.get(k).copied();
+        let (rows, state) = (self.lens.split)(s);
+        match d.phase {
+            Phase::Down => {
+                let pressed = state.model.press(rows, on, at);
+                state.capture = pressed.id.map(|id| Capture {
+                    id,
+                    key: on.clone(),
+                    start_rect: None,
+                    travel: [0.0, 0.0],
+                });
+                self.carry(s, pressed.outcome, tx);
+            }
+            Phase::Move => {
+                let Some(capture) = state.capture.as_mut().filter(|c| c.key == *on) else {
+                    return;
+                };
+                capture.travel = [d.dx, d.dy];
+                capture.start_rect = capture.start_rect.or_else(|| rect(on));
+                let id = capture.id;
+                let out = state.model.drag_to(rows, id, at, dir, rect);
+                self.carry(s, out, tx);
+            }
+            Phase::Up => {
+                let Some(capture) = state.capture.take_if(|c| c.key == *on) else {
+                    return;
+                };
+                let end = match d.cancelled() {
+                    true => DragEnd::Cancel,
+                    false => DragEnd::Commit,
+                };
+                let out = state.model.end(rows, capture.id, end);
+                self.carry(s, out, tx);
+            }
+        }
+    }
+
+    fn carry(&self, s: &mut S, out: Outcome<C::Key>, tx: &mut Tx) -> bool {
+        if out.said.is_some() || out.commit.is_some() {
+            tx.instant();
+        }
+        if let Some(key) = &out.focus {
+            tx.focus(handle_key(self.keys, key), true);
+        }
+        if let Some(message) = &out.said {
+            self.say(s, message, tx);
+        }
+        if let Some(commit) = out.commit {
+            let took = match &self.on_move {
+                Some(on_move) => on_move(s, &commit, tx),
+                None => false,
+            };
+            let said = match took {
+                true => Some(commit.landed),
+                false => commit.refused,
+            };
+            if let Some(message) = &said {
+                self.say(s, message, tx);
+            }
+        }
+        out.handled
+    }
+
+    fn say(&self, s: &S, message: &Message<C::Key>, tx: &mut Tx) {
+        let (rows, _) = (self.lens.read)(s);
+        let label = |key: &C::Key| match rows.index_of(key) {
+            Some(at) => rows.label(at).into_owned(),
+            None => key.to_string(),
+        };
+        let parent = message.parent.as_ref().map(label);
+        let words = (self.message)(s, message, &label(&message.key), parent.as_deref());
+        tx.announce(words, LiveRegion::Assertive);
+    }
+}
+
+/// The rows a build drew, as every row's key and depth, which is all
+/// [`ui_behaviors::TreeReorder::rebase`] reads of them.
+struct Drawn<K>(Vec<Row<K>>);
+
+impl<K: Clone + Eq + Hash + Debug> Collection for Drawn<K> {
+    type Key = K;
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn key(&self, index: usize) -> K {
+        self.0[index].key.clone()
+    }
+
+    fn label(&self, _: usize) -> Cow<'_, str> {
+        Cow::Borrowed("")
+    }
+}
+
+impl<K: Clone + Eq + Hash + Debug> Nested for Drawn<K> {
+    fn depth(&self, index: usize) -> usize {
+        self.0[index].depth
+    }
+}
+
+fn handle_key(keys: Keys, key: &impl Display) -> String {
+    keys.part(&format!("handle/{key}"))
+}
+
+fn words<K>(message: &Message<K>, label: &str, parent: Option<&str>) -> String {
+    let within = parent.map(|p| format!(" in {p}")).unwrap_or_default();
+    let at = format!(
+        "level {}{within}, position {} of {}",
+        message.level, message.position, message.total
+    );
+    match message.kind {
+        MessageKind::Grab => format!("Picked up {label}, {at}."),
+        MessageKind::Move => format!("{label}, {at}."),
+        MessageKind::Drop => format!("Dropped {label} at {at}."),
+        MessageKind::Cancel => format!("Moved {label} back to {at}."),
+    }
+}

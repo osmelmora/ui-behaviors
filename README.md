@@ -47,6 +47,7 @@ browser with WebGPU.
 | `Accordion` | Sections whose headers expand and collapse their panels, one or several at a time. One section is a collapsible. |
 | `Grid` | A data grid of cells in rows, with one Tab stop, keys in two dimensions and a rectangle selection. |
 | `Reorder` | A list or grid whose items a handle moves, by the keys or a pointer drag, with what a reader hears at each step. |
+| `TreeReorder` | A tree whose items a handle moves before, after or into other items, by the keys or a pointer drag, within a maximum depth, with what a reader hears at each step. |
 | `StickToBottom` | A log that follows new lines at its end until the reader scrolls up, with a button back to the end. |
 | `Transfer` | Lists whose items a handle moves within and between them, by the keys or a pointer drag, with lists that refuse an item and what a reader hears at each step. |
 

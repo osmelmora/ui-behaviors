@@ -24,6 +24,7 @@ mod toast;
 mod toolbar;
 mod transfer;
 mod tree;
+mod tree_reorder;
 
 use crate::story::Entry;
 
@@ -46,6 +47,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &tree::DEF,
         &grid::DEF,
         &reorder::DEF,
+        &tree_reorder::DEF,
         &stick_to_bottom::DEF,
         &transfer::DEF,
         &menus::MENU_BUTTON,

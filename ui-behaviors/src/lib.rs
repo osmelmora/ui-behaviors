@@ -96,6 +96,7 @@ pub mod toolbar;
 pub mod tooltip;
 pub mod transfer;
 pub mod tree;
+pub mod tree_reorder;
 mod typeahead;
 pub mod undo;
 
@@ -129,5 +130,6 @@ pub use toast::Toaster;
 pub use toolbar::Toolbar;
 pub use transfer::Transfer;
 pub use tree::{Outline, Tree};
+pub use tree_reorder::TreeReorder;
 pub use typeahead::{TypeaheadPolicy, search};
 pub use undo::UndoStack;
