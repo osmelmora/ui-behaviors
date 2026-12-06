@@ -60,6 +60,7 @@ On the web the side column makes a variant's report when the variant is first sh
 | Overlays | Hover card | Profiles |
 | Overlays | Toast | Stack |
 | Layout | Splitter | Editor, Right to left, Stacked |
+| Direct manipulation | Move | Stickers, Notes on a grid |
 | Disclosure | Accordion | Single, Multiple, One always open |
 | Disclosure | Collapsible | Order details |
 

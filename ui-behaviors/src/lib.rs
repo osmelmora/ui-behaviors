@@ -74,6 +74,7 @@ mod many;
 pub mod menu;
 mod menu_tree;
 pub mod menubar;
+pub mod moving;
 mod nav;
 pub mod navigation_menu;
 pub mod number;
@@ -113,6 +114,7 @@ pub use input::{Direction, KeyName, KeyPress, KeyRelease, LayoutDirection, Mods,
 pub use listbox::{Edge, Listbox};
 pub use menu::{Menu, MenuCollection, MenuItem};
 pub use menubar::Menubar;
+pub use moving::Move;
 pub use nav::Disabled;
 pub use number_input::NumberInput;
 pub use overlay::{Overlays, PopupId, Within};
