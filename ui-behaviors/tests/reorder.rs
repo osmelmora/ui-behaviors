@@ -689,6 +689,38 @@ fn a_picked_up_item_the_app_removes_ends_the_move() {
 }
 
 #[test]
+fn an_item_the_app_removes_then_puts_back_starts_no_move() {
+    let mut list = List::new(&["a", "b", "c", "d"], Layout::Vertical);
+    list.press("d", KeyName::Space);
+    list.press("d", KeyName::Home);
+    let d = list.rows.pop().unwrap();
+    list.reorder.rebase(&list.rows);
+    list.rows.push(d);
+    list.reorder.rebase(&list.rows);
+    assert_eq!(list.reorder.moving(&list.rows), None);
+    assert_eq!(list.shown(), ["a", "b", "c", "d"]);
+    let out = list.press("d", KeyName::Enter);
+    assert_eq!(out.commit, None);
+    assert_eq!(out.said, Some(said(Grab, "d", 1, (4, 4))));
+}
+
+#[test]
+fn a_rebase_keeps_the_block_before_the_item_the_last_rebase_showed_after_it() {
+    let mut list = List::new(&["a", "b", "c", "d", "e"], Layout::Vertical);
+    list.press("e", KeyName::Space);
+    list.reorder.move_to(&list.rows, 2);
+    assert_eq!(list.shown(), ["a", "b", "e", "c", "d"]);
+    let a = list.rows.remove(0);
+    list.reorder.rebase(&list.rows);
+    assert_eq!(list.shown(), ["b", "e", "c", "d"]);
+    list.rows.push(a);
+    list.reorder.rebase(&list.rows);
+    assert_eq!(list.shown(), ["b", "e", "c", "d", "a"], "e stays before c");
+    let commit = list.press("e", KeyName::Enter).commit.unwrap();
+    assert_eq!(commit.order, ["b", "e", "c", "d", "a"]);
+}
+
+#[test]
 fn a_drag_gathers_its_group_before_its_first_hit_test() {
     let mut rows = rows(&["a", "b", "c", "d"]);
     let mut reorder = Reorder::new(Layout::Vertical);

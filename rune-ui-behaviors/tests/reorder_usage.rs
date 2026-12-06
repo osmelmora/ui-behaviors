@@ -3,7 +3,7 @@ mod common;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use common::drive::{FRAME, center, focus, focused, node, plain, space, states};
+use common::drive::{FRAME, center, focus, focused, node, plain, rect, space, states};
 use rune::accesskit::Action;
 use rune::{Cx, El, Env, Key, KeyEvent, Runtime, Tx, col, el, row, text};
 use rune_ui_behaviors::{Reorder, ReorderState, lens};
@@ -113,6 +113,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 fn run(setup: Setup, layout: Layout) -> Runtime<App> {
+    run_in(view, setup, layout)
+}
+
+fn run_in(view: fn(&App, &mut Cx<App>) -> El, setup: Setup, layout: Layout) -> Runtime<App> {
     let app = App {
         tasks: ["a", "b", "c", "d", "e", "f"]
             .map(|name| Task {
@@ -158,6 +162,16 @@ fn order(rt: &Runtime<App>) -> Vec<&'static str> {
 
 fn shown(rt: &Runtime<App>) -> Vec<&'static str> {
     rt.state.reorder.model().order(&rt.state.tasks)
+}
+
+fn listed(rt: &Runtime<App>) -> Vec<String> {
+    (node(rt, "tasks")["children"]
+        .as_array()
+        .into_iter()
+        .flatten())
+    .filter(|n| n["role"] == "list-item")
+    .map(|n| n["name"].as_str().unwrap_or_default().to_owned())
+    .collect()
 }
 
 fn press(rt: &mut Runtime<App>, key: &str) -> (f32, f32) {
@@ -411,6 +425,358 @@ fn a_key_the_list_doesnt_know_stays_with_it_while_an_item_is_up() {
     space(&mut rt);
     plain(&mut rt, Key::Function(13));
     assert_eq!(rt.state.keys_past_the_list, 1);
+}
+
+#[test]
+fn a_moved_item_the_app_removes_and_restores_doesnt_bring_its_move_back() {
+    let mut rt = run(Setup::Takes, Layout::Vertical);
+    focus(&mut rt, "tasks/handle/f");
+    space(&mut rt);
+    plain(&mut rt, Key::Home);
+    assert_eq!(listed(&rt), ["f", "a", "b", "c", "d", "e"]);
+    let f = Cell::new(None);
+    rt.update(|s, _| f.set(s.tasks.pop()));
+    tick(&mut rt);
+    rt.update(|s, _| s.tasks.extend(f.take()));
+    tick(&mut rt);
+    assert_eq!(listed(&rt), ["a", "b", "c", "d", "e", "f"]);
+    focus(&mut rt, "tasks/handle/f");
+    plain(&mut rt, Key::Enter);
+    assert!(rt.state.heard.is_empty(), "Enter picks f up again");
+    assert_eq!(said(&rt), "Picked up f, position 6 of 6.");
+}
+
+#[test]
+fn a_move_stays_before_the_item_the_list_last_showed_after_it() {
+    let mut rt = run(Setup::Takes, Layout::Vertical);
+    focus(&mut rt, "tasks/handle/f");
+    space(&mut rt);
+    for _ in 0..3 {
+        plain(&mut rt, Key::Up);
+    }
+    assert_eq!(listed(&rt), ["a", "b", "f", "c", "d", "e"]);
+    let a = Cell::new(None);
+    rt.update(|s, _| a.set(Some(s.tasks.remove(0))));
+    tick(&mut rt);
+    assert_eq!(listed(&rt), ["b", "f", "c", "d", "e"]);
+    rt.update(|s, _| s.tasks.extend(a.take()));
+    tick(&mut rt);
+    assert_eq!(
+        listed(&rt),
+        ["b", "f", "c", "d", "e", "a"],
+        "f stays before c"
+    );
+    plain(&mut rt, Key::Enter);
+    let dropped = vec!["b", "f", "c", "d", "e", "a"];
+    assert_eq!(rt.state.heard, [(dropped, Reason::Key)]);
+    assert_eq!(said(&rt), "Dropped f at position 2 of 6.");
+}
+
+fn takes_c_out_and_back(s: &App, cx: &mut Cx<App>) -> El {
+    let count = s.tasks.len();
+    col()
+        .child(
+            el().key(format!("take/{count}"))
+                .on_mount(|s: &mut App, _: &mut Tx| s.tasks.retain(|t| t.name != "c")),
+        )
+        .child(view(s, cx))
+        .child(
+            el().key(format!("put-back/{count}"))
+                .on_mount(|s: &mut App, _: &mut Tx| {
+                    let c = Task {
+                        name: "c",
+                        pinned: false,
+                    };
+                    s.tasks.insert(2, c);
+                }),
+        )
+}
+
+#[test]
+fn a_change_no_view_shows_leaves_the_move_as_it_is() {
+    let mut rt = run_in(takes_c_out_and_back, Setup::Takes, Layout::Vertical);
+    focus(&mut rt, "tasks/handle/c");
+    space(&mut rt);
+    plain(&mut rt, Key::Home);
+    let g = Task {
+        name: "g",
+        pinned: false,
+    };
+    rt.update(|s, _| s.tasks.push(g));
+    tick(&mut rt);
+    assert_eq!(listed(&rt), ["c", "a", "b", "d", "e", "f", "g"]);
+    plain(&mut rt, Key::Enter);
+    let dropped = vec!["c", "a", "b", "d", "e", "f", "g"];
+    assert_eq!(rt.state.heard, [(dropped, Reason::Key)]);
+    assert_eq!(said(&rt), "Dropped c at position 1 of 7.");
+}
+
+#[test]
+fn a_press_a_move_and_a_release_in_one_frame_drop_the_item_under_the_pointer() {
+    let mut rt = run(Setup::Takes, Layout::Vertical);
+    let (x, y) = center(&rt, "tasks/handle/a");
+    let (_, c) = center(&rt, "tasks/row/c");
+    let past_c = c + ITEM_HEIGHT / 4.0;
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, past_c);
+    rt.pointer_up(x, past_c);
+    tick(&mut rt);
+    let dropped = vec!["b", "c", "a", "d", "e", "f"];
+    assert_eq!(rt.state.heard, [(dropped, Reason::Drag)]);
+    assert_eq!(said(&rt), "Dropped a at position 3 of 6.");
+}
+
+fn drag_along(rt: &mut Runtime<App>, one_frame: bool, path: &[(f32, f32)]) {
+    let (&(x, y), moves) = path.split_first().unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    for &(x, y) in moves {
+        if !one_frame {
+            tick(rt);
+        }
+        rt.pointer_move(x, y);
+    }
+    let &(x, y) = path.last().unwrap();
+    rt.pointer_up(x, y);
+    tick(rt);
+}
+
+#[test]
+fn a_second_move_in_the_frame_hit_tests_the_items_where_the_first_move_put_them() {
+    for one_frame in [false, true] {
+        let mut rt = run(Setup::Takes, Layout::Vertical);
+        let (x, y) = center(&rt, "tasks/handle/a");
+        let (_, b) = center(&rt, "tasks/row/b");
+        let first_row = rect(&rt, "tasks/row/a");
+        let below_first_row = first_row[1] + first_row[3] + 5.0;
+        let path = [(x, y), (x, b + 5.0), (x, below_first_row)];
+        drag_along(&mut rt, one_frame, &path);
+        let dropped = vec!["b", "a", "c", "d", "e", "f"];
+        assert_eq!(
+            rt.state.heard,
+            [(dropped, Reason::Drag)],
+            "one frame: {one_frame}"
+        );
+    }
+}
+
+#[test]
+fn a_second_move_in_the_frame_leaves_a_gathered_group_where_the_first_put_it() {
+    for one_frame in [false, true] {
+        let mut rt = run(Setup::Groups, Layout::Vertical);
+        let (x, y) = center(&rt, "tasks/handle/a");
+        let (_, b) = center(&rt, "tasks/row/b");
+        let path = [(x, y), (x, b + 5.0), (x + 1.0, b + 5.0)];
+        drag_along(&mut rt, one_frame, &path);
+        let dropped = vec!["a", "c", "b", "d", "e", "f"];
+        assert_eq!(
+            rt.state.heard,
+            [(dropped, Reason::Drag)],
+            "one frame: {one_frame}"
+        );
+    }
+}
+
+fn in_a_popover(s: &App, cx: &mut Cx<App>) -> El {
+    let list = list(s.setup).item(|_, item, handle| {
+        row()
+            .size(ITEM_WIDTH, ITEM_HEIGHT)
+            .min_h(ITEM_HEIGHT)
+            .child(handle)
+            .child(text(item.label.to_string()))
+    });
+    let page = col()
+        .min_h(680.0)
+        .child(el().size(260.0, 300.0).min_h(300.0))
+        .child(el().key("trigger").size(40.0, 20.0).min_h(20.0));
+    let scroll = (col().size(280.0, 400.0))
+        .scroll(rune::ScrollSpec::default())
+        .child(page);
+    let popover = (col().size(110.0, 240.0))
+        .anchored("trigger", rune::Side::Top, rune::Align::Start, 0.0)
+        .raise()
+        .child(list.view(s, cx, "Tasks", LayoutDirection::LeftToRight));
+    col().size(LIST_WIDTH, 400.0).child(scroll).child(popover)
+}
+
+#[test]
+fn a_one_frame_drag_in_a_popover_a_scroll_flipped_lands_under_the_pointer() {
+    for one_frame in [false, true] {
+        let mut rt = run_in(in_a_popover, Setup::Takes, Layout::Vertical);
+        let top = |rt: &Runtime<App>, key| rect(rt, key)[1];
+        assert!(top(&rt, "tasks/row/a") < top(&rt, "trigger"));
+        rt.pointer_move(220.0, 140.0);
+        tick(&mut rt);
+        for _ in 0..5 {
+            rt.wheel(220.0, 140.0, -50.0);
+            tick(&mut rt);
+        }
+        let flipped = top(&rt, "tasks/row/a") > top(&rt, "trigger");
+        assert!(flipped, "the scroll flipped the popover below its trigger");
+        let (x, y) = center(&rt, "tasks/handle/a");
+        let (_, c) = center(&rt, "tasks/row/c");
+        drag_along(&mut rt, one_frame, &[(x, y), (x, c + 8.0)]);
+        let dropped = vec!["b", "c", "a", "d", "e", "f"];
+        assert_eq!(
+            rt.state.heard,
+            [(dropped, Reason::Drag)],
+            "one frame: {one_frame}"
+        );
+    }
+}
+
+#[test]
+fn a_press_that_finds_no_rect_for_the_list_drags_nothing_in_its_frame() {
+    fn rekeyed(s: &App, cx: &mut Cx<App>) -> El {
+        let list = list(s.setup).view(s, cx, "Tasks", LayoutDirection::LeftToRight);
+        col().size(LIST_WIDTH, 400.0).child(list.key("elsewhere"))
+    }
+    let mut rt = run_in(rekeyed, Setup::Takes, Layout::Vertical);
+    let (x, y) = center(&rt, "tasks/handle/a");
+    let (_, c) = center(&rt, "tasks/row/c");
+    drag_along(&mut rt, true, &[(x, y), (x, c + 8.0)]);
+    assert!(rt.state.heard.is_empty());
+    assert_eq!(order(&rt), ["a", "b", "c", "d", "e", "f"]);
+}
+
+#[test]
+fn a_row_the_app_removes_before_a_redraw_gives_its_rect_to_no_other_row() {
+    let mut rt = run(Setup::Takes, Layout::Vertical);
+    let (x, _) = press(&mut rt, "tasks/handle/a");
+    let (_, b) = center(&rt, "tasks/row/b");
+    let (_, c) = center(&rt, "tasks/row/c");
+    rt.update(|s, _| {
+        s.tasks.remove(1);
+    });
+    assert_eq!(center(&rt, "tasks/row/c").1, c, "no build ran");
+    let short_of_c = (b + c) / 2.0;
+    rt.pointer_move(x, short_of_c);
+    rt.pointer_up(x, short_of_c);
+    tick(&mut rt);
+    assert!(
+        rt.state.heard.is_empty(),
+        "the pointer passed no drawn row's middle"
+    );
+}
+
+#[test]
+fn a_row_the_app_adds_before_a_redraw_has_no_rect_until_a_build_reads_one() {
+    let mut rt = run(Setup::Takes, Layout::Vertical);
+    let (x, _) = press(&mut rt, "tasks/handle/a");
+    let (_, b) = center(&rt, "tasks/row/b");
+    let (_, c) = center(&rt, "tasks/row/c");
+    let g = Task {
+        name: "g",
+        pinned: false,
+    };
+    rt.update(|s, _| s.tasks.insert(1, g));
+    let past_b = (b + c) / 2.0;
+    rt.pointer_move(x, past_b);
+    rt.pointer_up(x, past_b);
+    tick(&mut rt);
+    let dropped = vec!["g", "b", "a", "c", "d", "e", "f"];
+    assert_eq!(rt.state.heard, [(dropped, Reason::Drag)]);
+}
+
+fn scrolled_with_a_scaled_row(s: &App, cx: &mut Cx<App>) -> El {
+    let list = list(s.setup).item(|_, item, handle| {
+        let row = row()
+            .size(ITEM_WIDTH, ITEM_HEIGHT)
+            .min_h(ITEM_HEIGHT)
+            .child(handle)
+            .child(text(item.label.to_string()));
+        match *item.key {
+            "c" => row.scale(1.05),
+            _ => row,
+        }
+    });
+    let list = list.view(s, cx, "Tasks", LayoutDirection::LeftToRight);
+    col().child(
+        list.size(LIST_WIDTH, 130.0)
+            .scroll(rune::ScrollSpec::default()),
+    )
+}
+
+#[test]
+fn a_rows_own_scale_leaves_a_one_frame_drag_in_a_scrolled_list_where_it_lands() {
+    for one_frame in [false, true] {
+        let mut rt = run_in(scrolled_with_a_scaled_row, Setup::Takes, Layout::Vertical);
+        rt.update(|_, tx| tx.scroll_to_instant("tasks", 0.0, 36.0));
+        tick(&mut rt);
+        let elements = rt.elements();
+        let info = |key: &str| elements.iter().find(|e| e.key.as_deref() == Some(key));
+        let (list, row) = (info("tasks").unwrap(), info("tasks/row/c").unwrap());
+        assert_eq!((list.scale, row.scale, row.scrolled[1]), (1.0, 1.05, 36.0));
+        let (x, y) = center(&rt, "tasks/handle/b");
+        let (_, c) = center(&rt, "tasks/row/c");
+        drag_along(&mut rt, one_frame, &[(x, y), (x, c + 8.0)]);
+        let dropped = vec!["a", "c", "b", "d", "e", "f"];
+        assert_eq!(
+            rt.state.heard,
+            [(dropped, Reason::Drag)],
+            "one frame: {one_frame}"
+        );
+    }
+}
+
+thread_local! {
+    static BUILDS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn counted(s: &App, cx: &mut Cx<App>) -> El {
+    BUILDS.set(BUILDS.get() + 1);
+    view(s, cx)
+}
+
+fn scrolling(s: &App, cx: &mut Cx<App>) -> El {
+    BUILDS.set(BUILDS.get() + 1);
+    let list = list(s.setup).item(|_, item, handle| {
+        row()
+            .size(ITEM_WIDTH, ITEM_HEIGHT)
+            .min_h(ITEM_HEIGHT)
+            .child(handle)
+            .child(text(item.label.to_string()))
+    });
+    let page = col()
+        .key("page")
+        .size(LIST_WIDTH, 100.0)
+        .scroll(rune::ScrollSpec::default())
+        .child(list.view(s, cx, "Tasks", LayoutDirection::LeftToRight));
+    col().child(page)
+}
+
+#[test]
+fn scrolling_an_idle_list_runs_no_view() {
+    let mut rt = run_in(scrolling, Setup::Takes, Layout::Vertical);
+    let (x, y) = center(&rt, "page");
+    rt.pointer_move(x, y);
+    tick(&mut rt);
+    let top = rect(&rt, "tasks/row/a")[1];
+    BUILDS.set(0);
+    for _ in 0..5 {
+        rt.wheel(x, y, -10.0);
+        rt.frame(FRAME);
+    }
+    let scrolled = top - rect(&rt, "tasks/row/a")[1];
+    assert_eq!(scrolled, 50.0, "each frame's wheel scrolls the list");
+    assert_eq!(BUILDS.get(), 0, "views run while the list scrolls");
+}
+
+#[test]
+fn a_press_runs_the_view_twice() {
+    let mut rt = run_in(counted, Setup::Takes, Layout::Vertical);
+    let (x, y) = center(&rt, "tasks/handle/a");
+    rt.pointer_move(x, y);
+    tick(&mut rt);
+    BUILDS.set(0);
+    rt.pointer_down(x, y);
+    tick(&mut rt);
+    assert_eq!(
+        BUILDS.get(),
+        2,
+        "the press, then its first reads of the rects"
+    );
 }
 
 thread_local! {

@@ -22,8 +22,12 @@
 //!
 //! The app owns the order, which is its rows in display order. The reorder keeps keys only and
 //! reads the rows on every call. Rows the app changes mid-move rebase the move. An item the app
-//! removes leaves the draft, an item the app adds joins it, and a block the user moved stays where the
-//! user put it among the rest. A picked-up item the app removes ends the move.
+//! removes leaves the draft, an item the app adds joins it, and a block the user moved keeps as
+//! many items before it as it followed there that the rows still hold. Each call that takes
+//! `&mut self` rebases first and keeps the result. [`Reorder::moving`] and [`Reorder::order`]
+//! rebase what they return and keep nothing, so a host that renders rows the app changed calls
+//! [`Reorder::rebase`] then. A picked-up item the app removes ends the move at the rebase that
+//! finds it gone, and the item put back starts no move.
 //!
 //! # Differences from vercel
 //!
@@ -31,7 +35,7 @@
 //!   app a [`Commit`] at once, and the draft ends there. Vercel keeps the draft until a
 //!   controlled value arrives (`settleDraft`), since its owner applies the value later. A host
 //!   here applies the commit in the same call.
-//! - A move rebases at the next call that reads the rows. Two changes to the rows between calls
+//! - A move rebases at the next call that keeps it. Two changes to the rows between such calls
 //!   rebase as one, where vercel rebases at each change.
 //! - The threshold is a distance ([`THRESHOLD`]). Vercel's waits for 3 points along either axis.
 //! - Hit testing reads the rects the host passes for each item, as the host last laid them out.
@@ -255,10 +259,11 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
         self.drags.id()
     }
 
-    /// The move in progress, rebased on `rows`. O(n) in the rows.
+    /// The move in progress, rebased on `rows`, which it doesn't keep ([`Reorder::rebase`]). O(n)
+    /// in the rows.
     pub fn moving<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Option<Moving<K>> {
         let draft = self.draft.clone()?;
-        rebase(draft, &keys_of(rows)).map(|draft| draft.shown)
+        rebased(draft, &keys_of(rows)).map(|draft| draft.shown)
     }
 
     /// The order to show. It is the draft's while an item moves, else the rows'. O(n) in the
@@ -285,7 +290,7 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
         columns: NonZeroUsize,
         group: impl FnOnce(&K) -> Vec<K>,
     ) -> Outcome<K> {
-        self.sync(rows);
+        self.rebase(rows);
         let modified = press.mods.alt || press.mods.primary || press.mods.secondary;
         let drops = matches!(press.key, KeyName::Space | KeyName::Enter);
         let Some(draft) = &self.draft else {
@@ -343,7 +348,7 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
         on: &K,
         at: Point,
     ) -> Pressed<K> {
-        self.sync(rows);
+        self.rebase(rows);
         if self.draft.as_ref().is_some_and(|d| !d.shown.pointer) {
             return Pressed {
                 id: None,
@@ -382,7 +387,7 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
         rect: impl Fn(&K) -> Option<Rect>,
         group: impl FnOnce(&K) -> Vec<K>,
     ) -> Outcome<K> {
-        self.sync(rows);
+        self.rebase(rows);
         let picked = match self.drags.update(id, at) {
             DragMove::Ignored | DragMove::Pending => return Outcome::default(),
             DragMove::Activated { data, .. } => data.clone(),
@@ -416,7 +421,7 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
         id: DragId,
         end: DragEnd,
     ) -> Outcome<K> {
-        self.sync(rows);
+        self.rebase(rows);
         match self.drags.end(id, end) {
             None | Some(DragOutcome::ReleasedBeforeSlop { .. }) => Outcome::default(),
             Some(DragOutcome::Committed { .. }) => self.land(rows, Reason::Drag),
@@ -432,7 +437,7 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
         key: &K,
         group: &[K],
     ) -> Outcome<K> {
-        self.sync(rows);
+        self.rebase(rows);
         self.lift(rows, key, |_| group.to_vec(), false)
             .unwrap_or_default()
     }
@@ -444,20 +449,20 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
         rows: &C,
         index: usize,
     ) -> Outcome<K> {
-        self.sync(rows);
+        self.rebase(rows);
         self.step_to(index)
     }
 
     /// Drops the picked-up item where it is, as Space does. O(n) in the rows.
     pub fn drop_item<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C) -> Outcome<K> {
-        self.sync(rows);
+        self.rebase(rows);
         self.end_pointer();
         self.land(rows, Reason::Key)
     }
 
     /// Puts the picked-up item back where it was, as Escape does. O(n) in the rows.
     pub fn cancel<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C) -> Outcome<K> {
-        self.sync(rows);
+        self.rebase(rows);
         self.end_pointer();
         self.put_back(rows, true)
     }
@@ -484,12 +489,15 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
         })
     }
 
-    fn sync<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C) {
+    /// Rebases the move on `rows` and keeps it, as every call here that takes `&mut self` does
+    /// first. A host calls it when it sees the app's rows change, so the move follows each
+    /// change as vercel's does, and a move that change ends stays ended. O(n) in the rows.
+    pub fn rebase<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C) {
         let Some(draft) = self.draft.take() else {
             return;
         };
         let pointer = draft.shown.pointer;
-        self.draft = rebase(draft, &keys_of(rows));
+        self.draft = rebased(draft, &keys_of(rows));
         if self.draft.is_none() && pointer {
             self.drags.abort();
         }
@@ -756,7 +764,7 @@ fn gathered<K: Clone + Eq + Hash>(order: &[K], key: &K, keys: &[K]) -> Vec<K> {
     moved_to(order, keys, before).unwrap_or_else(|| order.to_vec())
 }
 
-fn rebase<K: Clone + Eq + Hash>(draft: Draft<K>, now: &[K]) -> Option<Draft<K>> {
+fn rebased<K: Clone + Eq + Hash>(draft: Draft<K>, now: &[K]) -> Option<Draft<K>> {
     let Draft {
         shown,
         placed_by_user,
