@@ -23,6 +23,7 @@ mod stick_to_bottom;
 mod tabs;
 mod toast;
 mod toolbar;
+mod transfer;
 mod tree;
 mod tree_reorder;
 
@@ -49,6 +50,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &reorder::DEF,
         &tree_reorder::DEF,
         &stick_to_bottom::DEF,
+        &transfer::DEF,
         &menus::MENU_BUTTON,
         &menus::CONTEXT_MENU,
         &menubar::DEF,

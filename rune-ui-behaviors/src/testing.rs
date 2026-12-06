@@ -30,6 +30,7 @@ mod stick_to_bottom;
 mod tabs;
 mod toaster;
 mod toolbar;
+mod transfer;
 mod tree;
 mod tree_reorder;
 
@@ -66,6 +67,7 @@ pub use tabs::{
 };
 pub use toaster::{ExpectedToast, ExpectedToastButton, ToasterPattern};
 pub use toolbar::{ExpectedDisabledItems, ExpectedToolbarItem, ToolbarPattern};
+pub use transfer::{ExpectedList, ExpectedTransferItem, TransferPattern};
 pub use tree::{
     AppCollapse, CheckboxMarks, CheckboxTreePattern, ExpectedTreeItem, ExpectedTreeSelection,
     LazyBranch, TreePattern,
@@ -396,6 +398,23 @@ pub enum Pattern {
     /// `button` and a Tab stop exactly while the log neither follows nor shows its end, and
     /// focus with its ring.
     StickToBottom(Box<StickToBottomPattern>),
+    /// Lists whose items a handle moves within and between them, by vercel's transfer specs and
+    /// its board example, left to right or right to left: Space or Enter picking an item up, Up,
+    /// Down, Home and End moving it in its list and no move past either end, Left and Right
+    /// moving it to the next list that takes it at the same place and passing over a full one,
+    /// into an empty list too, Alt, ⌘ or Control with Left or Right moving nothing, Space or
+    /// Enter dropping it, Escape putting it back, Tab putting it back and moving on, a drop the
+    /// app refuses putting it back, an assistive Click on a handle doing what Space does, a
+    /// disabled item never picked up, a pointer drag only past 3 points, into the list under the
+    /// pointer after the middles it passed and dropped on release, over the gap between two lists
+    /// into the nearer one, over a full list leaving the item where it was, with a copy following
+    /// the pointer out of the accessibility tree, Escape and a window blur putting it back, and a
+    /// click or a release within 3 points moving nothing. After every step: each list's role and
+    /// name in order, each item's role, name and place in its list, each handle's role and name
+    /// inside its item, disabled for a disabled item and taking a click otherwise, the lists the
+    /// app holds, focus and its ring, and what a reader heard, in vercel's words with the list's
+    /// name.
+    Transfer(Box<TransferPattern>),
     /// A board of items that move in two dimensions, by vercel's `createMove`, its move, move
     /// group and move zoom specs and its key step test: each item a Tab stop, Alt with each
     /// arrow nudging it a step, Alt with Shift the large step, a key without Alt and Alt with
@@ -516,6 +535,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Reorder(p) => reorder::check(rt, &p),
         Pattern::TreeReorder(p) => tree_reorder::check(rt, &p),
         Pattern::StickToBottom(p) => stick_to_bottom::check(rt, &p),
+        Pattern::Transfer(p) => transfer::check(rt, &p),
         Pattern::Move(p) => moving::check(rt, &p),
     }
 }

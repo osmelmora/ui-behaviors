@@ -5,7 +5,7 @@
 use std::ops::Range;
 
 use rune::tok::TextStyle;
-use rune::{Color, Cx, El, KeyEvent, Span, Tx, col, el, oklch, row, text};
+use rune::{Align, Color, Cx, El, KeyEvent, Span, Tx, col, el, oklch, row, text};
 use ui_behaviors::RowKind;
 
 pub const BODY: TextStyle = TextStyle::new(13.0, 400.0);
@@ -227,6 +227,20 @@ pub fn stop<S: 'static>(p: Pal, key: &str, words: &str) -> El {
         .label(words.to_owned())
         .focusable(true)
         .on_key(|_: &mut S, _: &KeyEvent, _: &mut Tx| false)
+}
+
+/// A text field's look, on the input an adapter or a story makes. The caller sets its width.
+/// Rune draws an input's line at the top of its box, so the field centres the line in its
+/// height, whatever line height the input's font lays out.
+pub fn field(p: Pal, input: El) -> El {
+    input
+        .h(CONTROL)
+        .px(8.0)
+        .align_y(Align::Center)
+        .radius(RADIUS)
+        .fill(p.sunken)
+        .color(p.text)
+        .focus_within_ring(2.0, 0.0, p.accent)
 }
 
 /// A trigger that opens a popup: a button with a chevron, pointing down while closed and up

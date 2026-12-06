@@ -174,16 +174,7 @@ fn palette_wiring() -> CommandPalette<CommandStory> {
 
 fn looks(command: Command<CommandStory, Vec<Row>>, p: Pal) -> Command<CommandStory, Vec<Row>> {
     command
-        .field(move |_, field| {
-            field
-                .w(260.0)
-                .h(look::CONTROL)
-                .px(8.0)
-                .radius(look::RADIUS)
-                .fill(p.sunken)
-                .color(p.text)
-                .focus_within_ring(2.0, 0.0, p.accent)
-        })
+        .field(move |_, field| look::field(p, field).w(260.0))
         .surface(move |_| look::surface(p).w(280.0))
         .group(|_| look::surface_group())
         .row(move |_, r| match r.kind {

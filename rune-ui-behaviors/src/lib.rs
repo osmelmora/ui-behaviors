@@ -52,6 +52,7 @@
 //! - [`TreeReorder`]: a tree whose items a handle moves before, after or into other items, by
 //!   the keys and by a pointer drag.
 //! - [`StickToBottom`]: a log that follows its content's end until the reader scrolls up.
+//! - [`Transfer`]: lists a handle moves items between, by the keys and by a pointer drag.
 //! - [`Move`]: items on a board that a pointer drag and Alt with the arrows move in two dimensions.
 //!
 //! # Group headers and separators
@@ -215,6 +216,7 @@ pub mod testing;
 mod toast;
 mod toolbar;
 mod tooltip;
+mod transfer;
 mod tree;
 mod tree_reorder;
 mod r#virtual;
@@ -248,6 +250,7 @@ pub use tabs::{Panel, TabView, Tabs, TabsParts};
 pub use toast::{RegionView, ToastButton, ToastParts, ToastView, Toaster, ToasterState};
 pub use toolbar::{Toolbar, ToolbarRowView};
 pub use tooltip::Tooltip;
+pub use transfer::{Transfer, TransferItemView, TransferListView, TransferState};
 pub use tree::{Tree, TreeRowView, TreeState};
 pub use tree_reorder::{TreeReorder, TreeReorderRowView, TreeReorderState};
 pub use r#virtual::{InvalidRowHeight, RowHeight, VirtualListbox, VirtualState};

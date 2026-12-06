@@ -144,16 +144,7 @@ fn wiring() -> Combobox<ComboboxStory, Vec<Fruit>> {
 
 fn fruit(p: Pal) -> Combobox<ComboboxStory, Vec<Fruit>> {
     wiring()
-        .field(move |_, field| {
-            field
-                .w(200.0)
-                .h(look::CONTROL)
-                .px(8.0)
-                .radius(look::RADIUS)
-                .fill(p.sunken)
-                .color(p.text)
-                .focus_within_ring(2.0, 0.0, p.accent)
-        })
+        .field(move |_, field| look::field(p, field).w(200.0))
         .surface(move |_| look::surface(p).w(240.0))
         .group(|_| look::surface_group())
         .row(move |_, r| match r.kind {
