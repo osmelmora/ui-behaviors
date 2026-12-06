@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::fmt::Display;
-use std::hash::Hash;
+use std::fmt::{Debug, Display};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 
@@ -99,6 +99,13 @@ type Rects<K> = Rc<HashMap<K, Rect>>;
 /// "Apple, position 3 of 4.", "Dropped Apple at position 3 of 4." and "Moved Apple back to
 /// position 2 of 4.", vercel's words, which [`Reorder::message`] replaces. A drop the app
 /// refuses says the item moved back.
+///
+/// The app may change its rows while an item is up. The move follows each change the view
+/// shows, as [`ui_behaviors::Reorder::rebase`] says, and an item the app removes ends its move
+/// for good. While an item is up or pressed, the list holds an empty, inert element out of the
+/// accessibility tree, keyed by every row's key as the view drew them, whose `on_mount` rebases
+/// the move on those rows when they change. A change no view shows, such as one the app's own
+/// `on_mount` callbacks make and undo in one frame, leaves the move as it is.
 ///
 /// Each item's element key is `scope/row/` followed by its key's `Display` text, and its
 /// handle's `scope/handle/` followed by it, as in every adapter in this crate. Keys must display
@@ -260,8 +267,9 @@ where
     ///
     /// While an item is picked up or pressed, the view reads every item's rect with
     /// `rune::memo::window_layout`, so it runs again when an item moves or the list scrolls.
-    /// The cost is O(n) in the items per build, and one map lookup per item for each pointer
-    /// move.
+    /// It also copies every row's key into the element that rebases the move, and keys that
+    /// element by a hash of them. The cost is O(n) in the items per build, and one map lookup
+    /// per item for each pointer move.
     pub fn view(&self, s: &S, _cx: &Cx<S>, name: &str, dir: LayoutDirection) -> El {
         let (rows, state) = (self.wiring.lens.read)(s);
         let moving = state.model.moving(rows);
@@ -318,7 +326,34 @@ where
         if let Some(copy) = self.preview(s, state, &index, measured) {
             list = list.child(copy);
         }
+        if measured {
+            list = list.child(self.rebase_on_drawn_rows(rows));
+        }
         list
+    }
+
+    fn rebase_on_drawn_rows(&self, rows: &C) -> El {
+        let drawn = DrawnKeys((0..rows.len()).map(|i| rows.key(i)).collect());
+        let mut hasher = DefaultHasher::new();
+        drawn.0.hash(&mut hasher);
+        let lens = self.wiring.lens;
+        let key = self
+            .wiring
+            .keys
+            .part(&format!("rebase/{:016x}", hasher.finish()));
+        el().key(key)
+            .absolute(0.0, 0.0)
+            .inert()
+            .a11y_hidden()
+            .on_mount(move |s: &mut S, tx: &mut Tx| {
+                let (rows, state) = (lens.split)(s);
+                let read = |model: &Model<C::Key>| (model.is_active(), model.moving(rows));
+                let before = read(&state.model);
+                state.model.rebase(&drawn);
+                if read(&state.model) == before {
+                    tx.live_only();
+                }
+            })
     }
 
     fn item_element(
@@ -569,6 +604,24 @@ where
             None => message.key.to_string(),
         };
         tx.announce((self.message)(s, message, &label), LiveRegion::Assertive);
+    }
+}
+
+struct DrawnKeys<K>(Vec<K>);
+
+impl<K: Clone + Eq + Hash + Debug> Collection for DrawnKeys<K> {
+    type Key = K;
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn key(&self, index: usize) -> K {
+        self.0[index].clone()
+    }
+
+    fn label(&self, _: usize) -> Cow<'_, str> {
+        Cow::Borrowed("")
     }
 }
 

@@ -113,6 +113,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 fn run(setup: Setup, layout: Layout) -> Runtime<App> {
+    run_in(view, setup, layout)
+}
+
+fn run_in(view: fn(&App, &mut Cx<App>) -> El, setup: Setup, layout: Layout) -> Runtime<App> {
     let app = App {
         tasks: ["a", "b", "c", "d", "e", "f"]
             .map(|name| Task {
@@ -158,6 +162,16 @@ fn order(rt: &Runtime<App>) -> Vec<&'static str> {
 
 fn shown(rt: &Runtime<App>) -> Vec<&'static str> {
     rt.state.reorder.model().order(&rt.state.tasks)
+}
+
+fn listed(rt: &Runtime<App>) -> Vec<String> {
+    (node(rt, "tasks")["children"]
+        .as_array()
+        .into_iter()
+        .flatten())
+    .filter(|n| n["role"] == "list-item")
+    .map(|n| n["name"].as_str().unwrap_or_default().to_owned())
+    .collect()
 }
 
 fn press(rt: &mut Runtime<App>, key: &str) -> (f32, f32) {
@@ -411,6 +425,115 @@ fn a_key_the_list_doesnt_know_stays_with_it_while_an_item_is_up() {
     space(&mut rt);
     plain(&mut rt, Key::Function(13));
     assert_eq!(rt.state.keys_past_the_list, 1);
+}
+
+#[test]
+fn a_moved_item_the_app_removes_and_restores_doesnt_bring_its_move_back() {
+    let mut rt = run(Setup::Takes, Layout::Vertical);
+    focus(&mut rt, "tasks/handle/f");
+    space(&mut rt);
+    plain(&mut rt, Key::Home);
+    assert_eq!(listed(&rt), ["f", "a", "b", "c", "d", "e"]);
+    let f = Cell::new(None);
+    rt.update(|s, _| f.set(s.tasks.pop()));
+    tick(&mut rt);
+    rt.update(|s, _| s.tasks.extend(f.take()));
+    tick(&mut rt);
+    assert_eq!(listed(&rt), ["a", "b", "c", "d", "e", "f"]);
+    focus(&mut rt, "tasks/handle/f");
+    plain(&mut rt, Key::Enter);
+    assert!(rt.state.heard.is_empty(), "Enter picks f up again");
+    assert_eq!(said(&rt), "Picked up f, position 6 of 6.");
+}
+
+#[test]
+fn a_move_stays_before_the_item_the_list_last_showed_after_it() {
+    let mut rt = run(Setup::Takes, Layout::Vertical);
+    focus(&mut rt, "tasks/handle/f");
+    space(&mut rt);
+    for _ in 0..3 {
+        plain(&mut rt, Key::Up);
+    }
+    assert_eq!(listed(&rt), ["a", "b", "f", "c", "d", "e"]);
+    let a = Cell::new(None);
+    rt.update(|s, _| a.set(Some(s.tasks.remove(0))));
+    tick(&mut rt);
+    assert_eq!(listed(&rt), ["b", "f", "c", "d", "e"]);
+    rt.update(|s, _| s.tasks.extend(a.take()));
+    tick(&mut rt);
+    assert_eq!(
+        listed(&rt),
+        ["b", "f", "c", "d", "e", "a"],
+        "f stays before c"
+    );
+    plain(&mut rt, Key::Enter);
+    let dropped = vec!["b", "f", "c", "d", "e", "a"];
+    assert_eq!(rt.state.heard, [(dropped, Reason::Key)]);
+    assert_eq!(said(&rt), "Dropped f at position 2 of 6.");
+}
+
+fn takes_c_out_and_back(s: &App, cx: &mut Cx<App>) -> El {
+    let count = s.tasks.len();
+    col()
+        .child(
+            el().key(format!("take/{count}"))
+                .on_mount(|s: &mut App, _: &mut Tx| s.tasks.retain(|t| t.name != "c")),
+        )
+        .child(view(s, cx))
+        .child(
+            el().key(format!("put-back/{count}"))
+                .on_mount(|s: &mut App, _: &mut Tx| {
+                    let c = Task {
+                        name: "c",
+                        pinned: false,
+                    };
+                    s.tasks.insert(2, c);
+                }),
+        )
+}
+
+#[test]
+fn a_change_no_view_shows_leaves_the_move_as_it_is() {
+    let mut rt = run_in(takes_c_out_and_back, Setup::Takes, Layout::Vertical);
+    focus(&mut rt, "tasks/handle/c");
+    space(&mut rt);
+    plain(&mut rt, Key::Home);
+    let g = Task {
+        name: "g",
+        pinned: false,
+    };
+    rt.update(|s, _| s.tasks.push(g));
+    tick(&mut rt);
+    assert_eq!(listed(&rt), ["c", "a", "b", "d", "e", "f", "g"]);
+    plain(&mut rt, Key::Enter);
+    let dropped = vec!["c", "a", "b", "d", "e", "f", "g"];
+    assert_eq!(rt.state.heard, [(dropped, Reason::Key)]);
+    assert_eq!(said(&rt), "Dropped c at position 1 of 7.");
+}
+
+thread_local! {
+    static BUILDS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn counted(s: &App, cx: &mut Cx<App>) -> El {
+    BUILDS.set(BUILDS.get() + 1);
+    view(s, cx)
+}
+
+#[test]
+fn a_press_runs_the_view_twice() {
+    let mut rt = run_in(counted, Setup::Takes, Layout::Vertical);
+    let (x, y) = center(&rt, "tasks/handle/a");
+    rt.pointer_move(x, y);
+    tick(&mut rt);
+    BUILDS.set(0);
+    rt.pointer_down(x, y);
+    tick(&mut rt);
+    assert_eq!(
+        BUILDS.get(),
+        2,
+        "the press, then its first reads of the rects"
+    );
 }
 
 thread_local! {
