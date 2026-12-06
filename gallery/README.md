@@ -48,6 +48,7 @@ On the web the side column makes a variant's report when the variant is first sh
 | Lists | Data grid | Sheet, Seats, Right to left |
 | Lists | Reorder | Playlist, Right to left |
 | Lists | Stick to bottom | Build log, Wide threshold |
+| Lists | Transfer | Board, Right to left |
 | Menus | Menu button | Left to right, Right to left |
 | Menus | Context menu | Over an area |
 | Menus | Menubar | Editor, Right to left, Vertical |
