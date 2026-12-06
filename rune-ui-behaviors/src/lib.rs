@@ -51,6 +51,7 @@
 //! - [`Reorder`]: a list whose items a handle moves, by the keys and by a pointer drag.
 //! - [`TreeReorder`]: a tree whose items a handle moves before, after or into other items, by
 //!   the keys and by a pointer drag.
+//! - [`StickToBottom`]: a log that follows its content's end until the reader scrolls up.
 //!
 //! # Group headers and separators
 //!
@@ -206,6 +207,7 @@ mod row;
 mod select;
 mod slider;
 mod splitter;
+mod stick_to_bottom;
 mod tabs;
 pub mod testing;
 mod toast;
@@ -238,6 +240,7 @@ pub use row::RowView;
 pub use select::Select;
 pub use slider::{InvalidThumbSize, Slider, SliderState, ThumbSize, ThumbView};
 pub use splitter::{HandleView, Splitter, SplitterState};
+pub use stick_to_bottom::{JumpView, StickToBottom, StickToBottomParts, StickToBottomState};
 pub use tabs::{Panel, TabView, Tabs, TabsParts};
 pub use toast::{RegionView, ToastButton, ToastParts, ToastView, Toaster, ToasterState};
 pub use toolbar::{Toolbar, ToolbarRowView};
