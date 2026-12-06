@@ -1,4 +1,4 @@
-use rune::{Cx, El, Transition, Tx, row, text};
+use rune::{Align, Cx, El, Transition, Tx, row, text};
 use rune_ui_behaviors::testing::{
     AsyncComboboxPattern, ComboboxFixture, ComboboxPattern, ExpectedOption, FilterCase, Pattern,
 };
@@ -153,7 +153,11 @@ fn said(value: &Value<&'static str>) -> String {
 }
 
 fn message(words: String) -> El {
-    text(words).font(look::BODY).px(8.0).h(look::CONTROL)
+    text(words)
+        .font(look::BODY)
+        .px(8.0)
+        .h(look::CONTROL)
+        .align_y(Align::Center)
 }
 
 fn shared_by_poll_and_view(
