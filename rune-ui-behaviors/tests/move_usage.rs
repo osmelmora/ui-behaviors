@@ -530,6 +530,23 @@ fn a_position_of_minus_zero_reads_as_0() {
     assert_eq!(said(&rt), "Lemon moved to 0, 44.");
 }
 
+#[test]
+fn a_position_under_a_millionth_reads_with_an_exponent_as_javascript_writes_it() {
+    let mut rt = run(Setup::Takes);
+    rt.update(|s, _| {
+        s.stickers[1].at = Point::new(0.0, 0.0);
+        s.moving.set_options(Options {
+            step: 1e-7,
+            large_step: None,
+        });
+    });
+    tick(&mut rt);
+    focus(&mut rt, "stickers/row/Lemon");
+    key(&mut rt, Key::Right, ALT);
+    assert_eq!(at(&rt, "Lemon"), Point::new(1e-7, 0.0));
+    assert_eq!(said(&rt), "Lemon moved to 1e-7, 0.");
+}
+
 thread_local! {
     static HASHED: Cell<usize> = const { Cell::new(0) };
     static CLONED: Cell<usize> = const { Cell::new(0) };
