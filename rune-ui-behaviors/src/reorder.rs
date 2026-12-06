@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::fmt::Display;
-use std::hash::Hash;
+use std::fmt::{Debug, Display};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 
@@ -14,6 +14,7 @@ use ui_behaviors::{
 
 use crate::keys::{self, Keys, rune_dir};
 use crate::lens::Lens;
+use crate::placed::{Placed, Places, at_places, read_placed};
 
 /// A reorderable list's state for the app to store. It holds the [`ui_behaviors::Reorder`] and
 /// what the adapter keeps for a pointer drag.
@@ -40,6 +41,7 @@ impl<K: Clone + Eq + Hash> ReorderState<K> {
 struct Capture<K> {
     id: DragId,
     key: K,
+    press_rects: Option<Places<K>>,
     start_rect: Option<Rect>,
     travel: [f32; 2],
 }
@@ -69,7 +71,6 @@ type HandleWords<S, K> = Rc<dyn for<'a> Fn(&S, &ReorderItemView<'a, K>) -> Strin
 type MessageWords<S, K> = Rc<dyn Fn(&S, &Message<K>, &str) -> String>;
 type Group<S, K> = Rc<dyn Fn(&S, &K) -> Vec<K>>;
 type OnReorder<S, K> = Rc<dyn Fn(&mut S, Vec<K>, Reason, &mut Tx) -> bool>;
-type Rects<K> = Rc<HashMap<K, Rect>>;
 
 /// A list the user reorders, over the rows `C` in the app's root state `S`, its state a
 /// [`ReorderState`] the app stores. The rows are the order. The adapter shows them in the order
@@ -99,6 +100,13 @@ type Rects<K> = Rc<HashMap<K, Rect>>;
 /// "Apple, position 3 of 4.", "Dropped Apple at position 3 of 4." and "Moved Apple back to
 /// position 2 of 4.", vercel's words, which [`Reorder::message`] replaces. A drop the app
 /// refuses says the item moved back.
+///
+/// The app may change its rows while an item is up. The move follows each change the view
+/// shows, as [`ui_behaviors::Reorder::rebase`] says, and an item the app removes ends its move
+/// for good. While an item is up or pressed, the list holds an empty, inert element out of the
+/// accessibility tree, keyed by every row's key as the view drew them, whose `on_mount` rebases
+/// the move on those rows when they change. A change no view shows, such as one the app's own
+/// `on_mount` callbacks make and undo in one frame, leaves the move as it is.
 ///
 /// Each item's element key is `scope/row/` followed by its key's `Display` text, and its
 /// handle's `scope/handle/` followed by it, as in every adapter in this crate. Keys must display
@@ -258,33 +266,56 @@ where
     /// is a column, a horizontal one a row, and a grid a row that wraps. `cx` pins `S` to the
     /// view's root state.
     ///
-    /// While an item is picked up or pressed, the view reads every item's rect with
-    /// `rune::memo::window_layout`, so it runs again when an item moves or the list scrolls.
-    /// The cost is O(n) in the items per build, and one map lookup per item for each pointer
-    /// move.
+    /// A build with no item up or pressed reads no layout, so scrolling runs no view, and costs
+    /// O(n) in the items.
+    ///
+    /// A press reads, once, the list's rect with `Tx::read_layout` and every element of the
+    /// last presented frame with `Tx::read_elements`, and places each item in the window from
+    /// the list's rect, as `rune::memo::window_layout` does, in a popover a scroll flipped too.
+    /// Rune runs both reads after the press's handler and before the next input's, so a press, a
+    /// move and a release that reach the adapter before the next frame drop the item where the
+    /// pointer was. The read places no item when it can't place every item exactly: when no
+    /// element keyed `scope` holds the list, or when the list or a scroll area in it draws under
+    /// a scale other than 1 and has scrolled an item. An item's own scale doesn't stop it. A move
+    /// then waits for a build to read the rects, so a drag that ends before the next frame
+    /// commits nothing. The kit's look doesn't anchor an item apart from the list with
+    /// `El::anchored`, which the read can't see. It costs O(n) in the items, and Rune lists every
+    /// element in the window once and scans them once for the list's key.
+    ///
+    /// While an item is picked up or pressed, every build reads each item's rect with
+    /// `rune::memo::window_layout`, so the view runs again when an item moves or the list
+    /// scrolls. Rune answers a read it hasn't seen before with nothing and runs the view again,
+    /// so a press runs the view twice. It also copies every row's key into the rects it reads and
+    /// into the element that rebases the move, and keys that element by a hash of them. The cost
+    /// is O(n) in the items per build.
+    ///
+    /// A pointer move hit-tests the items with the rects of the last read: the read of the build
+    /// that made the move's handler, else the press's. Until a build reads them again, an item
+    /// the app kept stays at the rect it was drawn at, and one the app added has none. Only the
+    /// drag's own moves change places: the moving items take the drawn places they hold now, and
+    /// the items they passed shift into the places they left. So a move in a frame with no new
+    /// layout finds the items where the moves before it in that frame put them, exactly for items
+    /// of one size. A move costs O(n) in the items.
     pub fn view(&self, s: &S, _cx: &Cx<S>, name: &str, dir: LayoutDirection) -> El {
         let (rows, state) = (self.wiring.lens.read)(s);
         let moving = state.model.moving(rows);
         let order = state.model.order(rows);
         let keys = self.wiring.keys;
         let measured = state.model.is_active();
-        let rects: Rects<C::Key> = Rc::new(match measured {
-            true => order
-                .iter()
-                .filter_map(|k| {
-                    let rect = rune::memo::window_layout(&keys.row(k))?;
-                    Some((k.clone(), Rect::from_xywh_f32(rect)))
-                })
-                .collect(),
-            false => HashMap::new(),
+        let index: HashMap<C::Key, usize> = (0..rows.len()).map(|i| (rows.key(i), i)).collect();
+        let rects: Option<Places<C::Key>> = measured.then(|| {
+            let drawn = order.iter().filter(|k| index.contains_key(k));
+            let read = drawn.map(|k| {
+                let rect = rune::memo::window_layout(&keys.row(k));
+                (k.clone(), rect.map(Rect::from_xywh_f32))
+            });
+            Rc::new(read.collect())
         });
-        let tops: Vec<f64> = order
-            .iter()
-            .filter_map(|k| rects.get(k))
+        let tops: Vec<f64> = (rects.iter())
+            .flat_map(|rects| rects.iter().filter_map(|(_, rect)| *rect))
             .map(|r| r.y)
             .collect();
         let columns = columns_of(&tops);
-        let index: HashMap<C::Key, usize> = (0..rows.len()).map(|i| (rows.key(i), i)).collect();
         let moving_keys: HashSet<&C::Key> = moving.iter().flat_map(|m| &m.keys).collect();
         let pointer = moving.as_ref().is_some_and(|m| m.pointer);
         let total = order.len();
@@ -318,7 +349,34 @@ where
         if let Some(copy) = self.preview(s, state, &index, measured) {
             list = list.child(copy);
         }
+        if measured {
+            list = list.child(self.rebase_on_drawn_rows(rows));
+        }
         list
+    }
+
+    fn rebase_on_drawn_rows(&self, rows: &C) -> El {
+        let drawn = DrawnKeys((0..rows.len()).map(|i| rows.key(i)).collect());
+        let mut hasher = DefaultHasher::new();
+        drawn.0.hash(&mut hasher);
+        let lens = self.wiring.lens;
+        let key = self
+            .wiring
+            .keys
+            .part(&format!("rebase/{:016x}", hasher.finish()));
+        el().key(key)
+            .absolute(0.0, 0.0)
+            .inert()
+            .a11y_hidden()
+            .on_mount(move |s: &mut S, tx: &mut Tx| {
+                let (rows, state) = (lens.split)(s);
+                let read = |model: &Model<C::Key>| (model.is_active(), model.moving(rows));
+                let before = read(&state.model);
+                state.model.rebase(&drawn);
+                if read(&state.model) == before {
+                    tx.live_only();
+                }
+            })
     }
 
     fn item_element(
@@ -328,7 +386,7 @@ where
         total: usize,
         dir: LayoutDirection,
         columns: NonZeroUsize,
-        rects: &Rects<C::Key>,
+        rects: &Option<Places<C::Key>>,
     ) -> El {
         let keys = self.wiring.keys;
         let handle_key = handle_key(keys, view.key);
@@ -345,7 +403,9 @@ where
             });
         let drag = {
             let (wiring, on, rects) = (self.wiring.clone(), view.key.clone(), rects.clone());
-            move |s: &mut S, d: &mut Drag, tx: &mut Tx| wiring.drag(s, &on, d, tx, dir, &rects)
+            move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
+                wiring.drag(s, &on, d, tx, dir, rects.as_ref())
+            }
         };
         handle = handle.on_drag(drag.clone()).touch_drags_at_once();
         handle = match view.disabled {
@@ -491,10 +551,9 @@ where
         d: &Drag,
         tx: &mut Tx,
         dir: LayoutDirection,
-        rects: &Rects<C::Key>,
+        build_rects: Option<&Places<C::Key>>,
     ) {
         let at = Point::from_f32(d.window_point());
-        let rect = |k: &C::Key| rects.get(k).copied();
         let (rows, state) = (self.lens.split)(s);
         match d.phase {
             Phase::Down => {
@@ -502,16 +561,30 @@ where
                 state.capture = pressed.id.map(|id| Capture {
                     id,
                     key: on.clone(),
+                    press_rects: None,
                     start_rect: None,
                     travel: [0.0, 0.0],
                 });
+                if let Some(id) = pressed.id {
+                    self.schedule_rect_store(id, tx);
+                }
                 self.carry(s, pressed.outcome, tx);
             }
             Phase::Move => {
-                let id = match &state.capture {
-                    Some(capture) if capture.key == *on => capture.id,
+                let (id, places) = match &state.capture {
+                    Some(c) if c.key == *on => (c.id, build_rects.or(c.press_rects.as_ref())),
                     _ => return,
                 };
+                let Some(places) = places.cloned() else {
+                    return;
+                };
+                let (order, block) = match state.model.moving(rows) {
+                    Some(moving) => (moving.order, moving.keys),
+                    None => (state.model.order(rows), Vec::new()),
+                };
+                let block: HashSet<&C::Key> = block.iter().collect();
+                let now = at_places(&order, |k| block.contains(k), &places);
+                let rect = |k: &C::Key| now.get(k).copied();
                 let out = self.with_model(s, |model, rows, s| {
                     model.drag_to(rows, id, at, dir, rect, |k| self.group_of(s, k))
                 });
@@ -534,6 +607,16 @@ where
                 self.carry(s, out, tx);
             }
         }
+    }
+
+    fn schedule_rect_store(&self, id: DragId, tx: &mut Tx) {
+        let (lens, keys) = (self.lens, self.keys);
+        read_placed(tx, keys.owner(), move |s: &mut S, placed: &Placed<'_>| {
+            let (rows, state) = (lens.split)(s);
+            if let Some(capture) = state.capture.as_mut().filter(|c| c.id == id) {
+                capture.press_rects = places_from_elements(keys, rows, placed);
+            }
+        });
     }
 
     fn carry(&self, s: &mut S, out: Outcome<C::Key>, tx: &mut Tx) -> bool {
@@ -570,6 +653,49 @@ where
         };
         tx.announce((self.message)(s, message, &label), LiveRegion::Assertive);
     }
+}
+
+struct DrawnKeys<K>(Vec<K>);
+
+impl<K: Clone + Eq + Hash + Debug> Collection for DrawnKeys<K> {
+    type Key = K;
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn key(&self, index: usize) -> K {
+        self.0[index].clone()
+    }
+
+    fn label(&self, _: usize) -> Cow<'_, str> {
+        Cow::Borrowed("")
+    }
+}
+
+/// The window rect of every row the last presented frame drew, keyed and in the order it drew
+/// them, as [`Placed::window`] gives it. `None` when it gives none for one of them, so a move
+/// measures nothing rather than a place the pointer isn't over.
+pub(crate) fn places_from_elements<C>(
+    keys: Keys,
+    rows: &C,
+    placed: &Placed<'_>,
+) -> Option<Places<C::Key>>
+where
+    C: Collection + ?Sized,
+    C::Key: Display,
+{
+    let mut rows: HashMap<String, C::Key> = (0..rows.len())
+        .map(|i| rows.key(i))
+        .map(|key| (keys.row(&key), key))
+        .collect();
+    let mut places = Vec::with_capacity(rows.len());
+    for e in placed.elements.iter().filter(|e| !e.exiting) {
+        if let Some(key) = e.key.as_deref().and_then(|key| rows.remove(key)) {
+            places.push((key, Some(placed.window(e)?)));
+        }
+    }
+    Some(Rc::new(places))
 }
 
 fn handle_key(keys: Keys, key: &impl Display) -> String {
