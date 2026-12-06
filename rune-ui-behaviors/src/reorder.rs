@@ -676,7 +676,11 @@ impl<K: Clone + Eq + Hash + Debug> Collection for DrawnKeys<K> {
 /// The window rect of every row the last presented frame drew, keyed and in the order it drew
 /// them, as [`Placed::window`] gives it. `None` when it gives none for one of them, so a move
 /// measures nothing rather than a place the pointer isn't over.
-fn places_from_elements<C>(keys: Keys, rows: &C, placed: &Placed<'_>) -> Option<Places<C::Key>>
+pub(crate) fn places_from_elements<C>(
+    keys: Keys,
+    rows: &C,
+    placed: &Placed<'_>,
+) -> Option<Places<C::Key>>
 where
     C: Collection + ?Sized,
     C::Key: Display,

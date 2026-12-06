@@ -1,5 +1,7 @@
 mod common;
 
+use std::cell::Cell;
+
 use common::drive::{FRAME, center, focus, focused, node, plain, space, states};
 use rune::accesskit::Action as Ak;
 use rune::{Cx, El, Env, Key, Runtime, Tx, col, el, row, text};
@@ -550,6 +552,159 @@ fn a_change_no_view_shows_leaves_the_move_as_it_is() {
     assert_eq!(rt.state.moves, [("C", None, 0, Reason::Key)]);
     assert_eq!(outline(&rt), [("C", 0), ("A", 0), ("B", 0), ("D", 0)]);
     assert_eq!(said(&rt), "Dropped C at level 1, position 1 of 4.");
+}
+
+#[test]
+fn a_press_a_move_and_a_release_in_one_frame_drop_the_item_under_the_pointer() {
+    let mut rt = run(pages("A\nB\nC\nD"), Model::new());
+    let (x, y) = center(&rt, "pages/handle/A");
+    let (_, c) = center(&rt, "pages/row/C");
+    let past_c = c + 6.0;
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, past_c);
+    rt.pointer_up(x, past_c);
+    tick(&mut rt);
+    assert_eq!(rt.state.moves, [("A", None, 2, Reason::Drag)]);
+    assert_eq!(outline(&rt), [("B", 0), ("C", 0), ("A", 0), ("D", 0)]);
+    assert_eq!(said(&rt), "Dropped A at level 1, position 3 of 4.");
+}
+
+fn drag_along(rt: &mut Runtime<App>, one_frame: bool, path: &[(f32, f32)]) {
+    let (&(x, y), moves) = path.split_first().unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    for &(x, y) in moves {
+        if !one_frame {
+            tick(rt);
+        }
+        rt.pointer_move(x, y);
+    }
+    let &(x, y) = path.last().unwrap();
+    rt.pointer_up(x, y);
+    tick(rt);
+}
+
+#[test]
+fn a_second_move_in_the_frame_hit_tests_the_rows_where_the_first_move_put_them() {
+    for one_frame in [false, true] {
+        let mut rt = run(pages("A\nB\nC\nD"), Model::new());
+        let (x, y) = center(&rt, "pages/handle/A");
+        let (_, b) = center(&rt, "pages/row/B");
+        let first_row = common::drive::rect(&rt, "pages/row/A");
+        let below_first_row = first_row[1] + first_row[3] + 4.0;
+        let path = [(x, y), (x, b + 4.0), (x, below_first_row)];
+        drag_along(&mut rt, one_frame, &path);
+        assert_eq!(
+            rt.state.moves,
+            [("A", None, 1, Reason::Drag)],
+            "one frame: {one_frame}"
+        );
+    }
+}
+
+fn in_a_popover(s: &App, cx: &mut Cx<App>) -> El {
+    let tree = tree(s.words).row(|_, view, handle| {
+        row()
+            .size(160.0, 40.0)
+            .min_h(40.0)
+            .child(handle)
+            .child(text(view.label.to_string()))
+    });
+    let page = col()
+        .min_h(680.0)
+        .child(el().size(360.0, 300.0).min_h(300.0))
+        .child(el().key("trigger").size(40.0, 20.0).min_h(20.0));
+    let scroll = (col().size(380.0, 400.0))
+        .scroll(rune::ScrollSpec::default())
+        .child(page);
+    let popover = (col().size(170.0, 240.0))
+        .anchored("trigger", rune::Side::Top, rune::Align::Start, 0.0)
+        .raise()
+        .child(tree.view(s, cx, "Pages", s.dir));
+    col().size(400.0, 400.0).child(scroll).child(popover)
+}
+
+#[test]
+fn a_one_frame_drag_in_a_popover_a_scroll_flipped_lands_under_the_pointer() {
+    for one_frame in [false, true] {
+        let mut rt = run_in(in_a_popover, pages("A\nB\nC\nD\nE\nF"), Model::new());
+        let top = |rt: &Runtime<App>, key| common::drive::rect(rt, key)[1];
+        assert!(top(&rt, "pages/row/A") < top(&rt, "trigger"));
+        rt.pointer_move(220.0, 140.0);
+        tick(&mut rt);
+        for _ in 0..5 {
+            rt.wheel(220.0, 140.0, -50.0);
+            tick(&mut rt);
+        }
+        let flipped = top(&rt, "pages/row/A") > top(&rt, "trigger");
+        assert!(flipped, "the scroll flipped the popover below its trigger");
+        let (x, y) = center(&rt, "pages/handle/A");
+        let (_, c) = center(&rt, "pages/row/C");
+        drag_along(&mut rt, one_frame, &[(x, y), (x, c + 8.0)]);
+        assert_eq!(
+            rt.state.moves,
+            [("A", None, 2, Reason::Drag)],
+            "one frame: {one_frame}"
+        );
+    }
+}
+
+#[test]
+fn a_row_the_app_hides_before_a_redraw_gives_its_rect_to_no_other_row() {
+    let mut rt = run(pages("A\nParent\n  Child\nZ"), Model::new());
+    let (x, _) = press(&mut rt, "pages/handle/A");
+    let (_, child) = center(&rt, "pages/row/Child");
+    let (_, z) = center(&rt, "pages/row/Z");
+    rt.update(|s, _| s.pages[1].folded = true);
+    assert_eq!(center(&rt, "pages/row/Z").1, z, "no build ran");
+    let short_of_z = (child + z) / 2.0;
+    rt.pointer_move(x, short_of_z);
+    rt.pointer_up(x, short_of_z);
+    tick(&mut rt);
+    assert_eq!(
+        rt.state.moves,
+        [("A", None, 1, Reason::Drag)],
+        "A lands before Z, which the pointer didn't pass"
+    );
+}
+
+thread_local! {
+    static BUILDS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn scrolling(s: &App, cx: &mut Cx<App>) -> El {
+    BUILDS.set(BUILDS.get() + 1);
+    let tree = tree(s.words).row(|_, view, handle| {
+        row()
+            .size(240.0, 24.0)
+            .min_h(24.0)
+            .child(handle)
+            .child(text(view.label.to_string()))
+    });
+    let page = col()
+        .key("page")
+        .size(400.0, 60.0)
+        .scroll(rune::ScrollSpec::default())
+        .child(tree.view(s, cx, "Pages", s.dir));
+    col().child(page)
+}
+
+#[test]
+fn scrolling_an_idle_tree_runs_no_view() {
+    let mut rt = run_in(scrolling, docs(), Model::new());
+    let (x, y) = center(&rt, "page");
+    rt.pointer_move(x, y);
+    tick(&mut rt);
+    let top = common::drive::rect(&rt, "pages/row/Guides")[1];
+    BUILDS.set(0);
+    for _ in 0..5 {
+        rt.wheel(x, y, -10.0);
+        rt.frame(FRAME);
+    }
+    let scrolled = top - common::drive::rect(&rt, "pages/row/Guides")[1];
+    assert_eq!(scrolled, 50.0, "each frame's wheel scrolls the tree");
+    assert_eq!(BUILDS.get(), 0, "views run while the tree scrolls");
 }
 
 #[test]
