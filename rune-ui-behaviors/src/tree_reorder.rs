@@ -284,9 +284,10 @@ where
     ///
     /// While an item is picked up or pressed, every build reads each row's rect with
     /// `rune::memo::window_layout`, so the view runs again when a row moves or the tree scrolls.
-    /// It also copies the key of every row that shows into the rects it reads, and every row's
-    /// key and depth into the element that rebases the move, and keys that element by a hash of
-    /// them. The cost is O(n) in the rows per build.
+    /// Rune answers a read it hasn't seen before with nothing and runs the view again, so a press
+    /// runs the view twice. It also copies the key of every row that shows into the rects it
+    /// reads, and every row's key and depth into the element that rebases the move, and keys
+    /// that element by a hash of them. The cost is O(n) in the rows per build.
     ///
     /// A pointer move hit-tests the rows with the rects of the last read: the read of the build
     /// that made the move's handler, else the press's. Until a build reads them again, a row the
@@ -375,8 +376,14 @@ where
         .absolute(0.0, 0.0)
         .inert()
         .a11y_hidden()
-        .on_mount(move |s: &mut S, _: &mut Tx| {
-            (lens.split)(s).1.model.rebase(&drawn);
+        .on_mount(move |s: &mut S, tx: &mut Tx| {
+            let (rows, state) = (lens.split)(s);
+            let read = |model: &Model<C::Key>| (model.is_active(), model.moving(rows));
+            let before = read(&state.model);
+            state.model.rebase(&drawn);
+            if read(&state.model) == before {
+                tx.live_only();
+            }
         })
     }
 

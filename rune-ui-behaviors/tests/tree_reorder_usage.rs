@@ -690,6 +690,27 @@ fn scrolling(s: &App, cx: &mut Cx<App>) -> El {
     col().child(page)
 }
 
+fn counted(s: &App, cx: &mut Cx<App>) -> El {
+    BUILDS.set(BUILDS.get() + 1);
+    view(s, cx)
+}
+
+#[test]
+fn a_press_runs_the_view_twice() {
+    let mut rt = run_in(counted, pages("A\nB\nC\nD"), Model::new());
+    let (x, y) = center(&rt, "pages/handle/A");
+    rt.pointer_move(x, y);
+    tick(&mut rt);
+    BUILDS.set(0);
+    rt.pointer_down(x, y);
+    tick(&mut rt);
+    assert_eq!(
+        BUILDS.get(),
+        2,
+        "the press, then its first reads of the rects"
+    );
+}
+
 #[test]
 fn scrolling_an_idle_tree_runs_no_view() {
     let mut rt = run_in(scrolling, docs(), Model::new());
