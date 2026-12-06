@@ -17,6 +17,7 @@ mod hover_card;
 mod listbox;
 mod menubar;
 mod menus;
+mod moving;
 mod navigation_menu;
 mod number_input;
 mod overlay;
@@ -45,6 +46,7 @@ pub use hover_card::HoverCardPattern;
 pub use listbox::{FocusModel, ListboxPattern, TypeaheadStep};
 pub use menubar::{ExpectedBarItem, MenubarPattern};
 pub use menus::{ContextMenuPattern, SubmenuPattern};
+pub use moving::{ExpectedMoveItem, MovePattern};
 pub use navigation_menu::{
     ExpectedNavItem, ExpectedNavLink, ExpectedNavTrigger, NavigationMenuPattern,
 };
@@ -413,6 +415,20 @@ pub enum Pattern {
     /// app holds, focus and its ring, and what a reader heard, in vercel's words with the list's
     /// name.
     Transfer(Box<TransferPattern>),
+    /// A board of items that move in two dimensions, by vercel's `createMove`, its move, move
+    /// group and move zoom specs and its key step test: each item a Tab stop, Alt with each
+    /// arrow nudging it a step, Alt with Shift the large step, a key without Alt and Alt with
+    /// another key moving nothing, nudges into the bounds stopping there, a disabled item that
+    /// no key or drag moves, a nudge moving the whole group but its disabled items, an
+    /// assistive Click that each item refuses, a pointer drag only past 3 points, drawn with
+    /// the pointer and dropped on the step's grid inside the bounds, a click and a release
+    /// within 3 points moving nothing, Escape and a window blur putting a drag back, a group
+    /// drag, a drag on the board drawn zoomed following the pointer, and a nudge and a drop the
+    /// app refuses staying put. After every step: the board a `group` with its name, each item
+    /// a `group` with its name, disabled state and no click, drawn where the app holds it and
+    /// moved by a drag, the positions the app holds, focus and its ring, and what a reader
+    /// heard, said assertively in vercel's words.
+    Move(Box<MovePattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -520,6 +536,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::TreeReorder(p) => tree_reorder::check(rt, &p),
         Pattern::StickToBottom(p) => stick_to_bottom::check(rt, &p),
         Pattern::Transfer(p) => transfer::check(rt, &p),
+        Pattern::Move(p) => moving::check(rt, &p),
     }
 }
 

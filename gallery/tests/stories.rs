@@ -7,7 +7,8 @@ use gallery::reader::{self, Verdict};
 use gallery::script::{self, Press, Step};
 use gallery::staged;
 use gallery::story::{Def, Entry, Slot, Variant};
-use rune::{App, Cx, El, Env, col, el};
+use rune::accesskit::Live;
+use rune::{App, Cx, El, Env, Key, KeyEvent, Mods, col, el};
 use rune_ui_behaviors::testing::{MissingSemantics, PatternError, PatternReport};
 
 use MissingSemantics::*;
@@ -110,6 +111,8 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Layout/Splitter", "Editor", Pass),
     ("Layout/Splitter", "Right to left", Pass),
     ("Layout/Splitter", "Stacked", Pass),
+    ("Direct manipulation/Move", "Stickers", Pass),
+    ("Direct manipulation/Move", "Notes on a grid", Pass),
     ("Disclosure/Accordion", "Single", Pass),
     ("Disclosure/Accordion", "Multiple", Pass),
     ("Disclosure/Accordion", "One always open", Pass),
@@ -305,4 +308,45 @@ fn each_splitter_handle_is_named_after_the_pane_before_it() {
             .collect();
         assert_eq!(heard, expected, "{variant}");
     }
+}
+
+#[test]
+fn a_nudge_on_the_move_board_is_heard_once_and_assertively() {
+    let mut rt = App::new(gallery::spec())
+        .playground(gallery::playground())
+        .headless_runtime((1240.0, 780.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.open_playground("Direct manipulation/Move", Some("Stickers"));
+    for _ in 0..3 {
+        rt.frame(FRAME);
+    }
+    rt.update(|_, tx| tx.focus("board/row/Cactus", true));
+    rt.frame(FRAME);
+    let live = |rt: &rune::Runtime<gallery::Root>| -> Vec<(Live, String)> {
+        (rt.accessibility_tree().nodes.into_iter())
+            .filter_map(|(_, node)| {
+                let live = node.live().filter(|&live| live != Live::Off)?;
+                Some((live, node.label()?.trim_end_matches('\u{200B}').to_owned()))
+            })
+            .collect()
+    };
+    let before = live(&rt);
+    let alt = Mods {
+        alt: true,
+        ..Mods::default()
+    };
+    rt.key(KeyEvent {
+        key: Key::Right,
+        mods: alt,
+    });
+    for _ in 0..3 {
+        rt.frame(FRAME);
+    }
+    let changed: Vec<_> = (live(&rt).into_iter())
+        .filter(|node| !before.contains(node))
+        .collect();
+    assert_eq!(
+        changed,
+        [(Live::Assertive, "Cactus moved to 28, 28.".to_owned())]
+    );
 }

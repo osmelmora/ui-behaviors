@@ -53,6 +53,7 @@
 //!   the keys and by a pointer drag.
 //! - [`StickToBottom`]: a log that follows its content's end until the reader scrolls up.
 //! - [`Transfer`]: lists a handle moves items between, by the keys and by a pointer drag.
+//! - [`Move`]: items on a board that a pointer drag and Alt with the arrows move in two dimensions.
 //!
 //! # Group headers and separators
 //!
@@ -197,6 +198,7 @@ mod lens;
 mod menu;
 mod menubar;
 mod messages;
+mod moving;
 mod native;
 mod navigation_menu;
 mod number_input;
@@ -232,6 +234,7 @@ pub use layer::{Layer, LayerError, PartKey, Poll, Window};
 pub use lens::Lens;
 pub use menu::{MenuButton, MenuItemView};
 pub use menubar::{Menubar, MenubarItemView};
+pub use moving::{Move, MoveItemView};
 pub use native::{NativeListbox, NativeState};
 pub use navigation_menu::{NavItem, NavItemView, NavLink, NavPanel, NavTrigger, NavigationMenu};
 pub use number_input::{NumberInput, NumberInputParts, NumberInputState};
