@@ -103,7 +103,7 @@ pub(super) fn check<S: 'static>(
     c.run.report.result()
 }
 
-fn js_round(v: f64) -> f64 {
+pub(super) fn js_round(v: f64) -> f64 {
     let r = v.round();
     match v - r == 0.5 {
         true => r + 1.0,
@@ -126,7 +126,7 @@ fn heard(name: &str, count: usize, (x, y): (f64, f64)) -> Option<String> {
 /// `v` as vercel's message prints it, as JavaScript's `String(v)` writes it: the fewest digits
 /// that read back as `v`, the nearer of two and the even one of two as near, with an exponent
 /// below 1e-6 and from 1e21 up, and -0 as "0".
-fn js_number(v: f64) -> String {
+pub(super) fn js_number(v: f64) -> String {
     if v == 0.0 {
         return "0".to_owned();
     }
@@ -176,7 +176,7 @@ fn reading_back(size: f64, after: usize) -> Option<(String, i32)> {
     Some((digits.trim_end_matches('0').to_owned(), exponent))
 }
 
-fn said_assertively(tree: &Value) -> bool {
+pub(super) fn said_assertively(tree: &Value) -> bool {
     all(tree, |n| n["role"] == "status" && n.get("key").is_none())
         .first()
         .is_some_and(|n| states(n).contains(&"live-assertive"))
