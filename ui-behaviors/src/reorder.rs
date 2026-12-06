@@ -645,25 +645,39 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
         }
         let moving: HashSet<&K> = shown.keys.iter().collect();
         let others: Vec<&K> = shown.order.iter().filter(|k| !moving.contains(k)).collect();
-        let (measured, rects): (Vec<usize>, Vec<Rect>) = (others.iter().enumerate())
-            .filter_map(|(place, &k)| Some((place, rect(k)?)))
-            .unzip();
         let reversed = self.layout != Layout::Vertical && dir == LayoutDirection::RightToLeft;
-        let passed = match self.layout {
-            Layout::Grid => grid_drop_index(&rects, at, reversed),
-            Layout::Vertical => {
-                let middles: Vec<f64> = rects.iter().map(|r| r.center().y).collect();
-                drop_index(&middles, at.y, false)
-            }
-            Layout::Horizontal => {
-                let middles: Vec<f64> = rects.iter().map(|r| r.center().x).collect();
-                drop_index(&middles, at.x, reversed)
-            }
-        };
-        let after_passed = passed.checked_sub(1).map_or(0, |last| measured[last] + 1);
-        let before_next = measured.get(passed).copied().unwrap_or(others.len());
         let now = shown.order.iter().position(|k| *k == shown.keys[0])?;
-        Some(now.clamp(after_passed, before_next))
+        Some(landing(&others, rect, at, self.layout, reversed, Some(now)))
+    }
+}
+
+pub(crate) fn landing<K>(
+    others: &[&K],
+    rect: impl Fn(&K) -> Option<Rect>,
+    at: Point,
+    layout: Layout,
+    reversed: bool,
+    now: Option<usize>,
+) -> usize {
+    let (measured, rects): (Vec<usize>, Vec<Rect>) = (others.iter().enumerate())
+        .filter_map(|(place, &k)| Some((place, rect(k)?)))
+        .unzip();
+    let passed = match layout {
+        Layout::Grid => grid_drop_index(&rects, at, reversed),
+        Layout::Vertical => {
+            let middles: Vec<f64> = rects.iter().map(|r| r.center().y).collect();
+            drop_index(&middles, at.y, false)
+        }
+        Layout::Horizontal => {
+            let middles: Vec<f64> = rects.iter().map(|r| r.center().x).collect();
+            drop_index(&middles, at.x, reversed)
+        }
+    };
+    let after_passed = passed.checked_sub(1).map_or(0, |last| measured[last] + 1);
+    let before_next = measured.get(passed).copied().unwrap_or(others.len());
+    match now {
+        Some(now) => now.clamp(after_passed, before_next),
+        None => before_next,
     }
 }
 
