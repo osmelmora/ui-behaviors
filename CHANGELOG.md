@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1](https://github.com/osmelmora/ui-behaviors/compare/v0.3.0...v0.3.1) - 2026-12-06
+
+### Added
+
+- *(testing)* check a board of movable items against vercel's move specs
+- *(move)* add a Rune adapter for boards of movable items
+- *(transfer)* add the Rune adapter for moving items between lists
+- *(testing)* check a reorderable tree against vercel's tree reorder specs
+- *(tree-reorder)* add a Rune adapter for reorderable trees
+- *(testing)* check a log that sticks to its bottom
+- *(stick-to-bottom)* bind the log to Rune
+- *(testing)* check a reorderable list against vercel's reorder specs
+- *(reorder)* add a Rune adapter for reorderable lists
+- *(move)* add a machine that moves items in two dimensions
+- *(transfer)* move items between lists by keyboard and pointer
+- *(tree-reorder)* add a pure tree reorder machine
+- *(reorder)* add a pure reorder machine for lists and grids
+- *(stick-to-bottom)* add the scroll-follow state machine
+
+### Fixed
+
+- *(tree-reorder)* run the view twice for a press, as Reorder does
+- *(transfer)* land one-frame drags in a flipped popover
+- *(tree-reorder)* measure at the press so a one-frame drag lands
+- *(reorder)* measure at the press so a one-frame drag lands
+- *(reorder)* keep a rebase the view draws
+- *(stick-to-bottom)* keep the log's state Send and Sync
+- *(stick-to-bottom)* judge a key only in the frame it arrived in
+- *(reorder)* let a host keep a rebase with Reorder::rebase
+
+### Other
+
+- Merge remote-tracking branch 'origin/main' into fix/reorder-rebase-and-press-rects
+- Merge remote-tracking branch 'origin/main' into feat/wave-5-move
+- Merge remote-tracking branch 'origin/main' into feat/wave-5-transfer
+- *(transfer)* check lists of moving items against vercel's transfer
+- Merge remote-tracking branch 'origin/main' into feat/wave-5-tree-reorder
+- Merge remote-tracking branch 'origin/main' into feat/wave-5-stick-to-bottom
+
 ## [0.3.0](https://github.com/osmelmora/ui-behaviors/compare/v0.2.0...v0.3.0) - 2026-12-05
 
 ### Added
