@@ -417,6 +417,98 @@ fn a_press_a_move_and_a_release_in_one_frame_drop_the_card_under_the_pointer() {
     assert_eq!(said(&rt), "Dropped Search in Doing, position 1 of 2.");
 }
 
+fn drag_along(rt: &mut Runtime<App>, one_frame: bool, path: &[(f32, f32)]) {
+    let (&(x, y), moves) = path.split_first().unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    for &(x, y) in moves {
+        if !one_frame {
+            tick(rt);
+        }
+        rt.pointer_move(x, y);
+    }
+    let &(x, y) = path.last().unwrap();
+    rt.pointer_up(x, y);
+    tick(rt);
+}
+
+#[test]
+fn a_second_move_in_the_frame_hit_tests_the_cards_where_the_first_move_put_them() {
+    for one_frame in [false, true] {
+        let mut rt = run(Setup::Takes);
+        let (x, y) = center(&rt, "board/handle/Search");
+        let (_, billing) = center(&rt, "board/row/Billing");
+        let first_card = common::drive::rect(&rt, "board/row/Search");
+        let below_first_card = first_card[1] + first_card[3] + 5.0;
+        let path = [(x, y), (x, billing + 5.0), (x, below_first_card)];
+        drag_along(&mut rt, one_frame, &path);
+        assert_eq!(
+            held(&rt)[0],
+            ["Billing", "Search", "Login"],
+            "one frame: {one_frame}"
+        );
+    }
+}
+
+fn in_a_popover(s: &App, cx: &mut Cx<App>) -> El {
+    let board =
+        board().list(|_, _, list| col().padding(PAD).child(list.size(LANE - 2.0 * PAD, 150.0)));
+    let page = col()
+        .min_h(680.0)
+        .child(el().size(380.0, 300.0).min_h(300.0))
+        .child(el().key("trigger").size(40.0, 20.0).min_h(20.0));
+    let scroll = (col().size(400.0, 400.0))
+        .scroll(rune::ScrollSpec::default())
+        .child(page);
+    let popover = (col().size(3.0 * LANE, 170.0))
+        .anchored("trigger", rune::Side::Top, rune::Align::Start, 0.0)
+        .raise()
+        .child(board.view(s, cx, LayoutDirection::LeftToRight));
+    col().size(400.0, 400.0).child(scroll).child(popover)
+}
+
+#[test]
+fn a_one_frame_drag_in_a_popover_a_scroll_flipped_lands_under_the_pointer() {
+    for one_frame in [false, true] {
+        let mut rt = run_with(Setup::Takes, in_a_popover);
+        let top = |rt: &Runtime<App>, key| common::drive::rect(rt, key)[1];
+        assert!(top(&rt, "board/row/Docs") < top(&rt, "trigger"));
+        rt.pointer_move(390.0, 50.0);
+        tick(&mut rt);
+        for _ in 0..5 {
+            rt.wheel(390.0, 50.0, -50.0);
+            tick(&mut rt);
+        }
+        let flipped = top(&rt, "board/row/Docs") > top(&rt, "trigger");
+        assert!(flipped, "the scroll flipped the popover below its trigger");
+        let (x, y) = center(&rt, "board/handle/Login");
+        let (dx, dy) = center(&rt, "board/row/Docs");
+        drag_along(&mut rt, one_frame, &[(x, y), (dx, dy - 8.0)]);
+        assert_eq!(held(&rt)[1], ["Login", "Docs"], "one frame: {one_frame}");
+    }
+}
+
+#[test]
+fn a_card_the_app_removes_before_a_redraw_gives_its_rect_to_no_other_card() {
+    let mut rt = run(Setup::Takes);
+    let (x, _) = press(&mut rt, "board/handle/Search");
+    let (_, billing) = center(&rt, "board/row/Billing");
+    let (_, login) = center(&rt, "board/row/Login");
+    rt.update(|s, _| {
+        let todo = &mut s.board.columns[0].cards;
+        todo.retain(|card| card.name != "Billing");
+    });
+    assert_eq!(center(&rt, "board/row/Login").1, login, "no build ran");
+    let short_of_login = (billing + login) / 2.0;
+    rt.pointer_move(x, short_of_login);
+    rt.pointer_up(x, short_of_login);
+    tick(&mut rt);
+    assert!(
+        rt.state.heard.is_empty(),
+        "the pointer passed no drawn card's middle"
+    );
+}
+
 fn scrolling(s: &App, cx: &mut Cx<App>) -> El {
     let board = board()
         .item(|_, item, handle| {

@@ -4,9 +4,7 @@ use std::fmt::{Debug, Display};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use rune::{
-    Cursor, Cx, Drag, El, ElementInfo, KeyEvent, LiveRegion, Phase, Tx, col, el, row, text,
-};
+use rune::{Cursor, Cx, Drag, El, KeyEvent, LiveRegion, Phase, Tx, col, el, row, text};
 use ui_behaviors::drag::{DragEnd, DragId};
 use ui_behaviors::reorder::MessageKind;
 use ui_behaviors::transfer::{Change, ItemKey, Lists, Message, Outcome};
@@ -14,6 +12,7 @@ use ui_behaviors::{Collection, KeyName, KeyPress, LayoutDirection, Mods, Point, 
 
 use crate::keys::{self, Keys, rune_dir};
 use crate::lens::Lens;
+use crate::placed::{Placed, at_places, read_placed};
 
 type Model<L, K> = ui_behaviors::Transfer<L, K>;
 
@@ -48,7 +47,7 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Default for TransferState<L, K>
 struct Capture<L, K> {
     id: DragId,
     key: K,
-    pressed: Option<Rc<Rects<L, K>>>,
+    press_rects: Option<Rc<Rects<L, K>>>,
     start_rect: Option<Rect>,
     travel: [f32; 2],
 }
@@ -94,7 +93,7 @@ type OnTransfer<S, L, K> = Rc<dyn Fn(&mut S, Change<L, K>, &mut Tx) -> bool>;
 
 struct Rects<L, K> {
     lists: HashMap<L, Rect>,
-    items: HashMap<K, Rect>,
+    items: HashMap<L, Vec<(K, Option<Rect>)>>,
 }
 
 /// Lists the user moves items between, over the app's lists `C` in its root state `S`, the
@@ -295,28 +294,46 @@ where
     /// A build with no item up or pressed reads no layout, so scrolling runs no view, and costs
     /// O(n) in the items of every list.
     ///
-    /// A press reads, once, every element of the last presented frame with `Tx::read_elements`:
-    /// each item's rect in the window, and each list's frame unscrolled plus how far the row and
-    /// what holds it are scrolled. Rune runs that read after the press's handler and before the
-    /// next input's, so a press, a move and a release that reach the adapter before the next frame
-    /// drop the item where the pointer was. It costs O(n) in the items, and Rune lists every
-    /// element in the window once for it.
+    /// A press reads, once, the row's rect with `Tx::read_layout` and every element of the last
+    /// presented frame with `Tx::read_elements`, and places each item and each list's frame in
+    /// the window from the row's rect, as the build's reads do, in a popover a scroll flipped
+    /// too. Rune runs both reads after the press's handler and before the next input's, so a
+    /// press, a move and a release that reach the adapter before the next frame drop the item
+    /// where the pointer was. The read places nothing when it can't place every item and list
+    /// exactly: when no element keyed `scope` holds the row, or when the row or a scroll area in
+    /// it draws under a scale other than 1 and has scrolled an item or a list. An item's own
+    /// scale doesn't stop it. A move then waits for a build to read the rects, so a drag that
+    /// ends before the next frame commits nothing. The kit's looks don't anchor an item or a list
+    /// apart from the row with `El::anchored`, which the read can't see. It costs O(n) in the
+    /// items, and Rune lists every element in the window once and scans them once for the row's
+    /// key.
     ///
     /// While an item is up or pressed, every build reads each item's rect with
     /// `rune::memo::window_layout`, each list's frame with `rune::memo::layout` and the row's
     /// scroll with both, so the view runs again when an item moves or a list or the row scrolls.
     /// Rune answers a read it hasn't seen before with nothing and runs the view again, so a press
     /// runs the view twice. Rune notes each such read after scanning the reads the build noted
-    /// before it, so a build costs O(n²) in the items of every list. It also hashes every list's
-    /// key and items' keys to key the element that rebases the move. A pointer move costs one map
-    /// lookup per list and per item of the list under the pointer.
+    /// before it, so a build costs O(n²) in the items of every list. It also copies every item's
+    /// key into the rects it reads, and hashes every list's key and items' keys to key the
+    /// element that rebases the move.
+    ///
+    /// A pointer move hit-tests the items with the rects of the last read: the read of the build
+    /// that made the move's handler, else the press's. Until a build reads them again, an item
+    /// the app kept in its list stays at the rect it was drawn at, and one the app added or moved
+    /// to another list has none. Only the drag's own moves change places: the moving item takes
+    /// the drawn place it holds now in its list, and the items it passed shift into the places
+    /// it left. So a move in a frame with no new layout finds the items where the moves before it
+    /// in that frame put them, exactly for items of one size. An item past the last place its
+    /// list drew has no rect until a build reads one. A move costs O(n) in the items of every
+    /// list.
     pub fn view(&self, s: &S, _cx: &Cx<S>, dir: LayoutDirection) -> El {
         let (lists, state) = (self.wiring.lens.read)(s);
         let moving = state.model.moving(lists);
         let shown = state.model.shown(lists);
         let keys = self.wiring.keys;
-        let rects = (state.model.is_active()).then(|| Rc::new(measure(keys, &shown)));
         let places = places(lists);
+        let rects = (state.model.is_active())
+            .then(|| Rc::new(measure(keys, &shown, |k| places.contains_key(k))));
         let moving_key = moving.as_ref().map(|m| &m.key);
         let pointer = moving.as_ref().is_some_and(|m| m.pointer);
         let mut built = Vec::with_capacity(shown.len());
@@ -543,41 +560,52 @@ where
         self.carry(s, out, tx)
     }
 
-    /// `measured` holds the rects the build that made this handler read, when an item was up or
-    /// pressed then, and a move without them uses the rects its press read.
     fn drag(
         &self,
         s: &mut S,
         on: &ItemKey<C>,
         d: &Drag,
         tx: &mut Tx,
-        measured: Option<&Rc<Rects<C::List, ItemKey<C>>>>,
+        build_rects: Option<&Rc<Rects<C::List, ItemKey<C>>>>,
     ) {
         let at = Point::from_f32(d.window_point());
-        let state = (self.lens.split)(s).1;
+        let (lists, state) = (self.lens.split)(s);
         match d.phase {
             Phase::Down => {
                 let pressed = self.with_model(s, |model, lists| model.press(lists, on, at));
                 (self.lens.split)(s).1.capture = pressed.id.map(|id| Capture {
                     id,
                     key: on.clone(),
-                    pressed: None,
+                    press_rects: None,
                     start_rect: None,
                     travel: [0.0, 0.0],
                 });
                 if let Some(id) = pressed.id {
-                    self.read_rects(id, tx);
+                    self.schedule_rect_store(id, tx);
                 }
                 self.carry(s, pressed.outcome, tx);
             }
             Phase::Move => {
-                let Some(capture) = state.capture.as_ref().filter(|c| c.key == *on) else {
+                let (id, rects) = match &state.capture {
+                    Some(c) if c.key == *on => (c.id, build_rects.or(c.press_rects.as_ref())),
+                    _ => return,
+                };
+                let Some(rects) = rects.cloned() else {
                     return;
                 };
-                let id = capture.id;
-                let rects = measured.or(capture.pressed.as_ref()).cloned();
-                let list_rect = |l: &C::List| rects.as_ref()?.lists.get(l).copied();
-                let item_rect = |k: &ItemKey<C>| rects.as_ref()?.items.get(k).copied();
+                let (shown, moving) = match state.model.moving(lists) {
+                    Some(moving) => (moving.lists, Some(moving.key)),
+                    None => (state.model.shown(lists), None),
+                };
+                let moved = |k: &ItemKey<C>| moving.as_ref() == Some(k);
+                let now: HashMap<&ItemKey<C>, Rect> = (shown.iter())
+                    .flat_map(|(list, items)| {
+                        let places = rects.items.get(list).map_or(&[][..], Vec::as_slice);
+                        at_places(items, moved, places)
+                    })
+                    .collect();
+                let list_rect = |l: &C::List| rects.lists.get(l).copied();
+                let item_rect = |k: &ItemKey<C>| now.get(k).copied();
                 let out = self.with_model(s, |model, lists| {
                     model.drag_to(lists, id, at, list_rect, item_rect)
                 });
@@ -602,15 +630,13 @@ where
         }
     }
 
-    /// Rune runs the read's callback after the handler, on a `Tx` no handler owns, so it only
-    /// stores the rects, on press `id` while it is open.
-    fn read_rects(&self, id: DragId, tx: &mut Tx) {
+    fn schedule_rect_store(&self, id: DragId, tx: &mut Tx) {
         let (lens, keys) = (self.lens, self.keys);
-        tx.read_elements(move |s: &mut S, elements: &[ElementInfo], _: &mut Tx| {
+        read_placed(tx, keys.owner(), move |s: &mut S, placed: &Placed<'_>| {
             let (lists, state) = (lens.split)(s);
             let shown = state.model.shown(lists);
             if let Some(capture) = state.capture.as_mut().filter(|c| c.id == id) {
-                capture.pressed = Some(Rc::new(read(keys, &shown, elements)));
+                capture.press_rects = places_from_elements(keys, &shown, placed).map(Rc::new);
             }
         });
     }
@@ -711,10 +737,10 @@ fn places<C: Lists + ?Sized>(lists: &C) -> HashMap<ItemKey<C>, (usize, usize)> {
         .collect()
 }
 
-fn measure<L, K>(keys: Keys, shown: &[(L, Vec<K>)]) -> Rects<L, K>
+fn measure<L, K>(keys: Keys, shown: &[(L, Vec<K>)], drawn: impl Fn(&K) -> bool) -> Rects<L, K>
 where
     L: Clone + Eq + Hash + Display,
-    K: Clone + Eq + Hash + Display,
+    K: Clone + Display,
 {
     let origin = keys.part("origin");
     let scrolled = rune::memo::window_layout(&origin).zip(rune::memo::layout(&origin));
@@ -725,22 +751,30 @@ where
             Some((list.clone(), Rect::from_xywh_f32([x + dx, y + dy, w, h])))
         })
         .collect();
-    let items = (shown.iter().flat_map(|(_, items)| items))
-        .filter_map(|k| {
-            let rect = rune::memo::window_layout(&keys.row(k))?;
-            Some((k.clone(), Rect::from_xywh_f32(rect)))
+    let items = (shown.iter())
+        .map(|(list, items)| {
+            let read = (items.iter().filter(|k| drawn(k))).map(|k| {
+                let rect = rune::memo::window_layout(&keys.row(k));
+                (k.clone(), rect.map(Rect::from_xywh_f32))
+            });
+            (list.clone(), read.collect())
         })
         .collect();
     Rects { lists, items }
 }
 
-/// The rects [`measure`] reads, from `elements`, which Rune lists from the last presented frame.
-/// An element's `target` less its `scrolled` is where layout puts it in the window, and the
-/// origin's `scrolled` is how far the row and what holds it are scrolled.
-fn read<L, K>(keys: Keys, shown: &[(L, Vec<K>)], elements: &[ElementInfo]) -> Rects<L, K>
+/// The rects [`measure`] reads, of every list and item the last presented frame drew, as
+/// [`Placed::window`] gives them, each list's items keyed and in the order it drew them. A list's
+/// frame is placed as the origin's scrolls carry it. `None` when it gives none for one of them,
+/// so a move measures nothing rather than a place the pointer isn't over.
+fn places_from_elements<L, K>(
+    keys: Keys,
+    shown: &[(L, Vec<K>)],
+    placed: &Placed<'_>,
+) -> Option<Rects<L, K>>
 where
     L: Clone + Eq + Hash + Display,
-    K: Clone + Eq + Hash + Display,
+    K: Clone + Display,
 {
     let mut lists: HashMap<String, &L> = (shown.iter())
         .map(|(list, _)| (frame_key(keys, list), list))
@@ -749,29 +783,28 @@ where
         .map(|k| (keys.row(k), k))
         .collect();
     let origin = keys.part("origin");
-    let live = || elements.iter().filter(|e| !e.exiting);
-    let [sx, sy] = live()
-        .find(|e| e.key.as_deref() == Some(origin.as_str()))
-        .map_or([0.0, 0.0], |e| e.scrolled);
+    let live = || placed.elements.iter().filter(|e| !e.exiting);
+    let origin = live().find(|e| e.key.as_deref() == Some(origin.as_str()))?;
     let mut rects = Rects {
         lists: HashMap::new(),
         items: HashMap::new(),
     };
+    let mut drawing = None;
     for e in live() {
         let Some(key) = e.key.as_deref() else {
             continue;
         };
-        let [x, y, w, h] = e.target;
         if let Some(list) = lists.remove(key) {
-            let rect = Rect::from_xywh_f32([x - sx, y - sy, w, h]);
+            let rect = placed.window_scrolled_as(e, origin)?;
             rects.lists.insert(list.clone(), rect);
+            drawing = Some(list);
         } else if let Some(item) = items.remove(key) {
-            let [dx, dy] = e.scrolled;
-            let rect = Rect::from_xywh_f32([x - dx, y - dy, w, h]);
-            rects.items.insert(item.clone(), rect);
+            let rect = placed.window(e)?;
+            let places = rects.items.entry(drawing?.clone()).or_default();
+            places.push((item.clone(), Some(rect)));
         }
     }
-    rects
+    Some(rects)
 }
 
 fn origin(keys: Keys) -> El {

@@ -112,14 +112,19 @@ impl<'a> Placed<'a> {
     /// scroll area from the owner down to `e`, the owner included, draws under a scale other
     /// than 1 and has scrolled `e`.
     pub(crate) fn window(&self, e: &ElementInfo) -> Option<Rect> {
+        self.window_scrolled_as(e, e)
+    }
+
+    /// [`Placed::window`] of `e` as if only the scrolls that carry `by` carried it.
+    pub(crate) fn window_scrolled_as(&self, e: &ElementInfo, by: &ElementInfo) -> Option<Rect> {
         let (owner, [ox, oy]) = self.owner?;
         let scaled =
-            |scroll: &&ElementInfo| holds(&scroll.path, &e.path) && e.scrolled != scroll.scrolled;
+            |scroll: &&ElementInfo| holds(&scroll.path, &by.path) && by.scrolled != scroll.scrolled;
         if self.scaled_scrolls.iter().any(scaled) {
             return None;
         }
-        let sx = e.scrolled[0] - owner.scrolled[0];
-        let sy = e.scrolled[1] - owner.scrolled[1];
+        let sx = by.scrolled[0] - owner.scrolled[0];
+        let sy = by.scrolled[1] - owner.scrolled[1];
         let [x, y, w, h] = e.target;
         let [tx, ty, _, _] = owner.target;
         let rect = [ox + x - tx - sx, oy + y - ty - sy, w, h];
