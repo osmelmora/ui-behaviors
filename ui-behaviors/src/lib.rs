@@ -88,6 +88,7 @@ pub mod select;
 mod selection;
 pub mod slider;
 pub mod splitter;
+pub mod stick_to_bottom;
 pub mod tabs;
 pub mod toast;
 mod token;
@@ -121,6 +122,7 @@ pub use selection::{ActivationSelection, Coverage, NavigationSelection, RangeMod
 pub use selection::{Ordered, OutlineOrder, RangeOrder, RectangleError, Rectangular, StoredKeys};
 pub use slider::Slider;
 pub use splitter::Splitter;
+pub use stick_to_bottom::StickToBottom;
 pub use tabs::Tabs;
 pub use toast::Toaster;
 pub use toolbar::Toolbar;
