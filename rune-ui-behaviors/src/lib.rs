@@ -200,6 +200,7 @@ mod messages;
 mod native;
 mod navigation_menu;
 mod number_input;
+mod placed;
 mod popover;
 mod popup;
 mod radio;

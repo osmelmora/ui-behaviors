@@ -1,0 +1,135 @@
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
+use std::rc::Rc;
+
+use rune::{ElementInfo, Tx};
+use ui_behaviors::Rect;
+
+/// Each item's key and rect in the window, in the order the view drew the items. `None` for an
+/// item a build drew whose rect Rune didn't give it.
+pub(crate) type Places<K> = Rc<Vec<(K, Option<Rect>)>>;
+
+/// Each key of `order`, the items in the order shown now, at the rect of the place it holds
+/// among `drawn`, the items as a build last drew them, for items of one size.
+///
+/// An item the app kept holds the place it was drawn at, and one it added holds none. Only the
+/// items `moved` holds, the ones the drag moves, change places: they take the drawn places
+/// `order` gives them among the others, and the others they passed shift into the places they
+/// left, as the next build would draw them. A moved item that left `order`, for another list,
+/// leaves its place to the others. O(n) in the keys.
+pub(crate) fn at_places<'k, K: Eq + Hash>(
+    order: impl IntoIterator<Item = &'k K>,
+    moved: impl Fn(&K) -> bool,
+    drawn: &'k [(K, Option<Rect>)],
+) -> HashMap<&'k K, Rect> {
+    let order: Vec<&K> = order.into_iter().collect();
+    let shown: HashSet<&K> = order.iter().copied().collect();
+    let was_drawn: HashSet<&K> = drawn.iter().map(|(key, _)| key).collect();
+    let mut before: HashMap<&K, Vec<&K>> = HashMap::new();
+    let mut pending = Vec::new();
+    for &key in &order {
+        if moved(key) {
+            pending.push(key);
+        } else if was_drawn.contains(key) && !pending.is_empty() {
+            before.insert(key, std::mem::take(&mut pending));
+        }
+    }
+    let mut keys = Vec::with_capacity(order.len());
+    let mut places = Vec::with_capacity(drawn.len());
+    for (key, rect) in drawn {
+        let (kept, moves) = (shown.contains(key), moved(key));
+        if kept || moves {
+            places.push(*rect);
+        }
+        if kept && !moves {
+            keys.extend(before.remove(key).unwrap_or_default());
+            keys.push(key);
+        }
+    }
+    keys.extend(pending);
+    (keys.into_iter().zip(places))
+        .filter_map(|(key, rect)| Some((key, rect?)))
+        .collect()
+}
+
+/// Queues, after the handler, `Tx::read_layout` of the element keyed `owner` and then
+/// `Tx::read_elements`, and hands `f` the elements placed as [`Placed`] says. Rune runs both on
+/// the handler's `Tx`, in the order queued, before the next input's handler.
+pub(crate) fn read_placed<S: 'static>(
+    tx: &mut Tx,
+    owner: &str,
+    f: impl FnOnce(&mut S, &Placed<'_>) + 'static,
+) {
+    let laid = Rc::new(Cell::new(None));
+    let into = Rc::clone(&laid);
+    tx.read_layout(owner, move |_: &mut S, rect, _: &mut Tx| into.set(rect));
+    let owner = owner.to_owned();
+    tx.read_elements(move |s: &mut S, elements: &[ElementInfo], _: &mut Tx| {
+        f(s, &Placed::new(elements, &owner, laid.get()));
+    });
+}
+
+/// The elements of the last presented frame, and where Rune's layout puts one of them, the
+/// owner, in the window.
+///
+/// `rune::memo::window_layout` gives a view an element's layout `target` moved by every scroll
+/// above it up to the nearest element `El::anchored` places, and that element to where its
+/// anchor, scrolled as it is now, and the window put it. `ElementInfo` doesn't hold that place,
+/// and its `scrolled` counts the anchor's scrolls instead. `El::raise` moves nothing. So
+/// [`Placed::window`] takes the owner's rect from `Tx::read_layout` and places an element of the
+/// owner's subtree from it.
+///
+/// `ElementInfo::scrolled` counts a scroll's offset at the scale its scroll area draws at, and
+/// layout counts it unscaled. An element's own scale doesn't change what it counts.
+pub(crate) struct Placed<'a> {
+    pub(crate) elements: &'a [ElementInfo],
+    owner: Option<(&'a ElementInfo, [f32; 2])>,
+    scaled_scrolls: Vec<&'a ElementInfo>,
+}
+
+impl<'a> Placed<'a> {
+    fn new(elements: &'a [ElementInfo], owner: &str, laid: Option<[f32; 4]>) -> Self {
+        let element = elements.iter().find(|e| e.key.as_deref() == Some(owner));
+        let owner = element.zip(laid).map(|(e, [x, y, _, _])| (e, [x, y]));
+        let scaled_scrolls = match owner {
+            Some((owner, _)) => (elements.iter())
+                .filter(|e| e.scroll_axes.contains(&true) && e.scale != 1.0)
+                .filter(|e| e.path == owner.path || holds(&owner.path, &e.path))
+                .collect(),
+            None => Vec::new(),
+        };
+        Placed {
+            elements,
+            owner,
+            scaled_scrolls,
+        }
+    }
+
+    /// Where `rune::memo::window_layout` puts `e`, an element of the owner's subtree that
+    /// nothing between them anchors: the owner's rect, moved by how far `e`'s `target` lies from
+    /// the owner's, less the scrolls between them. `None` when the owner isn't listed, or when a
+    /// scroll area from the owner down to `e`, the owner included, draws under a scale other
+    /// than 1 and has scrolled `e`.
+    pub(crate) fn window(&self, e: &ElementInfo) -> Option<Rect> {
+        let (owner, [ox, oy]) = self.owner?;
+        let scaled =
+            |scroll: &&ElementInfo| holds(&scroll.path, &e.path) && e.scrolled != scroll.scrolled;
+        if self.scaled_scrolls.iter().any(scaled) {
+            return None;
+        }
+        let sx = e.scrolled[0] - owner.scrolled[0];
+        let sy = e.scrolled[1] - owner.scrolled[1];
+        let [x, y, w, h] = e.target;
+        let [tx, ty, _, _] = owner.target;
+        let rect = [ox + x - tx - sx, oy + y - ty - sy, w, h];
+        Some(Rect::from_xywh_f32(rect))
+    }
+}
+
+/// Rune joins an element's path to its parent's with `/`, and escapes a `/` in a key.
+fn holds(outer: &str, inner: &str) -> bool {
+    inner
+        .strip_prefix(outer)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
