@@ -55,6 +55,7 @@
 //! - [`Transfer`]: lists a handle moves items between, by the keys and by a pointer drag.
 //! - [`Move`]: items on a board that a pointer drag and Alt with the arrows move in two dimensions.
 //! - [`Resize`]: boxes whose edges and corners a pointer drag and the arrows on a handle resize.
+//! - [`Area`]: a value in two dimensions that a press, a drag or the keys pick on a surface.
 //!
 //! # Group headers and separators
 //!
@@ -185,6 +186,7 @@ pub use rune;
 pub use ui_behaviors;
 
 mod accordion;
+mod area;
 mod combobox;
 mod command;
 mod context_menu;
@@ -226,6 +228,7 @@ mod tree_reorder;
 mod r#virtual;
 
 pub use accordion::{Accordion, SectionParts, SectionView};
+pub use area::{Area, AreaState, AreaThumbView};
 pub use combobox::{ChipView, Combobox, ComboboxParts, ComboboxState};
 pub use command::{Command, CommandPalette, CommandParts, CommandRow, CommandState, Ran};
 pub use context_menu::ContextMenu;
