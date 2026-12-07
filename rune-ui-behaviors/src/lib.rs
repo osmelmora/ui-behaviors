@@ -55,6 +55,7 @@
 //! - [`Transfer`]: lists a handle moves items between, by the keys and by a pointer drag.
 //! - [`Move`]: items on a board that a pointer drag and Alt with the arrows move in two dimensions.
 //! - [`Resize`]: boxes whose edges and corners a pointer drag and the arrows on a handle resize.
+//! - [`Lasso`]: a surface where a pointer draws a rectangle that selects the items it touches.
 //!
 //! # Group headers and separators
 //!
@@ -195,6 +196,7 @@ mod grid;
 mod hover_card;
 mod js;
 mod keys;
+mod lasso;
 mod layer;
 mod lens;
 mod menu;
@@ -233,6 +235,7 @@ pub use dialog::Dialog;
 pub use drawer::{Drawer, DrawerState};
 pub use grid::{CellView, Grid};
 pub use hover_card::HoverCard;
+pub use lasso::{Lasso, LassoItemView, LassoState};
 pub use layer::{Layer, LayerError, PartKey, Poll, Window};
 pub use lens::Lens;
 pub use menu::{MenuButton, MenuItemView};
