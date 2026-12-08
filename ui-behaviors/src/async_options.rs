@@ -380,7 +380,11 @@ impl<T, E> AsyncOptions<T, E> {
 /// removes but U+0085, and U+FEFF besides. [`Config::min_length`] counts the `char`s it
 /// leaves. Vercel's kit reads text it leaves empty as no text typed.
 pub fn javascript_trim(text: &str) -> &str {
-    text.trim_matches(|c: char| c == '\u{FEFF}' || (c.is_whitespace() && c != '\u{85}'))
+    text.trim_matches(javascript_space)
+}
+
+pub(crate) fn javascript_space(c: char) -> bool {
+    c == '\u{FEFF}' || (c.is_whitespace() && c != '\u{85}')
 }
 
 const LONGEST_PAUSE: Duration = Duration::from_secs(u32::MAX as u64);
