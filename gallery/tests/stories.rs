@@ -115,6 +115,16 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Direct manipulation/Move", "Notes on a grid", Pass),
     ("Direct manipulation/Resize", "Frames", Pass),
     ("Direct manipulation/Resize", "Windows", Pass),
+    (
+        "Direct manipulation/Area",
+        "XY pad",
+        Missing(&[RoleDescription]),
+    ),
+    (
+        "Direct manipulation/Area",
+        "Color",
+        Missing(&[RoleDescription]),
+    ),
     ("Disclosure/Accordion", "Single", Pass),
     ("Disclosure/Accordion", "Multiple", Pass),
     ("Disclosure/Accordion", "One always open", Pass),

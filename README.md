@@ -52,6 +52,7 @@ browser with WebGPU.
 | `Transfer` | Lists whose items a handle moves within and between them, by the keys or a pointer drag, with lists that refuse an item and what a reader hears at each step. |
 | `Move` | Items on a board that a pointer drag or Alt with the arrows moves in two dimensions, alone or in a group, with what a reader hears. |
 | `Resize` | Boxes whose edges and corners a pointer drag or the arrows on a handle resize, within limits and an aspect ratio, with what a reader hears. |
+| `Area` | A value in two dimensions that a press, a drag or the keys pick on a surface, such as a color's saturation and brightness, with a thumb that reads both. |
 
 Popups nest and close in the right order, focus returns where it should, and every popup's state
 lives in one `Overlays` per window.

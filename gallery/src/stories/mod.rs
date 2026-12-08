@@ -1,6 +1,7 @@
 //! One story per widget family, in the order the playground lists them.
 
 mod accordion;
+mod area;
 mod async_combobox;
 mod combobox;
 mod command;
@@ -64,6 +65,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &splitter::DEF,
         &moving::DEF,
         &resize::DEF,
+        &area::DEF,
         &accordion::ACCORDION,
         &accordion::COLLAPSIBLE,
     ]
