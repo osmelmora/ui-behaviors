@@ -29,6 +29,7 @@ mod toolbar;
 mod transfer;
 mod tree;
 mod tree_reorder;
+mod trigger_menu;
 
 use crate::story::Entry;
 
@@ -43,6 +44,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &combobox::DEF,
         &async_combobox::DEF,
         &command::DEF,
+        &trigger_menu::DEF,
         &select::DEF,
         &radio::RADIO_GROUP,
         &radio::SEGMENTED_CONTROL,
