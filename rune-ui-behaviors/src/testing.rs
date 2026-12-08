@@ -15,6 +15,7 @@ mod command;
 mod drawer;
 mod grid;
 mod hover_card;
+mod lasso;
 mod listbox;
 mod menubar;
 mod menus;
@@ -46,6 +47,7 @@ pub use command::{CommandPattern, ExpectedCommand, ExpectedPage, ExpectedPalette
 pub use drawer::{DrawerEdge, DrawerPattern};
 pub use grid::{ExpectedCell, ExpectedGridSelection, GridPattern};
 pub use hover_card::HoverCardPattern;
+pub use lasso::{ExpectedLassoItem, LassoPattern};
 pub use listbox::{FocusModel, ListboxPattern, TypeaheadStep};
 pub use menubar::{ExpectedBarItem, MenubarPattern};
 pub use menus::{ContextMenuPattern, SubmenuPattern};
@@ -462,6 +464,24 @@ pub enum Pattern {
     /// number of keys that doesn't grow with the axes' steps. The thumb's role description ends
     /// it in `UnsupportedSemantics` listing `RoleDescription`.
     Area(Box<AreaPattern>),
+    /// A surface whose items a drawn rectangle selects, by vercel's `createLasso` and `touches`,
+    /// its lasso spec and its shapes and photos examples: each selectable item a Tab stop that
+    /// Space and a reader's Click toggle, a drag from the surface's own space drawing a rectangle
+    /// only past 3 points and selecting at its release every selectable item it overlaps, each
+    /// edge strictly past the other's opposite edge, a rectangle that only meets an item's edge
+    /// selecting nothing, a click and a release
+    /// within 3 points selecting nothing, a drag that starts on an item drawing nothing, Shift
+    /// at the press adding to the selection, an item the app won't let a rectangle select staying
+    /// out, Escape and a window blur letting go, a selection the app refuses saying nothing, two
+    /// items the app swaps between a press and its release selected by the rects the press read,
+    /// and a press, a move and a release in one frame selecting what the move touched. After every
+    /// step:
+    /// the surface a `group` with its name, every keyed node in it an item, a `checkbox` with its
+    /// name, checked state, disabled state and whether the rectangle touches it, drawn where the
+    /// fixture puts it, the rectangle drawn from the press to the pointer while it selects and
+    /// never in the accessibility tree, the selection the app holds, focus and its ring, and what
+    /// a reader heard, said politely in vercel's words.
+    Lasso(Box<LassoPattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -575,6 +595,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Move(p) => moving::check(rt, &p),
         Pattern::Resize(p) => resize::check(rt, &p),
         Pattern::Area(p) => area::check(rt, &p),
+        Pattern::Lasso(p) => lasso::check(rt, &p),
     }
 }
 
