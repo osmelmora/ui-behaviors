@@ -33,6 +33,7 @@ browser with WebGPU.
 | `Popover` | A popup of the app's own content, non-modal unless made modal. |
 | `Combobox` | A text field with a list of options that typing filters, with or without inline completion, or that load for the typed text. |
 | `Command` | A search field over an always-open list of commands that typing ranks, with pages, and its palette form in a dialog a shortcut opens. |
+| `TriggerMenu` | Suggestions at the caret of a text field after a trigger such as `@` or `/`, with arguments, loaded items and ghost text. |
 | `Tooltip` | A hint beside a trigger, on hover and keyboard focus. |
 | `HoverCard` | A preview beside a link, on hover and keyboard focus, whose content Tab reaches. Several links can share one card. |
 | `NavigationMenu` | A site's navigation: a bar of links and triggers, each trigger showing a panel of links, one at a time. |

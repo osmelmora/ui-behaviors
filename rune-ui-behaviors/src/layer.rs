@@ -274,6 +274,10 @@ pub(crate) fn hit_test<S: 'static>(
     tx.wake_at(now);
 }
 
+pub(crate) fn landed_in(hit: Option<&Picked>, id: PopupId) -> bool {
+    landing(hit).is_some_and(|landed| landed.popup == id)
+}
+
 /// Where a press that went to `hit` landed: the nearest [`press_zone`] holding it.
 fn landing(hit: Option<&Picked>) -> Option<Landing> {
     hit.and_then(|hit| hit.data::<PressZone>())

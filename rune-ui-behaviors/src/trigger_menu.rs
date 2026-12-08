@@ -1,0 +1,858 @@
+use std::borrow::Cow;
+use std::fmt::{Debug, Display};
+use std::hash::Hash;
+use std::ops::Range;
+use std::rc::Rc;
+
+use rune::{
+    Align, AutoComplete, Cx, El, HasPopup, Key, KeyEvent, Keybind, LiveRegion, PointerButton,
+    PointerEvent, ScrollSpec, Side, TextEdit, TextStyle, Transition, Tx, col, el, text, text_input,
+};
+use ui_behaviors::RowKind;
+use ui_behaviors::TriggerMenu as Machine;
+use ui_behaviors::async_options::{RequestId, Status};
+use ui_behaviors::overlay::Within;
+use ui_behaviors::popup::{CloseReason, Input as PopupInput, Opener, PopupKind, PopupPolicy};
+use ui_behaviors::trigger_menu::{
+    Author, Dismissal, Edit, Entry, Field, Input, Insertion, Load, OpenChange, Outcome,
+    QueryChange, Row, Selection,
+};
+
+use crate::keys::{self, Keys};
+use crate::layer::{Layer, OnKey, Window};
+use crate::lens::Lens;
+use crate::popup::{self, Placement, Spot};
+use crate::row::{self, Mounted, Places, Render, RowView};
+
+type Decorate<S> = Rc<dyn Fn(&S, El) -> El>;
+type RenderPart<S> = Rc<dyn Fn(&S) -> El>;
+type RenderText<S> = Rc<dyn Fn(&S, &str) -> El>;
+type OnSelect<S, K> = Rc<dyn Fn(&mut S, &Selection<K>, &mut Tx) -> Insertion>;
+type OnOpenChange<S> = Rc<dyn Fn(&mut S, &OpenChange, &mut Tx) -> bool>;
+type OnQueryChange<S> = Rc<dyn Fn(&mut S, &QueryChange, &mut Tx)>;
+type OnLoad<S> = Rc<dyn Fn(&mut S, Load, &mut Tx)>;
+type OnAbort<S> = Rc<dyn Fn(&mut S, RequestId, &mut Tx)>;
+type OnSubmit<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
+
+/// What the app stores for one trigger menu. It holds the pure
+/// [`ui_behaviors::TriggerMenu`](ui_behaviors::trigger_menu::TriggerMenu), the field's editor,
+/// and the text the menu last saw.
+#[derive(Clone, Debug)]
+pub struct TriggerMenuState<K> {
+    machine: Machine<K>,
+    editor: TextEdit,
+    last_seen_text: String,
+    pressed_outside: bool,
+}
+
+impl<K: Clone + Eq + Hash + Debug + Display> TriggerMenuState<K> {
+    /// The field starts with `text` and the caret at its end.
+    pub fn new(machine: Machine<K>, text: &str) -> Self {
+        TriggerMenuState {
+            machine,
+            editor: TextEdit::new(text),
+            last_seen_text: text.to_owned(),
+            pressed_outside: false,
+        }
+    }
+
+    /// The menu, which says whether it is open, the query, the highlight, the hint and the
+    /// status.
+    pub fn menu(&self) -> &Machine<K> {
+        &self.machine
+    }
+
+    /// The field's text.
+    pub fn text(&self) -> &str {
+        &self.editor.text
+    }
+
+    /// The field's editor, for the app's own edits. [`TriggerMenu::poll`] tells the menu of
+    /// each, as an edit that can move or close a match and never opens one. A load that lands
+    /// after it opens none either, until the user edits or something else opens the list.
+    pub fn editor_mut(&mut self) -> &mut TextEdit {
+        &mut self.editor
+    }
+
+    fn write(&mut self, range: Range<usize>, text: &str) {
+        self.editor.undo_group(|editor| {
+            editor.set_selection(range.start, range.end);
+            editor.insert(text);
+        });
+        self.last_seen_text = self.editor.text.clone();
+    }
+
+    fn unseen_edit(&mut self) -> Option<Edit> {
+        if self.editor.is_composing() || self.editor.text == self.last_seen_text {
+            return None;
+        }
+        let edit = Edit::between(&self.last_seen_text, &self.editor.text);
+        self.last_seen_text = self.editor.text.clone();
+        Some(edit)
+    }
+}
+
+/// The trigger menu's parts, each already wired, for the kit to lay out. The list and the
+/// hint go into the [`Layer`] at the caret.
+#[non_exhaustive]
+pub struct TriggerMenuParts {
+    /// The text field, already keyed, named and wired.
+    pub field: El,
+    /// The status, a polite `status` region outside the list that says the count and the keys
+    /// a moment after typing pauses, vercel's `TriggerMenuStatus`. Place it anywhere; it
+    /// draws its words, and the kit can hide them from view.
+    pub status: El,
+}
+
+/// Suggestions at the caret of a text field after a trigger such as `@`, `/` or `#`, over a
+/// [`TriggerMenuState`] in the app's root state `S`, vercel's `TriggerMenu`. It is a cheap
+/// descriptor, built where needed, in `view`, in the app's `poll` and in handlers.
+///
+/// The machine decides what opens, what lists and what a choice writes, as
+/// [`ui_behaviors::trigger_menu`] says. The adapter follows the field. Every edit the user makes
+/// goes to the machine as the user's, the app's own edits through
+/// [`TriggerMenuState::editor_mut`] as the app's, and every caret move as one.
+///
+/// Each write is its own undo step. A choice the app doesn't edit is one step, unless it
+/// accepts an item's last argument. That argument's label is written before the app hears the
+/// choice, so it is a step of its own before the choice's write, unless it is the text already
+/// typed. Each edit the app makes in [`TriggerMenu::on_select`] is a step of its own too. Rune
+/// `272a23c` has no way to join writes into one history entry across the app's callback.
+///
+/// # Roles
+///
+/// A [single-line](TriggerMenu::single_line) field is a `combobox`, as vercel's `<input>` and
+/// the APG's combobox pattern have it. A multi-line field, the default, keeps the text field's
+/// own role, as vercel's `<textarea>` does, since a combobox takes no multi-line text. Both
+/// say they complete from a list (`autoComplete` `list`), that they open a `listbox`, whether
+/// it is expanded, which element it is, and the active option. Focus stays in the field, and the
+/// highlighted option is the field's `active_descendant` once an arrow moved it, and reads
+/// selected. The list is a `listbox` named as the field, with options, a `group` around each
+/// group's options named by its label, and separators never read. A disabled option reads
+/// disabled and takes no pointer. The list reads busy while its items load. The hint is ghost
+/// text at the caret, hidden from readers, which hear the status instead.
+///
+/// # Closing
+///
+/// Escape closes the list and dismisses the match. A press outside the field and the list,
+/// focus leaving the field, and the window losing focus close the list with their reasons,
+/// as the window's [`Overlays`](ui_behaviors::Overlays) see them and [`TriggerMenu::poll`]
+/// settles them. Escape with no list open dismisses a current match, else goes to the field's
+/// level, as [`Layer::field`] sends it, so it closes a dialog the field sits in. Do not pass the
+/// field through [`Layer::field`] yourself. The shortcut, Control+Space by default
+/// ([`TriggerMenu::shortcut`]), reopens the match at the caret.
+///
+/// The app runs [`TriggerMenu::poll`] from its one `poll`, every frame, through
+/// [`Window::poll_with`]. It settles those closes, reports the app's edits, starts a load
+/// after vercel's 150 ms pause and says the status 350 ms after the last change.
+///
+/// Differences from vercel's `TriggerMenu` at `35162ea`, past the machine's:
+///
+/// - The list sits below the caret, as Rune's [`Cx::caret`] reports it. Vercel places it at
+///   the trigger's start.
+/// - A multi-line field says whether the list is expanded. Vercel's `<textarea>` can't, since
+///   ARIA gives a textbox no `aria-expanded`, and AccessKit has no such rule.
+/// - Focus leaving the field closes the list as [`Dismissal::FocusOut`]. Vercel's text field
+///   reports a blur as a caret move.
+/// - A close the window makes for another reason, its level closing or the field leaving the
+///   view, ends the match as the app's close.
+/// - The pointer highlights what it moves onto, touch included. Vercel leaves touch out.
+/// - Loads run through the app. [`TriggerMenu::on_load`] hears each [`Load`], and
+///   [`TriggerMenu::loaded`] hands its result back.
+pub struct TriggerMenu<S, K> {
+    wiring: Wiring<S, K>,
+    style: TextStyle,
+    single_line: bool,
+    field: Decorate<S>,
+    surface: RenderPart<S>,
+    render: Render<S, K>,
+    group: row::Group<S>,
+    group_label: RenderText<S>,
+    separator: RenderPart<S>,
+    empty: Option<RenderPart<S>>,
+    hint: RenderText<S>,
+    status: RenderText<S>,
+    placement: Placement,
+    transition: Option<Transition>,
+}
+
+struct Wiring<S, K> {
+    keys: Keys,
+    window: Window<S>,
+    lens: Lens<S, (), TriggerMenuState<K>>,
+    shortcut: Rc<Keybind>,
+    select: Option<OnSelect<S, K>>,
+    open_change: Option<OnOpenChange<S>>,
+    query_change: Option<OnQueryChange<S>>,
+    load: Option<OnLoad<S>>,
+    abort: Option<OnAbort<S>>,
+    submit: Option<OnSubmit<S>>,
+}
+
+impl<S, K> Clone for Wiring<S, K> {
+    fn clone(&self) -> Self {
+        Wiring {
+            keys: self.keys,
+            window: self.window,
+            lens: self.lens,
+            shortcut: self.shortcut.clone(),
+            select: self.select.clone(),
+            open_change: self.open_change.clone(),
+            query_change: self.query_change.clone(),
+            load: self.load.clone(),
+            abort: self.abort.clone(),
+            submit: self.submit.clone(),
+        }
+    }
+}
+
+struct Told {
+    handled: bool,
+    changed: bool,
+}
+
+impl<S: 'static, K> TriggerMenu<S, K>
+where
+    K: Clone + Eq + Hash + Debug + Display + 'static,
+{
+    /// `scope` keys the field and prefixes every other part's key, and names the menu in
+    /// `window`'s overlays; unique in the window.
+    pub fn new(
+        scope: &'static str,
+        window: Window<S>,
+        lens: Lens<S, (), TriggerMenuState<K>>,
+    ) -> Self {
+        TriggerMenu {
+            wiring: Wiring {
+                keys: Keys::new(scope),
+                window,
+                lens,
+                shortcut: Rc::new(Keybind::new("ctrl+space")),
+                select: None,
+                open_change: None,
+                query_change: None,
+                load: None,
+                abort: None,
+                submit: None,
+            },
+            style: TextStyle::new(14.0, 400.0),
+            single_line: false,
+            field: Rc::new(|_, field| field),
+            surface: Rc::new(|_| col()),
+            render: row::label_only(),
+            group: row::full_width(),
+            group_label: Rc::new(|_, label| text(label.to_owned())),
+            separator: Rc::new(|_| el().h(1.0).w_full()),
+            empty: None,
+            hint: Rc::new(|_, hint| text(hint.to_owned())),
+            status: Rc::new(|_, said| text(said.to_owned())),
+            placement: Placement::default(),
+            transition: None,
+        }
+    }
+
+    /// The kit's field, which sizes and paints the text input it is handed. The adapter adds its
+    /// key, name, states and handlers afterwards.
+    pub fn field(mut self, decorate: impl Fn(&S, El) -> El + 'static) -> Self {
+        self.field = Rc::new(decorate);
+        self
+    }
+
+    /// The field's text style. Defaults to 14 points, regular.
+    pub fn text_style(mut self, style: TextStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// A one-line field, which is a `combobox`, as vercel's `<input>`. Defaults to a
+    /// multi-line field, as vercel's `<textarea>`.
+    pub fn single_line(mut self) -> Self {
+        self.single_line = true;
+        self
+    }
+
+    /// The keys that reopen the match at the caret. Defaults to `ctrl+space`, vercel's.
+    pub fn shortcut(mut self, shortcut: Keybind) -> Self {
+        self.wiring.shortcut = Rc::new(shortcut);
+        self
+    }
+
+    /// The kit's list box (fill, padding, maximum height). The items go inside it and it
+    /// scrolls. Defaults to a plain column.
+    pub fn surface(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
+        self.surface = Rc::new(render);
+        self
+    }
+
+    /// The kit's visuals for one item. [`RowView::active`] and [`RowView::selected`] both say
+    /// it holds the highlight. Defaults to the label as text, unmarked.
+    pub fn row(mut self, render: impl Fn(&S, &RowView<'_, K>) -> El + 'static) -> Self {
+        self.render = Rc::new(render);
+        self
+    }
+
+    /// The kit's box around one group's label and items. Defaults to a column as wide as the
+    /// list.
+    pub fn group(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
+        self.group = Rc::new(render);
+        self
+    }
+
+    /// The kit's visuals for a group's label, vercel's `TriggerMenuGroupLabel`. The group is
+    /// named by the label, so readers hear the words once. Defaults to the label as text.
+    pub fn group_label(mut self, render: impl Fn(&S, &str) -> El + 'static) -> Self {
+        self.group_label = Rc::new(render);
+        self
+    }
+
+    /// The kit's visuals for a separator, never read. Defaults to an empty line a point tall.
+    pub fn separator(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
+        self.separator = Rc::new(render);
+        self
+    }
+
+    /// The empty message, vercel's `TriggerMenuEmpty`, a polite `status` in the open list while
+    /// it lists no item and none load, as vercel's `isEmpty` says. It shows only with
+    /// [`Config::empty_part`](ui_behaviors::trigger_menu::Config::empty_part) set, which keeps
+    /// the list open while nothing matches.
+    pub fn empty_message(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
+        self.empty = Some(Rc::new(render));
+        self
+    }
+
+    /// The kit's ghost text at the caret, given the hint. Defaults to the hint as text.
+    pub fn hint(mut self, render: impl Fn(&S, &str) -> El + 'static) -> Self {
+        self.hint = Rc::new(render);
+        self
+    }
+
+    /// The kit's status, given the words it says. Defaults to the words as text.
+    pub fn status(mut self, render: impl Fn(&S, &str) -> El + 'static) -> Self {
+        self.status = Rc::new(render);
+        self
+    }
+
+    /// Where the list sits against the caret. Defaults to below it, start-aligned, 4 points
+    /// away.
+    pub fn placement(mut self, placement: Placement) -> Self {
+        self.placement = placement;
+        self
+    }
+
+    /// The list's motion.
+    pub fn transition(mut self, transition: Transition) -> Self {
+        self.transition = Some(transition);
+        self
+    }
+
+    /// The app's `onSelect`, which hears each chosen item with its arguments and answers with
+    /// what replaces the match, vercel's `details.insert` and `details.preventDefault()`. Without
+    /// it the default text replaces the match.
+    ///
+    /// It can edit the field through [`TriggerMenuState::editor_mut`]. An edit wholly before or
+    /// after the text the choice replaces moves the choice's write along. An edit that reaches
+    /// into that text ends the write, so the app's text stands and nothing is written over it.
+    /// The write puts the caret after what it inserts, so a caret or selection set here survives
+    /// only a choice that writes nothing. Each edit made here is its own undo step, between the
+    /// last argument's label and the choice's write, as [`TriggerMenu`] says.
+    pub fn on_select(
+        mut self,
+        select: impl Fn(&mut S, &Selection<K>, &mut Tx) -> Insertion + 'static,
+    ) -> Self {
+        self.wiring.select = Some(Rc::new(select));
+        self
+    }
+
+    /// The app's `onOpenChange`, which hears the list open and close. It returns `false` to
+    /// refuse, vercel's `details.cancel()`, which puts the list back as it was.
+    pub fn on_open_change(
+        mut self,
+        change: impl Fn(&mut S, &OpenChange, &mut Tx) -> bool + 'static,
+    ) -> Self {
+        self.wiring.open_change = Some(Rc::new(change));
+        self
+    }
+
+    /// The app's `onQueryChange`, which hears the query change while a match is current.
+    pub fn on_query_change(
+        mut self,
+        change: impl Fn(&mut S, &QueryChange, &mut Tx) + 'static,
+    ) -> Self {
+        self.wiring.query_change = Some(Rc::new(change));
+        self
+    }
+
+    /// Runs a loader's [`Load`] for a trigger or an argument whose items load. The app hands
+    /// the result back with [`TriggerMenu::loaded`], now or later. A menu with loaders and no
+    /// handler stays loading.
+    pub fn on_load(mut self, load: impl Fn(&mut S, Load, &mut Tx) + 'static) -> Self {
+        self.wiring.load = Some(Rc::new(load));
+        self
+    }
+
+    /// Stops a load the menu no longer needs, vercel's `AbortSignal`. Its result would be
+    /// refused anyway.
+    pub fn on_abort(mut self, abort: impl Fn(&mut S, RequestId, &mut Tx) + 'static) -> Self {
+        self.wiring.abort = Some(Rc::new(abort));
+        self
+    }
+
+    /// Submits the field for an item whose [`After::Submit`](ui_behaviors::trigger_menu::After)
+    /// Enter chose, as vercel submits the form.
+    pub fn on_submit(mut self, submit: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+        self.wiring.submit = Some(Rc::new(submit));
+        self
+    }
+
+    /// The field and the status, as `layout` places them, with the field's role, name and
+    /// states. `name` names the field and the list. While open, the list goes into `layer`
+    /// below the caret, and the hint beside it. It lists the menu's rows once, in O(rows).
+    pub fn view(
+        &self,
+        s: &S,
+        cx: &Cx<S>,
+        name: &str,
+        layer: &mut Layer<S>,
+        layout: impl FnOnce(TriggerMenuParts) -> El,
+    ) -> El {
+        let wiring = &self.wiring;
+        let keys = wiring.keys;
+        let (id, lens) = (keys.id(), wiring.lens);
+        let within = layer.within();
+        let level_key = layer.field_handler();
+        layer.site(keys.owner(), false);
+        let state = (wiring.lens.read)(s).1;
+        let machine = &state.machine;
+        let open = machine.is_open();
+        let input = text_input(&state.editor, self.style);
+        let input = match self.single_line {
+            true => input.single_line(),
+            false => input,
+        };
+        let field = (self.field)(s, input)
+            .key(keys.owner())
+            .label(name.to_owned());
+        let field = match self.single_line {
+            true => field.role("combobox"),
+            false => field,
+        };
+        let (on_change, on_moved, on_key) = (wiring.clone(), wiring.clone(), wiring.clone());
+        let field = field
+            .expanded(open)
+            .has_popup(HasPopup::Listbox)
+            .controls(keys.popup())
+            .auto_complete(AutoComplete::List)
+            .on_edit(move |s: &mut S| &mut (lens.split)(s).1.editor)
+            .on_input_change(move |s: &mut S, tx: &mut Tx| {
+                let _ = on_change.tell_unseen_edit(s, tx, within, Author::User);
+            })
+            .on_input_selection(move |s: &mut S, tx: &mut Tx| on_moved.caret_moved(s, tx, within))
+            .on_input_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                on_key.field_key(s, ev, tx, within, &level_key)
+            })
+            .on_any_press(
+                move |_: &mut S, _: PointerButton, p: PointerEvent, tx: &mut Tx| {
+                    crate::layer::hit_test(tx, &p, move |s: &mut S, hit, _| {
+                        if !crate::layer::landed_in(hit, id) {
+                            (lens.split)(s).1.pressed_outside = true;
+                        }
+                    });
+                },
+            );
+        let field = match machine.active_descendant() {
+            Some(key) => field.active_descendant(keys.row(key)),
+            None => field,
+        };
+        let field = crate::layer::polls_when_focus_moves(field);
+        let field = crate::layer::press_zone(field, id, within);
+
+        let caret = cx.caret(keys.owner());
+        let origin = keys.part("caret-origin");
+        let marker = match (caret, cx.window_layout(&origin)) {
+            (Some([x, y, w, h]), Some([left, top, _, _])) => Some(
+                el().key(keys.part("caret"))
+                    .absolute(x - left, y - top)
+                    .size(w.max(1.0), h)
+                    .instant_changes(),
+            ),
+            _ => None,
+        };
+        let anchor = match marker {
+            Some(_) => keys.part("caret"),
+            None => keys.owner().to_owned(),
+        };
+        let origin = el()
+            .key(origin)
+            .size(0.0, 0.0)
+            .anchored(keys.owner(), Side::Top, Align::Start, 0.0)
+            .instant_changes()
+            .children(marker);
+        layer.overlay(origin.a11y_hidden().inert());
+        if caret.is_some() && !machine.hint().is_empty() {
+            let hint = (self.hint)(s, machine.hint())
+                .key(keys.part("hint"))
+                .anchored(anchor.clone(), Side::Right, Align::Start, 0.0)
+                .instant_changes()
+                .a11y_hidden()
+                .inert();
+            layer.overlay(hint);
+        }
+        if open {
+            let list = crate::layer::press_zone(self.list(s, name, &anchor), id, within);
+            layer.overlay(crate::layer::sees_presses(list, wiring.window, id));
+        }
+        let said = machine.said().to_string();
+        let status = (self.status)(s, &said)
+            .key(keys.part("status"))
+            .role("status")
+            .live_region(LiveRegion::Polite);
+        layout(TriggerMenuParts { field, status })
+    }
+
+    fn list(&self, s: &S, name: &str, anchor: &str) -> El {
+        let wiring = &self.wiring;
+        let keys = wiring.keys;
+        let machine = &(wiring.lens.read)(s).1.machine;
+        let rows: Vec<Row<'_, K>> = machine.rows().collect();
+        let kind = |row: &Row<'_, K>| match row {
+            Row::Item { .. } => RowKind::Choice,
+            Row::Group(_) => RowKind::GroupHeader,
+            Row::Separator => RowKind::Separator,
+        };
+        let places = Places::of(rows.len(), |index| kind(&rows[index]));
+        let mounted = rows.iter().enumerate().map(|(index, row)| {
+            let mark = index.to_string();
+            match *row {
+                Row::Item {
+                    item,
+                    highlighted,
+                    matched,
+                } => {
+                    let view = RowView {
+                        index,
+                        key: &item.key,
+                        label: Cow::Borrowed(item.label.as_str()),
+                        kind: RowKind::Choice,
+                        selected: highlighted,
+                        active: highlighted,
+                        disabled: item.disabled,
+                        matched,
+                    };
+                    let option = row::option((self.render)(s, &view), keys, &view, &places);
+                    let option = self.takes_the_pointer(option.focusable(false), item);
+                    Mounted::of(RowKind::Choice, &mark, &item.label, option)
+                }
+                Row::Group(label) => {
+                    let visuals = (self.group_label)(s, label);
+                    let header = visuals.key(keys.part(&format!("label/{index}")));
+                    Mounted::of(RowKind::GroupHeader, &mark, label, header.a11y_hidden())
+                }
+                Row::Separator => {
+                    let line = (self.separator)(s).key(keys.part(&format!("separator/{index}")));
+                    Mounted::of(RowKind::Separator, &mark, "", line.a11y_hidden())
+                }
+            }
+        });
+        let listed = row::in_groups(keys, || (self.group)(s), mounted.collect::<Vec<_>>());
+        let no_item = !rows.iter().any(|row| matches!(row, Row::Item { .. }));
+        let empty = no_item && machine.loading() != Status::Loading;
+        let empty = (self.empty.as_ref()).filter(|_| empty).map(|render| {
+            let message = render(s).key(keys.part("empty")).role("status");
+            message.live_region(LiveRegion::Polite)
+        });
+        let Placement { side, align, gap } = self.placement;
+        let surface = (self.surface)(s)
+            .key(keys.popup())
+            .role("listbox")
+            .label(name.to_owned())
+            .focus_group()
+            .preserve_focus_on_press(true)
+            .instant_changes()
+            // A press no option takes (a disabled one, the padding) stops here: with no
+            // handler it would reach the page under the list.
+            .on_press(|_: &mut S| {})
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .anchored_fit(anchor.to_owned(), side, align, gap)
+            .busy(machine.loading() == Status::Loading)
+            .children(listed)
+            .children(empty);
+        match self.transition {
+            Some(transition) => surface.transition(transition),
+            None => surface,
+        }
+    }
+
+    fn takes_the_pointer(&self, option: El, item: &ui_behaviors::trigger_menu::Item<K>) -> El {
+        if item.disabled {
+            return option;
+        }
+        let (on_move, on_press) = (self.wiring.clone(), self.wiring.clone());
+        let (moved_over, pressed) = (item.key.clone(), item.key.clone());
+        option
+            .on_pointer_move_local(move |s: &mut S, _: PointerEvent, tx: &mut Tx| {
+                let within = on_move.level(s);
+                let told = on_move.run(s, tx, within, Input::Hover(moved_over.clone()));
+                if !told.changed {
+                    tx.live_only();
+                }
+            })
+            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                let within = on_press.level(s);
+                let _ = on_press.run(s, tx, within, Input::Press(pressed.clone()));
+            })
+    }
+
+    /// Call from the app's one `poll`, every frame, through [`Window::poll_with`]. It tells the
+    /// menu of the app's own edits, settles a close the window made (an outside press, focus
+    /// leaving, the window's blur), and runs the menu's timers. Returns whether state changed.
+    /// Each input lists the menu's items again when its level, query or items change, in
+    /// O(items × label × query).
+    pub fn poll(&self, s: &mut S, _now: f64, tx: &mut Tx) -> bool {
+        let wiring = &self.wiring;
+        let within = wiring.level(s);
+        let focused = wiring.focused(tx);
+        let mut changed = wiring.tell_unseen_edit(s, tx, within, Author::App);
+        let pressed_outside = std::mem::take(&mut (wiring.lens.split)(s).1.pressed_outside);
+        let overlays = (wiring.window.read)(s);
+        let closed = !overlays.is_open(wiring.keys.id());
+        if closed && (wiring.lens.read)(s).1.machine.is_open() {
+            let reason = match () {
+                _ if !overlays.window_focused() => Some(Dismissal::WindowBlur),
+                _ if pressed_outside => Some(Dismissal::OutsidePress),
+                _ if !focused => Some(Dismissal::FocusOut),
+                _ => None,
+            };
+            let input = match reason {
+                Some(reason) => Input::Dismiss {
+                    reason,
+                    dismissible: true,
+                },
+                None => Input::Close,
+            };
+            changed |= wiring.transact(s, tx, within, input, focused).changed;
+        }
+        let wake = (wiring.lens.read)(s).1.machine.next_wake();
+        if wake.is_some_and(|wake| wake <= tx.clock()) {
+            changed |= wiring.transact(s, tx, within, Input::Tick, focused).changed;
+        }
+        changed
+    }
+
+    /// The controller's `open`, which focuses the field, types the trigger at the caret unless a
+    /// match for it is there, and opens the match. `None` is the first trigger.
+    pub fn open(&self, s: &mut S, trigger: Option<&str>, tx: &mut Tx) {
+        let wiring = &self.wiring;
+        tx.focus(wiring.keys.owner(), false);
+        let within = wiring.level(s);
+        let _ = wiring.transact(s, tx, within, Input::Open { trigger }, true);
+    }
+
+    /// The controller's `setOpen`. `false` ends the match without dismissing it, and `true`
+    /// opens the current match or the match at the caret.
+    pub fn set_open(&self, s: &mut S, open: bool, tx: &mut Tx) {
+        let within = self.wiring.level(s);
+        let _ = self.wiring.run(s, tx, within, Input::SetOpen(open));
+    }
+
+    /// The controller's `close`, which ends the match without dismissing it.
+    pub fn close(&self, s: &mut S, tx: &mut Tx) {
+        let within = self.wiring.level(s);
+        let _ = self.wiring.run(s, tx, within, Input::Close);
+    }
+
+    /// The controller's `insert`. `text` replaces the current match and closes the menu, or
+    /// goes in at the caret with no match, as one undo step.
+    pub fn insert(&self, s: &mut S, text: &str, tx: &mut Tx) {
+        let within = self.wiring.level(s);
+        let _ = self.wiring.run(s, tx, within, Input::Insert(text));
+    }
+
+    /// Hands back the result of the [`Load`] [`TriggerMenu::on_load`] heard. Entries land only
+    /// while it is still the current request.
+    pub fn loaded(&self, s: &mut S, id: RequestId, result: Result<Vec<Entry<K>>, ()>, tx: &mut Tx) {
+        let within = self.wiring.level(s);
+        let _ = self.wiring.run(s, tx, within, Input::Loaded { id, result });
+    }
+}
+
+impl<S: 'static, K> Wiring<S, K>
+where
+    K: Clone + Eq + Hash + Debug + Display + 'static,
+{
+    fn spot(&self, within: Within) -> Spot<S> {
+        Spot {
+            window: self.window,
+            id: self.keys.id(),
+            policy: PopupPolicy::preset(PopupKind::Combobox),
+            within,
+        }
+    }
+
+    fn level(&self, s: &S) -> Within {
+        (self.window.read)(s)
+            .site(self.keys.owner())
+            .map_or(Within::PAGE, |site| site.within)
+    }
+
+    fn focused(&self, tx: &Tx) -> bool {
+        tx.focused() == Some(self.keys.owner())
+    }
+
+    fn caret_moved(&self, s: &mut S, tx: &mut Tx, within: Within) {
+        let _ = self.run(s, tx, within, Input::CaretMoved);
+    }
+
+    fn field_key(
+        &self,
+        s: &mut S,
+        ev: &KeyEvent,
+        tx: &mut Tx,
+        within: Within,
+        level_key: &OnKey<S>,
+    ) -> bool {
+        self.tell_unseen_edit(s, tx, within, Author::App);
+        let state = (self.lens.read)(s).1;
+        let (composing, open) = (state.editor.is_composing(), state.machine.is_open());
+        if !composing && self.shortcut.matches_tx(ev, tx) {
+            return self.transact(s, tx, within, Input::Shortcut, true).handled;
+        }
+        if ev.key == Key::Escape && !composing && open {
+            let dismiss = Input::Dismiss {
+                reason: Dismissal::EscapeKey,
+                dismissible: true,
+            };
+            let _ = self.transact(s, tx, within, dismiss, true);
+            return true;
+        }
+        let Some(press) = keys::press(ev, tx) else {
+            return false;
+        };
+        if self
+            .transact(s, tx, within, Input::Key(press), true)
+            .handled
+        {
+            return true;
+        }
+        ev.key == Key::Escape && !composing && level_key(s, ev, tx)
+    }
+
+    /// Rune runs the field's `on_input_change` after each edit the user makes in it, an input
+    /// method's commit included, and never after an edit the app makes. So that handler alone
+    /// passes [`Author::User`].
+    fn tell_unseen_edit(&self, s: &mut S, tx: &mut Tx, within: Within, by: Author) -> bool {
+        let Some(edit) = (self.lens.split)(s).1.unseen_edit() else {
+            return false;
+        };
+        let focused = self.focused(tx);
+        let edited = Input::Edited { edit, by };
+        self.transact(s, tx, within, edited, focused).changed
+    }
+
+    fn run(&self, s: &mut S, tx: &mut Tx, within: Within, input: Input<'_, K>) -> Told {
+        self.tell_unseen_edit(s, tx, within, Author::App);
+        let focused = self.focused(tx);
+        self.transact(s, tx, within, input, focused)
+    }
+
+    fn transact(
+        &self,
+        s: &mut S,
+        tx: &mut Tx,
+        within: Within,
+        input: Input<'_, K>,
+        focused: bool,
+    ) -> Told {
+        let TriggerMenuState {
+            machine, editor, ..
+        } = (self.lens.split)(s).1;
+        let highlighted = machine.highlighted().cloned();
+        let (start, end) = editor.range();
+        let field = Field {
+            text: &editor.text,
+            caret: (focused && start == end).then_some(end),
+            composing: editor.is_composing(),
+        };
+        let out = machine.apply(field, tx.clock(), input);
+        let told = self.deliver(s, tx, within, out, focused);
+        let machine = &(self.lens.read)(s).1.machine;
+        if let Some(key) = machine
+            .highlighted()
+            .filter(|&key| highlighted.as_ref() != Some(key))
+        {
+            tx.scroll_into_view_in(self.keys.popup(), self.keys.row(key));
+        }
+        told
+    }
+
+    fn deliver(
+        &self,
+        s: &mut S,
+        tx: &mut Tx,
+        within: Within,
+        out: Outcome<K>,
+        focused: bool,
+    ) -> Told {
+        let Outcome {
+            handled,
+            write,
+            selection,
+            open,
+            query,
+            load,
+            abort,
+            submit,
+            changed,
+            ..
+        } = out;
+        if let Some(write) = write {
+            (self.lens.split)(s).1.write(write.range, &write.text);
+        }
+        if let (Some(change), Some(heard)) = (query, &self.query_change) {
+            heard(s, &change, tx);
+        }
+        if let Some(change) = open {
+            let allowed = (self.open_change.as_ref()).is_none_or(|heard| heard(s, &change, tx));
+            if !allowed {
+                let _ = self.transact(s, tx, within, Input::Refused, focused);
+            }
+        }
+        if let (Some(request), Some(abort)) = (abort, &self.abort) {
+            abort(s, request, tx);
+        }
+        if let (Some(request), Some(load)) = (load, &self.load) {
+            load(s, request, tx);
+        }
+        if let Some(selection) = selection {
+            let insertion = match &self.select {
+                Some(select) => select(s, &selection, tx),
+                None => Insertion::Default,
+            };
+            self.tell_unseen_edit(s, tx, within, Author::App);
+            let _ = self.transact(s, tx, within, Input::Selected(insertion), focused);
+        }
+        if let (true, Some(submit)) = (submit, &self.submit) {
+            submit(s, tx);
+        }
+        self.mirror_open_in_overlays(s, tx, within);
+        if let Some(wake) = (self.lens.read)(s).1.machine.next_wake() {
+            tx.wake_at(wake);
+        }
+        Told { handled, changed }
+    }
+
+    fn mirror_open_in_overlays(&self, s: &mut S, tx: &Tx, within: Within) {
+        let open = (self.lens.read)(s).1.machine.is_open();
+        if open == (self.window.read)(s).is_open(self.keys.id()) {
+            return;
+        }
+        let input = match open {
+            true => PopupInput::Open(Opener::Input),
+            false => PopupInput::Close(CloseReason::Programmatic),
+        };
+        let _ = popup::transact(s, tx.clock(), self.spot(within), |_, popup| {
+            popup.apply(input)
+        });
+    }
+}
