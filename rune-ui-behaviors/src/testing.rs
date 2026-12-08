@@ -36,6 +36,7 @@ mod toolbar;
 mod transfer;
 mod tree;
 mod tree_reorder;
+mod trigger_menu;
 
 pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
 pub use area::{AreaPattern, ExpectedAreaAxis};
@@ -79,6 +80,10 @@ pub use tree::{
     LazyBranch, TreePattern,
 };
 pub use tree_reorder::{ExpectedTreeReorderRow, TreeReorderPattern};
+pub use trigger_menu::{
+    AppEdit, Composition, ExpectedAfter, ExpectedArgument, ExpectedArguments, ExpectedLoader,
+    ExpectedSubmit, ExpectedSuggestion, ExpectedTrigger, LateLoads, TriggerMenuPattern, TypedCase,
+};
 
 use rune::Runtime;
 use serde_json::Value;
@@ -482,6 +487,33 @@ pub enum Pattern {
     /// never in the accessibility tree, the selection the app holds, focus and its ring, and what
     /// a reader heard, said politely in vercel's words.
     Lasso(Box<LassoPattern>),
+    /// A text field with suggestions after a trigger, by vercel's trigger menu specs and the APG's
+    /// combobox. After every step it reads the field's role (`combobox` when single-line, else its
+    /// own), name, expanded state, `hasPopup`, `autoComplete` `list`, what it controls while open,
+    /// and its active descendant, set only once an arrow moved the highlight. It reads the list, a
+    /// `listbox` named as the field that reads busy while it loads, its items in order, each
+    /// selected exactly while highlighted, disabled and in its group, the groups shown, and nothing
+    /// else but the polite empty message while nothing is listed and nothing loads. It reads the
+    /// field's text and caret, the ghost text at the caret that readers skip, the polite status in
+    /// vercel's words, the open change and the selection the app heard, what it submitted, and
+    /// focus with its ring. The steps type text that opens its trigger's list or nothing, at each
+    /// boundary, with a query that narrows, with spaces, with a `char` outside the pattern, past
+    /// the longest and with a full-width trigger. The arrows, PageDown and PageUp wrap or stop, a
+    /// disabled item among them, and the next edit takes the highlight from readers. End closes the
+    /// list. Enter and Tab insert the highlighted item, its trigger and a space, and then ask for
+    /// its arguments or do what it does once chosen. Undo takes the insertion back in one step.
+    /// Nothing chooses a disabled item. The pointer highlights unheard and chooses with focus kept
+    /// in the field. Escape dismisses the match through typing and through text typed before it,
+    /// and the shortcut reopens it. The caret moving out closes the list, and moving back in opens
+    /// nothing. A press outside, focus leaving and the window's blur close it with their reasons.
+    /// A load lands after its pause with its status, and a newer query's replaced load lists
+    /// nothing. An item continues on the same trigger, and one submits on Enter and not on Tab. A
+    /// command asks for its arguments, Tab moves to the next, Backspace goes back past an
+    /// argument's start and past the first, Enter finishes once only optional ones are left, and a
+    /// required one takes no Enter. Enter takes text no suggestion matches only where the argument
+    /// takes custom values. The app refuses an opening, its own edit opens nothing, and an input
+    /// method's composition changes nothing until it commits.
+    TriggerMenu(Box<TriggerMenuPattern>),
 }
 
 /// Semantics a pattern requires that this Rune revision can't expose.
@@ -596,6 +628,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Resize(p) => resize::check(rt, &p),
         Pattern::Area(p) => area::check(rt, &p),
         Pattern::Lasso(p) => lasso::check(rt, &p),
+        Pattern::TriggerMenu(p) => trigger_menu::check(rt, &p),
     }
 }
 
