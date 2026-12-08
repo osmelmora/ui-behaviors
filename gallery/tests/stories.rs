@@ -125,6 +125,8 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
         "Color",
         Missing(&[RoleDescription]),
     ),
+    ("Direct manipulation/Spans", "Day", Pass),
+    ("Direct manipulation/Spans", "Week", Pass),
     ("Disclosure/Accordion", "Single", Pass),
     ("Disclosure/Accordion", "Multiple", Pass),
     ("Disclosure/Accordion", "One always open", Pass),
