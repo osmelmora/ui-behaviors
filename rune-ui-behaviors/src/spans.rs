@@ -87,28 +87,34 @@ const DEFAULT_GRIP_POINTS: f32 = 6.0;
 /// `ui-behaviors` owns a span's keys ([`ui_behaviors::spans`]). The arrows along the axis move
 /// it by the step, Shift with them moves its end, the arrows across move it to the track before
 /// or after in the tracks' order, and Delete or Backspace delete it. Every other key reaches the
-/// app. Focus stays on a span an arrow moves to another track, with its ring. A deleted span's
-/// focus goes to the next Tab stop. A disabled span reads as disabled, stays a Tab stop and
-/// takes no key and no drag. While no drag is open, its press, a touch pan from it and Escape go
-/// on to the app and the page.
+/// app. Focus stays on a span an arrow moves to another track, as Rune keeps focus on an element
+/// by its key when it moves into another unkeyed parent. A deleted span's focus goes to the next
+/// Tab stop. A disabled span reads as disabled, stays a Tab stop and takes no key and no drag.
+/// While no drag is open, its press, a touch pan from it and Escape go on to the app and the
+/// page.
 ///
-/// A press on a span focuses it, without the ring, as a browser's press focuses an element with a
-/// tab index, and so does a press on one of its edges. Once the pointer travels 3 points, a press
-/// on a span moves it, along its track and to the track under the pointer, and a press on an edge
-/// ([`Spans::edges`]) resizes it from that edge. Each edge lies at its own end of the span and
-/// reaches [`Spans::grip`] points inward, as vercel's examples place theirs. On a span shorter than
-/// one edge, each edge reaches past the other end, so a span of length 0 keeps both. The body takes
-/// a press where no edge lies, so only a span longer than its edges has one, 12 points with both
-/// edges at the default grip. With [`Spans::create`], a press on an empty stretch of a track draws
-/// a span there, and keeps focus where it was, as vercel's `preventDefault` does. A click there,
-/// released before the threshold, makes a span [`Options::size`] long when that is set. The span is
-/// drawn where the pointer puts it, on the step's grid and inside the options' range and sizes, and
-/// a release commits what the last move drew. The range wins over the grid and over
-/// [`Options::min_size`], as [`ui_behaviors::spans`] says. Escape, a window blur, a modal opening
-/// or the pressed element leaving the view cancel the drag and put the span back, as Rune ends it
-/// with a cancelled release. Once the app removed the span, that cancel says nothing. A press on
-/// any span or track while a drag is still open cancels that drag first, as in vercel. Touch drags
-/// at once.
+/// A press on a span focuses it, without the ring, as a browser's press focuses an element with
+/// a tab index, and so does a press on one of its edges. A disabled span is no exception. Once
+/// the pointer travels 3 points, a press on a span moves it, along its track and to the track
+/// under the pointer, and a press on an edge ([`Spans::edges`]) resizes it from that edge. Each
+/// edge lies at its own end of the span and reaches [`Spans::grip`] points inward, as vercel's
+/// examples place theirs. On a span shorter than one edge, each edge reaches past the other end,
+/// so a span of length 0 keeps both. Such an edge reaches over what lies past the span, as
+/// vercel's does, and where edges overlap, the span drawn later takes the press. So a span of
+/// length 0 drawn after a span that ends where it starts covers that span's end edge, and a
+/// span of length 0 at the start of the range has its end edge before the track, where the
+/// window's edge can cut it off. The keys still resize both. The body takes a press where no
+/// edge lies, so only a span longer than its edges has one, 12 points with both edges at the
+/// default grip. With [`Spans::create`], a press on an empty stretch of a track draws a span
+/// there, and keeps focus where it was, as vercel's `preventDefault` does. A click there,
+/// released before the threshold, makes a span [`Options::size`] long when that is set. The
+/// span is drawn where the pointer puts it, on the step's grid and inside the options' range
+/// and sizes, and a release commits what the last move drew. The range wins over the grid and
+/// over [`Options::min_size`], as [`ui_behaviors::spans`] says. Escape, a window blur, a modal
+/// opening or the pressed element leaving the view cancel the drag and put the span back, as
+/// Rune ends it with a cancelled release. Once the app removed the span, that cancel says
+/// nothing. A press on any span or track while a drag is still open cancels that drag first, as
+/// in vercel. Touch drags at once.
 ///
 /// What a reader hears after a change the app takes is said politely, as vercel's `announce`
 /// says it: "Added New, Birch, 9:00 to 10:30.", "Deleted Standup, Atlas, 9:30 to 11:00.",
@@ -157,8 +163,6 @@ const DEFAULT_GRIP_POINTS: f32 = 6.0;
 ///   points long at their own end of the span. On a span shorter than two edges, the two edges
 ///   here meet at its middle, so a press reaches each. Vercel's end edge lies over its start
 ///   edge there, and on a span exactly one edge long it hides the start edge.
-/// - A press on a disabled span clears focus, as Rune's press on an element with no handler
-///   does, and draws nothing. Vercel's focuses the span.
 /// - A press on a track that draws keeps focus where it was even when [`Spans::create`] names
 ///   no span. Vercel's lets focus go then.
 /// - A deleted span's focus goes to the next Tab stop, as Rune moves focus from an element that
@@ -616,9 +620,6 @@ where
             Some(change) => self.offer_and_announce(s, change, tx),
             None => false,
         };
-        if let Some(key) = out.focus.as_ref().filter(|_| took) {
-            tx.focus(self.keys.row(key), true);
-        }
         out.stops(took)
     }
 

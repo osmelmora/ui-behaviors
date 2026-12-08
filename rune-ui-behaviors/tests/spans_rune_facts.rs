@@ -10,6 +10,7 @@ struct Rig {
     log: Vec<String>,
     at: f32,
     gone: bool,
+    moved: bool,
     grip_focuses: bool,
 }
 
@@ -71,7 +72,7 @@ fn view(s: &Rig, cx: &mut Cx<Rig>) -> El {
         .label("Board")
         .focusable(true)
         .aria_disabled(true)
-        .absolute(50.0, 200.0)
+        .absolute(50.0, 40.0)
         .size(40.0, 40.0);
     let frame = el()
         .key("frame")
@@ -85,15 +86,19 @@ fn view(s: &Rig, cx: &mut Cx<Rig>) -> El {
             s.log.push(format!("track {} {} {}", phase(d), d.x, d.y));
         })
         .child(frame);
-    if !s.gone {
-        track = track.child(span);
+    let mut other = el().size(100.0, 300.0);
+    match (s.gone, s.moved) {
+        (true, _) => {}
+        (false, false) => track = track.child(span),
+        (false, true) => other = other.child(span),
     }
     let board = col()
         .key("board")
         .size(120.0, 200.0)
         .scroll(ScrollSpec::default())
         .child(el().size(100.0, 20.0))
-        .child(track.child(locked));
+        .child(track.child(locked))
+        .child(other);
     row()
         .child(stop("before"))
         .child(board)
@@ -139,7 +144,7 @@ fn a_press_on_an_unfocusable_grip_in_a_track_that_keeps_focus_moves_none_unless_
 }
 
 #[test]
-fn a_press_on_a_focusable_child_with_no_drag_handler_clears_focus_and_drags_nothing() {
+fn a_press_on_a_focusable_child_with_no_drag_handler_focuses_it_and_drags_nothing() {
     let mut rt = run();
     focus(&mut rt, "before");
     let [x, y, ..] = rect(&rt, "locked");
@@ -148,7 +153,7 @@ fn a_press_on_a_focusable_child_with_no_drag_handler_clears_focus_and_drags_noth
     rt.frame(FRAME);
     release(&mut rt, x + 40.0, y + 5.0);
     assert_eq!(take(&mut rt), Vec::<String>::new());
-    assert_eq!(focused(&rt), "");
+    assert_eq!(focused(&rt), "locked");
 }
 
 #[test]
@@ -241,4 +246,16 @@ fn focus_on_an_element_whose_focus_return_names_itself_falls_to_the_next_tab_sto
     assert_eq!(focused(&rt), "locked(ring)");
     plain(&mut rt, Key::Tab);
     assert_eq!(focused(&rt), "after(ring)");
+}
+
+#[test]
+fn focus_stays_on_a_keyed_element_that_moves_into_another_unkeyed_parent() {
+    let mut rt = run();
+    focus(&mut rt, "span");
+    let [_, top, ..] = rect(&rt, "span");
+    rt.update(|s: &mut Rig, _| s.moved = true);
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    assert_eq!(rect(&rt, "span")[1] - top, 300.0);
+    assert_eq!(focused(&rt), "span(ring)");
 }
