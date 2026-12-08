@@ -63,6 +63,10 @@ impl ThumbSize {
             Err(InvalidThumbSize { width, height })
         }
     }
+
+    pub(crate) fn points(self) -> [f32; 2] {
+        [self.width, self.height]
+    }
 }
 
 /// One thumb, for the kit's renderer and the app's words. The kit returns the thumb's look;

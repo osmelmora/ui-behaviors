@@ -54,6 +54,7 @@
 #![warn(missing_docs)]
 
 pub mod accordion;
+pub mod area;
 pub mod async_options;
 mod collection;
 pub mod combobox;
@@ -104,6 +105,7 @@ mod typeahead;
 pub mod undo;
 
 pub use accordion::Accordion;
+pub use area::Area;
 pub use collection::{Collection, CollectionError, Item, RowKind, audit};
 pub use combobox::Combobox;
 pub use command::Command;

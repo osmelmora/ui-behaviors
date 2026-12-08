@@ -9,6 +9,7 @@
 //! a Rune that gains one shows up as a test diff.
 
 mod accordion;
+mod area;
 mod combobox;
 mod command;
 mod drawer;
@@ -37,6 +38,7 @@ mod tree;
 mod tree_reorder;
 
 pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
+pub use area::{AreaPattern, ExpectedAreaAxis};
 pub use combobox::{
     AsyncComboboxPattern, ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase,
     MultipleCombobox,
@@ -450,6 +452,18 @@ pub enum Pattern {
     /// stop and no click, sitting on its edge or corner, the boxes the app holds, focus and its
     /// ring, and what a reader heard, said assertively in vercel's words.
     Resize(Box<ResizePattern>),
+    /// A value in two dimensions picked on a surface, by vercel's `createArea` and its area
+    /// docs specs. It drives the arrows, Shift with them, the Page keys, Home and End, keys with
+    /// Alt, ⌘, Control or the logo key changing nothing, assistive technology's Increment and
+    /// Decrement, a press on the surface and on the thumb, a drag past each edge, Escape and a
+    /// window blur during a drag, a disabled area, an area disabled during a drag and a change
+    /// the app refuses. After every step it checks the thumb's role, name, number with x's
+    /// bounds, value text, actions, disabled state and place on the surface, the Tab stop, the
+    /// value the app holds, each commit with its reason, and focus with its ring. After every key
+    /// on the thumb it checks whether the key reached the app. Its keys reach each bound in a
+    /// number of keys that doesn't grow with the axes' steps. The thumb's role description ends
+    /// it in `UnsupportedSemantics` listing `RoleDescription`.
+    Area(Box<AreaPattern>),
     /// A surface whose items a drawn rectangle selects, by vercel's `createLasso` and `touches`,
     /// its lasso spec and its shapes and photos examples: each selectable item a Tab stop that
     /// Space and a reader's Click toggle, a drag from the surface's own space drawing a rectangle
@@ -479,6 +493,9 @@ pub enum MissingSemantics {
     /// That a link is the current page (`aria-current="page"`): this Rune revision has no way to
     /// say it.
     CurrentPage,
+    /// A role description (`aria-roledescription`), such as vercel's "2D slider" on an area's
+    /// thumb. This Rune revision has no way to say it.
+    RoleDescription,
 }
 
 /// One property a pattern requires and the tree doesn't have.
@@ -576,6 +593,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Transfer(p) => transfer::check(rt, &p),
         Pattern::Move(p) => moving::check(rt, &p),
         Pattern::Resize(p) => resize::check(rt, &p),
+        Pattern::Area(p) => area::check(rt, &p),
         Pattern::Lasso(p) => lasso::check(rt, &p),
     }
 }
