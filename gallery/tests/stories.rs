@@ -115,6 +115,8 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Direct manipulation/Move", "Notes on a grid", Pass),
     ("Direct manipulation/Resize", "Frames", Pass),
     ("Direct manipulation/Resize", "Windows", Pass),
+    ("Direct manipulation/Lasso", "Shapes", Pass),
+    ("Direct manipulation/Lasso", "Photos", Pass),
     ("Disclosure/Accordion", "Single", Pass),
     ("Disclosure/Accordion", "Multiple", Pass),
     ("Disclosure/Accordion", "One always open", Pass),
@@ -351,4 +353,48 @@ fn a_nudge_on_the_move_board_is_heard_once_and_assertively() {
         changed,
         [(Live::Assertive, "Cactus moved to 28, 28.".to_owned())]
     );
+}
+
+#[test]
+fn the_lasso_s_swap_is_a_tab_stop_after_the_items_that_space_and_enter_press() {
+    let lasts = [
+        ("Shapes", "canvas/row/Tile", "canvas/row/Circle"),
+        ("Photos", "canvas/row/Harbor", "canvas/row/Beach"),
+    ];
+    for (variant, last, first) in lasts {
+        let mut rt = App::new(gallery::spec())
+            .playground(gallery::playground())
+            .headless_runtime((1240.0, 780.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.open_playground("Direct manipulation/Lasso", Some(variant));
+        for _ in 0..3 {
+            rt.frame(FRAME);
+        }
+        rt.update(move |_, tx| tx.focus(last, true));
+        rt.frame(FRAME);
+        let press = |rt: &mut rune::Runtime<gallery::Root>, key: Key| {
+            rt.key(KeyEvent {
+                key,
+                mods: Mods::default(),
+            });
+            for _ in 0..2 {
+                rt.frame(FRAME);
+            }
+        };
+        let focused = |rt: &rune::Runtime<gallery::Root>| {
+            (rt.elements().into_iter())
+                .find(|e| e.focused)
+                .and_then(|e| e.key)
+        };
+        let place = |rt: &rune::Runtime<gallery::Root>| rt.playground_element(first).unwrap().rect;
+        assert_eq!(focused(&rt).as_deref(), Some(last), "{variant}");
+        press(&mut rt, Key::Tab);
+        assert_eq!(focused(&rt).as_deref(), Some("swap"), "{variant}");
+        let start = place(&rt);
+        press(&mut rt, Key::Text(" ".into()));
+        let swapped = place(&rt);
+        assert_ne!(swapped, start, "{variant}: Space swaps");
+        press(&mut rt, Key::Enter);
+        assert_eq!(place(&rt), start, "{variant}: Enter swaps back");
+    }
 }

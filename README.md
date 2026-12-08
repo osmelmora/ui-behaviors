@@ -52,6 +52,7 @@ browser with WebGPU.
 | `Transfer` | Lists whose items a handle moves within and between them, by the keys or a pointer drag, with lists that refuse an item and what a reader hears at each step. |
 | `Move` | Items on a board that a pointer drag or Alt with the arrows moves in two dimensions, alone or in a group, with what a reader hears. |
 | `Resize` | Boxes whose edges and corners a pointer drag or the arrows on a handle resize, within limits and an aspect ratio, with what a reader hears. |
+| `Lasso` | A surface where a pointer draws a rectangle that selects the items it touches, with Shift adding to the selection and what a reader hears. |
 
 Popups nest and close in the right order, focus returns where it should, and every popup's state
 lives in one `Overlays` per window.
