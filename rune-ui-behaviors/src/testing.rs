@@ -467,8 +467,9 @@ pub enum Pattern {
     /// A surface whose items a drawn rectangle selects, by vercel's `createLasso` and `touches`,
     /// its lasso spec and its shapes and photos examples: each selectable item a Tab stop that
     /// Space and a reader's Click toggle, a drag from the surface's own space drawing a rectangle
-    /// only past 3 points and selecting at its release every selectable item it shares some area
-    /// with, a rectangle that only meets an item's edge selecting nothing, a click and a release
+    /// only past 3 points and selecting at its release every selectable item it overlaps, each
+    /// edge strictly past the other's opposite edge, a rectangle that only meets an item's edge
+    /// selecting nothing, a click and a release
     /// within 3 points selecting nothing, a drag that starts on an item drawing nothing, Shift
     /// at the press adding to the selection, an item the app won't let a rectangle select staying
     /// out, Escape and a window blur letting go, a selection the app refuses saying nothing, two
