@@ -18,6 +18,8 @@ const CLOSE_DELAY: f64 = 0.4;
 struct App {
     overlays: Overlays,
     followed: &'static str,
+    /// The key of the link to the page the app shows.
+    page: &'static str,
     outside: usize,
     orientation: Orientation,
     rtl: bool,
@@ -46,6 +48,7 @@ impl Default for App {
         App {
             overlays: Overlays::new(),
             followed: "",
+            page: "pricing",
             outside: 0,
             orientation: Orientation::Horizontal,
             rtl: false,
@@ -85,7 +88,8 @@ fn menu(name: &'static str, orientation: Orientation) -> NavigationMenu<App> {
 fn links(s: &App, panel: &mut NavPanel<'_, App>, links: &[(&'static str, &'static str)]) -> El {
     let mut body = col();
     for (key, label) in links {
-        body = body.child(panel.link(s, NavLink::new(key, label)));
+        let link = NavLink::new(key, label).current(s.page == *key);
+        body = body.child(panel.link(s, link));
     }
     body
 }
@@ -144,7 +148,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             .hidden(s.blog_hidden || s.resources_last)
             .into(),
         NavLink::new("pricing", "Pricing")
-            .current(true)
+            .current(s.page == "pricing")
             .close_on_select(!s.keep_open)
             .hidden(s.resources_last)
             .into(),
@@ -325,6 +329,19 @@ fn controls(rt: &Runtime<App>, key: &str) -> Vec<String> {
 
 fn expanded(rt: &Runtime<App>, key: &str) -> bool {
     states(&node(rt, key)).contains(&"expanded")
+}
+
+/// Each node that says it is current, with its key and how.
+fn currents(node: &Value) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    if let Some(how) = node["current"].as_str() {
+        let key = node["key"].as_str().unwrap_or_default();
+        found.push((key.to_owned(), how.to_owned()));
+    }
+    for child in node["children"].as_array().into_iter().flatten() {
+        found.extend(currents(child));
+    }
+    found
 }
 
 fn hover_open(rt: &mut Runtime<App>, key: &str) {
@@ -571,6 +588,29 @@ fn following_a_link_tells_the_app_and_closes_the_panel_with_focus_back_on_its_tr
     assert_eq!(rt.state.followed, "analytics");
     assert_eq!(open_panel(&rt), None);
     assert_eq!(focused(&rt), "products(ring)");
+}
+
+#[test]
+fn the_link_to_the_page_the_app_shows_is_the_current_page_while_a_panel_shows_too() {
+    let mut rt = runtime();
+    let page = |key: &str| vec![(key.to_owned(), "page".to_owned())];
+    assert_eq!(currents(&rt.accessibility_json()), page("pricing"));
+    click(&mut rt, "products");
+    assert_eq!(currents(&rt.accessibility_json()), page("pricing"));
+
+    rt.update(|s, _| s.page = "engagement");
+    settle(&mut rt);
+    assert_eq!(open_panel(&rt), Some("products"));
+    assert_eq!(
+        currents(&rt.accessibility_json()),
+        page("products/engagement")
+    );
+    assert_eq!(node(&rt, "products/engagement")["role"], "link");
+
+    rt.update(|s, _| s.page = "");
+    settle(&mut rt);
+    assert_eq!(open_panel(&rt), Some("products"));
+    assert_eq!(currents(&rt.accessibility_json()), []);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use rune::{Align, Cx, El, Key, KeyEvent, Side, Transition, Tx, col, el, row, text};
+use rune::{Align, Current, Cx, El, Key, KeyEvent, Side, Transition, Tx, col, el, row, text};
 use ui_behaviors::navigation_menu::{
     Bar, BarItem, BarKey, ItemKind, NavPointer, NavigationMenuPolicy, bar_key, panel_key,
     step_index,
@@ -25,8 +25,8 @@ pub struct NavItemView<'a> {
     pub open: bool,
     /// A trigger that opens nothing and takes no focus.
     pub disabled: bool,
-    /// A link to the page the app shows now. The adapter doesn't say so to a screen reader,
-    /// though Rune `beb1ab7` can (`El::current`), so the kit draws it.
+    /// A link to the page the app shows now. The adapter tells a screen reader so, and the kit
+    /// draws it.
     pub current: bool,
     /// The bar's orientation.
     pub orientation: Orientation,
@@ -102,8 +102,10 @@ impl<'a> NavLink<'a> {
         }
     }
 
-    /// `true` for the link to the page the app shows now. The kit draws it
-    /// ([`NavItemView::current`]). Default: `false`.
+    /// `true` for the link to the page the app shows now, which a screen reader hears as the
+    /// current page (`aria-current="page"`) and the kit draws ([`NavItemView::current`]). Mark
+    /// one link at most. Taken from the page the app shows in each view, it moves with the page,
+    /// while a panel shows too. Default: `false`.
     pub fn current(mut self, current: bool) -> Self {
         self.current = current;
         self
@@ -209,15 +211,13 @@ impl<S: 'static> NavPanel<'_, S> {
 /// The library sets each trigger's key, role, name, expanded state, `controls`, `focusable`,
 /// `on_press`, `on_key`, `on_pointer_move_local`, `on_hover_change` and focus-within
 /// callback. It sets each link's key, role, name, `focusable`, `press_on_return`,
-/// `on_press` and focus-within callback, and a bar link's `on_key`. It sets the panel
-/// surface's key, placement, `raise`, `focusable`, `tab_index`, `focus_return`, `on_key`,
-/// `on_hover_change`, `on_layout_tx`, focus-within callback and `on_any_press`. The kit's
-/// renderers set none of those.
+/// `on_press` and focus-within callback, the current page's link's `current`, and a bar
+/// link's `on_key`. It sets the panel surface's key, placement, `raise`, `focusable`,
+/// `tab_index`, `focus_return`, `on_key`, `on_hover_change`, `on_layout_tx`, focus-within
+/// callback and `on_any_press`. The kit's renderers set none of those.
 ///
 /// Where this differs from vercel's:
 ///
-/// - Rune has no `aria-current` at this revision, so a screen reader hears nothing of the link
-///   to the current page.
 /// - Rune's press handler gets no modifier keys, so a press that would open a link elsewhere
 ///   follows it and closes the panels too.
 /// - In a panel the arrows move only between the links built with [`NavPanel::link`]. vercel's
@@ -633,6 +633,10 @@ impl<S: 'static> Wiring<S> {
             .focusable(true)
             .press_on_return()
             .on_press(move |s: &mut S, tx: &mut Tx| on_press.follow(s, key, close, tx));
+        let link = match view.current {
+            true => link.current(Current::Page),
+            false => link,
+        };
         layer::polls_when_focus_moves(link)
     }
 

@@ -1,5 +1,7 @@
+use rune::accesskit::AriaCurrent;
 use rune::{
-    Align, Cx, Direction, El, Env, Key, KeyEvent, Mods, Runtime, Side, Transition, Tx, col, el, row,
+    Align, Current, Cx, Direction, El, Env, Key, KeyEvent, Mods, Runtime, Side, Transition, Tx,
+    col, el, row,
 };
 use serde_json::Value;
 
@@ -25,6 +27,8 @@ struct S {
     laid_out: Vec<[f32; 4]>,
     heard: Vec<(String, Option<String>)>,
     pressed: usize,
+    /// The key of the link that carries `Current::Page`.
+    current: &'static str,
 }
 
 fn stop(key: &str) -> El {
@@ -36,6 +40,10 @@ fn stop(key: &str) -> El {
 }
 
 fn view(s: &S, _: &mut Cx<S>) -> El {
+    let current = |link: El, key: &str| match s.current == key {
+        true => link.current(Current::Page),
+        false => link,
+    };
     let trigger = stop("products")
         .on_pointer_move_local(|s: &mut S, ev, _: &mut Tx| s.moves.push((ev.window_x, ev.window_y)))
         .on_hover_change(|s: &mut S, inside: bool, _: &mut Tx| s.hovers.push(inside))
@@ -58,12 +66,14 @@ fn view(s: &S, _: &mut Cx<S>) -> El {
         .press_on_return()
         .on_press(|s: &mut S| s.pressed += 1)
         .on_key(|_: &mut S, _: &KeyEvent, _: &mut Tx| false);
+    let pricing = current(pricing, "pricing");
     let analytics = el()
         .key("panel/analytics")
         .role("link")
         .label("Analytics")
         .focusable(true)
         .size(80.0, 20.0);
+    let analytics = current(analytics, "panel/analytics");
     let stops = |key: &str| col().key(key).role("presentation");
     let panel = col()
         .key("panel")
@@ -181,6 +191,27 @@ fn node<'t>(tree: &'t Value, key: &str) -> Option<&'t Value> {
     children.iter().find_map(|child| node(child, key))
 }
 
+/// Each node that says it is current, with its key and how.
+fn currents(tree: &Value) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    if let Some(how) = tree["current"].as_str() {
+        let key = tree["key"].as_str().unwrap_or_default();
+        found.push((key.to_owned(), how.to_owned()));
+    }
+    for child in tree["children"].as_array().into_iter().flatten() {
+        found.extend(currents(child));
+    }
+    found
+}
+
+fn aria_current(rt: &Runtime<S>, key: &str) -> Option<AriaCurrent> {
+    let tree = rt.accessibility_tree();
+    let (_, node) = (tree.nodes.iter())
+        .find(|(_, n)| n.author_id() == Some(key))
+        .unwrap_or_else(|| panic!("no AccessKit node keyed {key:?}"));
+    node.aria_current()
+}
+
 fn roles(tree: &Value) -> Vec<String> {
     let children = tree["children"].as_array().into_iter().flatten();
     children
@@ -202,6 +233,27 @@ fn a_navigation_landmark_reads_its_name_and_holds_a_list_of_list_items_around_it
     assert_eq!(roles(&list["children"][1]), ["link", "group"]);
     let link = node(&tree, "pricing").expect("the link");
     assert_eq!(link["name"], "Pricing");
+}
+
+#[test]
+fn the_current_page_reads_on_its_link_alone_and_moves_to_a_panel_link_in_one_frame() {
+    let mut rt = runtime(false);
+    assert_eq!(currents(&rt.accessibility_json()), []);
+    rt.update(|s, _| s.current = "pricing");
+    rt.frame(FRAME);
+    let page = |key: &str| vec![(key.to_owned(), "page".to_owned())];
+    assert_eq!(currents(&rt.accessibility_json()), page("pricing"));
+    assert_eq!(aria_current(&rt, "pricing"), Some(AriaCurrent::Page));
+    assert_eq!(aria_current(&rt, "panel/analytics"), None);
+
+    rt.update(|s, _| s.current = "panel/analytics");
+    rt.frame(FRAME);
+    assert_eq!(currents(&rt.accessibility_json()), page("panel/analytics"));
+    assert_eq!(aria_current(&rt, "pricing"), None);
+    assert_eq!(
+        aria_current(&rt, "panel/analytics"),
+        Some(AriaCurrent::Page)
+    );
 }
 
 #[test]
