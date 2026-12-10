@@ -1,4 +1,4 @@
-//! Rune `272a23c` input, pointer-repeat, and modal-scope facts that Waves 1 through 5 depend on:
+//! Rune `beb1ab7` input, pointer-repeat, and modal-scope facts that Waves 1 through 5 depend on:
 //! - `El::on_key_preview` and `El::on_input_paste` on focused `text_input` fields
 //! - `El::on_key_up`, `Runtime::key_up`, and `KeyReleases` focus-move routing
 //! - `Tx::drag_repeat_after` held-press repeats on `El::on_drag`

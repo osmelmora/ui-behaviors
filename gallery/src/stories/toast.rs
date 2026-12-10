@@ -152,7 +152,7 @@ fn toast_view(s: &ToastStory, cx: &mut Cx<ToastStory>) -> El {
             .label(message.trigger_label())
             .focusable(true)
             .on_key(|_: &mut ToastStory, _: &KeyEvent, _: &mut Tx| false)
-            .on_press_tx(show(message))
+            .on_press(show(message))
     });
     let page = look::page(p, "Toast", "Each button shows a toast in the corner. Hover the toasts or Tab into them to hold their time. Escape closes the focused one.")
         .child(row().gap(10.0).children(buttons))

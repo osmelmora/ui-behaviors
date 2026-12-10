@@ -880,8 +880,8 @@ fn a_held_drag_hears_every_move_even_to_the_same_point_and_up_adds_none() {
 }
 
 #[test]
-fn touch_waits_out_a_slop_unless_it_drags_at_once_and_a_lift_repeats_the_last_move() {
-    let touch = |at_once: bool| {
+fn touch_waits_out_a_slop_unless_it_drags_at_once_focuses_only_on_a_tap_and_a_lift_adds_no_move() {
+    let touch = |at_once: bool, to: f32| {
         let mut rt = run(Rig {
             thumb_drag: true,
             at_once,
@@ -889,31 +889,34 @@ fn touch_waits_out_a_slop_unless_it_drags_at_once_and_a_lift_repeats_the_last_mo
         });
         rt.touch(1, TouchPhase::Started, 150.0, 50.0, 0.0);
         frame(&mut rt);
-        rt.touch(1, TouchPhase::Moved, 152.0, 50.0, 0.02);
-        frame(&mut rt);
-        rt.touch(1, TouchPhase::Moved, 170.0, 50.0, 0.04);
-        frame(&mut rt);
-        rt.touch(1, TouchPhase::Ended, 170.0, 50.0, 0.06);
+        if to != 150.0 {
+            rt.touch(1, TouchPhase::Moved, 152.0, 50.0, 0.02);
+            frame(&mut rt);
+            rt.touch(1, TouchPhase::Moved, to, 50.0, 0.04);
+            frame(&mut rt);
+        }
+        rt.touch(1, TouchPhase::Ended, to, 50.0, 0.06);
         frame(&mut rt);
         (take(&mut rt), focused(&rt))
     };
-    let (log, focus) = touch(false);
+    let (log, focus) = touch(false, 170.0);
     assert!(
         !log.iter().any(|e| e.contains("dx=2 ")),
         "no Move inside the 8 pt slop: {log:?}"
     );
-    assert_eq!(focus, "lo");
-    let (log, _) = touch(true);
+    assert_eq!(focus, "", "a touch drag focuses nothing");
+    assert_eq!(touch(false, 150.0).1, "lo", "a tap focuses");
+    assert_eq!(touch(true, 150.0).1, "", "a tap that drags at once doesn't");
+    let (log, _) = touch(true, 170.0);
     assert_eq!(
         log,
         [
             "lo Down x=10 dx=0 at=(150,50)",
             "lo Move x=12 dx=2 at=(152,50)",
             "lo Move x=30 dx=20 at=(170,50)",
-            "lo Move x=30 dx=20 at=(170,50)",
             "lo Up x=30 dx=20 at=(170,50)",
         ],
-        "at once: every move, then the lift's repeated Move and Up"
+        "at once: every move, then the lift's Up with no Move of its own"
     );
 }
 

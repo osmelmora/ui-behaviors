@@ -100,7 +100,7 @@ fn trigger(key: u32) -> El {
         .label(format!("Show {key}"))
         .focusable(true)
         .size(100.0, 24.0)
-        .on_press_tx(move |s: &mut App, tx: &mut Tx| toaster().add(s, key, options(key), tx))
+        .on_press(move |s: &mut App, tx: &mut Tx| toaster().add(s, key, options(key), tx))
 }
 
 fn view(s: &App, _: &mut Cx<App>) -> El {

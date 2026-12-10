@@ -18,15 +18,6 @@ pub struct ToasterState<K> {
     return_to: Option<String>,
     emptied: u64,
     closed_since_poll: bool,
-    said: Option<Said>,
-}
-
-/// What the toaster read that Rune may not have published yet.
-#[derive(Clone, Debug)]
-struct Said {
-    readings: Tick<()>,
-    /// [`rune::commit_generation`] as the first of them was read.
-    commits: u64,
 }
 
 impl<K: PartialEq> ToasterState<K> {
@@ -38,7 +29,6 @@ impl<K: PartialEq> ToasterState<K> {
             return_to: None,
             emptied: 0,
             closed_since_poll: false,
-            said: None,
         }
     }
 
@@ -53,35 +43,21 @@ impl<K: PartialEq> ToasterState<K> {
             self.emptied = self.emptied.wrapping_add(1);
         }
     }
+}
 
-    /// Reads `announce` after what this toaster read since Rune last published, as one reading
-    /// joined as [`Tick::reading`] joins a batch: Rune's announcer keeps only the last reading
-    /// it is given before it publishes. Rune publishes after a frame, and a frame reads what
-    /// came due in its poll, before its view runs, so what was read before a commit began has
-    /// been published, as has what was read before [`Toaster::poll`] last ended.
-    fn say(&mut self, announce: Vec<Announcement>, tx: &mut Tx) {
-        if announce.is_empty() {
-            return;
-        }
-        let commits = rune::commit_generation();
-        let said = match &mut self.said {
-            Some(said) if said.commits == commits => said,
-            said => said.insert(Said {
-                readings: Tick {
-                    closed: Vec::new(),
-                    announce: Vec::new(),
-                },
-                commits,
-            }),
+/// Reads `announce` as one reading, joined as [`Tick::reading`] joins a batch. Rune reads
+/// every reading it is given, in turn.
+fn say(announce: Vec<Announcement>, tx: &mut Tx) {
+    let batch: Tick<()> = Tick {
+        closed: Vec::new(),
+        announce,
+    };
+    if let Some(reading) = batch.reading() {
+        let how = match reading.priority {
+            Priority::Assertive => LiveRegion::Assertive,
+            Priority::Polite => LiveRegion::Polite,
         };
-        said.readings.announce.extend(announce);
-        if let Some(reading) = said.readings.reading() {
-            let how = match reading.priority {
-                Priority::Assertive => LiveRegion::Assertive,
-                Priority::Polite => LiveRegion::Polite,
-            };
-            tx.announce(reading.words, how);
-        }
+        tx.announce(reading.words, how);
     }
 }
 
@@ -151,21 +127,10 @@ type OnDismiss<S, K> = Rc<dyn Fn(&mut S, K, Reason, &mut Tx)>;
 ///   pointer, Space or Enter presses a button, as a button does in the APG's pattern, and Enter
 ///   on a focused toast button presses it ahead of the window's default button.
 /// - Each toast is read once per version through [`Tx::announce`], which Rune keeps outside a
-///   modal's reach, so a toast that shows while a modal dialog is open is read too. A batch with
-///   both priorities is read as one assertive reading, assertive words first: a Rune window has
-///   one announcer, and the last reading it is given before it publishes replaces the ones
-///   before. For the same reason, what comes due between two publications is read as one
-///   reading, in the order it came due, joined the same way.
-/// - Rune tells the app nothing of when it publishes. A window publishes after each frame, at
-///   the end of a turn of its event loop, and Rune runs a frame's poll before its view. So the
-///   toaster starts a new reading after each [`Toaster::poll`] and once a commit has started
-///   since the last reading began ([`rune::commit_generation`]), and what an update reads joins
-///   what the next frame reads. Two cases read wrong. A turn that ends before the next frame
-///   draws, such as an update that changes nothing or one whose frame waits for the display,
-///   publishes the update's words, and the next frame reads them again. A commit in another
-///   window of the thread between an update and this window's next frame drops the update's
-///   words. An update reads anything only when it catches up on a reading that came due before
-///   it, and a repeat was chosen over a lost reading.
+///   modal's reach, so a toast that shows while a modal dialog is open is read too. What comes
+///   due at one call or poll is one reading, and a batch with both priorities is read as one
+///   assertive reading, assertive words first. Rune reads every reading in turn, assertive ones
+///   ahead of polite ones, so what comes due at two calls in one frame is read as two readings.
 /// - The timers stop while the pointer is over the region, while focus is in it, while the
 ///   window is inactive and while it is hidden. The app runs [`Toaster::poll`] from its `poll`.
 /// - Each call, and each pause the pointer, focus or the window makes, catches up first through
@@ -353,7 +318,6 @@ where
         wake(&state.machine, tx);
         let closed = std::mem::take(&mut state.closed_since_poll) || !tick.closed.is_empty();
         self.wiring.tell(s, tick, tx);
-        (self.wiring.lens.split)(s).1.said = None;
         closed
     }
 
@@ -426,7 +390,7 @@ where
             let wiring = self.wiring.clone();
             let (key, dismisses) = (key.clone(), action.dismisses);
             self.button_element(s, ToastButton::Action, &action.label, &at, "action")
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                .on_press(move |s: &mut S, tx: &mut Tx| {
                     if let Some(f) = &wiring.on_action {
                         f(s, &key, tx);
                     }
@@ -439,7 +403,7 @@ where
             let wiring = self.wiring.clone();
             let key = key.clone();
             self.button_element(s, ToastButton::Close, label, &at, "close")
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                .on_press(move |s: &mut S, tx: &mut Tx| {
                     wiring.close(s, &key, Reason::Close, tx);
                 })
         });
@@ -508,7 +472,7 @@ where
     }
 
     fn tell(&self, s: &mut S, tick: Tick<K>, tx: &mut Tx) {
-        (self.lens.split)(s).1.say(tick.announce, tx);
+        say(tick.announce, tx);
         for key in tick.closed {
             self.dismissed(s, key, Reason::Timeout, tx);
         }

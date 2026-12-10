@@ -282,14 +282,16 @@ fn at_its_very_top_a_viewport_anchors_nothing() {
     );
 }
 
+/// Rune `272a23c` anchored nothing there until a jump moved the viewport, which
+/// `StickToBottom::release` still makes.
 #[test]
-fn a_viewport_on_its_end_anchors_nothing_after_stick_bottom_goes_until_a_jump_moves_it() {
+fn a_viewport_on_its_end_anchors_once_stick_bottom_goes_and_after_a_jump() {
     let mut rt = runtime(10, true);
     update(&mut rt, |s, _| s.stick = false);
     update(&mut rt, |s, _| s.rows.push("new".into()));
     assert_eq!(offset(&rt), 100.0, "it no longer follows");
     update(&mut rt, |s, _| s.rows.insert(0, "older".into()));
-    assert_eq!(offset(&rt), 100.0, "and it doesn't anchor either");
+    assert_eq!(offset(&rt), 120.0, "it anchors");
     update(&mut rt, |_, tx| tx.scroll_to_y("log", 100.0));
     update(&mut rt, |s, _| s.rows.insert(0, "oldest".into()));
     assert_eq!(

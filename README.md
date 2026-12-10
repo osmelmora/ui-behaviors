@@ -62,8 +62,8 @@ lives in one `Overlays` per window.
 
 ## Status
 
-- **0.1, the first release.** The API can change between minor versions while it is 0.x, and
-  [cargo-semver-checks] decides each version's bump.
+- **Before 1.0.** The API can change between minor versions, and [cargo-semver-checks] decides
+  each version's bump.
 - **Rune.** `rune-ui-behaviors` pins Rune's `dev` branch at a revision, which moves only with a
   release of this crate.
 - **Where it runs.** All the tests run on macOS on Apple Silicon, and CI runs them on Linux arm64.
@@ -71,7 +71,7 @@ lives in one `Overlays` per window.
 - **What Rune can't say yet.** The pattern check reports the properties a pattern requires that
   this Rune revision can't expose. Today there are two: whether a screen reader reads a tooltip
   once, and that a navigation menu's link is the current page.
-- **Oldest Rust.** `ui-behaviors` builds on Rust 1.88, and `rune-ui-behaviors` on 1.95, as Rune
+- **Oldest Rust.** `ui-behaviors` builds on Rust 1.88, and `rune-ui-behaviors` on 1.98, as Rune
   does.
 
 ## Using rune-ui-behaviors in your app
@@ -81,20 +81,17 @@ tag, and on Rune at the revision that tag pins, with the features your app needs
 
 ```toml
 [dependencies]
-rune-ui-behaviors = { git = "https://github.com/osmelmora/ui-behaviors", tag = "v0.1.0" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
+rune-ui-behaviors = { git = "https://github.com/osmelmora/ui-behaviors", tag = "v0.4.0" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "beb1ab73528839e23a89fabd2e902bdcd104c2f5" }
 
 # Rune's own patches, from the same revision. Cargo doesn't take patches from a dependency, so an
 # app copies them into its workspace root's Cargo.toml.
 [patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "beb1ab73528839e23a89fabd2e902bdcd104c2f5" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "beb1ab73528839e23a89fabd2e902bdcd104c2f5" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "beb1ab73528839e23a89fabd2e902bdcd104c2f5" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "beb1ab73528839e23a89fabd2e902bdcd104c2f5" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "beb1ab73528839e23a89fabd2e902bdcd104c2f5" }
 ```
 
 `rune_ui_behaviors::ui_behaviors` re-exports the state machines, so the app needs no second

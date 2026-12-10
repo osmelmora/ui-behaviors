@@ -207,9 +207,9 @@ impl<S: 'static> NavPanel<'_, S> {
 /// and `.min_h(0.0)`) scrolls when the window is too short for the surface.
 ///
 /// The library sets each trigger's key, role, name, expanded state, `controls`, `focusable`,
-/// `on_press_tx`, `on_key`, `on_pointer_move_local`, `on_hover_change` and focus-within
+/// `on_press`, `on_key`, `on_pointer_move_local`, `on_hover_change` and focus-within
 /// callback. It sets each link's key, role, name, `focusable`, `press_on_return`,
-/// `on_press_tx` and focus-within callback, and a bar link's `on_key`. It sets the panel
+/// `on_press` and focus-within callback, and a bar link's `on_key`. It sets the panel
 /// surface's key, placement, `raise`, `focusable`, `tab_index`, `focus_return`, `on_key`,
 /// `on_hover_change`, `on_layout_tx`, focus-within callback and `on_any_press`. The kit's
 /// renderers set none of those.
@@ -449,7 +449,7 @@ impl<S: 'static> NavigationMenu<S> {
         let (on_press, on_key) = (wiring.clone(), wiring.clone());
         let (on_move, on_hover) = (wiring.clone(), wiring.clone());
         let button = button
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 let by = match tx.by_keys() {
                     true => Opener::Keyboard(OpeningKey::Space),
                     false => Opener::Press,
@@ -632,7 +632,7 @@ impl<S: 'static> Wiring<S> {
             .label(link.label)
             .focusable(true)
             .press_on_return()
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| on_press.follow(s, key, close, tx));
+            .on_press(move |s: &mut S, tx: &mut Tx| on_press.follow(s, key, close, tx));
         layer::polls_when_focus_moves(link)
     }
 

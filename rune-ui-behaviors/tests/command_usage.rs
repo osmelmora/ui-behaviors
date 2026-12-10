@@ -41,7 +41,7 @@ fn highlighted(rt: &Runtime<App>, field: &str) -> Option<String> {
     Some(node(rt, &descendant)["name"].as_str()?.to_owned())
 }
 
-/// Whether the node keyed `key` reads busy, which the JSON leaves out.
+/// Whether the node keyed `key` reads busy.
 fn busy(rt: &Runtime<App>, key: &str) -> bool {
     let tree = rt.accessibility_tree();
     let mut nodes = tree.nodes.iter().map(|(_, node)| node);

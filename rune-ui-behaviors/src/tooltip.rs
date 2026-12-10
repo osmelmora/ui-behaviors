@@ -94,7 +94,7 @@ impl<S: 'static> Tooltip<S> {
     ) -> El {
         let window = self.window;
         self.view_without_press(s, layer, trigger, element)
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 hide_and_hold_hover_off(window, trigger, s, tx);
                 on_press(s, tx);
             })

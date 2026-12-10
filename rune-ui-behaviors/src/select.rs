@@ -257,7 +257,7 @@ where
                     select.on_trigger_key(rows, popup, &press)
                 })
             })
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 tooltip::hide_and_hold_hover_off(on_press.window, on_press.keys.owner(), s, tx);
                 on_press.apply(s, within, Input::Open(Opener::Press), tx)
             })
@@ -316,7 +316,7 @@ where
                     row.focusable(true)
                         .focus_return(keys.row(&key))
                         .focus_highlight(highlight)
-                        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                        .on_press(move |s: &mut S, tx: &mut Tx| {
                             wiring.apply(s, within, Input::Choose(chosen.clone()), tx)
                         })
                 }

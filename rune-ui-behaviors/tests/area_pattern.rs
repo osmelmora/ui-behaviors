@@ -120,7 +120,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .label("Refuse changes")
                 .on_press(|s: &mut App| s.refuse = !s.refuse),
         )
-        .child(el().key("lock").size(40.0, 20.0).label("Lock").on_press_tx(
+        .child(el().key("lock").size(40.0, 20.0).label("Lock").on_press(
             move |s: &mut App, tx: &mut Tx| {
                 let locked = s.area.model().disabled();
                 area(setup).set_disabled(s, !locked, tx);

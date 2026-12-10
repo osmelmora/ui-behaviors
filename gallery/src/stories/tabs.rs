@@ -172,7 +172,7 @@ fn view(s: &TabsStory, cx: &mut Cx<TabsStory>) -> El {
         .key("shortcut")
         .role("button")
         .label("Go to the last tab")
-        .on_press_tx(|s: &mut TabsStory, tx: &mut Tx| {
+        .on_press(|s: &mut TabsStory, tx: &mut Tx| {
             let last = s.tabs.last().map(|t| t.name).unwrap_or_default();
             wiring().select(s, last, tx);
         });

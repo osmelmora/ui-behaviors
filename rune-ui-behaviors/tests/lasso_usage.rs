@@ -444,7 +444,7 @@ fn a_touch_draws_at_once() {
 }
 
 #[test]
-fn a_touch_on_the_surface_ends_the_mouse_s_rectangle_where_the_mouse_left_it() {
+fn a_touch_on_the_surface_lets_go_of_the_mouse_s_rectangle_and_draws_its_own() {
     let mut rt = run(Setup::Takes);
     let from = in_window(&rt, (8.0, 8.0), 1.0);
     let to = in_window(&rt, (100.0, 70.0), 1.0);
@@ -455,8 +455,8 @@ fn a_touch_on_the_surface_ends_the_mouse_s_rectangle_where_the_mouse_left_it() {
     assert_eq!(touched(&rt), ["Circle"]);
     rt.touch(1, TouchPhase::Started, touch.0, touch.1, 0.0);
     rt.frame(FRAME);
-    assert_eq!(rt.state.asked, [vec!["Circle"]]);
-    assert_eq!(said(&rt), politely("1 item selected."));
+    assert!(rt.state.asked.is_empty());
+    assert!(said(&rt).is_empty());
     assert_eq!(drawn(&rt, "shapes/lasso"), None);
     rt.touch(1, TouchPhase::Moved, touch_to.0, touch_to.1, 0.02);
     rt.frame(FRAME);
@@ -464,7 +464,7 @@ fn a_touch_on_the_surface_ends_the_mouse_s_rectangle_where_the_mouse_left_it() {
     rt.touch(1, TouchPhase::Ended, touch_to.0, touch_to.1, 0.04);
     rt.frame(FRAME);
     release(&mut rt, to);
-    assert_eq!(rt.state.asked, [vec!["Circle"], vec!["Tile"]]);
+    assert_eq!(rt.state.asked, [vec!["Tile"]]);
 
     press(&mut rt, from);
     rt.pointer_move(from.0 + 2.0, from.1);
@@ -477,13 +477,13 @@ fn a_touch_on_the_surface_ends_the_mouse_s_rectangle_where_the_mouse_left_it() {
     release(&mut rt, from);
     assert_eq!(
         rt.state.asked,
-        [vec!["Circle"], vec!["Tile"]],
+        [vec!["Tile"]],
         "a mouse press under 3 points selects nothing"
     );
 }
 
 #[test]
-fn a_touch_on_a_shape_under_the_rectangle_draws_nothing() {
+fn a_touch_on_a_shape_under_the_rectangle_lets_go_of_it_and_draws_nothing() {
     let mut rt = run(Setup::Takes);
     let from = in_window(&rt, (8.0, 8.0), 1.0);
     let to = in_window(&rt, (100.0, 75.0), 1.0);
@@ -500,7 +500,7 @@ fn a_touch_on_a_shape_under_the_rectangle_draws_nothing() {
     assert_eq!(touched(&rt), Vec::<&str>::new());
     rt.touch(1, TouchPhase::Ended, touch_to.0, touch_to.1, 0.04);
     rt.frame(FRAME);
-    assert_eq!(rt.state.asked, [vec!["Circle"]]);
+    assert!(rt.state.asked.is_empty());
 }
 
 #[test]
@@ -522,8 +522,7 @@ fn a_second_press_lets_go_of_a_rectangle_whose_release_was_lost() {
 }
 
 #[test]
-fn a_second_mouse_press_with_no_release_where_the_mouse_moved_in_its_frame_selects_what_it_showed()
-{
+fn a_second_mouse_press_with_no_release_where_the_mouse_moved_in_its_frame_selects_nothing() {
     let mut rt = run(Setup::Takes);
     let from = in_window(&rt, (8.0, 8.0), 1.0);
     let to = in_window(&rt, (100.0, 70.0), 1.0);
@@ -534,11 +533,11 @@ fn a_second_mouse_press_with_no_release_where_the_mouse_moved_in_its_frame_selec
     rt.pointer_move(second.0, second.1);
     rt.pointer_down(second.0, second.1);
     rt.frame(FRAME);
-    assert_eq!(rt.state.asked, [vec!["Circle"]]);
-    assert_eq!(said(&rt), politely("1 item selected."));
+    assert!(rt.state.asked.is_empty());
+    assert!(said(&rt).is_empty());
     assert_eq!(drawn(&rt, "shapes/lasso"), None);
     release(&mut rt, second);
-    assert_eq!(rt.state.asked, [vec!["Circle"]]);
+    assert!(rt.state.asked.is_empty());
 }
 
 #[test]

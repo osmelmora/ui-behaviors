@@ -68,7 +68,7 @@ fn field(key: &str, edit: &TextEdit) -> El {
 }
 
 fn confirm_content(s: &App, inner: &mut Layer<App>) -> El {
-    let discard = button("discard").on_press_tx(close(settings));
+    let discard = button("discard").on_press(close(settings));
     let discard = if s.discard_asks_for_focus {
         discard.autofocus()
     } else {
@@ -78,13 +78,13 @@ fn confirm_content(s: &App, inner: &mut Layer<App>) -> El {
         .child(inner.title(text("Discard changes?")))
         .child(discard);
     for _ in 0..s.cancel_marks {
-        body = body.child(inner.cancel(KEEP, button("keep").on_press_tx(close(confirm))));
+        body = body.child(inner.cancel(KEEP, button("keep").on_press(close(confirm))));
     }
     body
 }
 
 fn settings_content(s: &App, cx: &mut Cx<App>, inner: &mut Layer<App>) -> El {
-    let done = button("done").on_press_tx(close(settings));
+    let done = button("done").on_press(close(settings));
     let title = match s.content {
         Content::Untitled => return col().child(done),
         Content::TitleOnly => return col().child(inner.title(text("Settings"))),

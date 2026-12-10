@@ -27,6 +27,8 @@ struct Rig {
     at_move: Vec<SeenAtMove>,
     points: Vec<(Phase, [f32; 2], [f32; 2])>,
     samples: Vec<(Phase, [f32; 2], f64)>,
+    /// Each surface drag event's phase, and "Up cancelled" for a cancelled release.
+    events: Vec<String>,
     heard: Vec<Heard>,
     rectangle: bool,
     pressable_item: bool,
@@ -45,6 +47,10 @@ fn heard(tx: &Tx) -> Heard {
 fn surface_drag(s: &mut Rig, d: &mut Drag, tx: &mut Tx) {
     s.points.push((d.phase, [d.x, d.y], [d.start_x, d.start_y]));
     s.samples.push((d.phase, d.window_point(), tx.clock()));
+    s.events.push(match d.cancelled() {
+        true => format!("{:?} cancelled", d.phase),
+        false => format!("{:?}", d.phase),
+    });
     match d.phase {
         Phase::Down => {
             s.heard.push(heard(tx));
@@ -303,35 +309,24 @@ fn mouse_drag_then_touch(rt: &mut Runtime<Rig>, touch: (f32, f32)) {
     rt.frame(FRAME);
 }
 
-fn phases(rt: &Runtime<Rig>) -> Vec<Phase> {
-    rt.state.samples.iter().map(|(phase, ..)| *phase).collect()
-}
-
 #[test]
-fn a_touch_on_the_surface_moves_a_held_mouse_drag_to_it_then_presses_there_in_one_frame() {
+fn a_touch_on_the_surface_cancels_a_held_mouse_drag_then_presses_there_in_one_frame() {
     let mut rt = run(plain());
     let (ox, oy) = surface_corner(&rt);
     let touch = (ox + 180.0, oy + 20.0);
     mouse_drag_then_touch(&mut rt, touch);
     assert_eq!(
-        phases(&rt),
-        [
-            Phase::Down,
-            Phase::Move,
-            Phase::Move,
-            Phase::Down,
-            Phase::Move,
-            Phase::Up
-        ]
+        rt.state.events,
+        ["Down", "Move", "Up cancelled", "Down", "Up"]
     );
     let samples = &rt.state.samples;
-    assert_eq!(samples[2], (Phase::Move, [touch.0, touch.1], samples[3].2));
+    assert_eq!(samples[2], (Phase::Up, [touch.0, touch.1], samples[3].2));
     assert_eq!(samples[3].1, [touch.0, touch.1]);
     assert_ne!(samples[1].2, samples[2].2);
 }
 
 #[test]
-fn a_second_mouse_press_with_no_release_where_the_mouse_moved_in_its_frame_reaches_the_surface_as_a_touch_does()
+fn a_second_mouse_press_with_no_release_where_the_mouse_moved_in_its_frame_cancels_the_drag_as_a_touch_does()
  {
     let heard = [false, true].map(|touch| {
         let mut rt = run(plain());
@@ -342,6 +337,7 @@ fn a_second_mouse_press_with_no_release_where_the_mouse_moved_in_its_frame_reach
         rt.pointer_move(ox + 150.0, oy + 110.0);
         rt.frame(FRAME);
         rt.state.samples.clear();
+        rt.state.events.clear();
         let (x, y) = (ox + 180.0, oy + 20.0);
         match touch {
             true => rt.touch(1, TouchPhase::Started, x, y, 1.0),
@@ -351,34 +347,26 @@ fn a_second_mouse_press_with_no_release_where_the_mouse_moved_in_its_frame_reach
             }
         }
         rt.frame(FRAME);
-        std::mem::take(&mut rt.state.samples)
+        let samples = std::mem::take(&mut rt.state.samples);
+        (std::mem::take(&mut rt.state.events), samples)
     });
-    assert_eq!(heard[0].len(), 2);
-    assert_eq!(heard[0], heard[1]);
+    assert_eq!(heard[0].0, ["Move", "Up cancelled", "Down"]);
+    assert_eq!(heard[0].0[1..], heard[1].0);
+    assert_eq!(heard[0].1[1..], heard[1].1);
 }
 
 #[test]
-fn a_touch_off_the_surface_moves_a_held_mouse_drag_to_it_and_its_lift_releases_that_drag() {
+fn a_touch_off_the_surface_cancels_a_held_mouse_drag_and_the_surface_hears_nothing_more() {
     let mut rt = run(plain());
     let (ox, oy) = surface_corner(&rt);
     let touch = (ox + 260.0, oy + 20.0);
     mouse_drag_then_touch(&mut rt, touch);
-    assert_eq!(
-        phases(&rt),
-        [
-            Phase::Down,
-            Phase::Move,
-            Phase::Move,
-            Phase::Move,
-            Phase::Up
-        ]
-    );
+    assert_eq!(rt.state.events, ["Down", "Move", "Up cancelled"]);
     assert_eq!(rt.state.samples[2].1, [touch.0, touch.1]);
-    assert_eq!(rt.state.samples[4].1, [touch.0, touch.1]);
 }
 
 #[test]
-fn a_touch_on_a_child_with_a_press_of_its_own_moves_a_held_mouse_drag_to_it_and_ends_its_events() {
+fn a_touch_on_a_child_with_a_press_of_its_own_cancels_a_held_mouse_drag() {
     let mut rt = run(Rig {
         pressable_item: true,
         ..plain()
@@ -388,6 +376,6 @@ fn a_touch_on_a_child_with_a_press_of_its_own_moves_a_held_mouse_drag_to_it_and_
     mouse_drag_then_touch(&mut rt, touch);
     rt.pointer_up(touch.0, touch.1);
     rt.frame(FRAME);
-    assert_eq!(phases(&rt), [Phase::Down, Phase::Move, Phase::Move]);
+    assert_eq!(rt.state.events, ["Down", "Move", "Up cancelled"]);
     assert_eq!(rt.state.samples[2].1, [touch.0, touch.1]);
 }

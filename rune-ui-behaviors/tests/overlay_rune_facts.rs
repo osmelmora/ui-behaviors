@@ -132,6 +132,8 @@ mod inside {
         heard: bool,
         seen: Option<String>,
         moves: Vec<Moved>,
+        polls: Vec<(f64, Option<String>)>,
+        judged: Option<(f64, u64)>,
     }
 
     fn field(key: &str, edit: &TextEdit) -> El {
@@ -179,8 +181,19 @@ mod inside {
         el().key("root").w_full().h_full().child(page).child(pop)
     }
 
-    fn poll(s: &mut S, _: f64, tx: &mut Tx) -> bool {
+    fn poll(s: &mut S, now: f64, tx: &mut Tx) -> bool {
         let to = tx.focused().map(str::to_owned);
+        s.polls.push((now, to.clone()));
+        // The polls the library's polls judge: not one Rune runs again after a frame's
+        // handlers, at the frame's clock, before their focus lands.
+        let at = (now, rune::commit_generation());
+        let follow_up = s.judged.is_some_and(|(clock, commits)| {
+            clock == now && (commits == at.1 || tx.input_waiting())
+        });
+        if follow_up {
+            return false;
+        }
+        s.judged = Some(at);
         if to != s.seen {
             s.moves.push(Moved {
                 to: to.clone(),
@@ -304,6 +317,25 @@ mod inside {
         key(&mut rt, Key::Text("j".into()));
         frame(&mut rt);
         assert_eq!(last(&rt), &moved("after", true, true, true));
+    }
+
+    /// Rune runs `poll` again in a frame whose handler ran, at that frame's clock, before the
+    /// focus the handler asked for lands. Rune `272a23c` ran it once a frame, at its start.
+    #[test]
+    fn rune_polls_again_after_a_handler_at_its_frames_clock_before_its_focus_lands() {
+        let mut rt = runtime("apply");
+        rt.state.polls.clear();
+        key(&mut rt, Key::Text("j".into()));
+        frame(&mut rt);
+        let polls: Vec<_> = (rt.state.polls.iter())
+            .map(|(now, to)| (*now, to.as_deref().unwrap_or_default()))
+            .collect();
+        let shortcut = polls[0].0;
+        let next = shortcut + FRAME;
+        assert_eq!(
+            polls,
+            [(shortcut, "apply"), (shortcut, "apply"), (next, "after")]
+        );
     }
 
     #[test]
@@ -553,7 +585,7 @@ mod clock {
 
     fn view(_: &S, _: &mut Cx<S>) -> El {
         let t = button("t")
-            .on_press_tx(|s: &mut S, tx: &mut Tx| record(s, "press", tx))
+            .on_press(|s: &mut S, tx: &mut Tx| record(s, "press", tx))
             .on_key(|s: &mut S, _: &KeyEvent, tx: &mut Tx| {
                 record(s, "key", tx);
                 false
@@ -636,6 +668,41 @@ mod clock {
             .unwrap();
         assert!((clock - 0.3).abs() < 1e-6, "{clock}");
         assert_eq!(last_poll, Some(clock));
+    }
+
+    /// The window's poll judges both polls, and `Window::poll_with` runs its others twice.
+    #[test]
+    fn a_window_that_gains_focus_before_its_first_commit_commits_between_two_polls() {
+        #[derive(Default)]
+        struct Log(Vec<(&'static str, f64, u64)>);
+        fn view(_: &Log, _: &mut Cx<Log>) -> El {
+            el().w_full()
+                .h_full()
+                .on_window_focus(|s: &mut Log, _: bool, tx: &mut Tx| {
+                    s.0.push(("window focus", tx.clock(), rune::commit_generation()));
+                })
+        }
+        let mut rt = Runtime::new(Log::default(), view, (400.0, 300.0), Env::default());
+        rt.poll = Some(|s: &mut Log, now, _: &mut Tx| {
+            s.0.push(("poll", now, rune::commit_generation()));
+            false
+        });
+        rt.window_focus(true);
+        frame(&mut rt);
+        let log = &rt.state.0;
+        let [
+            ("poll", first, before),
+            ("window focus", _, during),
+            ("poll", second, after),
+        ] = log[..]
+        else {
+            panic!("a poll, the handler, a poll: {log:?}");
+        };
+        assert_eq!(first, second, "at one clock: {log:?}");
+        assert!(
+            before < during && during == after,
+            "a commit before the handler: {log:?}"
+        );
     }
 }
 
@@ -924,23 +991,19 @@ mod edges {
         assert_eq!(focused(&rt), "pop/x(ring)");
     }
 
-    /// A key sent from `poll` moves focus only after the next `poll` has run, so that `poll`
-    /// still sees the edge stop. One that doesn't remember it sent the Tab sends a second,
-    /// which carries focus past the next stop.
+    /// A key sent from `poll` moves focus in that frame, before the next `poll`, so that
+    /// `poll` sees the next stop. One that doesn't remember it sent the Tab sends no second.
+    /// Rune `272a23c` moved focus only after the next `poll`, which still saw the edge stop.
     #[test]
-    fn poll_still_sees_the_edge_stop_once_after_sending_its_tab() {
+    fn a_tab_sent_from_poll_moves_focus_before_the_next_poll() {
         let mut rt = runtime(true);
         rt.state.once = false;
         rt.update(|_, tx| tx.focus("pop/edge-start", true));
         for _ in 0..6 {
             frame(&mut rt);
         }
-        assert_eq!(rt.state.tabs_sent, 2);
-        assert_eq!(
-            focused(&rt),
-            "t(ring)",
-            "the second Tab reached the end stop"
-        );
+        assert_eq!(rt.state.tabs_sent, 1);
+        assert_eq!(focused(&rt), "pop/x(ring)");
     }
 
     #[test]
@@ -1088,7 +1151,7 @@ mod flow_tab {
 
     fn view(s: &S, _: &mut Cx<S>) -> El {
         let trigger = button("trigger")
-            .on_press_tx(|s: &mut S, tx| {
+            .on_press(|s: &mut S, tx: &mut Tx| {
                 s.open = true;
                 tx.focus_when_shown("first", true);
             })
@@ -1467,16 +1530,19 @@ mod focus_out_by_press {
         open: bool,
         had_focus: bool,
         log: Vec<&'static str>,
+        judged: Option<(f64, u64)>,
     }
 
     fn view(s: &S, _: &mut Cx<S>) -> El {
-        let trigger = button("t").expanded(s.open).on_press_tx(|s: &mut S, tx| {
-            s.log.push("t:press");
-            s.open = !s.open;
-            if s.open {
-                tx.focus_when_shown("pop-a", false);
-            }
-        });
+        let trigger = button("t")
+            .expanded(s.open)
+            .on_press(|s: &mut S, tx: &mut Tx| {
+                s.log.push("t:press");
+                s.open = !s.open;
+                if s.open {
+                    tx.focus_when_shown("pop-a", false);
+                }
+            });
         let root = col()
             .key("root")
             .w_full()
@@ -1499,7 +1565,17 @@ mod focus_out_by_press {
         )
     }
 
-    fn poll(s: &mut S, _: f64, tx: &mut Tx) -> bool {
+    fn poll(s: &mut S, now: f64, tx: &mut Tx) -> bool {
+        // The polls the library's polls judge: not one Rune runs again after a frame's
+        // handlers, at the frame's clock, before their focus lands.
+        let at = (now, rune::commit_generation());
+        let follow_up = s.judged.is_some_and(|(clock, commits)| {
+            clock == now && (commits == at.1 || tx.input_waiting())
+        });
+        if follow_up {
+            return false;
+        }
+        s.judged = Some(at);
         if !s.open {
             s.had_focus = false;
             return false;
@@ -1778,28 +1854,24 @@ mod two_modals {
         assert!(r.state.dialog);
     }
 
+    /// A modal anchored to a control inside another modal is above it, wherever it mounts in
+    /// tree order. Rune `272a23c` went by tree order alone: this select became a member of the
+    /// dialog, and Escape went to the dialog. Without its anchor it still does.
     #[test]
-    fn select_mounted_before_dialog_becomes_a_member_not_a_modal() {
+    fn select_mounted_before_dialog_but_anchored_inside_it_is_the_top_modal() {
         let mut r = rt(Order::Before);
         open_both(&mut r);
-        assert_eq!(
-            focused(&r),
-            "d-sel(ring)",
-            "no FocusInitial: the top modal didn't change"
-        );
+        assert_eq!(focused(&r), "o0(ring)", "inner modal took focus");
         let keys = ax_keys(&r);
         assert!(
-            keys.contains(&"o0".to_owned()) && keys.contains(&"d-ok".to_owned()),
+            keys.contains(&"o0".to_owned()) && !keys.contains(&"d-ok".to_owned()),
             "{keys:?}"
         );
         r.state.log.clear();
         key(&mut r, Key::Escape);
         frame(&mut r);
-        assert_eq!(
-            r.state.log,
-            vec!["dlg:dismiss"],
-            "Escape goes to the dialog, the last modal in tree order"
-        );
+        assert_eq!(r.state.log, vec!["sel:dismiss"]);
+        assert_eq!(focused(&r), "d-sel(ring)");
     }
 
     #[test]
@@ -2007,7 +2079,7 @@ mod focus_out_by_keys {
             .label("Open")
             .focusable(true)
             .size(80.0, 20.0)
-            .on_press_tx(|s: &mut S, tx: &mut Tx| {
+            .on_press(|s: &mut S, tx: &mut Tx| {
                 s.open = !s.open;
                 if s.open {
                     tx.focus_when_shown("pop-a", true);
@@ -2156,7 +2228,7 @@ mod keys_nonmodal {
             .label("Open")
             .focusable(true)
             .size(80.0, 20.0)
-            .on_press_tx(|s: &mut S, tx: &mut Tx| {
+            .on_press(|s: &mut S, tx: &mut Tx| {
                 s.open = !s.open;
                 if s.open {
                     tx.focus_when_shown("pop-a", true);
@@ -2418,7 +2490,7 @@ mod focus_asked_as_a_modal_opens {
     }
 
     fn view(s: &S, _: &mut Cx<S>) -> El {
-        let trigger = button("trigger").on_press_tx(|s: &mut S, tx: &mut Tx| {
+        let trigger = button("trigger").on_press(|s: &mut S, tx: &mut Tx| {
             s.open = true;
             match s.ask {
                 Ask::Nothing => {}

@@ -778,3 +778,308 @@ fn replacing_a_tree_state_refuses_in_flight_loads_from_the_previous_tree() {
     assert!(!took, "stale load from before replace is refused");
     assert_eq!(rt.state.installs, 0, "stale children are never installed");
 }
+
+/// A loader that fails before it returns, and a clock held across frames.
+mod a_loader_that_answers_at_once {
+    use std::borrow::Cow;
+
+    use rune::accesskit::Role;
+    use rune::{AccessibilityLink, Cx, El, Env, Key, KeyEvent, Runtime, Tx, col};
+    use rune_ui_behaviors::{RowHeight, Tree, TreeState, lens};
+    use ui_behaviors::tree::{Kind, Outline};
+    use ui_behaviors::{LayoutDirection, Tree as Pure};
+
+    #[derive(Default)]
+    struct Files {
+        prepended: bool,
+    }
+
+    impl Outline for Files {
+        type Key = &'static str;
+
+        fn children(&self, parent: Option<&&'static str>) -> &[&'static str] {
+            match (parent, self.prepended) {
+                (None, false) => &["Remote"],
+                (None, true) => &["Added", "Remote"],
+                (Some(_), _) => &[],
+            }
+        }
+
+        fn parent(&self, _: &&'static str) -> Option<&'static str> {
+            None
+        }
+        fn label(&self, key: &&'static str) -> Cow<'_, str> {
+            Cow::Borrowed(key)
+        }
+        fn disabled(&self, _: &&'static str) -> bool {
+            false
+        }
+        fn kind(&self, key: &&'static str) -> Kind {
+            if *key == "Remote" {
+                Kind::Unloaded
+            } else {
+                Kind::Leaf
+            }
+        }
+    }
+
+    struct App {
+        files: Files,
+        sidebar: TreeState<&'static str>,
+        loads: usize,
+    }
+
+    fn tree() -> Tree<App, Files> {
+        Tree::new(
+            "sidebar",
+            lens!(App => files, sidebar),
+            RowHeight::fixed(20.0).unwrap(),
+        )
+        .on_load(|s: &mut App, request, tx| {
+            s.loads += 1;
+            assert!(tree().complete_load(
+                s,
+                request.id,
+                Err::<(), ()>(()),
+                |_, _, _| unreachable!(),
+                tx
+            ));
+        })
+    }
+
+    fn view(s: &App, cx: &mut Cx<App>) -> El {
+        tree().view(
+            s,
+            cx,
+            col().size(180.0, 100.0),
+            "Files",
+            LayoutDirection::LeftToRight,
+        )
+    }
+
+    #[test]
+    fn a_load_that_fails_before_its_loader_returns_says_only_that() {
+        let mut rt = Runtime::new(
+            App {
+                files: Files::default(),
+                sidebar: Pure::single(false).into(),
+                loads: 0,
+            },
+            view,
+            (300.0, 175.0),
+            Env::default(),
+        );
+        rt.poll = Some(|s: &mut App, now, tx: &mut Tx| tree().poll(s, now, tx));
+        rt.frame(1.0 / 60.0);
+        rt.update(|_, tx| tx.focus("sidebar", true));
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let mut link = AccessibilityLink::new();
+        link.activate();
+        assert!(link.service(&mut rt, "Files").is_some());
+        rt.key(KeyEvent::from(Key::Right));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.loads, 1);
+        assert!(
+            rt.accessibility_tree()
+                .nodes
+                .iter()
+                .all(|(_, node)| !node.is_busy())
+        );
+        let mut heard = Vec::new();
+        while let Some(update) = link.service(&mut rt, "Files") {
+            if let Some((_, status)) = update
+                .nodes
+                .iter()
+                .find(|(_, node)| node.role() == Role::Status && node.author_id().is_none())
+            {
+                heard.push(
+                    status
+                        .label()
+                        .unwrap_or("")
+                        .trim_end_matches('\u{200B}')
+                        .to_owned(),
+                );
+            }
+        }
+        assert_eq!(heard, ["Couldn't load Remote"]);
+    }
+
+    #[test]
+    fn the_active_row_stays_when_a_row_is_prepended_while_the_clock_holds() {
+        let mut rt = Runtime::new(
+            App {
+                files: Files::default(),
+                sidebar: Pure::single(false).into(),
+                loads: 0,
+            },
+            view,
+            (300.0, 175.0),
+            Env::default(),
+        );
+        rt.poll = Some(|s: &mut App, now, tx: &mut Tx| tree().poll(s, now, tx));
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.update(|_, tx| tx.focus("sidebar", true));
+        for _ in 0..3 {
+            rt.frame(0.0);
+        }
+        assert_eq!(active_label(&rt).as_deref(), Some("Remote"));
+        rt.update(|s, _| s.files.prepended = true);
+        for _ in 0..3 {
+            rt.frame(0.0);
+        }
+        let active = active_label(&rt);
+        assert_eq!(active.as_deref(), Some("Remote"));
+    }
+
+    fn active_label(rt: &Runtime<App>) -> Option<String> {
+        let update = rt.accessibility_tree();
+        let (_, host) = update
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::Tree)
+            .unwrap();
+        let active = host.active_descendant();
+        update
+            .nodes
+            .iter()
+            .find(|(id, _)| Some(*id) == active)
+            .and_then(|(_, node)| node.label())
+            .map(str::to_owned)
+    }
+}
+
+/// A loader that fails at once and changes the selection before it returns.
+mod a_loader_that_selects_at_once {
+    use std::borrow::Cow;
+
+    use rune::accesskit::Role;
+    use rune::{AccessibilityLink, Cx, El, Env, Key, KeyEvent, Runtime, col};
+    use rune_ui_behaviors::ui_behaviors::overlay::Overlays;
+    use rune_ui_behaviors::{Layer, RowHeight, Tree, TreeState, lens, window};
+    use ui_behaviors::tree::{Input, Kind, Outline};
+    use ui_behaviors::{LayoutDirection, Tree as Pure};
+
+    struct Files;
+
+    impl Outline for Files {
+        type Key = &'static str;
+
+        fn children(&self, parent: Option<&&'static str>) -> &[&'static str] {
+            if parent.is_none() {
+                &["Remote", "Local"]
+            } else {
+                &[]
+            }
+        }
+        fn parent(&self, _: &&'static str) -> Option<&'static str> {
+            None
+        }
+        fn label(&self, key: &&'static str) -> Cow<'_, str> {
+            Cow::Borrowed(key)
+        }
+        fn disabled(&self, _: &&'static str) -> bool {
+            false
+        }
+        fn kind(&self, key: &&'static str) -> Kind {
+            if *key == "Remote" {
+                Kind::Unloaded
+            } else {
+                Kind::Leaf
+            }
+        }
+    }
+
+    struct App {
+        overlays: Overlays,
+        files: Files,
+        tree: TreeState<&'static str>,
+        loads: usize,
+    }
+
+    const WINDOW: rune_ui_behaviors::Window<App> = window!(App => overlays);
+    const FRAME: f64 = 1.0 / 60.0;
+
+    fn tree() -> Tree<App, Files> {
+        Tree::new(
+            "sidebar",
+            lens!(App => files, tree),
+            RowHeight::fixed(20.).unwrap(),
+        )
+        .on_load(|s: &mut App, request, tx| {
+            s.loads += 1;
+            assert!(tree().complete_load(
+                s,
+                request.id,
+                Err::<(), ()>(()),
+                |_, _, _| unreachable!(),
+                tx
+            ));
+            // It keeps the folder selected and selects the local copy beside it.
+            assert!(tree().apply(s, Input::SetSelection(vec!["Remote", "Local"]), tx));
+        })
+    }
+
+    fn view(s: &App, cx: &mut Cx<App>) -> El {
+        let layer = Layer::new(WINDOW, s);
+        let content = tree().view(
+            s,
+            cx,
+            col().size(180., 100.),
+            "Files",
+            LayoutDirection::LeftToRight,
+        );
+        layer.mount(content).unwrap()
+    }
+
+    #[test]
+    fn the_last_count_read_is_the_selection_the_loader_left() {
+        let app = App {
+            overlays: Overlays::default(),
+            files: Files,
+            tree: Pure::multiple().into(),
+            loads: 0,
+        };
+        let mut rt = Runtime::new(app, view, (300., 175.), Env::default());
+        rt.poll = Some(|s, now, tx| {
+            WINDOW.poll_with(s, now, tx, &[&|s, now, tx| tree().poll(s, now, tx)])
+        });
+        rt.frame(FRAME);
+        rt.update(|_, tx| tx.focus("sidebar", true));
+        for _ in 0..3 {
+            rt.frame(FRAME);
+        }
+        let mut link = AccessibilityLink::new();
+        link.activate();
+        assert!(link.service(&mut rt, "Files").is_some());
+        rt.key(KeyEvent::from(Key::Enter));
+        rt.frame(FRAME);
+        assert_eq!(rt.state.loads, 1);
+        assert_eq!(rt.state.tree.tree().selected(&rt.state.files).len(), 2);
+
+        let mut words = Vec::new();
+        while let Some(update) = link.service(&mut rt, "Files") {
+            for (_, node) in update
+                .nodes
+                .iter()
+                .filter(|(_, n)| n.role() == Role::Status && n.author_id().is_none())
+            {
+                words.push(
+                    node.label()
+                        .unwrap_or("")
+                        .trim_end_matches('\u{200B}')
+                        .to_owned(),
+                );
+            }
+        }
+        let last_count = words
+            .iter()
+            .flat_map(|words| words.split(". "))
+            .filter(|said| said.ends_with(" selected"))
+            .last();
+        assert_eq!(last_count, Some("2 selected"));
+    }
+}

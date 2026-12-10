@@ -231,7 +231,7 @@ pub(crate) fn carry_plan(
     }
 }
 
-fn send_tab(tx: &mut Tx, direction: Direction) {
+pub(crate) fn send_tab(tx: &mut Tx, direction: Direction) {
     tx.send_key(KeyEvent {
         key: Key::Tab,
         mods: Mods {
@@ -278,13 +278,21 @@ pub(crate) fn carry_closed(tx: &mut Tx, closed: &[Closed]) {
 
 pub(crate) fn carry_polled(tx: &mut Tx, polled: Polled) -> bool {
     carry_closed(tx, &polled.closed);
+    let mut from_trigger = false;
     for movement in polled.moves {
         match movement {
+            // Rune routes a key sent from `poll` in the same frame, from where focus is before
+            // the focus asked here lands. So the Tab on from a trigger waits for the next poll
+            // (`Overlays::tab_asked`), with focus on the trigger.
+            FocusMove::Tab if from_trigger => tx.wake_at(tx.clock()),
             FocusMove::Tab => send_tab(tx, Direction::Forward),
             FocusMove::Trigger {
                 id: PopupId(trigger),
                 ring,
-            } => tx.focus(trigger, ring),
+            } => {
+                from_trigger = true;
+                tx.focus(trigger, ring);
+            }
             FocusMove::Surface { id, ring } => tx.focus(Keys::new(id.0).popup(), ring),
             FocusMove::HideRing => {
                 // Rune names an unkeyed element by its place among its siblings, which
@@ -375,6 +383,11 @@ pub(crate) fn flow_trigger_tab<S>(
         // leaves the wrap to the window's poll, which reads focus going straight from the
         // trigger to the end edge as Shift-Tab.
         return shift_tab(s, tx);
+    }
+    // It takes the Tab the window sends on from a hover card's trigger into its popup too, so
+    // that ask is spent here and drops no later Tab.
+    if crate::layer::is_plain_tab(ev) {
+        let _ = (window.write)(s).heard_tab(Some(id));
     }
     (window.write)(s).entering(id, tx.clock());
     tx.focus(keys.edge(Edge::Start), true);

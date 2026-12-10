@@ -955,7 +955,8 @@ fn an_option_reads_under_its_groups_heading(
     Ok(())
 }
 
-/// What the announcer last said: the text of Rune's own status node, which has no key.
+/// What the announcer says: the text of Rune's own status node, which has no key. Of what a frame
+/// says, the node holds the reading Rune reads first.
 fn said(tree: &Value) -> String {
     all(tree, |n| n["role"] == "status" && n.get("key").is_none())
         .first()

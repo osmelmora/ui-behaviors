@@ -21,6 +21,27 @@ pub struct Window<S> {
     pub(crate) write: for<'a> fn(&'a mut S) -> &'a mut Overlays,
 }
 
+/// A poll the library judged: its clock, and the commits Rune had started by then
+/// ([`rune::commit_generation`]).
+pub(crate) type Judged = (f64, u64);
+
+pub(crate) fn judged(now: f64) -> Judged {
+    (now, rune::commit_generation())
+}
+
+/// Whether a poll at `now` is one Rune runs again in the frame of `last`, the last poll judged.
+/// Rune polls again after a frame's handlers, at the frame's clock, before the commit that lands
+/// the focus they asked for and the rows they changed: judged, such a poll sees focus where it
+/// was and counts the frame twice. A poll at `last`'s clock is one when Rune started no commit
+/// since, and in a frame with input even when it did, since Rune commits at a key before the
+/// key's handlers run. A host that holds its clock across frames has a frame judged once a
+/// commit and no input came between.
+pub(crate) fn follows_up(last: Option<Judged>, now: f64, tx: &Tx) -> bool {
+    last.is_some_and(|(clock, commits)| {
+        clock == now && (commits == rune::commit_generation() || tx.input_waiting())
+    })
+}
+
 /// A poll of the app's or of another widget's, as Rune's `poll` hook takes it: the state, the
 /// clock and a [`Tx`], returning whether state changed. See [`Window::poll_with`].
 pub type Poll<S> = dyn Fn(&mut S, f64, &mut Tx) -> bool;
@@ -65,24 +86,60 @@ impl<S: 'static> Window<S> {
     /// timer asks for runs no poll, but its inputs carry that timer's poll's clock, so it counts
     /// as polled. One case goes unseen: while a modal is open Rune sends the root no pointer moves, so only
     /// inputs the library's own widgets take are checked.
+    ///
+    /// Rune runs `poll` again after a frame's handlers, at the frame's clock, before the focus
+    /// they asked for lands, and the window judges only the poll that starts a frame. A host that
+    /// holds its clock across frames, as `Runtime::frame(0.0)` does, has each frame judged that
+    /// comes after a commit. A frame with the user's input at that held clock is judged a frame
+    /// late, and its inputs count as polled.
     pub fn poll(self, s: &mut S, now: f64, tx: &mut Tx) -> bool {
+        self.starts_frame(s, now, tx) && self.judge(s, now, tx)
+    }
+
+    fn judge(self, s: &mut S, now: f64, tx: &mut Tx) -> bool {
+        let tab_owed = (self.read)(s).tab_asked();
         let ring = tx.focus_visible();
         let at = keys::focus_at(tx.focused());
         // Rune says whether focus is anywhere in a popup's surface, keyed or not.
         let in_surface = |id: PopupId| tx.focus_within(&Keys::new(id.0).popup());
         let polled = (self.write)(s).poll_within(now, at, ring, in_surface);
-        popup::carry_polled(tx, polled)
+        let changed = popup::carry_polled(tx, polled);
+        if tab_owed {
+            popup::send_tab(tx, ui_behaviors::Direction::Forward);
+        }
+        changed
     }
 
     /// [`Window::poll`], then every poll in `others`, each run whatever the ones before it
     /// returned. Returns whether any of them changed state. For an app's `rt.poll`:
     /// `WINDOW.poll_with(s, now, tx, &[&|s, now, tx| list().poll(s, now, tx)])`.
+    ///
+    /// `others` run only in the polls the window judges. When Rune commits between two polls at
+    /// one clock, as when the window gains focus before its first commit or a handler drives
+    /// another `Runtime` on the same thread, the window judges both, since that commit landed
+    /// what the second one sees, and `others` run twice in that frame, as the app's `poll` does.
     pub fn poll_with(self, s: &mut S, now: f64, tx: &mut Tx, others: &[&Poll<S>]) -> bool {
-        let mut changed = self.poll(s, now, tx);
+        // The widgets' polls settle what the window's poll closed, so they skip the polls
+        // it skips.
+        if !self.starts_frame(s, now, tx) {
+            return false;
+        }
+        let mut changed = self.judge(s, now, tx);
         for other in others {
             changed |= other(s, now, tx);
         }
         changed
+    }
+
+    /// Whether the library's polls judge a poll at `now`: whether it isn't one Rune runs again
+    /// in the frame of the last one they judged ([`follows_up`]).
+    fn starts_frame(self, s: &mut S, now: f64, tx: &Tx) -> bool {
+        let mark = (self.write)(s).poll_mark();
+        if follows_up(*mark, now, tx) {
+            return false;
+        }
+        *mark = Some(judged(now));
+        true
     }
 
     /// For the app's `rt.on_key`, the only key handler Rune runs when nothing is focused:
@@ -217,9 +274,9 @@ pub(crate) fn ticker<S: 'static>(
 
 pub(crate) const WINDOW_FILLING_ROOT: &str = "ui-behaviors/root";
 
-/// Asks for the next frame whenever focus reaches or leaves `element`. Rune runs `poll` at the
-/// start of a frame, before the frame's input, and a frame whose input moves focus asks for no
-/// other. The focus rules in [`Window::poll`] and a widget's own poll would then wait for the
+/// Asks for the next frame whenever focus reaches or leaves `element`. The library's polls run
+/// once a frame, at its start, before the frame's input ([`Window::poll`]), and a frame whose
+/// input moves focus asks for no other. The focus rules in [`Window::poll`] and a widget's own poll would then wait for the
 /// next input. So what they watch asks: a trigger, a popover's surface, an edge stop, a
 /// combobox's field.
 pub(crate) fn polls_when_focus_moves(element: El) -> El {

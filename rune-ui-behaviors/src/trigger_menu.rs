@@ -117,7 +117,7 @@ pub struct TriggerMenuParts {
 /// accepts an item's last argument. That argument's label is written before the app hears the
 /// choice, so it is a step of its own before the choice's write, unless it is the text already
 /// typed. Each edit the app makes in [`TriggerMenu::on_select`] is a step of its own too. Rune
-/// `272a23c` has no way to join writes into one history entry across the app's callback.
+/// `beb1ab7` has no way to join writes into one history entry across the app's callback.
 ///
 /// # Roles
 ///
@@ -598,7 +598,7 @@ where
                     tx.live_only();
                 }
             })
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 let within = on_press.level(s);
                 let _ = on_press.run(s, tx, within, Input::Press(pressed.clone()));
             })

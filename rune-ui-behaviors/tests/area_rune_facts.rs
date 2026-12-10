@@ -17,7 +17,8 @@ struct Rig {
     modal_on_move: bool,
     modal: bool,
     views: Cell<u64>,
-    drags: Vec<String>,
+    /// Each pad drag event's phase, whether it was cancelled, and its window point.
+    phases: Vec<(Phase, bool, [f32; 2])>,
     /// Each pad drag event and thumb blur, with the clock and the views run before it.
     events: Vec<(String, f64, u64)>,
 }
@@ -73,7 +74,7 @@ fn view(s: &Rig, _: &mut Cx<Rig>) -> El {
             .on_drag(|s: &mut Rig, d: &mut Drag, tx: &mut Tx| {
                 s.log.push(format!("pad {}", phase(d)));
                 s.samples.push((d.window_point(), tx.clock()));
-                s.drags.push(format!("{d:?} at {}", tx.clock()));
+                s.phases.push((d.phase, d.cancelled(), d.window_point()));
                 let event = format!("pad {}", phase(d));
                 s.events.push((event, tx.clock(), s.views.get()));
                 if s.grab && d.phase == Phase::Down {
@@ -228,7 +229,7 @@ fn a_held_surface_that_drops_on_drag_hears_one_cancelled_up_and_nothing_after() 
 }
 
 #[test]
-fn a_touch_on_a_held_mouse_drag_moves_that_drag_to_the_touch_then_presses_there_in_one_frame() {
+fn a_touch_on_a_held_mouse_drag_cancels_that_drag_then_presses_there_in_one_frame() {
     let mut rt = run(Rig {
         pad_drags: true,
         ..Rig::default()
@@ -240,16 +241,27 @@ fn a_touch_on_a_held_mouse_drag_moves_that_drag_to_the_touch_then_presses_there_
     rt.frame(FRAME);
     assert_eq!(
         take(&mut rt),
-        ["pad Down", "pad Move", "pad Move", "pad Down"]
+        ["pad Down", "pad Move", "pad Up cancelled", "pad Down"]
     );
     let samples = &rt.state.samples;
-    assert_eq!(samples[2], samples[3]);
+    assert_eq!(
+        samples[2], samples[3],
+        "the cancel comes at the touch's point"
+    );
     assert_eq!(samples[3].0, [80.0, 120.0]);
     assert_ne!(samples[1].1, samples[2].1);
 }
 
+/// Each drag event's phase, whether it was cancelled, and its window point.
+fn events(drags: &[(Phase, bool, [f32; 2])]) -> Vec<String> {
+    drags
+        .iter()
+        .map(|(phase, cancelled, at)| format!("{phase:?} {cancelled} {at:?}"))
+        .collect()
+}
+
 #[test]
-fn a_second_mouse_press_with_no_release_between_reaches_a_drag_as_a_touch_on_it_does() {
+fn a_second_mouse_press_with_no_release_between_cancels_a_drag_as_a_touch_on_it_does() {
     let heard = [false, true].map(|touch| {
         let mut rt = run(Rig {
             pad_drags: true,
@@ -258,7 +270,7 @@ fn a_second_mouse_press_with_no_release_between_reaches_a_drag_as_a_touch_on_it_
         rt.pointer_down(200.0, 100.0);
         rt.pointer_move(210.0, 100.0);
         rt.frame(FRAME);
-        rt.state.drags.clear();
+        rt.state.phases.clear();
         match touch {
             true => rt.touch(1, TouchPhase::Started, 80.0, 120.0, 1.0),
             false => {
@@ -267,10 +279,18 @@ fn a_second_mouse_press_with_no_release_between_reaches_a_drag_as_a_touch_on_it_
             }
         }
         rt.frame(FRAME);
-        std::mem::take(&mut rt.state.drags)
+        events(&std::mem::take(&mut rt.state.phases))
     });
-    assert_eq!(heard[0].len(), 2);
-    assert_eq!(heard[0], heard[1]);
+    assert_eq!(
+        heard[0],
+        [
+            "Move false [80.0, 120.0]",
+            "Up true [80.0, 120.0]",
+            "Down false [80.0, 120.0]"
+        ],
+        "the mouse moves the drag, which then ends as under a touch"
+    );
+    assert_eq!(heard[0][1..], heard[1]);
 }
 
 fn names(rt: &Runtime<Rig>) -> Vec<&str> {
@@ -282,7 +302,7 @@ fn names(rt: &Runtime<Rig>) -> Vec<&str> {
 }
 
 #[test]
-fn a_press_elsewhere_blurs_focus_in_the_frame_rune_moves_a_drag_to_it_with_no_view_between() {
+fn a_touch_elsewhere_cancels_a_drag_in_its_frame_and_takes_focus_at_its_lift_after_a_view() {
     let mut rt = run(Rig {
         pad_drags: true,
         grab: true,
@@ -298,9 +318,13 @@ fn a_press_elsewhere_blurs_focus_in_the_frame_rune_moves_a_drag_to_it_with_no_vi
     rt.touch(1, TouchPhase::Started, x, y, 1.0);
     rt.frame(FRAME);
     rt.frame(FRAME);
-    assert_eq!(names(&rt), ["pad Move", "thumb blur"]);
-    let [moved, blurred] = [0, 1].map(|i| &rt.state.events[i]);
-    assert_eq!((moved.1, moved.2), (blurred.1, blurred.2));
+    assert_eq!(names(&rt), ["pad Up cancelled"]);
+    assert_eq!(focused(&rt), "thumb");
+    rt.touch(1, TouchPhase::Ended, x, y, 1.05);
+    rt.frame(FRAME);
+    assert_eq!(names(&rt), ["pad Up cancelled", "thumb blur"]);
+    let [cancelled, blurred] = [0, 1].map(|i| &rt.state.events[i]);
+    assert!(cancelled.1 < blurred.1 && cancelled.2 < blurred.2);
     assert_eq!(focused(&rt), "after");
 }
 

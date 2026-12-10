@@ -144,7 +144,7 @@ fn core_strip(s: &App) -> (El, Option<El>) {
             return el;
         }
         let name = tab.name.clone();
-        el.on_press_tx(move |s: &mut App, tx: &mut Tx| {
+        el.on_press(move |s: &mut App, tx: &mut Tx| {
             if tabs().select(s, name.clone(), tx) {
                 s.changes += 1;
             }
@@ -194,7 +194,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .role("button")
         .label("Go to the last tab")
         .size(60.0, 24.0)
-        .on_press_tx(|s: &mut App, tx: &mut Tx| {
+        .on_press(|s: &mut App, tx: &mut Tx| {
             let last = s.tabs.last().map(|t| t.name.clone()).unwrap_or_default();
             tabs().select(s, last, tx);
         });

@@ -47,7 +47,7 @@ fn radio(s: &Radios, i: usize) -> El {
         .focusable(true)
         .focus_selected(s.selected == i)
         .on_key(|_: &mut Radios, _: &KeyEvent, _: &mut Tx| false)
-        .on_press_tx(move |s: &mut Radios, tx: &mut Tx| {
+        .on_press(move |s: &mut Radios, tx: &mut Tx| {
             s.presses.push(name.into());
             s.by_keys.push(tx.by_keys());
         });

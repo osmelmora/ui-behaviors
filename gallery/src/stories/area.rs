@@ -239,7 +239,7 @@ fn view(s: &AreaStory, cx: &mut Cx<AreaStory>) -> El {
         .role("button")
         .label("Lock")
         .checked(locked)
-        .on_press_tx(|s: &mut AreaStory, tx: &mut Tx| {
+        .on_press(|s: &mut AreaStory, tx: &mut Tx| {
             let locked = s.area.model().disabled();
             area(s.config).set_disabled(s, !locked, tx);
         });
@@ -247,7 +247,7 @@ fn view(s: &AreaStory, cx: &mut Cx<AreaStory>) -> El {
         .key("reset")
         .role("button")
         .label("Reset")
-        .on_press_tx(|s: &mut AreaStory, tx: &mut Tx| {
+        .on_press(|s: &mut AreaStory, tx: &mut Tx| {
             let (x, y) = s.config.start;
             area(s.config).set(s, Point::new(x, y), tx);
         });

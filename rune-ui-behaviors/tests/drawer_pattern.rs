@@ -81,7 +81,7 @@ fn content(s: &App, inner: &mut Layer<App>) -> El {
         .child(button("submit", "Submit"))
         .child(button("lock", "Lock").on_press(|s: &mut App| s.locked = !s.locked))
         .child(
-            button("cancel", "Cancel").on_press_tx(|s: &mut App, tx: &mut Tx| {
+            button("cancel", "Cancel").on_press(|s: &mut App, tx: &mut Tx| {
                 wiring().dispatch(s, Input::Close(CloseReason::Programmatic), tx)
             }),
         )

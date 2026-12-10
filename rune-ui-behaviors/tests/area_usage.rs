@@ -570,8 +570,6 @@ fn a_touch_on_the_area_takes_the_pointer_from_a_mouse_drag_which_commits_where_t
         [
             change(50.0, 50.0, Reason::TrackPress),
             change(70.0, 80.0, Reason::Drag),
-            change(30.0, 20.0, Reason::Drag),
-            change(70.0, 80.0, Reason::Drag),
             change(30.0, 20.0, Reason::TrackPress),
             change(40.0, 30.0, Reason::Drag),
         ]
@@ -586,7 +584,7 @@ fn a_touch_on_the_area_takes_the_pointer_from_a_mouse_drag_which_commits_where_t
 }
 
 #[test]
-fn a_second_mouse_press_with_no_release_where_the_mouse_moved_in_its_frame_puts_the_move_back() {
+fn a_second_mouse_press_with_no_release_where_the_mouse_moved_in_its_frame_keeps_the_move() {
     let mut rt = run(Setup::Mix);
     press_at(&mut rt, 0.5, 0.5);
     let (x, y) = at(&rt, 0.7, 0.2);
@@ -599,14 +597,12 @@ fn a_second_mouse_press_with_no_release_where_the_mouse_moved_in_its_frame_puts_
         [
             change(50.0, 50.0, Reason::TrackPress),
             change(70.0, 80.0, Reason::Drag),
-            change(50.0, 50.0, Reason::Drag),
-            change(70.0, 80.0, Reason::TrackPress),
         ]
     );
     assert_eq!(
         rt.state.commits,
         [
-            change(50.0, 50.0, Reason::Drag),
+            change(70.0, 80.0, Reason::Drag),
             change(70.0, 80.0, Reason::TrackPress)
         ]
     );
@@ -652,8 +648,6 @@ fn a_touch_on_another_control_ends_a_mouse_drag_where_the_mouse_left_it() {
         rt.state.changes,
         [
             change(50.0, 50.0, Reason::TrackPress),
-            change(70.0, 80.0, Reason::Drag),
-            change(0.0, 0.0, Reason::Drag),
             change(70.0, 80.0, Reason::Drag),
         ]
     );

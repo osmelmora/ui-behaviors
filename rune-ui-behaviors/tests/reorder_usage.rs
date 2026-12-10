@@ -3,7 +3,9 @@ mod common;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use common::drive::{FRAME, center, focus, focused, node, plain, rect, space, states};
+use common::drive::{
+    FRAME, center, focus, focused, listening, node, plain, read_out, rect, space, states,
+};
 use rune::accesskit::Action;
 use rune::{Cx, El, Env, Key, KeyEvent, Runtime, Tx, col, el, row, text};
 use rune_ui_behaviors::{Reorder, ReorderState, lens};
@@ -517,6 +519,7 @@ fn a_press_a_move_and_a_release_in_one_frame_drop_the_item_under_the_pointer() {
     let (x, y) = center(&rt, "tasks/handle/a");
     let (_, c) = center(&rt, "tasks/row/c");
     let past_c = c + ITEM_HEIGHT / 4.0;
+    let mut link = listening(&mut rt);
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.pointer_move(x, past_c);
@@ -524,7 +527,10 @@ fn a_press_a_move_and_a_release_in_one_frame_drop_the_item_under_the_pointer() {
     tick(&mut rt);
     let dropped = vec!["b", "c", "a", "d", "e", "f"];
     assert_eq!(rt.state.heard, [(dropped, Reason::Drag)]);
-    assert_eq!(said(&rt), "Dropped a at position 3 of 6.");
+    // Rune reads every announcement in turn: the move's words, then the drop's. Rune `272a23c`
+    // read only the last in a frame.
+    let heard = ["a, position 3 of 6.", "Dropped a at position 3 of 6."];
+    assert_eq!(read_out(&mut rt, &mut link), heard);
 }
 
 fn drag_along(rt: &mut Runtime<App>, one_frame: bool, path: &[(f32, f32)]) {

@@ -142,20 +142,9 @@ type OnCommit<S> = Rc<dyn Fn(&mut S, Change, &mut Tx)>;
 /// - Escape, a window blur, a modal opening and the surface leaving the view end a drag and commit
 ///   it. Vercel's drag keeps going through Escape and a window blur.
 /// - A touch takes the pointer from a mouse drag still open, as Rune hands it to the touch. Rune
-///   first moves the mouse drag to where the touch lands, in the frame of the touch's press, and
-///   sends the mouse drag nothing more. So a press on the area at the window point and in the
-///   frame of the drag's last move puts that move back: [`Area::on_change`] hears the value from
-///   before it, with [`Reason::Drag`], the mouse drag commits there, and the touch's press then
-///   jumps the value under the touch. When the touch lands elsewhere and focus leaves the thumb in
-///   that frame, the move goes back the same way and the mouse drag commits where the mouse left
-///   it. A press elsewhere that keeps focus where it is leaves the mouse drag open at the move
-///   until the next press on the area commits it. Vercel refuses the touch and keeps the mouse
-///   drag to its release.
-/// - A second mouse press with no release between, as Rune sends for a mouse whose release it
-///   lost, where the mouse moved in the same frame, puts that move back too, since Rune hands the
-///   adapter the same move and press as for a touch that takes over. So the drag commits where the
-///   mouse was before the move, and the press then jumps the value to where the mouse is. Vercel's
-///   drag keeps each move it took.
+///   cancels the mouse drag in the frame of the touch's press, so the mouse drag commits where the
+///   mouse left it, and a touch on the area then jumps the value under the touch. Vercel refuses
+///   the touch and keeps the mouse drag to its release.
 /// - Assistive technology's Increment and Decrement step x. Vercel's area has no handler of its
 ///   own for them.
 pub struct Area<S> {
@@ -224,8 +213,8 @@ struct Capture {
     moved: Option<Moved>,
 }
 
-/// The capture's last move. Rune moves a drag still open to where a press elsewhere lands, in
-/// that press's frame, and sends the drag nothing more.
+/// The capture's last move. Rune `272a23c` moved a drag still open to where a press elsewhere
+/// lands, in that press's frame, and sent the drag nothing more.
 #[derive(Clone, Copy, Debug)]
 struct Moved {
     /// The pointer's place in the window.
@@ -292,12 +281,6 @@ impl<S: 'static> Area<S> {
     /// Called with each change a user makes, live, and with [`Area::set`]'s. The app sets the
     /// value and returns `true`, or keeps it and returns `false`, as vercel's `set`. Without it,
     /// nothing changes.
-    ///
-    /// When a touch takes the pointer from a mouse drag, on the area or elsewhere, it hears the
-    /// point Rune moved the drag to and then the value from before that move, with
-    /// [`Reason::Drag`], in one frame, as it does for a second mouse press with no release between
-    /// where the mouse moved in that frame. Rune draws no frame between the two, and no commit
-    /// carries the first unless the app refuses the second.
     pub fn on_change(
         mut self,
         callback: impl Fn(&mut S, Change, &mut Tx) -> bool + 'static,
@@ -571,10 +554,11 @@ impl<S: 'static> Wiring<S> {
     }
 
     /// Rune runs a frame's pointer handlers with no view between them. So focus leaving the
-    /// thumb in the frame of the capture's last move, with no view since, is the press elsewhere
-    /// that Rune moved the drag to, and the move goes back and the drag ends there. A modal the
-    /// app opens from the move's change takes focus after the view that draws it, and Rune
-    /// cancels the drag in the next frame.
+    /// thumb in the frame of the capture's last move, with no view since, was the press elsewhere
+    /// that Rune `272a23c` moved the drag to, and the move goes back and the drag ends there. Rune
+    /// now cancels the drag before that press, so the capture is gone by then. A modal the app
+    /// opens from the move's change takes focus after the view that draws it, and Rune cancels the
+    /// drag in the next frame.
     fn blur(&self, s: &mut S, tx: &mut Tx) {
         let clock = tx.clock();
         let (_, state) = (self.lens.split)(s);
@@ -594,9 +578,10 @@ impl<S: 'static> Wiring<S> {
         }
     }
 
-    /// Rune moves a mouse drag still open to where a touch lands, then hands the touch's press to
-    /// the element under it, in one frame at one window point. A second mouse press with no
-    /// release between, where the mouse moved in that frame, reaches the adapter the same way.
+    /// Rune `272a23c` moved a mouse drag still open to where a touch lands, then handed the
+    /// touch's press to the element under it, in one frame at one window point, and a second
+    /// mouse press with no release between the same way. Rune now cancels the drag before the
+    /// press, so the capture is gone by then.
     fn put_back_a_takeover_move(&self, s: &mut S, at: [f32; 2], tx: &mut Tx) {
         let clock = tx.clock();
         let moved = (self.lens.read)(s).1.capture.and_then(|c| c.moved);

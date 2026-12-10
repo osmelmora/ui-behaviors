@@ -359,6 +359,8 @@ mod text {
         assert_eq!(rt.state.changes.len(), before + 2, "undo is a change");
     }
 
+    /// Their edits run together, and the poll Rune runs again in that frame, after them, sees
+    /// all of them. Rune `272a23c` ran no second poll.
     #[test]
     fn keys_queued_for_one_frame_all_run_after_that_frames_poll() {
         static POLLS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -377,7 +379,7 @@ mod text {
         });
         rt.frame(FRAME);
         rt.frame(FRAME);
-        assert_eq!(*POLLS.lock().unwrap(), ["", "ab"]);
+        assert_eq!(*POLLS.lock().unwrap(), ["", "ab", "ab"]);
     }
 }
 
@@ -861,6 +863,8 @@ mod announce {
         assert_eq!(announced(&rt), [("2 results".to_owned(), polite)]);
     }
 
+    /// The poll Rune runs again in the key's frame, after its handler, announces into that
+    /// frame's tree. Rune `272a23c` ran no second poll: the next frame's poll announced it.
     #[test]
     fn announce_from_the_poll_is_in_that_frames_tree() {
         let mut rt = Runtime::new(S::default(), view, (400.0, 300.0), Env::default());
@@ -873,8 +877,6 @@ mod announce {
         });
         focus(&mut rt, "cb");
         typed(&mut rt, "a");
-        assert_eq!(announced(&rt)[0].0, "", "the poll ran before the key");
-        rt.frame(FRAME);
         assert_eq!(announced(&rt)[0].0, "1 result");
     }
 }
@@ -1233,7 +1235,7 @@ mod press_origin {
                 s.heard.push(("move", tx.clock()));
                 tx.live_only();
             })
-            .on_press_tx(|s: &mut S, tx: &mut Tx| {
+            .on_press(|s: &mut S, tx: &mut Tx| {
                 s.heard.push(("press", tx.clock()));
                 s.open = !s.open;
             });
@@ -1284,8 +1286,11 @@ mod press_origin {
         );
     }
 
+    /// A tap runs the press alone, as assistive technology's does, so no pointer move tells
+    /// the two apart. Rune `272a23c` ran the wrapper's pointer move first, as for a mouse; Rune
+    /// `604b9023f` sends a touch tap no hover move.
     #[test]
-    fn a_tap_on_the_padding_runs_the_wrappers_pointer_move_first_in_its_frame() {
+    fn a_tap_on_the_padding_runs_the_press_with_no_pointer_move_in_its_frame() {
         let mut rt = runtime();
         let (x, y) = padding(&rt);
         rt.touch(1, TouchPhase::Started, x, y, 0.0);
@@ -1294,7 +1299,8 @@ mod press_origin {
         rt.touch(1, TouchPhase::Ended, x, y, 0.05);
         rt.frame(FRAME);
         let heard = heard_since(&mut rt);
-        assert_eq!(heard, [("move", heard[1].1), ("press", heard[1].1)]);
+        assert_eq!(heard.len(), 1, "{heard:?}");
+        assert_eq!(heard[0].0, "press");
     }
 
     #[test]
@@ -1450,7 +1456,7 @@ mod ime {
 
 mod clear {
     use super::*;
-    use rune::{Cx, El, Env, TextEdit, TextStyle, el, row, text_input};
+    use rune::{Cx, El, Env, TextEdit, TextStyle, Tx, el, row, text_input};
 
     #[derive(Default)]
     struct S {
@@ -1473,7 +1479,7 @@ mod clear {
             .label("Clear")
             .size(20.0, 24.0)
             .preserve_focus_on_press(true)
-            .on_press_tx(|s: &mut S, tx| {
+            .on_press(|s: &mut S, tx: &mut Tx| {
                 s.focused_at_press = tx.focused().map(str::to_owned);
                 s.q.clear();
             });
@@ -1657,7 +1663,8 @@ mod settlement {
         open_by_typing(&mut rt);
         rt.window_focus(false);
         let frames = frames_until_settled(&mut rt);
-        assert_eq!(frames, 2, "the blur's frame, then the poll");
+        // Rune commits the blur's handler at the key loss the blur queues, then polls again.
+        assert_eq!(frames, 1, "the poll after the blur, in its frame");
         assert!(!rt.state.overlays.is_open(ID));
         assert_eq!(rt.state.q.text, "Apple");
         assert_eq!(
@@ -1707,7 +1714,7 @@ mod settlement {
         rt.finish_composition();
         rt.window_focus(false);
         let frames = frames_until_settled(&mut rt);
-        assert_eq!(frames, 2);
+        assert_eq!(frames, 1, "the poll after the blur, in its frame");
         assert_eq!(rt.state.q.text, "Apple");
         assert_eq!(
             rt.state.opens, 0,
@@ -1733,8 +1740,9 @@ mod settlement {
     }
 }
 
+/// Rune `272a23c` left busy out of the JSON.
 #[test]
-fn a_busy_listbox_reads_busy_in_accesskit_but_not_in_the_json() {
+fn a_busy_listbox_reads_busy_in_accesskit_and_in_the_json() {
     use rune::{Cx, El, Env, col, text};
 
     fn view(busy: &bool, _: &mut Cx<bool>) -> El {
@@ -1756,7 +1764,7 @@ fn a_busy_listbox_reads_busy_in_accesskit_but_not_in_the_json() {
     rt.frame(0.0);
     assert_eq!(busy(&rt), [true]);
     let list = node(&rt, "list");
-    assert!(!list.to_string().contains("busy"), "{list}");
+    assert!(list.to_string().contains("busy"), "{list}");
     rt.update(|busy, _| *busy = false);
     rt.frame(FRAME);
     assert_eq!(busy(&rt), [false]);

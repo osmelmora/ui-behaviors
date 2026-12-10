@@ -115,12 +115,12 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .role("button")
                 .label("Succeed")
                 .size(20.0, 10.0)
-                .on_press_tx(|s: &mut App, tx: &mut Tx| end_load(s, true, tx)),
+                .on_press(|s: &mut App, tx: &mut Tx| end_load(s, true, tx)),
             el().key("fail")
                 .role("button")
                 .label("Fail")
                 .size(20.0, 10.0)
-                .on_press_tx(|s: &mut App, tx: &mut Tx| end_load(s, false, tx)),
+                .on_press(|s: &mut App, tx: &mut Tx| end_load(s, false, tx)),
             el().key("unload")
                 .role("button")
                 .label("Unload")
@@ -136,7 +136,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .role("button")
                 .label("Collapse")
                 .size(20.0, 10.0)
-                .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                .on_press(|s: &mut App, tx: &mut Tx| {
                     sidebar().apply(s, Input::Collapse("Vegetables".into()), tx);
                 }),
         ])

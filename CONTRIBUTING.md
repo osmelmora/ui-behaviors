@@ -6,7 +6,7 @@ This guide covers setting up a checkout, what each check proves, and how a chang
 
 - **Rust through rustup.** `rust-toolchain.toml` pins Rust 1.99.1 with rustfmt, clippy and the
   `wasm32-unknown-unknown` target for the gallery's web build, and `rustup toolchain install` in
-  the checkout installs it. `scripts/msrv.sh` also installs Rust 1.88 and 1.95, the oldest each
+  the checkout installs it. `scripts/msrv.sh` also installs Rust 1.88 and 1.98, the oldest each
   crate names.
 - **mise** for the other tools. [mise](https://mise.jdx.dev) installs them at the versions
   `mise.toml` pins: hk, release-plz, cargo-semver-checks, cargo-deny, actionlint, ShellCheck and
@@ -64,7 +64,7 @@ Times are wall-clock times on an Apple M3 Pro, with nothing changed since the la
 | `mise run check` | Everything a change must pass, in order: `mise run lint`, clippy with `-D warnings` (with the gallery's window on macOS), every test and doctest, the doc gate, `mise run msrv` and the consumer app. CI runs it on Linux arm64. | About 3 min after a change, mostly the tests. |
 | `mise run lint` | What needs no build: the licence copies (`scripts/license.sh`), `cargo fmt --check`, actionlint on the workflows and ShellCheck on every tracked script. | 2 s |
 | `mise run deny` | Every crate in `Cargo.lock` against `deny.toml`: its licence, its source and known vulnerabilities. | 1 s |
-| `mise run msrv` | `ui-behaviors` on Rust 1.88 and `rune-ui-behaviors` on 1.95, the `rust-version` each names. | 3 s |
+| `mise run msrv` | `ui-behaviors` on Rust 1.88 and `rune-ui-behaviors` on 1.98, the `rust-version` each names. | 3 s |
 | `scripts/consumer.sh` | `examples/consumer`, an app in a workspace of its own: rustfmt, clippy and its tests. One runs the WAI-ARIA tabs check on its tabs, and one holds the README's Rune revision and patches to the workspace's. | Under a minute |
 | `cargo gallery` | Opens the gallery on macOS. | |
 | `mise run gallery-web` | Builds the gallery for the web into `out/gallery-web` with Rune's `scripts/web-build.sh`, in release. `mise run gallery-serve` serves it on localhost. | About 1.5 min with an empty target folder, 30 s after a change to the gallery. |

@@ -529,13 +529,15 @@ fn standup_at_its_start(rt: &Runtime<App>) -> bool {
 }
 
 #[test]
-fn a_touch_on_a_span_or_a_track_cancels_a_mouse_drag_and_says_so() {
-    for on in ["a span", "a track"] {
+fn a_touch_anywhere_cancels_a_mouse_drag_and_says_so() {
+    for on in ["a span", "a track", "a focusable element", "off the board"] {
         let mut rt = run(Setup::Rooms);
         press_standup_and_drag(&mut rt);
         let (x, y) = match on {
             "a span" => center(&rt, "rooms/row/review"),
-            _ => (250.0, 30.0),
+            "a track" => (250.0, 30.0),
+            "a focusable element" => center(&rt, "after"),
+            _ => (600.0, 300.0),
         };
         touch_and_lift(&mut rt, (x, y));
         rt.pointer_up(x, y);
@@ -550,56 +552,6 @@ fn a_touch_on_a_span_or_a_track_cancels_a_mouse_drag_and_says_so() {
         let later = hours("Atlas", "10:00", "11:30");
         assert_eq!(held(&rt, "standup"), later, "{on}");
     }
-}
-
-#[test]
-fn a_touch_on_a_focusable_element_leaves_a_mouse_drag_drawn_and_open_until_it_ends() {
-    for ends in ["Escape on a span", "a press on a track", "cancel from code"] {
-        let mut rt = run(Setup::Rooms);
-        let (x, y) = press_standup_and_drag(&mut rt);
-        let after = center(&rt, "after");
-        touch_and_lift(&mut rt, after);
-        assert!(!rt.pressing());
-        assert!(rt.state.spans.drag_id().is_some(), "{ends}");
-        let drawn = rect(&rt, "rooms/row/standup");
-        let birch = track_rect(&rt, "Birch");
-        assert_eq!(drawn, [birch[0], birch[1], 90.0, 40.0], "{ends}");
-        rt.pointer_move(x, y);
-        for _ in 0..8 {
-            rt.frame(FRAME);
-            assert_eq!(rect(&rt, "rooms/row/standup"), drawn, "{ends}");
-        }
-        focus(&mut rt, "rooms/row/standup");
-        plain(&mut rt, Key::Right);
-        assert!(rt.state.heard.is_empty(), "{ends}");
-        assert_eq!(said(&rt).0, "", "{ends}");
-        match ends {
-            "Escape on a span" => plain(&mut rt, Key::Escape),
-            "a press on a track" => {
-                pressed_at(&mut rt, 400.0, 30.0);
-            }
-            _ => rt.update(|s: &mut App, tx| spans(Setup::Rooms).cancel(s, tx)),
-        }
-        rt.frame(FRAME);
-        assert_eq!(rt.state.spans.drag_id(), None, "{ends}");
-        assert!(standup_at_its_start(&rt), "{ends}");
-        let put_back = politely("Put back Standup, Atlas, 9:30 to 11:00.");
-        assert_eq!(said(&rt), put_back, "{ends}");
-        focus(&mut rt, "rooms/row/standup");
-        plain(&mut rt, Key::Right);
-        let later = hours("Atlas", "10:00", "11:30");
-        assert_eq!(held(&rt, "standup"), later, "{ends}");
-    }
-}
-
-#[test]
-fn a_touch_off_the_board_drags_a_mouse_s_span_and_its_lift_commits() {
-    let mut rt = run(Setup::Rooms);
-    press_standup_and_drag(&mut rt);
-    touch_and_lift(&mut rt, (600.0, 300.0));
-    assert_eq!(rt.state.spans.drag_id(), None);
-    assert_eq!(held(&rt, "standup"), hours("Birch", "15:30", "17:00"));
-    assert_eq!(said(&rt), politely("Standup, Birch, 15:30 to 17:00."));
 }
 
 fn with_look(setup: Setup, look: Look) -> Runtime<App> {

@@ -50,7 +50,7 @@ fn profile(inner: &Layer<App>, words: &'static str) -> El {
 
 fn profile_with_posts(inner: &Layer<App>, words: &'static str) -> El {
     let posts = button(&inner.key("posts"))
-        .on_press_tx(|s: &mut App, tx| card().open(s, "grace", tx))
+        .on_press(|s: &mut App, tx: &mut Tx| card().open(s, "grace", tx))
         .press_on_return();
     profile(inner, words).child(posts)
 }
@@ -106,7 +106,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(team)
         .child(el().size(10.0, 120.0))
         .child(el().key("away").size(120.0, 40.0))
-        .child(button("ada/page").on_press_tx(|s: &mut App, tx| card().open(s, "ada", tx)));
+        .child(button("ada/page").on_press(|s: &mut App, tx: &mut Tx| card().open(s, "ada", tx)));
     layer
         .mount(page)
         .unwrap_or_else(|error| text(error.to_string()).key("mount-error"))
@@ -938,9 +938,10 @@ fn a_tab_the_user_presses_after_the_app_cancels_the_tab_past_the_card_reaches_th
     }
     let mut rt = page_runtime(view);
     rt.poll = Some(|s: &mut App, now, tx: &mut Tx| {
-        // The poll that sends Tab on past the card's last stop.
-        let close = tx.focused() == Some("ada-end");
+        // The poll that asks for the Tab on past the card's last stop. Rune runs `poll` again
+        // later in a frame, with focus on that stop, and the window's poll skips it.
         let changed = WINDOW.poll(s, now, tx);
+        let close = s.overlays.tab_asked();
         if close {
             card().close(s, tx);
         }
@@ -965,4 +966,88 @@ fn a_tab_the_user_presses_after_the_app_cancels_the_tab_past_the_card_reaches_th
         "ada(ring)",
         "and the cancelled Tab moved nothing"
     );
+}
+
+/// The app takes every Tab on the card's start edge: the trigger's Tab reaches it once.
+mod tab_taken_on_the_start_edge {
+    use rune::{Cx, El, Env, Key, KeyEvent, Runtime, Transition, Tx, col, el, text};
+    use rune_ui_behaviors::ui_behaviors::overlay::Overlays;
+    use rune_ui_behaviors::{HoverCard, Layer, window};
+
+    #[derive(Default)]
+    struct App {
+        overlays: Overlays,
+        held_at_start: usize,
+    }
+
+    const WINDOW: rune_ui_behaviors::Window<App> = window!(App => overlays);
+    const FRAME: f64 = 1.0 / 60.0;
+
+    fn button(key: &str) -> El {
+        el().key(key.to_owned())
+            .label(key.to_owned())
+            .role("button")
+            .focusable(true)
+            .size(60.0, 24.0)
+    }
+
+    fn view(s: &App, cx: &mut Cx<App>) -> El {
+        let mut layer = Layer::new(WINDOW, s);
+        let ada = HoverCard::new("card", WINDOW)
+            .transition(Transition::none())
+            .surface(|_| col().size(130.0, 44.0))
+            .view(
+                s,
+                cx,
+                &mut layer,
+                "ada",
+                text("Ada").role("link").size(90.0, 24.0),
+                |_, _, inner| col().child(button(&inner.key("last"))),
+            );
+        let page = col()
+            .pl(120.0)
+            .gap(80.0)
+            .child(button("before"))
+            .child(ada)
+            .child(button("after"));
+        col().child(layer.mount(page).unwrap()).on_key_preview(
+            |s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+                if ev.key != Key::Tab || tx.focused() != Some("ada-start") {
+                    return false;
+                }
+                s.held_at_start += 1;
+                true
+            },
+        )
+    }
+
+    fn focused(rt: &Runtime<App>) -> String {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_tab_the_app_takes_on_the_start_edge_is_not_sent_again() {
+        let mut rt = Runtime::new(App::default(), view, (500.0, 350.0), Env::default());
+        rt.poll = Some(|s, now, tx| WINDOW.poll(s, now, tx));
+        rt.on_key = Some(|s, ev, tx| WINDOW.on_key(s, ev, tx));
+        rt.set_full_keyboard_access(true);
+        rt.frame(FRAME);
+        rt.frame(FRAME);
+        rt.update(|_, tx| tx.focus("ada", true));
+        for _ in 0..55 {
+            rt.frame(FRAME);
+        }
+        assert_eq!(focused(&rt), "ada");
+        assert_eq!(rt.state.overlays.hover_card("card"), Some("ada"));
+        rt.key(KeyEvent::from(Key::Tab));
+        for _ in 0..10 {
+            rt.frame(FRAME);
+        }
+        assert_eq!(focused(&rt), "ada-start");
+        assert_eq!(rt.state.held_at_start, 1);
+    }
 }

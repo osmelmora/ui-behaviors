@@ -343,7 +343,7 @@ impl<S: 'static> Splitter<S> {
             .on_step(move |s: &mut S, delta, tx: &mut Tx| step.assistive_step(s, id, delta, tx))
             .on_set_value(move |s: &mut S, value, tx: &mut Tx| set.assistive_set(s, id, value, tx))
             .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| drag.drag(s, id, d, tx, dir))
-            .on_double_press_tx(move |s: &mut S, tx: &mut Tx| toggle.toggle(s, id, tx))
+            .on_double_press(move |s: &mut S, tx: &mut Tx| toggle.toggle(s, id, tx))
             .on_drawn_layout_tx(move |s: &mut S, [_, _, w, h], tx: &mut Tx| {
                 let state = (measure.split)(s).1;
                 state.drawn_handles[id.index()] = match state.model.orientation() {

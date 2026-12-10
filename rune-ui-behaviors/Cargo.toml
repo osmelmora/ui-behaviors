@@ -3,7 +3,7 @@ name = "rune-ui-behaviors"
 description = "Binds `ui-behaviors` state machines to Rune core `El`, in native and virtual modes."
 version.workspace = true
 edition.workspace = true
-rust-version = "1.95"
+rust-version = "1.98"
 license.workspace = true
 repository.workspace = true
 # Released as git tags only: it depends on Rune by git, which crates.io does not take.

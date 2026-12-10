@@ -217,7 +217,7 @@ fn view(s: &LassoStory, cx: &mut Cx<LassoStory>) -> El {
         .label(swap_words)
         .focusable(true)
         .press_on_return()
-        .on_press_tx(swap);
+        .on_press(swap);
     let locked: Vec<&str> = (s.items.iter())
         .filter(|i| i.locked)
         .map(|i| i.name)

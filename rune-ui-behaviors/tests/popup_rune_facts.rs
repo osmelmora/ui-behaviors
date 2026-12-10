@@ -54,7 +54,7 @@ fn view(s: &S, _: &mut Cx<S>) -> El {
             }
             alt_down
         })
-        .on_press_tx(|s: &mut S, tx| {
+        .on_press(|s: &mut S, tx: &mut Tx| {
             s.presses_by_keys.push(tx.by_keys());
             s.open = !s.open;
             if let Some(key) = s.focus_on_open {
@@ -136,13 +136,14 @@ fn view(s: &S, _: &mut Cx<S>) -> El {
                 Disable::After => item.focusable(true).disabled(true),
             }
         } else {
-            item.focusable(true).on_press_tx(move |s: &mut S, tx| {
-                s.picks.push(i);
-                s.open = s.stays_open;
-                if s.focus_after_on_pick {
-                    tx.focus("after", true);
-                }
-            })
+            item.focusable(true)
+                .on_press(move |s: &mut S, tx: &mut Tx| {
+                    s.picks.push(i);
+                    s.open = s.stays_open;
+                    if s.focus_after_on_pick {
+                        tx.focus("after", true);
+                    }
+                })
         };
         let item = item
             .focus_selected(s.listbox && s.selected == Some(i))

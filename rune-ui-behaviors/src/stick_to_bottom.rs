@@ -362,7 +362,7 @@ impl<S: 'static> StickToBottom<S> {
                 .focusable(true)
                 .press_on_return()
                 .focus_return(self.keys.owner())
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| wiring.scroll_to_bottom(s, tx))
+                .on_press(move |s: &mut S, tx: &mut Tx| wiring.scroll_to_bottom(s, tx))
         });
         StickToBottomParts { log, jump }
     }

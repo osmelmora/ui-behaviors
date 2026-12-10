@@ -128,7 +128,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             el().key("swap")
                 .size(40.0, 20.0)
                 .label("Swap the first and the last shape")
-                .on_press_tx(swap),
+                .on_press(swap),
         )
 }
 

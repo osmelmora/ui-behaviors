@@ -550,7 +550,7 @@ where
                     tx.live_only();
                 }
             })
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 let _ = on_press.transact(s, tx, tx.clock(), Input::Press(pressed.clone()));
             })
     }

@@ -423,7 +423,7 @@ where
             return option;
         }
         let key = key.clone();
-        option.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        option.on_press(move |s: &mut S, tx: &mut Tx| {
             let gesture = ActivationSelection::from_pointer(keys::mods(tx.mods()));
             let (rows, state) = (lens.split)(s);
             let out = state.list.apply(

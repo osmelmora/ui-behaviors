@@ -115,8 +115,10 @@
 //! reaches its own state through a [`Lens`]. `view` takes the view's `Cx<S>`, which pins `S` to
 //! the root at compile time.
 //!
-//! Rune runs `poll` before a frame's input, and draws no frame after one unless asked. So what
-//! the polls watch asks for the next frame when focus reaches or leaves it. Every library
+//! Rune runs `poll` before a frame's input, and again after its handlers, before the focus they
+//! asked for lands. The library's polls judge each frame once, at its start, and Rune draws no
+//! frame after one unless asked. So what the polls watch asks for the next frame when focus
+//! reaches or leaves it. Every library
 //! trigger, a popover's surface and edge stops, and a combobox's field take the adapter's
 //! focus-within callback, and a virtual listbox's and a tree's host take their focus callback.
 //! One the app set on them is replaced.

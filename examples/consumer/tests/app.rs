@@ -98,7 +98,7 @@ fn the_app_and_the_readme_pin_and_patch_rune_as_the_workspace_does() {
     assert_eq!(revs(&readme), rev, "the README's rev");
 
     let patches = patched(&workspace);
-    assert_eq!(patches.len(), 7, "the workspace's patches: {patches:?}");
+    assert_eq!(patches.len(), 3, "the workspace's patches: {patches:?}");
     assert_eq!(
         patched(&app),
         patches,
@@ -106,9 +106,10 @@ fn the_app_and_the_readme_pin_and_patch_rune_as_the_workspace_does() {
     );
     let mut all = patches.clone();
     all.insert("naga".to_owned());
+    all.insert("sctk-adwaita".to_owned());
     assert_eq!(
         patched(&readme),
         all,
-        "the README shows Rune's whole table, naga too"
+        "the README shows Rune's whole table, naga and sctk-adwaita too"
     );
 }

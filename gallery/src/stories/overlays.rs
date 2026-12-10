@@ -159,20 +159,17 @@ fn dialog_content(
             .gap(8.0)
             .child(action(p, "rename", "Rename"))
             .child(lock)
-            .child(action(p, "done", "Done").on_press_tx(close_settings)),
+            .child(action(p, "done", "Done").on_press(close_settings)),
         DialogKind::Alert => row()
             .gap(8.0)
-            .child(action(p, "delete", "Delete").on_press_tx(close_settings))
+            .child(action(p, "delete", "Delete").on_press(close_settings))
             .child(lock)
-            .child(inner.cancel(
-                KEEP,
-                action(p, "keep", "Keep it").on_press_tx(close_settings),
-            )),
+            .child(inner.cancel(KEEP, action(p, "keep", "Keep it").on_press(close_settings))),
         DialogKind::Order => row()
             .gap(8.0)
             .center_y()
             .child(coffee(p).view(s, cx, "Coffee", inner))
-            .child(action(p, "apply", "Apply").on_press_tx(close_settings)),
+            .child(action(p, "apply", "Apply").on_press(close_settings)),
     };
     head.child(actions)
 }

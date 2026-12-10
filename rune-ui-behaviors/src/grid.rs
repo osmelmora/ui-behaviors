@@ -198,7 +198,7 @@ where
             return cell.disabled(true);
         }
         let wiring = self.wiring;
-        cell.on_press_tx(move |s: &mut S, tx: &mut Tx| wiring.press(s, &key, tx))
+        cell.on_press(move |s: &mut S, tx: &mut Tx| wiring.press(s, &key, tx))
     }
 }
 

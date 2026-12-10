@@ -219,7 +219,7 @@ fn escape_while_rune_holds_a_drag_cancels_it_and_reaches_no_key_handler() {
 }
 
 #[test]
-fn a_touch_on_a_focusable_element_ends_a_held_mouse_drag_s_events_and_escape_reaches_the_keys() {
+fn a_touch_on_a_focusable_element_cancels_a_held_mouse_drag_and_escape_reaches_the_keys() {
     let mut rt = run();
     press_and_drag_the_span(&mut rt);
     let (x, y) = center(&rt, "after");
@@ -232,7 +232,7 @@ fn a_touch_on_a_focusable_element_ends_a_held_mouse_drag_s_events_and_escape_rea
     assert_eq!(focused(&rt), "after");
     focus(&mut rt, "span");
     plain(&mut rt, Key::Escape);
-    let expected = ["span down", "span move", "span move", "key Escape"];
+    let expected = ["span down", "span move", "span cancelled", "key Escape"];
     assert_eq!(heard(&mut rt), expected);
 }
 

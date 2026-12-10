@@ -1,6 +1,6 @@
 mod common;
 
-use common::drive::{FRAME, SHIFT, click, focused, node, plain, rect, space, states};
+use common::drive::{FRAME, SHIFT, click, focused, has, node, plain, rect, space, states};
 use rune::accesskit::Action as Ak;
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col, el, text};
 use rune_ui_behaviors::{Toolbar, lens};
@@ -77,7 +77,7 @@ fn view(s: &Editor, cx: &mut Cx<Editor>) -> El {
         .role("button")
         .label("Focus the toolbar")
         .size(60.0, 24.0)
-        .on_press_tx(|s: &mut Editor, tx: &mut Tx| {
+        .on_press(|s: &mut Editor, tx: &mut Tx| {
             toolbar().focus(s, tx);
         });
     let bar = toolbar().view(s, cx, "Formatting", s.dir);
@@ -178,6 +178,7 @@ fn the_tree_has_a_named_toolbar_its_named_groups_and_its_buttons() {
     }
     assert_eq!(states(&node(&rt, &item("Redo"))), ["disabled"]);
     assert_eq!(node(&rt, &item("Help"))["role"], "button");
+    assert!(!has(&rt, &item("line")), "the separator is only drawn");
 }
 
 #[test]

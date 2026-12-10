@@ -560,6 +560,7 @@ fn a_press_a_move_and_a_release_in_one_frame_drop_the_item_under_the_pointer() {
     let (x, y) = center(&rt, "pages/handle/A");
     let (_, c) = center(&rt, "pages/row/C");
     let past_c = c + 6.0;
+    let mut link = common::drive::listening(&mut rt);
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.pointer_move(x, past_c);
@@ -567,7 +568,13 @@ fn a_press_a_move_and_a_release_in_one_frame_drop_the_item_under_the_pointer() {
     tick(&mut rt);
     assert_eq!(rt.state.moves, [("A", None, 2, Reason::Drag)]);
     assert_eq!(outline(&rt), [("B", 0), ("C", 0), ("A", 0), ("D", 0)]);
-    assert_eq!(said(&rt), "Dropped A at level 1, position 3 of 4.");
+    // Rune reads every announcement in turn: the move's words, then the drop's. Rune `272a23c`
+    // read only the last in a frame.
+    let heard = [
+        "A, level 1, position 3 of 4.",
+        "Dropped A at level 1, position 3 of 4.",
+    ];
+    assert_eq!(common::drive::read_out(&mut rt, &mut link), heard);
 }
 
 fn drag_along(rt: &mut Runtime<App>, one_frame: bool, path: &[(f32, f32)]) {

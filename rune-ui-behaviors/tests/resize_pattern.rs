@@ -106,7 +106,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .label("Refuse changes")
                 .on_press(|s: &mut App| s.refuse = !s.refuse),
         )
-        .child(el().key("zoom").size(40.0, 20.0).label("Zoom").on_press_tx(
+        .child(el().key("zoom").size(40.0, 20.0).label("Zoom").on_press(
             |s: &mut App, tx: &mut Tx| {
                 tx.instant();
                 s.zoom = if s.zoom == 1.0 { ZOOM } else { 1.0 };

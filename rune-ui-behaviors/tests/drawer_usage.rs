@@ -91,7 +91,7 @@ fn content(s: &App, cx: &mut Cx<App>, inner: &mut Layer<App>) -> El {
         .child(inner.description(text("Set your daily activity goal.")))
         .child(button("submit"))
         .child(nested)
-        .child(button("close").on_press_tx(|s: &mut App, tx: &mut Tx| {
+        .child(button("close").on_press(|s: &mut App, tx: &mut Tx| {
             let modal = s.modal;
             sheet(modal).dispatch(s, Input::Close(CloseReason::Programmatic), tx);
         }))

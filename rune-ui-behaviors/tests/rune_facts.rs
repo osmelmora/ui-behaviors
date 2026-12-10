@@ -135,7 +135,7 @@ fn native_view(_: &S, _: &mut Cx<S>) -> El {
                 .role("option")
                 .label(format!("Row {i}"))
                 .focusable(true)
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| s.presses.push((i, tx.by_keys())))
+                .on_press(move |s: &mut S, tx: &mut Tx| s.presses.push((i, tx.by_keys())))
                 .child(text(format!("Row {i}")))
         }))
 }

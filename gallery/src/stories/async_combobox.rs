@@ -272,7 +272,7 @@ fn view(s: &AsyncComboboxStory, cx: &mut Cx<AsyncComboboxStory>) -> El {
         .key("retry")
         .role("button")
         .focusable(true)
-        .on_press_tx(retry);
+        .on_press(retry);
     let lines: Vec<&str> = s.log.iter().map(String::as_str).collect();
     let page = look::page(p, "Async combobox", "A fake server searches the fruit as you type: the list keeps its options while the next ones load, and says Searching…, the count, no match or a failure. Go offline to make the next search fail, and Retry to search again for the text the list filters by.")
         .child(
