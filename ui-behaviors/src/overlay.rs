@@ -256,6 +256,7 @@ pub struct Overlays {
     health: Health,
     owed_polls: HashMap<PopupId, Owed>,
     reported_unkeyed_focus: bool,
+    poll_mark: Option<(f64, u64)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1036,6 +1037,23 @@ impl Overlays {
     /// poll's arrived in a frame without one, as does any input before the first poll.
     pub fn poll_missing(&self) -> bool {
         self.health.missed
+    }
+
+    /// The host's mark of the last poll it judged, for a host that runs `poll` again later in a
+    /// frame and judges only some of those polls: the poll's clock and a count of the host's
+    /// own, say. Kept here, it moves with these overlays and starts empty with new ones. The
+    /// overlays never read it.
+    pub fn poll_mark(&mut self) -> &mut Option<(f64, u64)> {
+        &mut self.poll_mark
+    }
+
+    /// The last poll asked the host to send Tab on from a hover card's trigger
+    /// ([`FocusMove::Trigger`], then [`FocusMove::Tab`]), and no handler has heard a plain Tab
+    /// since ([`Overlays::heard_tab`]). A host that would deliver a key sent from `poll` before
+    /// the focus move asked with it checks it at the next poll and sends that Tab then, from the
+    /// trigger.
+    pub fn tab_asked(&self) -> bool {
+        self.tab_on.is_some_and(|tab| tab.polls_since == 0)
     }
 
     /// An input reached the window that no popup or tooltip took: the pointer moved over the
