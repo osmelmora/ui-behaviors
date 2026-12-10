@@ -56,6 +56,7 @@ mod navigation_menu_usage;
 mod number_input_pattern;
 mod number_input_rune_facts;
 mod number_input_usage;
+mod otp_input_pattern;
 mod otp_input_rune_facts;
 mod otp_input_usage;
 mod overlay_pattern;

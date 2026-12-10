@@ -22,6 +22,7 @@ mod menus;
 mod moving;
 mod navigation_menu;
 mod number_input;
+mod otp_input;
 mod overlay;
 mod popup;
 mod radio;
@@ -58,6 +59,7 @@ pub use navigation_menu::{
     ExpectedNavItem, ExpectedNavLink, ExpectedNavTrigger, NavigationMenuPattern,
 };
 pub use number_input::NumberInputPattern;
+pub use otp_input::OtpInputPattern;
 pub use overlay::{
     DialogPattern, OverlayFixture, PopoverPattern, SelectInDialogPattern, TooltipPattern,
 };
@@ -348,6 +350,20 @@ pub enum Pattern {
     /// disabled states, each stepper's role, name, `controls` and disabled state at its end, the
     /// callback counts and the value of the last commit.
     NumberInput(Box<NumberInputPattern>),
+    /// A one-time code input, by vercel's OTP input: one text field drawn as slots that add no
+    /// nodes, the one Tab stop, named the same whatever the code, with the code as its value.
+    /// Focus selects the last character of a full code, else puts the caret after the code.
+    /// Typing fills the slots in order and refuses what the charset doesn't take, Backspace
+    /// deletes and leaves the caret where it was, even in the middle, Left (Right, right to
+    /// left) and Home select a slot that typing then replaces, and End goes after the code. A
+    /// paste of the code with a dash fills it over another full code as one step undo takes
+    /// back, selection and all; a paste of the code that's there, or of words around it, changes
+    /// nothing. A press selects its slot and focuses the field without the ring. Disabled, it is
+    /// no Tab stop and a press focuses nothing; read-only, it takes focus and the arrows and
+    /// nothing else. After every step it reads the field's role, name, code, disabled and
+    /// read-only states, its selection while it has focus, and how often the change and complete
+    /// callbacks ran.
+    OtpInput(Box<OtpInputPattern>),
     /// A data grid with no selection or a rectangle selection, left to right or right to left:
     /// rows as the grid's children and cells as theirs, laid out in the layout direction, each
     /// cell one node with its row and column index and the grid with both counts, one Tab stop
@@ -637,6 +653,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Accordion(p) => accordion::check(rt, &p),
         Pattern::RadioGroup(p) => radio::check(rt, &p),
         Pattern::NumberInput(p) => number_input::check(rt, &p),
+        Pattern::OtpInput(p) => otp_input::check(rt, &p),
         Pattern::Grid(p) => grid::check(rt, &p),
         Pattern::Toaster(p) => toaster::check(rt, &p),
         Pattern::Reorder(p) => reorder::check(rt, &p),
