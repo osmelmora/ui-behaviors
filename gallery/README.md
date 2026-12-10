@@ -63,6 +63,7 @@ On the web the side column makes a variant's report when the variant is first sh
 | Direct manipulation | Move | Stickers, Notes on a grid |
 | Direct manipulation | Resize | Frames, Windows |
 | Direct manipulation | Area | XY pad, Color |
+| Direct manipulation | Lasso | Shapes, Photos |
 | Direct manipulation | Spans | Day, Week |
 | Disclosure | Accordion | Single, Multiple, One always open |
 | Disclosure | Collapsible | Order details |

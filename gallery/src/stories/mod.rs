@@ -8,6 +8,7 @@ mod command;
 mod drawer;
 mod grid;
 mod hover_card;
+mod lasso;
 mod listbox;
 mod menubar;
 mod menus;
@@ -67,6 +68,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &moving::DEF,
         &resize::DEF,
         &area::DEF,
+        &lasso::DEF,
         &spans::DEF,
         &accordion::ACCORDION,
         &accordion::COLLAPSIBLE,
