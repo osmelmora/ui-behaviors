@@ -43,6 +43,7 @@ On the web the side column makes a variant's report when the variant is first sh
 | Inputs | Select | Coffee, Sold out value |
 | Inputs | Radio group | Delivery, Right to left |
 | Inputs | Segmented control | Horizontal, Vertical |
+| Pickers | Calendar | Single, Range across two months, Right to left, Bookings |
 | Lists | Native listbox | Single, Banana selected |
 | Lists | Virtual listbox | Single, Multiple |
 | Lists | Tree | Single, Multiple, Right to left, Checkboxes, Ten thousand rows |
