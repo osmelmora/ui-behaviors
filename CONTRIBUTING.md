@@ -90,7 +90,11 @@ The doc gate is `RUSTDOCFLAGS="-D warnings -D missing_docs" cargo doc --no-deps 
    version bump and the changelog, and a CI job checks every commit of a pull request.
 2. Add a test for the behavior you change. The pattern checks in `rune-ui-behaviors` take their
    expected values from the app's description and the pattern's rules, never from `ui-behaviors`,
-   so that they don't share its mistakes. Keep it that way.
+   so that they don't share its mistakes. Keep it that way. The integration tests of
+   `rune-ui-behaviors` and of the gallery each build as one binary, `tests/adapter` and
+   `tests/playground`, so that Rune links once: a new file there needs a `mod` line in the
+   folder's `main.rs`. `cargo test -p rune-ui-behaviors --test adapter area_pattern::` runs one
+   file's tests.
 3. Run `mise run check`, and open a pull request. CI must pass, and merging requires its
    `Linux arm64` job and the commit message check. A pull request that changes only Markdown
    files or `docs/` skips the build, except one that changes `README.md`, which the consumer app's
