@@ -49,6 +49,9 @@
 //! - [`Toolbar`]: controls with one Tab stop, each taking real focus. A page-level widget.
 //! - [`RadioGroup`]: radios behind one Tab stop, each taking real focus, and a segmented control
 //!   drawn as segments. `ui-behaviors` owns the arrows and Space. A page-level widget.
+//! - [`OtpInput`]: a one-time code drawn as slots, over one invisible text field that a screen
+//!   reader hears as one field. `ui-behaviors` reads every edit and paste whole, and owns the
+//!   arrows, Home and End. A page-level widget.
 //! - [`Grid`]: a data grid of cells in rows, every cell mounted. One Tab stop with
 //!   `active_descendant`, as in [`Tree`]; `ui-behaviors` owns every key. A page-level widget,
 //!   like [`Tabs`].
@@ -215,6 +218,7 @@ mod moving;
 mod native;
 mod navigation_menu;
 mod number_input;
+mod otp_input;
 mod placed;
 mod popover;
 mod popup;
@@ -256,6 +260,7 @@ pub use moving::{Move, MoveItemView};
 pub use native::{NativeListbox, NativeState};
 pub use navigation_menu::{NavItem, NavItemView, NavLink, NavPanel, NavTrigger, NavigationMenu};
 pub use number_input::{NumberInput, NumberInputParts, NumberInputState};
+pub use otp_input::{OtpInput, OtpInputState, OtpSlotView};
 pub use popover::Popover;
 pub use popup::{Placement, TriggerView};
 pub use radio::{RadioGroup, RadioView};
