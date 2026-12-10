@@ -28,6 +28,7 @@ mod radio;
 mod reorder;
 mod resize;
 mod slider;
+mod spans;
 mod splitter;
 mod stick_to_bottom;
 mod tabs;
@@ -67,6 +68,7 @@ pub use radio::{AppCheck, RadioGroupPattern};
 pub use reorder::{ExpectedReorderItem, ReorderPattern};
 pub use resize::{ExpectedResizeBox, ExpectedResizeHandle, ResizePattern};
 pub use slider::{ExpectedThumb, SliderPattern};
+pub use spans::{ExpectedSpan, ExpectedSpanTrack, SpansPattern};
 pub use splitter::{ExpectedHandle, ExpectedPane, SplitterPattern};
 pub use stick_to_bottom::StickToBottomPattern;
 pub use tabs::{
@@ -487,6 +489,17 @@ pub enum Pattern {
     /// never in the accessibility tree, the selection the app holds, focus and its ring, and what
     /// a reader heard, said politely in vercel's words.
     Lasso(Box<LassoPattern>),
+    /// Spans on tracks, by vercel's `createSpans` and its spans examples. It drives the arrows
+    /// along and across the tracks on either axis and in either direction, Shift with them,
+    /// Delete and Backspace, keys with Alt, ⌘ or Control, a disabled span, a pointer drag that
+    /// draws and a click that draws, drags that move a span along its track and to another,
+    /// drags of each edge, drags past min, max and the least and greatest sizes, a drag onto
+    /// another span, Escape and a window blur during a drag, a change the app refuses, and a
+    /// press, move and release in one frame. After every step it checks each track's role,
+    /// name, place and spans, each span's role, name, disabled state, Tab stop, place and lane
+    /// and its edges' places, the spans the app holds, focus with its ring, and what a reader
+    /// heard, said politely in vercel's words.
+    Spans(Box<SpansPattern>),
     /// A text field with suggestions after a trigger, by vercel's trigger menu specs and the APG's
     /// combobox. After every step it reads the field's role (`combobox` when single-line, else its
     /// own), name, expanded state, `hasPopup`, `autoComplete` `list`, what it controls while open,
@@ -628,6 +641,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Resize(p) => resize::check(rt, &p),
         Pattern::Area(p) => area::check(rt, &p),
         Pattern::Lasso(p) => lasso::check(rt, &p),
+        Pattern::Spans(p) => spans::check(rt, &p),
         Pattern::TriggerMenu(p) => trigger_menu::check(rt, &p),
     }
 }

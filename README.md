@@ -55,6 +55,7 @@ browser with WebGPU.
 | `Resize` | Boxes whose edges and corners a pointer drag or the arrows on a handle resize, within limits and an aspect ratio, with what a reader hears. |
 | `Area` | A value in two dimensions that a press, a drag or the keys pick on a surface, such as a color's saturation and brightness, with a thumb that reads both. |
 | `Lasso` | A surface where a pointer draws a rectangle that selects the items it touches, with Shift adding to the selection and what a reader hears. |
+| `Spans` | Ranges on tracks, such as bookings in a day's rooms or events in a week, that a pointer drag draws, moves and resizes, and the arrows move, with what a reader hears. |
 
 Popups nest and close in the right order, focus returns where it should, and every popup's state
 lives in one `Overlays` per window.

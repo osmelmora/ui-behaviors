@@ -60,6 +60,7 @@
 //! - [`Resize`]: boxes whose edges and corners a pointer drag and the arrows on a handle resize.
 //! - [`Area`]: a value in two dimensions that a press, a drag or the keys pick on a surface.
 //! - [`Lasso`]: a surface where a pointer draws a rectangle that selects the items it touches.
+//! - [`Spans`]: ranges on tracks that a pointer drag draws, moves and resizes, and the arrows move.
 //!
 //! # Group headers and separators
 //!
@@ -220,6 +221,7 @@ mod resize;
 mod row;
 mod select;
 mod slider;
+mod spans;
 mod splitter;
 mod stick_to_bottom;
 mod tabs;
@@ -259,6 +261,7 @@ pub use resize::{Resize, ResizeBoxView, ResizeHandleView, ResizeState};
 pub use row::RowView;
 pub use select::Select;
 pub use slider::{InvalidThumbSize, Slider, SliderState, ThumbSize, ThumbView};
+pub use spans::{SpanEdgeView, SpanTrackView, SpanView, Spans};
 pub use splitter::{HandleView, Splitter, SplitterState};
 pub use stick_to_bottom::{JumpView, StickToBottom, StickToBottomParts, StickToBottomState};
 pub use tabs::{Panel, TabView, Tabs, TabsParts};
