@@ -654,6 +654,39 @@ fn while_a_range_is_picked_the_days_that_cant_end_it_read_as_disabled() {
 }
 
 #[test]
+fn while_a_range_is_picked_an_outside_day_reads_as_its_press_would_end_it() {
+    let unavailable = |date: Date| date == d(2026, 10, 3);
+    let days = Days {
+        today: None,
+        unavailable: &unavailable,
+    };
+    let fixed = Config {
+        fixed_weeks: true,
+        ..range(RangeRules::default())
+    };
+    let mut c = calendar(fixed, Value::Range(None), m(2026, 10));
+    let _ = c.press(d(2026, 10, 20), &days);
+    let trailing = c.grids(&days)[0].weeks[5][6].unwrap();
+    assert_eq!((trailing.date, trailing.outside), (d(2026, 11, 7), true));
+    assert!(
+        !trailing.disabled,
+        "past the visible months, within the days drawn"
+    );
+    assert!(
+        day(&c, d(2026, 9, 30), &days).disabled,
+        "past the unavailable 2026-10-03"
+    );
+    let mut c = calendar(fixed, Value::Range(None), m(2026, 10));
+    let _ = c.press(d(2026, 10, 5), &days);
+    let leading = c.grids(&days)[0].weeks[0][0].unwrap();
+    assert!(
+        leading.disabled,
+        "2026-09-27, before the unavailable 2026-10-03"
+    );
+    assert!(c.press(d(2026, 11, 7), &days).picked);
+}
+
+#[test]
 fn a_range_ends_before_its_start_which_then_becomes_its_end_and_previews_that_way() {
     let days = today();
     let mut c = calendar(

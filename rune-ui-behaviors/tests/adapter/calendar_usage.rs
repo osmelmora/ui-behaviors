@@ -272,6 +272,11 @@ fn a_press_past_max_keeps_focus_and_previous_and_next_stop_at_the_bounds() {
     }
     click(&mut rt, "cal/next");
     assert!(rt.state.months.is_empty());
+    assert_eq!(
+        focused(&rt),
+        "cal/next",
+        "a disabled button still takes focus from a press"
+    );
 }
 
 #[test]

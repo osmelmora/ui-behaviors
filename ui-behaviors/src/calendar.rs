@@ -915,7 +915,6 @@ impl Calendar {
     }
 
     fn shown(&self, days: &Days<'_>) -> Shown {
-        let (start, end) = self.visible();
         let range = match (self.config.mode, self.anchor) {
             (Mode::Range(_), Some(anchor)) => Some(
                 self.hover
@@ -930,7 +929,8 @@ impl Calendar {
         };
         let reach = match (self.rules(), self.anchor) {
             (Some(rules), Some(anchor)) if !rules.allow_unavailable => {
-                Some(self.reach(anchor, start.min(anchor), end.max(anchor), days))
+                let (low, high) = self.drawn();
+                Some(self.reach(anchor, low.min(anchor), high.max(anchor), days))
             }
             _ => None,
         };
@@ -939,6 +939,20 @@ impl Calendar {
             range,
             reach,
         }
+    }
+
+    /// The first and last days the grids draw, the outside days at their edges included.
+    fn drawn(&self) -> (Date, Date) {
+        let (start, end) = self.visible();
+        let (week_start, fixed) = (self.config.week_start, self.config.fixed_weeks);
+        let cells = |month| {
+            date::month_weeks(month, week_start, fixed)
+                .into_iter()
+                .flatten()
+        };
+        let first = cells(self.month).flatten().next().unwrap_or(start);
+        let last = cells(self.last_month()).flatten().last().unwrap_or(end);
+        (first, last)
     }
 
     /// The days from `low` to `high` around `anchor` with no unavailable day between them and

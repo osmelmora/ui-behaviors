@@ -386,9 +386,8 @@ impl<S: 'static> Calendar<S> {
             .label(name(s))
             .focusable(true)
             .aria_disabled(view.disabled);
-        if view.disabled {
-            return button;
-        }
+        // As a day does, a disabled button keeps its press, which turns nothing: Rune blurs on a
+        // press of an element with no press handler.
         let wiring = self.wiring.clone();
         button
             .press_on_return()
