@@ -25,8 +25,8 @@ pub struct NavItemView<'a> {
     pub open: bool,
     /// A trigger that opens nothing and takes no focus.
     pub disabled: bool,
-    /// A link to the page the app shows now. Rune has no way to say so to a screen reader at
-    /// this revision, so the kit draws it.
+    /// A link to the page the app shows now. The adapter doesn't say so to a screen reader,
+    /// though Rune `beb1ab7` can (`El::current`), so the kit draws it.
     pub current: bool,
     /// The bar's orientation.
     pub orientation: Orientation,

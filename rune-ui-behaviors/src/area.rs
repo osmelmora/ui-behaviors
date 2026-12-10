@@ -132,7 +132,8 @@ type OnCommit<S> = Rc<dyn Fn(&mut S, Change, &mut Tx)>;
 ///
 /// Where this differs from vercel:
 ///
-/// - Rune has no role description, so the thumb reads as a slider, without vercel's "2D slider".
+/// - The thumb reads as a slider, without vercel's "2D slider": the adapter gives it no role
+///   description, though Rune `beb1ab7` can (`El::role_description`).
 /// - The adapter places the thumb with its absolute place. Vercel's `thumbStyle` writes
 ///   `inset-inline-start` and `top` percentages and `--area-x` and `--area-y`, which the kit reads
 ///   as [`AreaThumbView::fractions`].

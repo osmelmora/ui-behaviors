@@ -32,7 +32,7 @@ pub struct ExpectedNavLink {
     /// Its accessible name.
     pub name: String,
     /// It is the link to the page the app shows. A screen reader should hear that
-    /// (`aria-current="page"`), which this Rune revision can't say. The check reports it as
+    /// (`aria-current="page"`), which the adapter doesn't say. The check reports it as
     /// [`MissingSemantics::CurrentPage`].
     pub current: bool,
 }

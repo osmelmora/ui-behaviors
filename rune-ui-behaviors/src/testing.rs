@@ -3,10 +3,10 @@
 //! and `elements()`; it never reads the app's state. Expected values come from the fixture
 //! and the pattern's rules, never from `ui-behaviors`.
 //!
-//! A pattern can need semantics this Rune revision can't expose. The checker still runs every
+//! A pattern can need semantics the adapters don't expose. The checker still runs every
 //! behavioral check first, then fails with [`PatternError::UnsupportedSemantics`] carrying the
 //! report: how many assertions passed, and each missing property. A caller pins that list, so
-//! a Rune that gains one shows up as a test diff.
+//! an adapter that gains one shows up as a test diff.
 
 mod accordion;
 mod area;
@@ -529,18 +529,18 @@ pub enum Pattern {
     TriggerMenu(Box<TriggerMenuPattern>),
 }
 
-/// Semantics a pattern requires that this Rune revision can't expose.
+/// Semantics a pattern requires that the adapters don't expose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MissingSemantics {
     /// Unverified, not known to be missing: whether a screen reader reads a tooltip's words
     /// once. The tooltip is in the tree as an element and again as its trigger's description.
     TooltipReadOnce,
-    /// That a link is the current page (`aria-current="page"`): this Rune revision has no way to
-    /// say it.
+    /// That a link is the current page (`aria-current="page"`). The navigation menu doesn't say
+    /// it, though Rune `beb1ab7` can (`El::current`).
     CurrentPage,
     /// A role description (`aria-roledescription`), such as vercel's "2D slider" on an area's
-    /// thumb. This Rune revision has no way to say it.
+    /// thumb. The area doesn't say it, though Rune `beb1ab7` can (`El::role_description`).
     RoleDescription,
 }
 
