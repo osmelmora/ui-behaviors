@@ -15,6 +15,7 @@ mod menus;
 mod moving;
 mod navigation_menu;
 mod number_input;
+mod otp_input;
 mod overlays;
 mod radio;
 mod reorder;
@@ -42,6 +43,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &navigation_menu::DEF,
         &slider::DEF,
         &number_input::DEF,
+        &otp_input::DEF,
         &combobox::DEF,
         &async_combobox::DEF,
         &command::DEF,
