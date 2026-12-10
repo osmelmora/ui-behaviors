@@ -1,7 +1,6 @@
 use rune::{Cx, Direction, El, Env, Key, KeyEvent, Runtime, Tx, col, el};
 use rune_ui_behaviors::testing::{
-    AreaPattern, ExpectedAreaAxis, MissingSemantics, Pattern, PatternError, PatternReport,
-    check_pattern,
+    AreaPattern, ExpectedAreaAxis, Pattern, PatternError, PatternReport, check_pattern,
 };
 use rune_ui_behaviors::{Area, AreaState, lens};
 use ui_behaviors::area::Reason;
@@ -213,51 +212,45 @@ fn pattern(setup: Setup) -> AreaPattern {
     }
 }
 
-fn passes_but_for_the_role_description(result: Result<PatternReport, PatternError>) {
-    let report = match result {
-        Err(PatternError::UnsupportedSemantics(report)) => report,
-        other => panic!("expected every check to pass: {other:?}"),
-    };
-    let missing: Vec<(Option<&str>, MissingSemantics, &str)> = (report.unsupported.iter())
-        .map(|u| (u.node_key.as_deref(), u.semantics, u.expected.as_str()))
-        .collect();
-    assert_eq!(
-        missing,
-        [(
-            Some("pad/thumb"),
-            MissingSemantics::RoleDescription,
-            "2D slider"
-        )]
-    );
+fn passes(result: Result<PatternReport, PatternError>) {
+    let report = result.unwrap_or_else(|error| panic!("expected every check to pass: {error:?}"));
     assert!(report.assertions > 1000, "{} assertions", report.assertions);
 }
 
 #[test]
-fn an_xy_pad_passes_but_for_the_role_description() {
+fn an_xy_pad_passes_the_area_pattern() {
     let mut rt = run(Setup::Mix);
-    let result = check_pattern(&mut rt, Pattern::Area(Box::new(pattern(Setup::Mix))));
-    passes_but_for_the_role_description(result);
+    passes(check_pattern(
+        &mut rt,
+        Pattern::Area(Box::new(pattern(Setup::Mix))),
+    ));
 }
 
 #[test]
-fn a_right_to_left_color_square_with_its_own_value_text_passes_but_for_the_role_description() {
+fn a_right_to_left_color_square_with_its_own_value_text_passes_the_area_pattern() {
     let mut rt = run(Setup::Color);
-    let result = check_pattern(&mut rt, Pattern::Area(Box::new(pattern(Setup::Color))));
-    passes_but_for_the_role_description(result);
+    passes(check_pattern(
+        &mut rt,
+        Pattern::Area(Box::new(pattern(Setup::Color))),
+    ));
 }
 
 #[test]
-fn an_area_on_vercels_default_axes_passes_but_for_the_role_description() {
+fn an_area_on_vercels_default_axes_passes_the_area_pattern() {
     let mut rt = run(Setup::Unit);
-    let result = check_pattern(&mut rt, Pattern::Area(Box::new(pattern(Setup::Unit))));
-    passes_but_for_the_role_description(result);
+    passes(check_pattern(
+        &mut rt,
+        Pattern::Area(Box::new(pattern(Setup::Unit))),
+    ));
 }
 
 #[test]
 fn an_area_with_a_hundred_thousand_steps_passes_in_as_few_keys_as_one_with_a_hundred() {
     let mut rt = run(Setup::Dense);
-    let result = check_pattern(&mut rt, Pattern::Area(Box::new(pattern(Setup::Dense))));
-    passes_but_for_the_role_description(result);
+    passes(check_pattern(
+        &mut rt,
+        Pattern::Area(Box::new(pattern(Setup::Dense))),
+    ));
 }
 
 #[test]

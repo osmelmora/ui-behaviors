@@ -3,8 +3,7 @@ use serde_json::Value;
 
 use super::overlay::{PLAIN, PatternRun, SHIFT};
 use super::{
-    ExpectedOrientation, MissingSemantics, PatternError, PatternReport, actions, all, bounds,
-    named, states,
+    ExpectedOrientation, PatternError, PatternReport, actions, all, bounds, named, states,
 };
 
 const NAVIGATION: &str = "navigation";
@@ -31,9 +30,8 @@ pub struct ExpectedNavLink {
     pub key: String,
     /// Its accessible name.
     pub name: String,
-    /// It is the link to the page the app shows. A screen reader should hear that
-    /// (`aria-current="page"`), which the adapter doesn't say. The check reports it as
-    /// [`MissingSemantics::CurrentPage`].
+    /// It is the link to the page the app shows at the start, which reads as the current page
+    /// (`current` `page`, vercel's `aria-current="page"`) while it shows. One link at most.
     pub current: bool,
 }
 
@@ -102,9 +100,11 @@ impl NavigationMenuPattern {
     pub const SHORTEST_DELAY: f64 = 0.3;
 }
 
+/// `routed`: following a link makes it the current page.
 pub(super) fn check<S: 'static>(
     rt: &mut Runtime<S>,
     p: &NavigationMenuPattern,
+    routed: bool,
 ) -> Result<PatternReport, PatternError> {
     let triggers: Vec<&ExpectedNavTrigger> = (p.items.iter())
         .filter_map(|item| match item {
@@ -128,6 +128,14 @@ pub(super) fn check<S: 'static>(
         triggers.iter().all(|t| t.links.len() >= 2),
         "fixture needs two links in every panel"
     );
+    let links = (p.items.iter()).flat_map(|item| match item {
+        ExpectedNavItem::Trigger(trigger) => trigger.links.iter().collect(),
+        ExpectedNavItem::Link(link) => vec![link],
+    });
+    let current: Vec<String> = (links.filter(|link| link.current))
+        .map(|link| link.key.clone())
+        .collect();
+    assert!(current.len() <= 1, "fixture marks one current link at most");
     let shortest = NavigationMenuPattern::SHORTEST_DELAY;
     assert!(
         p.delay >= shortest && p.close_delay >= shortest,
@@ -139,7 +147,8 @@ pub(super) fn check<S: 'static>(
         triggers,
         open: None,
         focus: None,
-        current_reported: false,
+        current: current.into_iter().next(),
+        routed,
     };
     check.pointer()?;
     check.presses()?;
@@ -155,7 +164,9 @@ struct NavCheck<'a, S: 'static> {
     triggers: Vec<&'a ExpectedNavTrigger>,
     open: Option<usize>,
     focus: Option<(String, bool)>,
-    current_reported: bool,
+    /// The key of the link to the page the app shows.
+    current: Option<String>,
+    routed: bool,
 }
 
 struct Path {
@@ -489,12 +500,14 @@ impl<S: 'static> NavCheck<'_, S> {
         let first = self.link(0, 0).to_owned();
         self.key("open to follow", Key::Enter, PLAIN, Some(&t0), Some(0))?;
         self.tab("Tab onto a link", &first, Some(0))?;
+        self.follows(&first);
         self.key("Enter follows the link", Key::Enter, PLAIN, Some(&t0), None)?;
         let name = self.triggers[0].links[0].name.clone();
         self.followed("Enter follows the link", &name)?;
 
         let second = self.link(0, 1).to_owned();
         self.click("open for a press on a link", &t0, Some(0))?;
+        self.follows(&second);
         self.press_to(
             "a press follows a link",
             &second,
@@ -510,6 +523,7 @@ impl<S: 'static> NavCheck<'_, S> {
             _ => unreachable!("checked in check"),
         };
         self.click("open for the bar's link", &t0, Some(0))?;
+        self.follows(&last);
         self.press_to(
             "a press on the bar's link",
             &last,
@@ -647,6 +661,13 @@ impl<S: 'static> NavCheck<'_, S> {
         self.expect(&format!("{step}, released"))
     }
 
+    /// The app follows the link keyed `key` next.
+    fn follows(&mut self, key: &str) {
+        if self.routed {
+            self.current = Some(key.to_owned());
+        }
+    }
+
     fn followed(&mut self, step: &str, name: &str) -> Result<(), PatternError> {
         let tree = self.run.settle(step)?;
         let node = self.run.keyed(step, &tree, &self.p.followed_key)?;
@@ -670,6 +691,7 @@ impl<S: 'static> NavCheck<'_, S> {
                 self.link_reads(step, &tree, link)?;
             }
         }
+        self.current_page(step, &tree)?;
         let menus = all(&tree, |n| MENU_ROLES.iter().any(|role| n["role"] == *role)).len();
         self.run
             .check(&format!("{step}: nodes that read as a menu"), 0, menus)?;
@@ -810,9 +832,6 @@ impl<S: 'static> NavCheck<'_, S> {
             expected_links,
             links,
         )?;
-        for link in &expected.links {
-            self.current(link);
-        }
         self.in_its_list_item(step, tree, key, &controls[0])?;
         self.placed(step, node, panel)
     }
@@ -890,17 +909,42 @@ impl<S: 'static> NavCheck<'_, S> {
             &format!("{step}: {key} takes focus"),
             true,
             actions(node).contains(&"focus"),
-        )?;
-        self.current(link);
-        Ok(())
+        )
     }
 
-    fn current(&mut self, link: &ExpectedNavLink) {
-        if link.current && !self.current_reported {
-            self.current_reported = true;
-            self.run
-                .missing(&link.key, MissingSemantics::CurrentPage, "page");
-        }
+    /// The current page's link reads as the current page while it shows, and no other link or
+    /// trigger in the bar or the open panel says it is current. Other nodes keep their own
+    /// `current`: a step in a progress list inside a panel isn't the menu's.
+    fn current_page(&mut self, step: &str, tree: &Value) -> Result<(), PatternError> {
+        let in_bar = |key: &str| {
+            (self.p.items.iter())
+                .any(|item| matches!(item, ExpectedNavItem::Link(link) if link.key == key))
+        };
+        let in_open_panel = |key: &str| {
+            (self.open).is_some_and(|i| self.triggers[i].links.iter().any(|l| l.key == key))
+        };
+        let expected: Vec<(String, String)> = (self.current.iter())
+            .filter(|key| in_bar(key) || in_open_panel(key))
+            .map(|key| (key.clone(), "page".to_owned()))
+            .collect();
+        let triggers = self.triggers.clone();
+        let trigger = |key: &str| triggers.iter().any(|t| t.key == key);
+        let menus = |n: &Value| {
+            n["role"] == LINK || (n["role"] == BUTTON && trigger(n["key"].as_str().unwrap_or("")))
+        };
+        let nav = self.run.keyed(step, tree, &self.p.nav_key)?;
+        let read: Vec<(String, String)> = all(nav, |n| menus(n) && !n["current"].is_null())
+            .iter()
+            .map(|n| {
+                let read = |field: &str| n[field].as_str().unwrap_or_default().to_owned();
+                (read("key"), read("current"))
+            })
+            .collect();
+        self.run.check(
+            &format!("{step}: what reads as the current page"),
+            expected,
+            read,
+        )
     }
 }
 

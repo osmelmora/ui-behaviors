@@ -197,9 +197,14 @@ pub enum Pattern {
     /// After every step, key release and pointer release: the landmark and its list of items,
     /// each trigger's role, name, expanded state, Tab stop and what it controls, each link's
     /// role, name and Tab stop, the open panel's links, that it sits in its trigger's list item
-    /// after the trigger, and where it is laid out, no menu roles, and focus with its ring. A
-    /// current link ends it in `UnsupportedSemantics` listing `CurrentPage`.
+    /// after the trigger, and where it is laid out, that only the current page's link reads as
+    /// the current page, no menu roles, and focus with its ring. The current page stays the one
+    /// the fixture starts on when a link is followed.
     NavigationMenu(Box<NavigationMenuPattern>),
+    /// A navigation menu, checked as [`Pattern::NavigationMenu`] checks one, whose app shows the
+    /// page of each link it follows, as a router does, so that link is the current page from
+    /// then on.
+    RoutedNavigationMenu(Box<NavigationMenuPattern>),
     /// A select inside a dialog: two modals, one level of Escape each, Tab moving on inside
     /// the dialog, both closing in one commit, the dialog staying in the tree under the open
     /// list, and the select's `hasPopup` and, while open, its `expanded` and `controls`.
@@ -464,12 +469,11 @@ pub enum Pattern {
     /// Alt, ⌘, Control or the logo key changing nothing, assistive technology's Increment and
     /// Decrement, a press on the surface and on the thumb, a drag past each edge, Escape and a
     /// window blur during a drag, a disabled area, an area disabled during a drag and a change
-    /// the app refuses. After every step it checks the thumb's role, name, number with x's
-    /// bounds, value text, actions, disabled state and place on the surface, the Tab stop, the
-    /// value the app holds, each commit with its reason, and focus with its ring. After every key
-    /// on the thumb it checks whether the key reached the app. Its keys reach each bound in a
-    /// number of keys that doesn't grow with the axes' steps. The thumb's role description ends
-    /// it in `UnsupportedSemantics` listing `RoleDescription`.
+    /// the app refuses. After every step it checks the thumb's role, role description, name,
+    /// number with x's bounds, value text, actions, disabled state and place on the surface, the
+    /// Tab stop, the value the app holds, each commit with its reason, and focus with its ring.
+    /// After every key on the thumb it checks whether the key reached the app. Its keys reach each
+    /// bound in a number of keys that doesn't grow with the axes' steps.
     Area(Box<AreaPattern>),
     /// A surface whose items a drawn rectangle selects, by vercel's `createLasso` and `touches`,
     /// its lasso spec and its shapes and photos examples: each selectable item a Tab stop that
@@ -536,11 +540,12 @@ pub enum MissingSemantics {
     /// Unverified, not known to be missing: whether a screen reader reads a tooltip's words
     /// once. The tooltip is in the tree as an element and again as its trigger's description.
     TooltipReadOnce,
-    /// That a link is the current page (`aria-current="page"`). The navigation menu doesn't say
-    /// it, though Rune `beb1ab7` can (`El::current`).
+    /// That a link is the current page (`aria-current="page"`).
+    #[deprecated(note = "no pattern reports it since Rune beb1ab7: the navigation menu sets it")]
     CurrentPage,
     /// A role description (`aria-roledescription`), such as vercel's "2D slider" on an area's
-    /// thumb. The area doesn't say it, though Rune `beb1ab7` can (`El::role_description`).
+    /// thumb.
+    #[deprecated(note = "no pattern reports it since Rune beb1ab7: the area sets it")]
     RoleDescription,
 }
 
@@ -614,7 +619,8 @@ pub fn check_pattern<S: 'static>(
         Pattern::Drawer(p) => drawer::check(rt, &p),
         Pattern::Tooltip(p) => overlay::check_tooltip(rt, &p),
         Pattern::HoverCard(p) => hover_card::check(rt, &p),
-        Pattern::NavigationMenu(p) => navigation_menu::check(rt, &p),
+        Pattern::NavigationMenu(p) => navigation_menu::check(rt, &p, false),
+        Pattern::RoutedNavigationMenu(p) => navigation_menu::check(rt, &p, true),
         Pattern::SelectInDialog(p) => overlay::check_select_in_dialog(rt, &p),
         Pattern::Submenu(p) => menus::check_submenu(rt, &p),
         Pattern::Menubar(p) => menubar::check(rt, &p),

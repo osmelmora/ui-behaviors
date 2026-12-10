@@ -1,6 +1,6 @@
-use rune::{Cx, El, Env, HasPopup, KeyEvent, Runtime, Transition, Tx, col, el, row, text};
+use rune::{Current, Cx, El, Env, HasPopup, KeyEvent, Runtime, Transition, Tx, col, el, row, text};
 use rune_ui_behaviors::testing::{
-    ExpectedNavItem, ExpectedNavLink, ExpectedNavTrigger, ExpectedOrientation, MissingSemantics,
+    ExpectedNavItem, ExpectedNavLink, ExpectedNavTrigger, ExpectedOrientation,
     NavigationMenuPattern, Pattern, PatternError, PatternReport, check_pattern,
 };
 use rune_ui_behaviors::{
@@ -25,12 +25,26 @@ enum Break {
     TriggerSaysItOpensAMenu,
     PanelReadsAsAMenu,
     LinksKeepTheMenuOpen,
+    NoCurrentPage,
+    BlogIsCurrentToo,
+    /// No link is current, and the Products panel holds a progress list whose item is the
+    /// current step.
+    StepInAPanel,
+    /// No link is current, and the Resources panel holds a group keyed as its Guides link that
+    /// says it is the current page.
+    GroupKeyedAsGuidesIsCurrent,
+    /// No link is current, and the Products trigger says it is the current page.
+    TriggerIsCurrent,
 }
 
 struct App {
     overlays: Overlays,
     outside: usize,
     followed: &'static str,
+    /// The key of the link to the page the app shows.
+    page: &'static str,
+    /// Following a link shows its page.
+    routes: bool,
     orientation: Orientation,
     rtl: bool,
     breaks: Break,
@@ -67,6 +81,7 @@ fn menu(s: &App) -> NavigationMenu<App> {
             let trigger = text(item.label.to_owned()).size(90.0, 24.0);
             match breaks {
                 Break::TriggerSaysItOpensAMenu => trigger.has_popup(HasPopup::Menu),
+                Break::TriggerIsCurrent if item.key == "products" => trigger.current(Current::Page),
                 _ => trigger,
             }
         })
@@ -75,19 +90,40 @@ fn menu(s: &App) -> NavigationMenu<App> {
             Break::PanelReadsAsAMenu => col().size(400.0, 200.0).role("menu"),
             _ => col().size(400.0, 200.0),
         })
-        .on_follow(|s: &mut App, key, _: &mut Tx| s.followed = name_of(key))
+        .on_follow(|s: &mut App, key, _: &mut Tx| {
+            s.followed = name_of(key);
+            if s.routes {
+                s.page = key;
+            }
+        })
 }
 
 fn links(s: &App, panel: &mut NavPanel<'_, App>, links: &[(&'static str, &'static str)]) -> El {
     let mut body = col();
+    let extra = |key: &str, role: &'static str, label: &str, current: Current| {
+        let extra = el().key(key).role(role).label(label).size(90.0, 16.0);
+        col().child(extra.current(current))
+    };
+    if s.breaks == Break::StepInAPanel && links == PRODUCTS {
+        let step = extra("setup-profile", "listitem", "Set up profile", Current::Step);
+        body = body.child(step.role("list").label("Setup progress"));
+    }
+    if s.breaks == Break::GroupKeyedAsGuidesIsCurrent && links == RESOURCES {
+        body = body.child(extra("resources/guides", "group", "Guides", Current::Page));
+    }
     for (key, label) in links {
-        body = body.child(panel.link(s, NavLink::new(key, label)));
+        let current = s.page == *key || (s.breaks == Break::BlogIsCurrentToo && *key == "blog");
+        body = body.child(panel.link(s, NavLink::new(key, label).current(current)));
     }
     body
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     let mut layer = Layer::new(WINDOW, s).rtl(s.rtl);
+    let no_current_link = matches!(
+        s.breaks,
+        Break::NoCurrentPage | Break::StepInAPanel | Break::TriggerIsCurrent
+    );
     let items: Vec<NavItem<'_, App>> = vec![
         NavTrigger::new("products", "Products", |s: &App, _, panel| {
             links(s, panel, &PRODUCTS)
@@ -97,7 +133,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             links(s, panel, &RESOURCES)
         })
         .into(),
-        NavLink::new("pricing", "Pricing").current(true).into(),
+        NavLink::new("pricing", "Pricing")
+            .current(s.page == "pricing" && !no_current_link)
+            .into(),
     ];
     let bar = menu(s).view(s, cx, &mut layer, "Main", items);
     let button = |key: &str| {
@@ -133,6 +171,8 @@ fn runtime(orientation: Orientation, rtl: bool, breaks: Break) -> Runtime<App> {
         overlays: Overlays::new(),
         outside: 0,
         followed: "",
+        page: "pricing",
+        routes: false,
         orientation,
         rtl,
         breaks,
@@ -166,7 +206,11 @@ fn trigger(key: &str, name: &str, links: &[(&str, &str)]) -> ExpectedNavItem {
 }
 
 fn pattern(orientation: ExpectedOrientation, rtl: bool) -> Pattern {
-    Pattern::NavigationMenu(Box::new(NavigationMenuPattern {
+    pattern_routing(orientation, rtl, false)
+}
+
+fn pattern_routing(orientation: ExpectedOrientation, rtl: bool, routes: bool) -> Pattern {
+    let fixture = Box::new(NavigationMenuPattern {
         nav_key: "site".into(),
         name: "Main".into(),
         items: vec![
@@ -186,18 +230,33 @@ fn pattern(orientation: ExpectedOrientation, rtl: bool) -> Pattern {
         close_delay: CLOSE_DELAY,
         orientation,
         rtl,
-    }))
+    });
+    match routes {
+        true => Pattern::RoutedNavigationMenu(fixture),
+        false => Pattern::NavigationMenu(fixture),
+    }
 }
 
-fn passes_but_for_the_current_page(result: Result<PatternReport, PatternError>) {
-    let report = match result {
-        Err(PatternError::UnsupportedSemantics(report)) => report,
-        other => panic!("expected every check to pass: {other:?}"),
+/// The fixture with the link keyed `current` as the current page, or none.
+fn pattern_marking(current: Option<&str>) -> Pattern {
+    let mut pattern = pattern(ExpectedOrientation::Horizontal, false);
+    let Pattern::NavigationMenu(fixture) = &mut pattern else {
+        unreachable!("the fixture doesn't route")
     };
-    let missing: Vec<(Option<&str>, MissingSemantics)> = (report.unsupported.iter())
-        .map(|u| (u.node_key.as_deref(), u.semantics))
-        .collect();
-    assert_eq!(missing, [(Some("pricing"), MissingSemantics::CurrentPage)]);
+    for item in &mut fixture.items {
+        let links = match item {
+            ExpectedNavItem::Trigger(trigger) => trigger.links.iter_mut().collect(),
+            ExpectedNavItem::Link(link) => vec![link],
+        };
+        for link in links {
+            link.current = current == Some(link.key.as_str());
+        }
+    }
+    pattern
+}
+
+fn passes(result: Result<PatternReport, PatternError>) {
+    let report = result.unwrap_or_else(|error| panic!("expected every check to pass: {error:?}"));
     assert!(report.assertions > 3000, "{} assertions", report.assertions);
 }
 
@@ -212,21 +271,84 @@ fn failed_step(result: Result<PatternReport, PatternError>) -> String {
 fn a_horizontal_bar_passes_the_navigation_menu_pattern() {
     let mut rt = runtime(Orientation::Horizontal, false, Break::Nothing);
     let result = check_pattern(&mut rt, pattern(ExpectedOrientation::Horizontal, false));
-    passes_but_for_the_current_page(result);
+    passes(result);
 }
 
 #[test]
 fn a_bar_right_to_left_passes_the_navigation_menu_pattern() {
     let mut rt = runtime(Orientation::Horizontal, true, Break::Nothing);
     let result = check_pattern(&mut rt, pattern(ExpectedOrientation::Horizontal, true));
-    passes_but_for_the_current_page(result);
+    passes(result);
 }
 
 #[test]
 fn a_vertical_bar_passes_the_navigation_menu_pattern() {
     let mut rt = runtime(Orientation::Vertical, false, Break::Nothing);
     let result = check_pattern(&mut rt, pattern(ExpectedOrientation::Vertical, false));
-    passes_but_for_the_current_page(result);
+    passes(result);
+}
+
+#[test]
+fn a_bar_whose_links_show_their_pages_passes_the_navigation_menu_pattern() {
+    let mut rt = runtime(Orientation::Horizontal, false, Break::Nothing);
+    rt.state.routes = true;
+    let pattern = pattern_routing(ExpectedOrientation::Horizontal, false, true);
+    passes(check_pattern(&mut rt, pattern));
+}
+
+#[test]
+fn a_bar_without_the_current_page_fails_at_rest() {
+    let mut rt = runtime(Orientation::Horizontal, false, Break::NoCurrentPage);
+    let pattern = pattern(ExpectedOrientation::Horizontal, false);
+    let step = failed_step(check_pattern(&mut rt, pattern));
+    assert_eq!(
+        step,
+        "at rest on the stop before: what reads as the current page"
+    );
+}
+
+#[test]
+fn a_second_current_page_fails_once_its_panel_opens() {
+    let mut rt = runtime(Orientation::Horizontal, false, Break::BlogIsCurrentToo);
+    let pattern = pattern(ExpectedOrientation::Horizontal, false);
+    let step = failed_step(check_pattern(&mut rt, pattern));
+    assert_eq!(
+        step,
+        "onto the second trigger: what reads as the current page"
+    );
+}
+
+#[test]
+fn a_current_step_inside_a_panel_passes() {
+    let mut rt = runtime(Orientation::Horizontal, false, Break::StepInAPanel);
+    passes(check_pattern(&mut rt, pattern_marking(None)));
+}
+
+#[test]
+fn a_page_marker_on_a_group_keyed_as_the_current_link_fails_once_its_panel_opens() {
+    let mut rt = runtime(
+        Orientation::Horizontal,
+        false,
+        Break::GroupKeyedAsGuidesIsCurrent,
+    );
+    rt.update(|s, _| s.page = "");
+    rt.frame(1.0 / 60.0);
+    let pattern = pattern_marking(Some("resources/guides"));
+    let step = failed_step(check_pattern(&mut rt, pattern));
+    assert_eq!(
+        step,
+        "onto the second trigger: what reads as the current page"
+    );
+}
+
+#[test]
+fn a_trigger_that_says_it_is_the_current_page_fails_at_rest() {
+    let mut rt = runtime(Orientation::Horizontal, false, Break::TriggerIsCurrent);
+    let step = failed_step(check_pattern(&mut rt, pattern_marking(None)));
+    assert_eq!(
+        step,
+        "at rest on the stop before: what reads as the current page"
+    );
 }
 
 #[test]
