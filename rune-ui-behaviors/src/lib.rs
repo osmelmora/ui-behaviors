@@ -2,7 +2,8 @@
 //!   with its fixed rules (wrap, one-second type-select). None or single selection.
 //! - [`VirtualListbox`]: one focus stop over `virtual_rows`; `ui-behaviors` owns every key and the
 //!   active row shows as `active_descendant`. For any length, and the only mode with
-//!   multi-selection.
+//!   multi-selection. The rows share one height: a plain list whose rows have their own
+//!   heights uses Rune's `El::virtual_rows` with `virtual_row_heights`.
 //!
 //! - [`Select`] and [`MenuButton`]: a trigger and, while open, a modal popup mounted through a
 //!   [`Layer`]. `ui-behaviors` owns every key, on the trigger and in the popup. A menu's submenus

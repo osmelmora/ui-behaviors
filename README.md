@@ -23,7 +23,7 @@ browser with WebGPU.
 | Widget | What it is |
 | --- | --- |
 | `NativeListbox` | A listbox with every row mounted, on Rune core's own listbox keys. None or one selected. |
-| `VirtualListbox` | A listbox of any length over virtual rows, with one Tab stop and an active descendant. None, one or many selected. |
+| `VirtualListbox` | A listbox of any length over virtual rows, with one Tab stop and an active descendant. None, one or many selected. The rows share one height: a plain list whose rows have their own heights uses Rune's `El::virtual_rows` with `virtual_row_heights`. |
 | `Select` | A trigger that opens a listbox of options. |
 | `MenuButton` | A trigger that opens a menu, with submenus to any depth. |
 | `ContextMenu` | The same menu, opened from an area by a right-click, the Menu key or Shift+F10. |

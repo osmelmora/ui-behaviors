@@ -195,6 +195,9 @@ impl<K> From<Listbox<K>> for VirtualState<K> {
 ///
 /// A group header reads as a `heading` before its options, and a separator is never read, as
 /// the [crate docs](crate#group-headers-and-separators) say.
+///
+/// The rows share one height, the [`RowHeight`] it is built with. A plain list whose rows have
+/// their own heights uses Rune's `El::virtual_rows` with `virtual_row_heights`.
 pub struct VirtualListbox<S, C: Collection + ?Sized> {
     keys: Keys,
     lens: Lens<S, C, VirtualState<C::Key>>,
