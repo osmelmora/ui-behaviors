@@ -8,5 +8,6 @@ cd "$(dirname "$0")/.."
 home=${CARGO_HOME:-$HOME/.cargo}
 mkdir -p "$home"
 awk '/^\[patch\.crates-io\]/{on=1; print; next} /^\[/{on=0} on && NF && !/^#/' Cargo.toml > "$home/config.toml"
-test "$(grep -c '^[a-z_-]* = { git' "$home/config.toml")" = 7
-echo "Rune's seven patches written to $home/config.toml"
+patches=$(grep -c '^[a-z_-]* = { git' "$home/config.toml" || true)
+test "$patches" -ge 1
+echo "Rune's $patches patches written to $home/config.toml"

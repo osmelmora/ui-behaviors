@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0](https://github.com/osmelmora/ui-behaviors/compare/v0.3.2...v0.4.0) - 2026-12-10
+
+### Added
+
+- *(overlay)* keep a host's poll mark, and say when a poll asked to tab on
+- *(testing)* check a trigger menu against vercel's specs and the APG
+- *(trigger-menu)* add a Rune adapter for suggestions at the caret of a text field
+- *(trigger-menu)* add a machine for suggestions after a trigger at the caret
+
+### Other
+
+- *(deps)* [**breaking**] move Rune to beb1ab7
+- *(deny)* drop the spellbook exception Rune no longer brings
+- name the libraries Rune loads on Linux
+- say the adapters leave out the current page and role descriptions
+- Merge remote-tracking branch 'origin/main' into feat/wave-5-trigger-menu
+
 ## [0.3.2](https://github.com/osmelmora/ui-behaviors/compare/v0.3.1...v0.3.2) - 2026-12-10
 
 ### Added
