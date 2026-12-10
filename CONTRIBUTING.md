@@ -21,8 +21,8 @@ Where it works:
   its accessibility tree.
 - The gallery's window (`cargo gallery`) draws with Rune's Metal backend, so it runs on macOS only.
   On other systems `scripts/check.sh` lints and tests the gallery without its window.
-- On Linux, Rune needs the development packages its README lists under "Linux":
-  `libxkbcommon-dev` and `libwayland-dev` on Debian and Ubuntu.
+- On Linux, Rune loads the libraries its README lists under "Linux system packages" when it runs:
+  `libxkbcommon0` and `libwayland-client0` on Debian and Ubuntu.
 
 ## Setup
 

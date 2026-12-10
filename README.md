@@ -95,8 +95,8 @@ naga = { git = "https://github.com/anomalyco/rune", rev = "beb1ab73528839e23a89f
 ```
 
 `rune_ui_behaviors::ui_behaviors` re-exports the state machines, so the app needs no second
-dependency for them. On Linux, Rune needs the development packages its README lists under "Linux",
-such as `libxkbcommon-dev` and `libwayland-dev` on Debian and Ubuntu.
+dependency for them. On Linux, Rune loads the libraries its README lists under "Linux system
+packages" when the app runs, such as `libxkbcommon0` and `libwayland-client0` on Debian and Ubuntu.
 
 [`examples/consumer`](examples/consumer) is an app set up this way, in a workspace of its own. Its
 test holds this section's revision and patches to the ones this repository builds with.
