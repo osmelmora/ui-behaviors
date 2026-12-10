@@ -53,6 +53,8 @@ pub struct Line {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Heard {
     pub role: String,
+    /// What a reader calls the role in its place, as an area's "2D slider".
+    pub role_description: Option<String>,
     pub key: Option<String>,
     pub name: Option<String>,
     pub value: Option<String>,
@@ -60,6 +62,8 @@ pub struct Heard {
     pub description: Option<String>,
     /// Selected, checked, expanded and disabled, in Rune's words.
     pub states: Vec<String>,
+    /// What it is the current one of, as `page` on the link to the page shown, or `true`.
+    pub current: Option<String>,
     /// Its position, and the set size it or its parent carries.
     pub position: Option<(u64, Option<u64>)>,
     pub level: Option<u64>,
@@ -347,6 +351,7 @@ fn heard(tree: &Value) -> Option<Heard> {
         .or_else(|| parent.and_then(|p| p["setSize"].as_u64()));
     Some(Heard {
         role: node["role"].as_str().unwrap_or_default().replace('-', " "),
+        role_description: text(&node["roleDescription"]),
         key: text(&node["key"]),
         name: text(&node["name"]),
         value,
@@ -356,6 +361,7 @@ fn heard(tree: &Value) -> Option<Heard> {
             .filter(|s| shown.contains(s))
             .map(str::to_owned)
             .collect(),
+        current: text(&node["current"]),
         position: node["position"].as_u64().map(|k| (k, set)),
         level: node["level"].as_u64(),
         within: within.map(|r| r.replace('-', " ")),
@@ -363,9 +369,11 @@ fn heard(tree: &Value) -> Option<Heard> {
 }
 
 impl Heard {
-    /// The node as one line: role, name, value, states, position and level.
+    /// The node as one line: role (or the words a reader says in its place), name, value,
+    /// states, what it is the current one of, position and level.
     pub fn words(&self) -> String {
-        let mut parts = vec![self.role.clone()];
+        let role = self.role_description.as_ref().unwrap_or(&self.role);
+        let mut parts = vec![role.clone()];
         if let Some(name) = &self.name {
             parts.push(format!("“{name}”"));
         }
@@ -376,6 +384,11 @@ impl Heard {
             parts.push(format!("described as “{description}”"));
         }
         parts.extend(self.states.iter().cloned());
+        match self.current.as_deref() {
+            Some("true") => parts.push("current".to_owned()),
+            Some(of) => parts.push(format!("current {of}")),
+            None => {}
+        }
         match self.position {
             Some((k, Some(n))) => parts.push(format!("{k} of {n}")),
             Some((k, None)) => parts.push(format!("position {k}")),
@@ -396,7 +409,7 @@ pub fn what(semantics: MissingSemantics) -> &'static str {
     match semantics {
         MissingSemantics::TooltipReadOnce => "whether a reader reads the tooltip once",
         // A kind a newer ui-behaviors reports, which this gallery has no words for yet.
-        _ => "a property this Rune revision can't express",
+        _ => "a property the adapters don't expose",
     }
 }
 
@@ -457,7 +470,7 @@ fn verdict(p: Pal, verdict: &Verdict) -> El {
         Verdict::Checked(Err(PatternError::UnsupportedSemantics(report))) => col()
             .gap(4.0)
             .child(small(format!("{} checks passed", report.assertions), ok))
-            .child(small("Rune can't express:", p.muted))
+            .child(small("The tree doesn't say:", p.muted))
             .children(
                 grouped(&report.unsupported)
                     .into_iter()
@@ -548,6 +561,31 @@ mod tests {
     fn view(_: &(), cx: &mut Cx<()>) -> El {
         let p = look::pal(cx);
         col().child(verdict(p, &Verdict::NoPattern))
+    }
+
+    #[test]
+    fn a_role_description_reads_for_the_role_and_current_reads_with_the_states() {
+        let focused = |mut node: Value| {
+            node["states"] = serde_json::json!(["focused"]);
+            heard(&serde_json::json!({ "role": "window", "children": [node] })).map(|h| h.words())
+        };
+        let thumb = serde_json::json!({
+            "role": "slider", "roleDescription": "2D slider", "name": "Mix", "value": "X 30%"
+        });
+        assert_eq!(
+            focused(thumb).as_deref(),
+            Some("2D slider · “Mix” · value X 30%")
+        );
+        let link = serde_json::json!({ "role": "link", "name": "Pricing", "current": "page" });
+        assert_eq!(
+            focused(link).as_deref(),
+            Some("link · “Pricing” · current page")
+        );
+        let item = serde_json::json!({ "role": "button", "name": "Active", "current": "true" });
+        assert_eq!(
+            focused(item).as_deref(),
+            Some("button · “Active” · current")
+        );
     }
 
     #[test]

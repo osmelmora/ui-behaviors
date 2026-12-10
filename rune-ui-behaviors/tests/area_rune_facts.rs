@@ -3,6 +3,7 @@ mod common;
 use std::cell::Cell;
 
 use common::drive::{FRAME, center, focus, focused, node, plain, states};
+use rune::accesskit::Role;
 use rune::{Cx, Drag, El, Env, Key, KeyEvent, Mods, Phase, Runtime, TouchPhase, Tx, col, el};
 use serde_json::{Value, json};
 
@@ -47,6 +48,7 @@ fn view(s: &Rig, _: &mut Cx<Rig>) -> El {
         .size(16.0, 16.0)
         .absolute(52.0, 22.0)
         .role("slider")
+        .role_description_static("2D slider")
         .label("Mix")
         .range_value(30.0, 0.0, 100.0)
         .a11y_value("Warmth 30%, Energy 70%")
@@ -156,6 +158,22 @@ fn an_on_step_thumb_with_no_step_offers_increment_and_decrement_and_no_set_value
     assert_eq!(thumb["range"], json!([30.0, 0.0, 100.0, null]));
     assert_eq!(thumb["value"], "Warmth 30%, Energy 70%");
     assert_eq!(actions(&thumb), ["focus", "increment", "decrement"]);
+}
+
+#[test]
+fn a_role_description_reads_on_the_sliders_own_node() {
+    let rt = run(Rig::default());
+    let thumb = node(&rt, "thumb");
+    assert_eq!(thumb["role"], "slider");
+    assert_eq!(thumb["roleDescription"], "2D slider");
+    let tree = rt.accessibility_tree();
+    let (_, ak) = (tree.nodes.iter())
+        .find(|(_, n)| n.author_id() == Some("thumb"))
+        .expect("the thumb's AccessKit node");
+    assert_eq!(
+        (ak.role(), ak.role_description()),
+        (Role::Slider, Some("2D slider"))
+    );
 }
 
 #[test]

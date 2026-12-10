@@ -72,8 +72,9 @@ type OnCommit<S> = Rc<dyn Fn(&mut S, Change, &mut Tx)>;
 /// the area reads with the function given to [`Area::new`]. A cheap descriptor. Build it where
 /// needed, in `view` and in a handler that sets the value.
 ///
-/// The thumb is a `slider` for the x axis, named by the app, as in vercel. Its number is x,
-/// between x's bounds, and its value text names both axes, "X 30%, Y 80%" with the labels of
+/// The thumb is a `slider` for the x axis, named by the app, as in vercel, and a screen reader
+/// calls it a "2D slider", vercel's fixed English words. Its number is x, between x's bounds, and
+/// its value text names both axes, "X 30%, Y 80%" with the labels of
 /// [`Area::axis_labels`] in place of "X" and "Y", or the words of [`Area::value_text`]. It is a
 /// Tab stop with real focus. `ui-behaviors` owns its keys ([`ui_behaviors::area`]). The arrows
 /// step an axis by its step, and Shift with an arrow by ten steps. Right to left, Left and Right
@@ -123,17 +124,15 @@ type OnCommit<S> = Rc<dyn Fn(&mut S, Change, &mut Tx)>;
 /// children, keyed `scope/grip` and `scope/press`. They take their size and absolute place,
 /// `unmirrored`, `a11y_hidden`, `hover_passes_below`, `preserve_focus_on_press`,
 /// `instant_changes`, `on_drag` and touch drags at once. The thumb takes `key`, its size and
-/// absolute place, `unmirrored`, `dir`, `role`, `label`, `range_value`, `a11y_value`, `on_key`,
-/// `on_step` and `on_focus_change`, and while disabled `aria_disabled` and `tab_index(-1)`. The
-/// kit's look sets none of those.
+/// absolute place, `unmirrored`, `dir`, `role`, `role_description`, `label`, `range_value`,
+/// `a11y_value`, `on_key`, `on_step` and `on_focus_change`, and while disabled `aria_disabled` and
+/// `tab_index(-1)`. The kit's look sets none of those.
 ///
 /// Every handler costs O(1), and so does a view. An [`Area`] holds the app's functions in `Rc`,
 /// so it is neither `Send` nor `Sync`.
 ///
 /// Where this differs from vercel:
 ///
-/// - The thumb reads as a slider, without vercel's "2D slider": the adapter gives it no role
-///   description, though Rune `beb1ab7` can (`El::role_description`).
 /// - The adapter places the thumb with its absolute place. Vercel's `thumbStyle` writes
 ///   `inset-inline-start` and `top` percentages and `--area-x` and `--area-y`, which the kit reads
 ///   as [`AreaThumbView::fractions`].
@@ -410,6 +409,7 @@ impl<S: 'static> Area<S> {
             .unmirrored()
             .dir(rune_dir(dir))
             .role("slider")
+            .role_description_static("2D slider")
             .label(name)
             .range_value(view.value.x, model.x().min(), model.x().max())
             .a11y_value(text)

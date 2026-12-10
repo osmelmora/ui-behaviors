@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::moving::{js_number, js_round};
 use super::overlay::{PLAIN, PatternRun, SHIFT};
-use super::{FRAME, MissingSemantics, PatternError, PatternReport, actions, states};
+use super::{FRAME, PatternError, PatternReport, actions, states};
 
 const ALT: Mods = Mods { alt: true, ..PLAIN };
 const CMD: Mods = Mods { cmd: true, ..PLAIN };
@@ -29,12 +29,11 @@ const STEP_KEY: &str = "step-key";
 /// disabled during a drag and a change the app refuses. The Page keys, Home and End take the
 /// value to each bound, so the number of keys doesn't grow with the axes' steps.
 ///
-/// After every step it reads the thumb's role, name, number, bounds, value text, actions and
-/// disabled state, where its middle sits on the surface, the value the app holds, every commit
-/// the app heard with its reason, and focus with its ring. After every key on the thumb it reads
-/// whether the key reached the app, as only a key with a modifier or a key on a disabled area
-/// does. The thumb's role description, vercel's "2D slider", ends the run in
-/// `UnsupportedSemantics` listing `RoleDescription`.
+/// After every step it reads the thumb's role, its role description, vercel's "2D slider", its
+/// name, number, bounds, value text, actions and disabled state, where its middle sits on the surface, the value the app
+/// holds, every commit the app heard with its reason, and focus with its ring. After every key on
+/// the thumb it reads whether the key reached the app, as only a key with a modifier or a key on
+/// a disabled area does.
 ///
 /// Its expectations come from its own copy of vercel's arithmetic. A change lands on each axis's
 /// grid from `min` by `step`, the nearest step, the greater of two as near, up to the last step at
@@ -148,8 +147,6 @@ pub(super) fn check<S: 'static>(
 ) -> Result<PatternReport, PatternError> {
     let mut c = AreaCheck::new(rt, p)?;
     c.expect("start")?;
-    c.run
-        .missing(&p.thumb_key, MissingSemantics::RoleDescription, "2D slider");
     c.tab_order("start")?;
     c.keys()?;
     c.assistive()?;
@@ -277,11 +274,13 @@ impl<'a, 'p, S: 'static> AreaCheck<'a, 'p, S> {
             .filter_map(Value::as_f64)
             .collect();
         let offers: Vec<String> = actions(node).into_iter().map(str::to_owned).collect();
+        let read = |field: &str| node[field].as_str().unwrap_or_default().to_owned();
         let seen = (
-            node["role"].as_str().unwrap_or_default().to_owned(),
-            node["name"].as_str().unwrap_or_default().to_owned(),
+            read("role"),
+            read("roleDescription"),
+            read("name"),
             range,
-            node["value"].as_str().unwrap_or_default().to_owned(),
+            read("value"),
             offers,
             states(node).contains(&"disabled"),
         );
@@ -292,11 +291,12 @@ impl<'a, 'p, S: 'static> AreaCheck<'a, 'p, S> {
         };
         self.run.check(
             &format!(
-                "{step}: the thumb's role, name, number with x's bounds, value text, actions and \
-                 disabled state"
+                "{step}: the thumb's role, role description, name, number with x's bounds, value \
+                 text, actions and disabled state"
             ),
             (
                 "slider".to_owned(),
+                "2D slider".to_owned(),
                 p.name.clone(),
                 vec![x, p.x.min, p.x.max],
                 self.text(),

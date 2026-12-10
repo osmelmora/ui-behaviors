@@ -155,7 +155,7 @@ fn pattern(s: &NavigationMenuStory) -> Pattern {
         Orientation::Horizontal => ExpectedOrientation::Horizontal,
         Orientation::Vertical => ExpectedOrientation::Vertical,
     };
-    Pattern::NavigationMenu(Box::new(NavigationMenuPattern {
+    Pattern::RoutedNavigationMenu(Box::new(NavigationMenuPattern {
         nav_key: "site".into(),
         name: "Main".into(),
         items: vec![
