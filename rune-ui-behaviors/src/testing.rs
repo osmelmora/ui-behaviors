@@ -10,6 +10,7 @@
 
 mod accordion;
 mod area;
+mod calendar;
 mod combobox;
 mod command;
 mod drawer;
@@ -41,6 +42,7 @@ mod trigger_menu;
 
 pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
 pub use area::{AreaPattern, ExpectedAreaAxis};
+pub use calendar::{CalendarDate, CalendarPattern, ExpectedCalendarMode};
 pub use combobox::{
     AsyncComboboxPattern, ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase,
     MultipleCombobox,
@@ -531,6 +533,27 @@ pub enum Pattern {
     /// takes custom values. The app refuses an opening, its own edit opens nothing, and an input
     /// method's composition changes nothing until it commits.
     TriggerMenu(Box<TriggerMenuPattern>),
+    /// A calendar's grids of days, by the APG date picker dialog's grid and vercel's calendar
+    /// specs, in single, multiple or range selection, left to right or right to left. One Tab
+    /// stop on the day focused last, else the first selected date shown that can be picked,
+    /// else today, else the first day shown that can be picked, entered and left from either
+    /// side. Each arrow, Home, End, Page Up and Page Down with and without Shift landing where
+    /// the checker's own calendar says, swapped right to left, also one frame apart; the months
+    /// turning just far enough, or by pages, and the heading said; every key stopping at min,
+    /// max, 0001-01-01 and 9999-12-31 when focus starts within about a year of it; keys with
+    /// Alt, ⌘ or Control and keys the grid doesn't use reaching the app. Enter, Space and presses picking by the mode: a single date, one
+    /// cleared when deselectable, dates toggled, or a range previewed as focus and the pointer
+    /// move, dropped by Escape, kept through an end the rules refuse and ended on either side
+    /// of its start, up to the last day shown. Unavailable days focused and never picked, a
+    /// read-only calendar picking nothing, a disabled one with no stop, and presses on a day
+    /// past min or max keeping focus, on another month's day turning to it, and on Previous
+    /// and Next, which Enter and Space also press. A range's preview follows the pointer as it
+    /// moves and goes back to the focused day as it leaves. After every step: each grid's name,
+    /// disabled, read-only and multiselectable states, its column headers' names, each week's
+    /// days with their names, disabled, selected and current-date states and whether they take
+    /// focus, nothing inside a day that takes focus, Previous and Next and
+    /// their disabled states, the heading, the change callbacks, and focus with its ring.
+    Calendar(Box<CalendarPattern>),
 }
 
 /// Semantics a pattern requires that the adapters don't expose.
@@ -649,6 +672,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Lasso(p) => lasso::check(rt, &p),
         Pattern::Spans(p) => spans::check(rt, &p),
         Pattern::TriggerMenu(p) => trigger_menu::check(rt, &p),
+        Pattern::Calendar(p) => calendar::check(rt, &p),
     }
 }
 

@@ -14,6 +14,7 @@ mod area_rune_facts;
 mod area_usage;
 mod async_combobox_pattern;
 mod async_options_usage;
+mod calendar_pattern;
 mod calendar_rune_facts;
 mod calendar_usage;
 mod combobox_a11y;
