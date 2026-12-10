@@ -15,6 +15,14 @@ rune-ui-behaviors = { path = "rune-ui-behaviors" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "beb1ab73528839e23a89fabd2e902bdcd104c2f5", default-features = false, features = ["accessibility", "embedded-fonts"] }
 serde_json = "1"
 
+# Full debug info is most of a dev build's target/. Line tables keep a panic's and a backtrace's
+# file and line in the workspace's crates; a dependency's panic still names its file and line.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # Rune's own `[patch.crates-io]` table, which an app has to copy (crates/rune/README.md, "Depending
 # on Rune"). Keep every rev in lockstep with `rune`, and recheck the table at a new rev. Two of its
 # patches go unused here, and Cargo warns about an unused patch: `naga`, which is 30.0.1 while the
