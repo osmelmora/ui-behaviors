@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1](https://github.com/osmelmora/ui-behaviors/compare/v0.4.0...v0.4.1) - 2026-12-10
+
+### Added
+
+- *(testing)* assert the current page and the area's role description
+- *(navigation-menu)* mark the current page's link
+- *(area)* say the thumb is a "2D slider"
+- *(date)* add a pure date module for calendars and pickers
+
 ## [0.4.0](https://github.com/osmelmora/ui-behaviors/compare/v0.3.2...v0.4.0) - 2026-12-10
 
 ### Added
