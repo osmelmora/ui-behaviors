@@ -96,8 +96,6 @@ In the window both are computed one variant at a time off the UI thread, startin
 
 The ten thousand row tree's check takes about 25 seconds in a debug build. It walks the first and last hundred rows with Down and Up, not all of them.
 
-The multiple selection virtual listbox shows 0 checks. At this revision the kit's checker has no behavior check for a multiple selection listbox, only the property Rune can't express.
-
 ## Captures
 
 ```sh

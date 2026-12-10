@@ -396,7 +396,7 @@ pub fn what(semantics: MissingSemantics) -> &'static str {
     match semantics {
         MissingSemantics::TooltipReadOnce => "whether a reader reads the tooltip once",
         // A kind a newer ui-behaviors reports, which this gallery has no words for yet.
-        _ => "a property this Rune revision can't express",
+        _ => "a property the adapters don't expose",
     }
 }
 
@@ -457,7 +457,7 @@ fn verdict(p: Pal, verdict: &Verdict) -> El {
         Verdict::Checked(Err(PatternError::UnsupportedSemantics(report))) => col()
             .gap(4.0)
             .child(small(format!("{} checks passed", report.assertions), ok))
-            .child(small("Rune can't express:", p.muted))
+            .child(small("The tree doesn't say:", p.muted))
             .children(
                 grouped(&report.unsupported)
                     .into_iter()

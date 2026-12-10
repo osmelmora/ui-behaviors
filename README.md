@@ -69,9 +69,8 @@ lives in one `Overlays` per window.
 - **Where it runs.** All the tests run on macOS on Apple Silicon, and CI runs them on Linux arm64.
   Windows is untested.
 - **What the adapters don't say yet.** The pattern check reports the properties a pattern
-  requires that the adapters don't expose. Today there are three: whether a screen reader reads a
-  tooltip once, that a navigation menu's link is the current page, and an area's "2D slider" role
-  description. Rune can say the last two since `beb1ab7`.
+  requires that the adapters don't expose. Today one is left, and it is unverified rather than
+  known to be missing: whether a screen reader reads a tooltip once.
 - **Oldest Rust.** `ui-behaviors` builds on Rust 1.88, and `rune-ui-behaviors` on 1.98, as Rune
   does.
 
