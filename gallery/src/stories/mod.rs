@@ -21,6 +21,7 @@ mod reorder;
 mod resize;
 mod select;
 mod slider;
+mod spans;
 mod splitter;
 mod stick_to_bottom;
 mod tabs;
@@ -68,6 +69,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &resize::DEF,
         &area::DEF,
         &lasso::DEF,
+        &spans::DEF,
         &accordion::ACCORDION,
         &accordion::COLLAPSIBLE,
     ]

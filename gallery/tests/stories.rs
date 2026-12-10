@@ -127,6 +127,8 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ),
     ("Direct manipulation/Lasso", "Shapes", Pass),
     ("Direct manipulation/Lasso", "Photos", Pass),
+    ("Direct manipulation/Spans", "Day", Pass),
+    ("Direct manipulation/Spans", "Week", Pass),
     ("Disclosure/Accordion", "Single", Pass),
     ("Disclosure/Accordion", "Multiple", Pass),
     ("Disclosure/Accordion", "One always open", Pass),
