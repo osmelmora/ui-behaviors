@@ -60,6 +60,7 @@ mod collection;
 pub mod combobox;
 pub mod command;
 mod cursor;
+pub mod date;
 pub mod drag;
 pub mod drawer;
 mod effects;
