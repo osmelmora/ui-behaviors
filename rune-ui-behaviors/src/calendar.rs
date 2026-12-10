@@ -494,6 +494,9 @@ impl<S: 'static> Wiring<S> {
             change(s, value, tx);
         }
         if let Some(month) = out.month {
+            // A turn swaps the page. Rune would slide a month's grid to its new place, frames
+            // after the keys that turned it.
+            tx.instant();
             tx.announce(self.heading(s), LiveRegion::Polite);
             if let Some(call) = &self.month {
                 call(s, month, tx);
