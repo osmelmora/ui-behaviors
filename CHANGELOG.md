@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2](https://github.com/osmelmora/ui-behaviors/compare/v0.3.1...v0.3.2) - 2026-12-10
+
+### Added
+
+- *(spans)* add the spans pattern checker
+- *(spans)* add the Rune spans adapter
+- *(testing)* check a lasso surface against vercel's rectangle selection
+- *(lasso)* add a Rune adapter that selects the items a drawn rectangle touches
+- *(testing)* check areas against vercel's area specs
+- *(area)* add a Rune adapter for a value picked on a surface
+- *(testing)* check resizable boxes against vercel's resize specs
+- *(resize)* add a Rune adapter for boxes resized by their edges and corners
+- *(spans)* add the pure spans machine
+- *(lasso)* add a machine that selects the items a drawn rectangle touches
+- *(area)* add a pure machine for a value picked on a surface
+- *(resize)* add a pure machine for resizing boxes by their edges and corners
+
+### Other
+
+- Merge remote-tracking branch 'origin/main' into feat/wave-5-spans
+- *(testing)* give the lasso pattern vercel's overlap rule
+- Merge remote-tracking branch 'origin/main' into feat/wave-5-lasso
+- Merge remote-tracking branch 'origin/main' into feat/wave-5-resize
+
 ## [0.3.1](https://github.com/osmelmora/ui-behaviors/compare/v0.3.0...v0.3.1) - 2026-12-06
 
 ### Added
