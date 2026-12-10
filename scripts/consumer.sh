@@ -5,6 +5,13 @@
 set -eu
 cd "$(dirname "$0")/.."
 manifest=examples/consumer/Cargo.toml
+# The workspace's dev profile from its Cargo.toml, which a workspace of its own doesn't read. With
+# its own, full debug info, the app would reuse none of the dependencies the workspace built.
+cargo_workspace_profile() {
+  cargo --config 'profile.dev.debug="line-tables-only"' \
+    --config 'profile.dev.package."*".debug=false' "$@"
+}
 cargo fmt --check --manifest-path "$manifest"
-cargo clippy -q --all-targets --manifest-path "$manifest" --target-dir target -- -D warnings
-cargo test -q --manifest-path "$manifest" --target-dir target
+cargo_workspace_profile clippy -q --all-targets --manifest-path "$manifest" --target-dir target \
+  -- -D warnings
+cargo_workspace_profile test -q --manifest-path "$manifest" --target-dir target
