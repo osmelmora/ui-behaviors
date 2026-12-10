@@ -452,7 +452,7 @@ where
             true => handle.aria_disabled(true),
             false => {
                 let (wiring, on) = (self.wiring.clone(), view.key.clone());
-                handle.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                handle.on_press(move |s: &mut S, tx: &mut Tx| {
                     if tx.press_point().is_none() && !tx.by_keys() {
                         wiring.assistive_click(s, &on, tx, dir);
                     }

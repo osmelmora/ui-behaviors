@@ -171,17 +171,9 @@ const DEFAULT_GRIP_POINTS: f32 = 6.0;
 ///   Rune ends it. Vercel's drag keeps going through a window blur, and its edit example cancels
 ///   it from its own blur listener. Escape also cancels a press still within the threshold,
 ///   which vercel's ignores until the drag starts.
-/// - A touch on a span or a track cancels a mouse drag still open, as Rune hands the pointer to
-///   the touch, and says so for a move or a resize. Rune first moves the mouse's drag to where
-///   the touch lands, then presses there. Rune doesn't say whether a drag comes from a mouse or
-///   a touch, so a touch elsewhere moves the mouse's span as the mouse would. Off the board the
-///   touch drags it and its lift commits. On an element with a press of its own, such as a
-///   focusable one, Rune sends the drag no more events, and the span stays drawn where the touch
-///   landed. The drag stays open until the next press on a span or a track, Escape on a span,
-///   or [`Spans::cancel`], and until then the spans take no other key. Rune takes Escape itself
-///   while it holds a drag, so Escape reaches a span only once Rune lets go, and it puts the
-///   span back as a cancel does. Vercel refuses the touch and keeps the mouse's drag to its
-///   release.
+/// - A touch cancels a mouse drag still open, as Rune hands the pointer to the touch, and says so
+///   for a move or a resize. Rune cancels the mouse's drag in the frame of the touch's press,
+///   wherever the touch lands. Vercel refuses the touch and keeps the mouse's drag to its release.
 /// - A drag scrolls nothing. Vercel's auto-scroll near a scroll area's edge is left out, and a
 ///   scroll during a drag moves the span with the next pointer move.
 /// - A release away from the last move reaches the drag as a move to that point, then the

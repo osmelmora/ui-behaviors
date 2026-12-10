@@ -81,7 +81,7 @@ fn stepper(disabled: bool) -> El {
                 tx.drag_repeat_after(Duration::from_millis(100));
             }
         })
-        .on_press_tx(|s: &mut S, tx: &mut Tx| {
+        .on_press(|s: &mut S, tx: &mut Tx| {
             s.log
                 .push(format!("press:at_point={}", tx.press_point().is_some()))
         })

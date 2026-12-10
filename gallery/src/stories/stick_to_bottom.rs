@@ -138,7 +138,7 @@ fn view(s: &StickStory, cx: &mut Cx<StickStory>) -> El {
         )
         .child(
             look::stop::<StickStory>(p, "let-go", "Let go")
-                .on_press_tx(|s: &mut StickStory, tx: &mut Tx| stick().release(s, tx)),
+                .on_press(|s: &mut StickStory, tx: &mut Tx| stick().release(s, tx)),
         );
     look::page(
         p,

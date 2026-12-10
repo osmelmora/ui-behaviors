@@ -142,7 +142,7 @@ impl<S: 'static> Popover<S> {
         }
         let on_press = wiring.clone();
         trigger
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 let by = if tx.by_keys() {
                     Opener::Keyboard(OpeningKey::Space)
                 } else {

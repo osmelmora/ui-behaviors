@@ -157,12 +157,12 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .role("button")
                 .label("Succeed")
                 .size(20.0, 10.0)
-                .on_press_tx(|s: &mut App, tx: &mut Tx| end_load(s, true, tx)),
+                .on_press(|s: &mut App, tx: &mut Tx| end_load(s, true, tx)),
             el().key("fail")
                 .role("button")
                 .label("Fail")
                 .size(20.0, 10.0)
-                .on_press_tx(|s: &mut App, tx: &mut Tx| end_load(s, false, tx)),
+                .on_press(|s: &mut App, tx: &mut Tx| end_load(s, false, tx)),
             el().key("unload")
                 .role("button")
                 .label("Unload")
@@ -178,7 +178,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .role("button")
                 .label("Collapse")
                 .size(20.0, 10.0)
-                .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                .on_press(|s: &mut App, tx: &mut Tx| {
                     let fx = s.fx;
                     sidebar(fx).apply(s, Input::Collapse("Vegetables".into()), tx);
                     if fx.broken == Break::NextRowAfterCollapse {
@@ -581,7 +581,7 @@ fn plain_view(s: &Plain, _: &mut Cx<Plain>) -> El {
             .w_full()
             .h(20.0)
             .focus_selected(r.selected() || s.disabled_marked_selected.contains(&key))
-            .on_press_tx(move |s: &mut Plain, tx: &mut Tx| {
+            .on_press(move |s: &mut Plain, tx: &mut Tx| {
                 plain_apply(
                     s,
                     Input::Press {
@@ -596,7 +596,7 @@ fn plain_view(s: &Plain, _: &mut Cx<Plain>) -> El {
                     .w_full()
                     .h(20.0)
                     .a11y_hidden()
-                    .on_press_tx(move |s: &mut Plain, tx: &mut Tx| {
+                    .on_press(move |s: &mut Plain, tx: &mut Tx| {
                         let mods = ui_behaviors::Mods {
                             shift: tx.mods().shift,
                             primary: tx.mods().cmd,
@@ -615,7 +615,7 @@ fn plain_view(s: &Plain, _: &mut Cx<Plain>) -> El {
                     .child(
                         el().key(format!("plain-chevron/{key}"))
                             .size(16.0, 16.0)
-                            .on_press_tx(move |s: &mut Plain, tx: &mut Tx| {
+                            .on_press(move |s: &mut Plain, tx: &mut Tx| {
                                 let deep = tx.mods().alt;
                                 plain_apply(
                                     s,

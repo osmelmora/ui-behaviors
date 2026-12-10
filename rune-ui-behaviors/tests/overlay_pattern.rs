@@ -131,11 +131,11 @@ fn dialog(s: &App, cx: &mut Cx<App>, layer: &mut Layer<App>) -> El {
             Shows::AlertDialog => body
                 .child(button("delete"))
                 .child(lock)
-                .child(inner.cancel(KEEP, button("keep").on_press_tx(close_settings))),
+                .child(inner.cancel(KEEP, button("keep").on_press(close_settings))),
             _ => body
                 .child(button("first"))
                 .child(lock)
-                .child(button("done").on_press_tx(close_settings)),
+                .child(button("done").on_press(close_settings)),
         }
     });
     match s.breaks == Break::MenuAfterDone && s.closed_by_done {

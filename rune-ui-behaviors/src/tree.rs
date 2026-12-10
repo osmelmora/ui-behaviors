@@ -22,6 +22,8 @@ use crate::r#virtual::{InView, RowHeight};
 pub struct TreeState<K> {
     tree: State<K>,
     in_view: InView,
+    /// The clock of the last poll the tree judged, and the commits Rune had started by then.
+    polled: Option<crate::layer::Judged>,
 }
 
 impl<K> TreeState<K> {
@@ -32,6 +34,7 @@ impl<K> TreeState<K> {
         TreeState {
             tree,
             in_view: InView::default(),
+            polled: None,
         }
     }
 
@@ -354,6 +357,11 @@ where
     pub fn poll(&self, s: &mut S, now: f64, tx: &mut Tx) -> bool {
         let owner = self.wiring.keys.owner();
         let (outline, state) = (self.wiring.lens.split)(s);
+        // The tree judges the polls the window judges.
+        if crate::layer::follows_up(state.polled, now, tx) {
+            return false;
+        }
+        state.polled = Some(crate::layer::judged(now));
         let mut changed = state.tree.tick(now);
         changed |= if tx.focused() == Some(owner) {
             state.tree.settle(outline)
@@ -391,7 +399,7 @@ where
                 return look;
             }
             let (wiring, key) = (wiring.clone(), key.clone());
-            look.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            look.on_press(move |s: &mut S, tx: &mut Tx| {
                 let deep = tx.mods().alt;
                 let key = key.clone();
                 wiring.apply(s, Input::Disclose { key, deep }, tx);
@@ -405,7 +413,7 @@ where
                 return look;
             }
             let (wiring, key) = (wiring.clone(), key.clone());
-            look.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            look.on_press(move |s: &mut S, tx: &mut Tx| {
                 wiring.apply(s, Input::Check(key.clone()), tx);
             })
         }
@@ -431,7 +439,7 @@ where
             .w_full()
             .h(height)
             .a11y_hidden()
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 let by = PressedBy::Pointer(keys::mods(tx.mods()));
                 let key = key.clone();
                 wiring.apply(s, Input::Press { key, by }, tx);
@@ -460,7 +468,7 @@ where
         .position_in_set(row.position(), row.set_size())
         .w_full()
         .h(height)
-        .on_press_tx(assistive)
+        .on_press(assistive)
         .child(surface);
     if let Some(open) = disclosure.expanded() {
         item = item.expanded(open);
@@ -526,22 +534,39 @@ where
         if let Some(key) = &out.reveal {
             tx.scroll_into_view_in(self.keys.owner(), self.keys.row(key));
         }
-        let words: Vec<String> = out
+        // What the input says goes before its loads, but "Loading" waits for the loader: a load
+        // that ends before its loader returns has said how it went.
+        let (loading, said): (Vec<_>, Vec<_>) = out
             .announce
-            .iter()
-            .filter_map(|said| self.words(s, said))
-            .collect();
-        if !words.is_empty() {
-            tx.announce(words.join(". "), LiveRegion::Polite);
-        }
+            .into_iter()
+            .partition(|said| matches!(said, Announce::Loading(_)));
+        self.say(s, tx, &said);
         for load in out.loads {
             match &self.on_load {
                 Some(on_load) => on_load(s, load, tx),
                 None => self.fail_unloadable(s, load, tx),
             }
         }
+        let still_loading = |said: &Announce<O::Key>| {
+            let Announce::Loading(key) = said else {
+                return false;
+            };
+            let (outline, state) = (self.lens.read)(s);
+            let rows = state.tree.rows(outline);
+            let row = rows.index_of(key).and_then(|at| rows.get(at));
+            row.is_some_and(|row| row.disclosure() == Disclosure::Loading)
+        };
+        let loading: Vec<_> = loading.into_iter().filter(still_loading).collect();
+        self.say(s, tx, &loading);
         if let (Some(key), Some(on_action)) = (out.action, &self.on_action) {
             on_action(s, key, tx);
+        }
+    }
+
+    fn say(&self, s: &S, tx: &mut Tx, said: &[Announce<O::Key>]) {
+        let words: Vec<String> = said.iter().filter_map(|said| self.words(s, said)).collect();
+        if !words.is_empty() {
+            tx.announce(words.join(". "), LiveRegion::Polite);
         }
     }
 

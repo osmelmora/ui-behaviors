@@ -182,7 +182,7 @@ fn tab(s: &Strip, i: usize) -> El {
         .focus_selected(i == s.sel)
         .position_in_set(i + 1, s.names.len());
     if !disabled {
-        tab = tab.on_press_tx(move |s: &mut Strip, _: &mut Tx| {
+        tab = tab.on_press(move |s: &mut Strip, _: &mut Tx| {
             s.presses.push(s.names[i].clone());
             s.sel = i;
         });
@@ -241,7 +241,7 @@ fn view(s: &Strip, _: &mut Cx<Strip>) -> El {
         .role("button")
         .label("Show the last tab")
         .size(60.0, 24.0)
-        .on_press_tx(|s: &mut Strip, tx: &mut Tx| {
+        .on_press(|s: &mut Strip, tx: &mut Tx| {
             s.sel = s.names.len() - 1;
             tx.scroll_into_view_in(LIST, tab_key(&s.names[s.sel]));
         });

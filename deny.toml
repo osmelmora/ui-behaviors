@@ -17,18 +17,12 @@ allow = [
     "Apache-2.0", # most crates, with MIT
     "Apache-2.0 WITH LLVM-exception", # ar_archive_writer, which offers no other
     "BSD-2-Clause", # arrayref
-    "BSD-3-Clause", # tiny-skia and tiny-skia-path, Rune's rasteriser
+    "BSD-3-Clause", # rune-tiny-skia-path, Rune's fork of tiny-skia's paths
     "BSL-1.0", # clipboard-win and error-code, Rune's clipboard on Windows
     "ISC", # libloading
     "MIT", # most crates, and this workspace
     "Unicode-3.0", # the icu crates and their data
     "Zlib", # foldhash, slotmap and zlib-rs
-]
-exceptions = [
-    # Rune's spell checker, which rune-spell, a dependency of every Rune app, cannot be built
-    # without. MPL-2.0 is copyleft per file: only spellbook's own files stay under it, and an app
-    # may use it unchanged under any licence. No other crate may be MPL-2.0.
-    { crate = "spellbook", allow = ["MPL-2.0"] },
 ]
 
 [bans]

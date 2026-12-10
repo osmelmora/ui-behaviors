@@ -49,8 +49,8 @@ type OnPress<S, K> = Rc<dyn Fn(&mut S, K, &mut Tx)>;
 /// element, so focus and presses can reach the wrong row.
 ///
 /// A group header row becomes a `group` named by its label, around the items after it up to
-/// the next header or separator. Rune leaves a separator out of the accessibility tree, as it
-/// does every separator that doesn't drag, so a separator is only drawn.
+/// the next header or separator. Rune reads a keyed separator as a splitter, so the toolbar
+/// leaves its separators out of the accessibility tree: a separator is only drawn.
 ///
 /// An arrow across the axis, typed text and a key with a modifier reach the app's own key
 /// handler around the toolbar. Enter and Space on an enabled item reach it too, before the item
@@ -197,7 +197,8 @@ where
                 return look
                     .key(id)
                     .role("separator")
-                    .orientation(rune_orientation(across));
+                    .orientation(rune_orientation(across))
+                    .a11y_hidden();
             }
             RowKind::Choice => {}
         }
@@ -228,7 +229,7 @@ where
         }
         let wiring = self.wiring.clone();
         item.press_on_return()
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| wiring.press(s, &key, tx))
+            .on_press(move |s: &mut S, tx: &mut Tx| wiring.press(s, &key, tx))
     }
 }
 

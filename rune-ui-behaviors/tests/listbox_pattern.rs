@@ -168,6 +168,10 @@ fn fixture_of(mode: Mode, rows: Vec<Fruit>) -> Runtime<App> {
     rt.set_full_keyboard_access(true);
     rt.poll = Some(poll);
     rt.frame(0.0);
+    // Rune mounts a virtual list's rows past its view a few a frame after the first frame.
+    for _ in 0..8 {
+        rt.frame(1.0 / 60.0);
+    }
     rt
 }
 

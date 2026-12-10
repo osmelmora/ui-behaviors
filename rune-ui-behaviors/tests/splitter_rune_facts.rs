@@ -105,8 +105,9 @@ fn a_separator_with_a_drag_reads_as_a_splitter_with_its_value_and_adjust_actions
     let rt = run(Rig::default());
     assert_eq!(
         node(&rt, "grip")["role"],
-        "group",
-        "without a drag, a focusable separator is a plain group"
+        "splitter",
+        "without a drag, a focusable separator is a splitter too. Rune `272a23c` read it as a \
+         plain group"
     );
 }
 

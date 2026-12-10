@@ -90,7 +90,7 @@ type RenderItem<S, K> = Rc<dyn for<'a> Fn(&S, &MenubarItemView<'a, K>) -> El>;
 /// the menu ends the press, after the pointer left their items, and runs nothing.
 ///
 /// **Handlers.** On each item element the kit returns, the adapter sets `on_key`,
-/// `on_press_tx` with `press_on_down`, `on_focus_change`, `on_pointer_move_local` and
+/// `on_press` with `press_on_down`, `on_focus_change`, `on_pointer_move_local` and
 /// `on_hover_change`, and replaces any the kit set. A key that reaches a disabled item and would
 /// open its menu is consumed, so Rune's default button never sees its Enter.
 ///
@@ -373,7 +373,7 @@ where
         }
         let on_press = wiring.clone();
         item.press_on_down()
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 let how = match tx.press_point() {
                     Some(_) => Press::Pointer { now: tx.clock() },
                     None => Press::Assistive,

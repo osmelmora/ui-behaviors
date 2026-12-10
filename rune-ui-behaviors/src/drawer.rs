@@ -235,7 +235,7 @@ impl<S: 'static> Drawer<S> {
             .focusable(true)
             .controls(keys.popup())
             .press_on_return()
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 press.step(s, Step::Cycle, SnapReason::HandlePress, tx);
             })
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {

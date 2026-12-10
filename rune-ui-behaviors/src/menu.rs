@@ -333,7 +333,7 @@ where
                 });
                 told.consume
             })
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 tooltip::hide_and_hold_hover_off(on_press.window, on_press.keys.owner(), s, tx);
                 on_press.apply(s, within, Input::Open(Opener::Press), tx)
             })
@@ -703,7 +703,7 @@ where
         return el;
     }
     let (on_press, key) = (drive.clone(), view.key.clone());
-    el.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+    el.on_press(move |s: &mut S, tx: &mut Tx| {
         on_press.apply(s, within, Input::Activate(key.clone()), tx)
     })
 }

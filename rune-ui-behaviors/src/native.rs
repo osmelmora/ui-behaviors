@@ -163,11 +163,9 @@ where
                     let picked = key.clone();
                     // A header above the option that comes or goes moves it in or out of a group,
                     // and Rune drops focus from an element that changes parent without this.
-                    row.focusable(true)
-                        .focus_return(keys.row(&key))
-                        .on_press_tx(move |s: &mut S, _: &mut Tx| {
-                            (lens.split)(s).1.select(picked.clone())
-                        })
+                    row.focusable(true).focus_return(keys.row(&key)).on_press(
+                        move |s: &mut S, _: &mut Tx| (lens.split)(s).1.select(picked.clone()),
+                    )
                 }
                 false => row.focusable(false),
             };

@@ -252,7 +252,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             .child(keeps_focus("cover".to_owned()).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))),
         Place::Page => fruit_control(s, cx, &mut layer),
         Place::Dialog => settings().view(s, cx, "Settings", &mut layer, |s, cx, inner| {
-            let done = button(&inner.key("done")).on_press_tx(|s: &mut App, tx: &mut Tx| {
+            let done = button(&inner.key("done")).on_press(|s: &mut App, tx: &mut Tx| {
                 settings().dispatch(s, Input::Close(CloseReason::Programmatic), tx)
             });
             let outside = button(&inner.key("outside"))

@@ -87,7 +87,7 @@ fn content(p: Pal, s: &DrawerStory, inner: &mut Layer<DrawerStory>) -> El {
                 .gap(8.0)
                 .child(action(p, "submit", "Submit"))
                 .child(lock)
-                .child(action(p, "cancel", "Cancel").on_press_tx(close)),
+                .child(action(p, "cancel", "Cancel").on_press(close)),
         )
         .child(
             look::readouts()

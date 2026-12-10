@@ -74,7 +74,7 @@ fn cell(s: &Rig, at: (usize, usize)) -> El {
     if s.disabled.contains(&at) {
         return cell.disabled(true);
     }
-    cell.on_press_tx(move |s: &mut Rig, tx: &mut Tx| {
+    cell.on_press(move |s: &mut Rig, tx: &mut Tx| {
         s.log.push(format!(
             "press {key} shift={} focused={:?}",
             tx.mods().shift,

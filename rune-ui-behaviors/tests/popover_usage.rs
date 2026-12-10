@@ -1212,3 +1212,212 @@ mod another_poll_beside_the_windows {
         assert!(!mounted(&rt, "filters-popup"), "focus left it");
     }
 }
+
+/// A host that holds its clock across frames, as `frame(0.0)` does: each frame is still judged.
+mod a_held_clock {
+    use rune::{Cx, El, Env, Key, KeyEvent, Runtime, Transition, Tx, col, el, text};
+    use rune_ui_behaviors::ui_behaviors::overlay::{Overlays, PopupId};
+    use rune_ui_behaviors::ui_behaviors::popup::{Input, Opener};
+    use rune_ui_behaviors::{Layer, Popover, window};
+
+    #[derive(Default)]
+    struct App {
+        overlays: Overlays,
+        runs: Vec<(f64, usize)>,
+        host_work: usize,
+        at_root: usize,
+    }
+
+    const WINDOW: rune_ui_behaviors::Window<App> = window!(App => overlays);
+    const FRAME: f64 = 1.0 / 60.0;
+
+    fn popover() -> Popover<App> {
+        Popover::new("settings", WINDOW)
+            .transition(Transition::none())
+            .trigger(|_, t| text(t.name.to_owned()).size(100.0, 24.0))
+            .surface(|_| col().size(160.0, 80.0))
+    }
+
+    fn view(s: &App, cx: &mut Cx<App>) -> El {
+        let mut layer = Layer::new(WINDOW, s).on_key(|s: &mut App, _: &KeyEvent, _: &mut Tx| {
+            s.at_root += 1;
+            false
+        });
+        let popup = popover().view(s, cx, "Settings", &mut layer, |_, _, i| {
+            el().key(i.key("input"))
+                .role("button")
+                .focusable(true)
+                .size(40.0, 24.0)
+        });
+        let outside = el()
+            .key("outside")
+            .role("button")
+            .label("Outside")
+            .focusable(true)
+            .size(80.0, 24.0)
+            .on_key(|s: &mut App, ev: &KeyEvent, _: &mut Tx| {
+                if ev.key != Key::Down {
+                    return false;
+                }
+                s.host_work += 1;
+                true
+            });
+        layer
+            .mount(col().gap(50.0).child(popup).child(outside))
+            .unwrap()
+    }
+
+    fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
+        WINDOW.poll_with(
+            s,
+            now,
+            tx,
+            &[&|s, now, _| {
+                s.runs.push((now, s.host_work));
+                false
+            }],
+        )
+    }
+
+    fn focused(rt: &Runtime<App>) -> String {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key)
+            .unwrap_or_default()
+    }
+
+    fn runtime() -> Runtime<App> {
+        let mut rt = Runtime::new(App::default(), view, (500.0, 370.0), Env::default());
+        rt.poll = Some(poll);
+        rt.frame(FRAME);
+        rt.frame(FRAME);
+        rt
+    }
+
+    #[test]
+    fn the_apps_poll_sees_each_frames_work_while_the_clock_holds() {
+        let mut rt = runtime();
+        rt.update(|_, tx| tx.focus("outside", true));
+        rt.frame(FRAME);
+        assert_eq!(focused(&rt), "outside");
+        rt.state.runs.clear();
+        rt.key(KeyEvent::from(Key::Down));
+        rt.frame(0.0);
+        assert_eq!(rt.state.host_work, 1);
+        rt.frame(0.0);
+        assert!(rt.state.runs.iter().any(|&(_, work)| work == 1));
+    }
+
+    #[test]
+    fn a_frame_with_input_at_the_held_clock_is_judged_a_frame_late_and_counts_as_polled() {
+        let mut rt = runtime();
+        rt.update(|_, tx| tx.focus("outside", true));
+        rt.frame(FRAME);
+        rt.state.runs.clear();
+        // The button passes Up on to the layer's root, which checks it against the poll.
+        rt.key(KeyEvent::from(Key::Up));
+        rt.key(KeyEvent::from(Key::Down));
+        rt.frame(0.0);
+        assert_eq!((rt.state.host_work, rt.state.at_root), (1, 1));
+        assert_eq!(rt.state.runs, [], "the frame with the keys is not judged");
+        assert!(
+            !rt.state.overlays.poll_missing(),
+            "and its mount found no poll missing"
+        );
+        rt.frame(0.0);
+        assert_eq!(rt.state.runs.len(), 1, "the frame after it is");
+        assert_eq!(rt.state.runs[0].1, 1, "and sees the work");
+        assert!(!rt.state.overlays.poll_missing());
+    }
+
+    #[test]
+    fn a_popover_closes_when_focus_leaves_while_the_clock_holds() {
+        let mut rt = runtime();
+        rt.update(|s, tx| {
+            popover().dispatch(s, Input::Open(Opener::Programmatic), tx);
+        });
+        for _ in 0..6 {
+            rt.frame(FRAME);
+        }
+        assert_eq!(focused(&rt), "settings/input");
+        rt.update(|_, tx| tx.focus("outside", true));
+        for _ in 0..3 {
+            rt.frame(0.0);
+        }
+        let open = rt.state.overlays.is_open(PopupId("settings"));
+        assert_eq!(focused(&rt), "outside");
+        assert!(!open);
+    }
+}
+
+/// A window's new `Overlays` judges its first poll, wherever an old one's polls left off.
+mod a_new_window {
+    use rune::{Cx, El, Env, Key, KeyEvent, Runtime, el};
+    use rune_ui_behaviors::ui_behaviors::overlay::Overlays;
+    use rune_ui_behaviors::{Layer, window};
+
+    #[derive(Default)]
+    struct App {
+        overlays: Overlays,
+        calls: Vec<f64>,
+    }
+
+    const WINDOW: rune_ui_behaviors::Window<App> = window!(App => overlays);
+    const FRAME: f64 = 1.0 / 60.0;
+
+    fn view(s: &App, _: &mut Cx<App>) -> El {
+        Layer::new(WINDOW, s).mount(el().size(100.0, 40.0)).unwrap()
+    }
+
+    fn runtime() -> Runtime<App> {
+        let mut rt = Runtime::new(App::default(), view, (200.0, 80.0), Env::default());
+        rt.on_key = Some(|s, ev, tx| WINDOW.on_key(s, ev, tx));
+        rt.poll = Some(|s, now, tx| {
+            WINDOW.poll_with(
+                s,
+                now,
+                tx,
+                &[&|s, now, _| {
+                    s.calls.push(now);
+                    false
+                }],
+            )
+        });
+        rt
+    }
+
+    #[test]
+    fn a_runtime_that_replaces_a_dropped_one_polls_its_first_input() {
+        let mut slot = Some(runtime());
+        let first = slot.as_mut().unwrap();
+        first.frame(0.0);
+        first.frame(FRAME);
+        assert!(first.state.calls.contains(&FRAME));
+        drop(slot.take());
+
+        // The allocator may put its `Overlays` where the dropped one's was.
+        slot = Some(runtime());
+        let second = slot.as_mut().unwrap();
+        second.key(KeyEvent::from(Key::Up));
+        second.frame(FRAME);
+        let second = &second.state;
+        assert_eq!(
+            (second.calls.len(), second.overlays.poll_missing()),
+            (1, false)
+        );
+    }
+
+    #[test]
+    fn overlays_swapped_in_judge_their_first_poll_at_the_old_ones_clock() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        rt.frame(FRAME);
+        rt.state.overlays = Overlays::new();
+        rt.state.calls.clear();
+        rt.key(KeyEvent::from(Key::Up));
+        rt.frame(0.0);
+        assert_eq!(rt.state.calls, [FRAME]);
+        assert!(!rt.state.overlays.poll_missing());
+    }
+}

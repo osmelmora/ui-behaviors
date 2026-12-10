@@ -43,9 +43,9 @@ impl<K: Clone + Eq + Hash> LassoState<K> {
     }
 }
 
-/// The last move of the open press. Rune moves a mouse drag still open to where a touch lands,
-/// then sends the touch's press, in the same frame at the same window point, so that press puts
-/// this move back.
+/// The last move of the open press. Rune `272a23c` moved a mouse drag still open to where a touch
+/// lands, then sent the touch's press, in the same frame at the same window point, so that press
+/// put this move back. Rune now cancels the open press first.
 struct Taken {
     id: DragId,
     window: [f32; 2],
@@ -90,11 +90,10 @@ type MessageWords<S> = Rc<dyn Fn(&S, usize) -> String>;
 /// "1 item selected." or "3 items selected.", vercel's words, which [`Lasso::message`] replaces,
 /// said politely once the app takes it. A refused selection says nothing. Escape, a window blur, a
 /// modal opening and the surface leaving the view let go and select nothing, as Rune ends the drag
-/// with a cancelled release. A second press on the surface lets go of a press still open and
-/// selects nothing for it, as vercel's drag session does for a release it missed, unless it lands
-/// at the window point and in the frame of that press's last move: a touch that takes the pointer
-/// from the mouse, or a second mouse press with no release between where the mouse moved in that
-/// frame, as said below. A touch draws at once.
+/// with a cancelled release. A second press, a touch's or the mouse's with no release between,
+/// lets go of a press still open and selects nothing for it, since Rune ends that press with a
+/// cancelled release, as vercel's drag session does for a release it missed. A touch draws at
+/// once.
 ///
 /// The items' semantics are the app's, as in vercel's example. The kit's look gives each item its
 /// role, its name and its selected state from the app's selection, such as a `checkbox` and its
@@ -131,21 +130,10 @@ type MessageWords<S> = Rc<dyn Fn(&S, usize) -> String>;
 ///   drag starts.
 /// - Rune hands a frame's handlers only the frame's last modifiers, so Shift pressed or let go in
 ///   the frame of the press counts as it is at the frame's end. Vercel reads the press's own.
-/// - A touch on the surface takes the pointer from a mouse press still open, as Rune hands it to
-///   the touch. Rune first moves the mouse's drag to where the touch lands, then presses there,
-///   in one frame at one window point. So the adapter puts the rectangle back where the mouse
-///   left it, ends the mouse's press as a release there would, and then presses where the touch
-///   lands. Rune doesn't say whether a drag comes from a mouse or a touch, so a touch elsewhere
-///   moves the mouse's rectangle as the mouse would: off the surface the touch drags it and its
-///   lift selects, and on an item with a press of its own the rectangle stays until the next
-///   press on the surface. Vercel refuses the touch and keeps the mouse's rectangle to its
-///   release.
-/// - A second mouse press with no release between, as Rune sends for a mouse whose release it
-///   lost, where the mouse moved in the same frame, puts that move back too, since Rune hands the
-///   adapter the same move and press as for a touch that takes over. So the mouse's press ends
-///   as a release there would, selecting what the rectangle the mouse showed touches, and the
-///   second press then starts its own. Vercel's drag session lets go of the first press and
-///   selects nothing for it.
+/// - A touch takes the pointer from a mouse press still open, as Rune hands it to the touch. Rune
+///   cancels the mouse's press in the frame of the touch's press, on the surface or elsewhere, so
+///   the mouse's rectangle selects nothing, and a touch on the surface then starts its own.
+///   Vercel refuses the touch and keeps the mouse's rectangle to its release.
 /// - A release away from the last move reaches the lasso as a move to that point, then the
 ///   release: Rune marks neither apart from a move the user made. So the release selects what
 ///   the rectangle to that point touches, and a press released past the threshold with no move
@@ -343,7 +331,8 @@ where
         }
     }
 
-    /// Rune hands the pointer to each press, so a press still open hears no release of its own.
+    /// Rune `272a23c` handed the pointer to each press, so a press still open heard no release of
+    /// its own. Rune now cancels it before the press, so there is none open here.
     fn end_the_open_press(&self, s: &mut S, window: [f32; 2], clock: f64, tx: &mut Tx) {
         let (_, state) = (self.lens.split)(s);
         let taken = state.taken.take();

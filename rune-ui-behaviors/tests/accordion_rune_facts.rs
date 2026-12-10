@@ -70,7 +70,7 @@ fn view(s: &S, _: &mut Cx<S>) -> El {
         .expanded(s.open)
         .aria_disabled(s.disabled)
         .controls("p-shipping")
-        .on_press_tx(|s: &mut S, _: &mut Tx| {
+        .on_press(|s: &mut S, _: &mut Tx| {
             s.presses += 1;
             s.open = !s.open;
         });

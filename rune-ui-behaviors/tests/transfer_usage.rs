@@ -408,13 +408,20 @@ fn a_press_a_move_and_a_release_in_one_frame_drop_the_card_under_the_pointer() {
     let mut rt = run(Setup::Takes);
     let (x, y) = center(&rt, "board/handle/Search");
     let (dx, dy) = center(&rt, "board/row/Docs");
+    let mut link = common::drive::listening(&mut rt);
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.pointer_move(dx, dy);
     rt.pointer_up(dx, dy);
     tick(&mut rt);
     assert_eq!(held(&rt)[1], ["Search", "Docs"]);
-    assert_eq!(said(&rt), "Dropped Search in Doing, position 1 of 2.");
+    // Rune reads every announcement in turn: the move's words, then the drop's. Rune `272a23c`
+    // read only the last in a frame.
+    let heard = [
+        "Search, Doing, position 1 of 2.",
+        "Dropped Search in Doing, position 1 of 2.",
+    ];
+    assert_eq!(common::drive::read_out(&mut rt, &mut link), heard);
 }
 
 fn drag_along(rt: &mut Runtime<App>, one_frame: bool, path: &[(f32, f32)]) {

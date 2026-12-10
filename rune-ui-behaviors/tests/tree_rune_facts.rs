@@ -99,7 +99,7 @@ fn tree_row(s: &Rig, i: usize) -> El {
         .level(r.level)
         .w_full()
         .h(H)
-        .on_press_tx(move |s: &mut Rig, tx: &mut Tx| {
+        .on_press(move |s: &mut Rig, tx: &mut Tx| {
             let at = s.rows.iter().position(|r| r.key == k1).unwrap();
             if let Some(open) = s.rows[at].expanded {
                 s.rows[at].expanded = Some(!open);
@@ -112,7 +112,7 @@ fn tree_row(s: &Rig, i: usize) -> El {
                 .a11y_hidden()
                 .w_full()
                 .h(H)
-                .on_press_tx(move |s: &mut Rig, tx: &mut Tx| {
+                .on_press(move |s: &mut Rig, tx: &mut Tx| {
                     let m = tx.mods();
                     s.log.push(format!(
                         "surface {k2} shift={} cmd={} alt={}",
@@ -124,7 +124,7 @@ fn tree_row(s: &Rig, i: usize) -> El {
                     if r.expanded.is_none() {
                         indicator
                     } else {
-                        indicator.on_press_tx(move |s: &mut Rig, tx: &mut Tx| {
+                        indicator.on_press(move |s: &mut Rig, tx: &mut Tx| {
                             s.log.push(format!("indicator {k3} alt={}", tx.mods().alt));
                         })
                     }
@@ -764,19 +764,22 @@ fn a_new_rows_version_at_the_same_count_rebuilds_mounted_rows() {
     assert_eq!(keys[6], "tree-item leaf5");
 }
 
+/// Rune reads a listening reader every announcement, in turn (`toaster_rune_facts`), and the
+/// tree holds the first while none listens. Rune `272a23c` kept only the last.
 #[test]
-fn one_announcement_per_handler_the_last_wins() {
+fn every_announcement_a_handler_makes_is_read_and_the_tree_holds_the_first() {
     let mut rt = rig(8, |_| {});
     rt.update(|_, tx| {
         tx.announce("Loading", LiveRegion::Polite);
         tx.announce("2 selected", LiveRegion::Polite);
     });
     rt.frame(FRAME);
-    assert_eq!(announced(&rt), "2 selected");
+    assert_eq!(announced(&rt), "Loading");
 }
 
+/// Rune `272a23c` left busy out of the JSON.
 #[test]
-fn busy_reaches_accesskit_but_not_the_json() {
+fn busy_reaches_accesskit_and_the_json() {
     let rt = rig(8, |s| s.busy_row = Some(4));
     let tree = rt.accessibility_tree();
     let busy: Vec<&str> = tree
@@ -788,7 +791,7 @@ fn busy_reaches_accesskit_but_not_the_json() {
     assert_eq!(busy, ["veg"], "Rune sets busy on the AccessKit node");
     let veg = node(&rt, "veg");
     assert!(
-        !veg.to_string().contains("busy"),
-        "the accessibility JSON doesn't show it: {veg}"
+        veg.to_string().contains("busy"),
+        "the accessibility JSON shows it: {veg}"
     );
 }

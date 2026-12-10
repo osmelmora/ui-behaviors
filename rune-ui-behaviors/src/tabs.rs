@@ -222,7 +222,7 @@ where
             return tab.keeps_text_selection();
         }
         let wiring = self.wiring.clone();
-        tab.on_press_tx(move |s: &mut S, tx: &mut Tx| wiring.press(s, &key, tx))
+        tab.on_press(move |s: &mut S, tx: &mut Tx| wiring.press(s, &key, tx))
     }
 }
 

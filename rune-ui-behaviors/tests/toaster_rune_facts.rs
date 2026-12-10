@@ -226,12 +226,28 @@ fn an_announcement_made_while_a_modal_is_open_reaches_the_announcer() {
     assert!(find(&tree, "region").is_none());
 }
 
+/// Rune sends a listening reader one announcement per tree update, assertive ones first, then
+/// polite ones in the order they were made. With no reader listening, the tree holds the first.
+/// Rune `272a23c` kept only the last announcement a frame made.
 #[test]
-fn the_last_announcement_in_a_frame_replaces_the_one_before() {
+fn every_announcement_in_a_frame_is_read_in_turn_assertive_ones_first() {
+    let mut rt = with_a_toast(false);
+    let mut link = AccessibilityLink::new();
+    link.activate();
+    assert!(link.service(&mut rt, "Toasts").is_some());
+    rt.update(|_, tx: &mut Tx| {
+        tx.announce("Saved", LiveRegion::Polite);
+        tx.announce("Couldn't upload photo.", LiveRegion::Assertive);
+        tx.announce("Synced", LiveRegion::Polite);
+    });
+    rt.frame(FRAME);
+    let heard: Vec<_> = std::iter::from_fn(|| published(&mut rt, &mut link)).collect();
+    assert_eq!(heard, ["Couldn't upload photo.", "Saved", "Synced"]);
+
     let mut rt = with_a_toast(false);
     rt.update(|_, tx: &mut Tx| {
-        tx.announce("Couldn't upload photo.", LiveRegion::Assertive);
         tx.announce("Saved", LiveRegion::Polite);
+        tx.announce("Synced", LiveRegion::Polite);
     });
     rt.frame(FRAME);
     let (words, states) = announcer(&rt.accessibility_json());
@@ -424,8 +440,9 @@ fn published(rt: &mut Runtime<App>, link: &mut AccessibilityLink) -> Option<Stri
     )
 }
 
+/// Rune `272a23c` kept only the next frame's, unless it published the tree between them.
 #[test]
-fn an_update_s_announcement_is_replaced_by_the_next_frame_s_unless_the_tree_is_published_between() {
+fn an_update_s_announcement_and_the_next_frame_s_are_both_read_in_turn() {
     let mut rt = with_a_toast(false);
     rt.poll = Some(poll);
     let mut link = AccessibilityLink::new();
@@ -436,8 +453,11 @@ fn an_update_s_announcement_is_replaced_by_the_next_frame_s_unless_the_tree_is_p
         s.poll_says = Some("Said by the next frame's poll");
     });
     rt.frame(FRAME);
-    let heard = published(&mut rt, &mut link);
-    assert_eq!(heard.as_deref(), Some("Said by the next frame's poll"));
+    let heard: Vec<_> = std::iter::from_fn(|| published(&mut rt, &mut link)).collect();
+    assert_eq!(
+        heard,
+        ["Said by an update", "Said by the next frame's poll"]
+    );
 
     rt.update(|s, tx| {
         tx.announce("Published before the frame", LiveRegion::Polite);

@@ -656,6 +656,23 @@ fn tab_out_of_the_card_onto_another_of_its_triggers_moves_it_there_with_no_close
 }
 
 #[test]
+fn the_ask_to_tab_on_lasts_until_the_next_poll_or_a_tab() {
+    let mut overlays = opened_by_focus("ada");
+    let _ = overlays.poll(2.0, in_card("ada", "ada/posts"), true);
+    assert!(!overlays.tab_asked());
+    let _ = overlays.poll(2.1, end_edge("ada"), true);
+    assert!(overlays.tab_asked(), "the poll that saw the end edge asked");
+    let _ = overlays.poll(2.15, el("ada"), true);
+    assert!(!overlays.tab_asked(), "the next poll has asked nothing");
+
+    let mut overlays = opened_by_focus("ada");
+    let _ = overlays.poll(2.0, in_card("ada", "ada/posts"), true);
+    let _ = overlays.poll(2.1, end_edge("ada"), true);
+    let _ = overlays.heard_tab(Some(PopupId("ada")));
+    assert!(!overlays.tab_asked(), "a handler heard the Tab");
+}
+
+#[test]
 fn tab_out_of_the_card_onto_anything_else_closes_it_where_focus_lands() {
     let mut overlays = opened_by_focus("ada");
     let _ = overlays.poll(2.0, in_card("ada", "ada/posts"), true);

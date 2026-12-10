@@ -127,7 +127,8 @@ fn a_group_named_by_a_hidden_element_takes_its_words() {
 }
 
 #[test]
-fn presentation_and_separator_roles_and_hidden_rows_read_nothing_of_their_own() {
+fn presentation_roles_and_hidden_rows_read_nothing_of_their_own_and_a_keyed_separator_is_a_splitter()
+ {
     fn view(_: &(), _: &mut Cx<()>) -> El {
         col()
             .key("lb")
@@ -146,14 +147,15 @@ fn presentation_and_separator_roles_and_hidden_rows_read_nothing_of_their_own() 
         children(list),
         [
             pair("label", "Box words"),
+            pair("splitter", ""),
             pair("group", ""),
             pair("list-box-option", "Apple")
         ],
         "a presentation box leaves its words to the list, a presentation text leaves nothing, \
-         a separator that doesn't drag and a hidden row are gone, and a keyed plain box reads as \
-         an unnamed group"
+         a keyed separator reads as a splitter, a hidden row is gone, and a keyed plain box \
+         reads as an unnamed group. Rune `272a23c` left out every separator that didn't drag"
     );
-    for gone in ["box", "text", "rule", "hidden"] {
+    for gone in ["box", "text", "hidden"] {
         assert!(find(&tree, gone).is_none(), "{gone}");
     }
 }

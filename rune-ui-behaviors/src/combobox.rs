@@ -673,7 +673,7 @@ where
             })
             // A pointer's press on the text goes to the editor and runs no handler, so only
             // assistive technology's Expand, Collapse and Click come here.
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 on_assistive.run(s, tx, within, Input::Action(Action::Toggle));
             })
             // The observer sees that press, before the editor places the caret, and Rune's hit
@@ -711,7 +711,7 @@ where
                 return part;
             }
             let wiring = wiring.clone();
-            part.on_press_tx(move |s: &mut S, tx: &mut Tx| press(&wiring, s, tx, within))
+            part.on_press(move |s: &mut S, tx: &mut Tx| press(&wiring, s, tx, within))
         };
         let toggle: fn(&Wiring<S, C>, &mut S, &mut Tx, Within) = |wiring, s, tx, within| {
             wiring.run(s, tx, within, Input::Action(Action::Toggle));
@@ -878,7 +878,7 @@ where
                 }
                 let (on_key, on_remove) = (self.wiring.clone(), self.wiring.clone());
                 let (keyed, removed) = (key.clone(), key.clone());
-                let remove = remove.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                let remove = remove.on_press(move |s: &mut S, tx: &mut Tx| {
                     let remove = Action::Remove(removed.clone());
                     on_remove.run(s, tx, within, Input::Action(remove));
                 });
@@ -1106,7 +1106,7 @@ where
                     tx.live_only();
                 }
             })
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 let choose = Action::Choose(pressed.clone());
                 on_press.run(s, tx, within, Input::Action(choose));
             })

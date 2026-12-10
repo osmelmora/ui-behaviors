@@ -344,14 +344,14 @@ fn view(s: &TreeStory, cx: &mut Cx<TreeStory>) -> El {
         .gap(8.0)
         .child(
             button(p, "succeed", "Finish loading")
-                .on_press_tx(|s: &mut TreeStory, tx: &mut Tx| end_load(s, true, tx)),
+                .on_press(|s: &mut TreeStory, tx: &mut Tx| end_load(s, true, tx)),
         )
         .child(
             button(p, "fail", "Fail loading")
-                .on_press_tx(|s: &mut TreeStory, tx: &mut Tx| end_load(s, false, tx)),
+                .on_press(|s: &mut TreeStory, tx: &mut Tx| end_load(s, false, tx)),
         )
         .child(button(p, "unload", "Unload").on_press(unload))
-        .child(button(p, "collapse", "Collapse Music").on_press_tx(
+        .child(button(p, "collapse", "Collapse Music").on_press(
             |s: &mut TreeStory, tx: &mut Tx| {
                 sidebar().apply(s, Input::Collapse(COLLAPSES.into()), tx);
             },

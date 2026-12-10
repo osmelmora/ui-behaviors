@@ -4,7 +4,10 @@ use std::time::Duration;
 
 use common::drive::FRAME;
 use rune::accesskit::Action as Ak;
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Transition, Tx, col, el, row, text};
+use rune::{
+    AccessibilityLink, Cx, El, Env, Key, KeyEvent, Mods, Runtime, Transition, Tx, col, el, row,
+    text,
+};
 use rune_ui_behaviors::{Dialog, Layer, Toaster, ToasterState, Window, lens, window};
 use serde_json::Value;
 use ui_behaviors::Overlays;
@@ -85,7 +88,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .view(s, cx, "Settings", &mut layer, |_, _, inner| {
             col()
                 .child(inner.title(text("Settings")))
-                .child(button("notify").on_press_tx(|s: &mut App, tx: &mut Tx| {
+                .child(button("notify").on_press(|s: &mut App, tx: &mut Tx| {
                     toaster().add(s, 9, in_the_background(), tx)
                 }))
                 .child(button("done"))
@@ -190,6 +193,33 @@ fn heard_over(rt: &mut Runtime<App>, seconds: f64) -> Vec<Heard> {
         last = tree;
     }
     heard
+}
+
+/// A reader that listens from now on.
+fn listening(rt: &mut Runtime<App>) -> AccessibilityLink {
+    let mut link = AccessibilityLink::new();
+    link.activate();
+    assert!(link.service(rt, "Toasts").is_some());
+    link
+}
+
+/// What the window's announcer reads the listening `link`, in turn, until it has nothing new.
+fn read_out(rt: &mut Runtime<App>, link: &mut AccessibilityLink) -> Vec<Heard> {
+    use rune::accesskit::{Live, Role};
+    std::iter::from_fn(|| {
+        let update = link.service(rt, "Toasts")?;
+        let mut nodes = update.nodes.iter().map(|(_, node)| node);
+        let node = nodes.find(|node| node.role() == Role::Status && node.author_id().is_none())?;
+        Some(Heard {
+            words: node
+                .label()
+                .unwrap_or("")
+                .trim_end_matches('\u{200B}')
+                .to_owned(),
+            assertive: node.live() == Some(Live::Assertive),
+        })
+    })
+    .collect()
 }
 
 fn announcer_node(tree: &Value) -> Value {
@@ -718,7 +748,7 @@ fn a_toast_a_late_call_closes_in_the_poll_leaves_in_that_frame_though_the_call_r
 }
 
 #[test]
-fn readings_due_at_a_late_call_and_at_the_poll_of_one_frame_are_read_as_one() {
+fn readings_due_at_a_late_call_and_at_the_poll_of_one_frame_are_read_in_turn() {
     fn app_updates_first(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         let app = |s: &mut App, now: f64, tx: &mut Tx| {
             if s.toasts.machine().remaining(&1, now) == Some(0.0) {
@@ -745,8 +775,10 @@ fn readings_due_at_a_late_call_and_at_the_poll_of_one_frame_are_read_as_one() {
         toaster().add(s, 1, newest, tx);
         assert!(toaster().update(s, &2, Options::new("Older toast"), tx));
     });
+    let mut link = listening(&mut rt);
     rt.frame(0.3 - FRAME);
-    assert_eq!(announcer(&rt), assertive("Newest toast. Older toast"));
+    let heard = [assertive("Newest toast"), polite("Older toast")];
+    assert_eq!(read_out(&mut rt, &mut link), heard);
     assert_eq!(rt.state.closed, [(1, Reason::Timeout)]);
     assert_eq!(listed(&rt), [toast_key(2)]);
     assert!(heard_over(&mut rt, 0.2).is_empty());
@@ -778,61 +810,79 @@ fn window_only(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     WINDOW.poll(s, now, tx)
 }
 
+/// Each is read once, and Rune reads the assertive reading first.
 #[test]
-fn what_an_update_reads_is_read_with_what_the_next_frame_reads() {
-    for at in [0.11, 0.499] {
-        for kinds in [[Kind::Error, Kind::Success], [Kind::Success, Kind::Error]] {
-            let mut rt = app();
-            rt.poll = Some(window_only);
-            three_in_turn(&mut rt, kinds);
-            rt.frame(at - FRAME);
-            rt.update(|s, tx| assert!(!toaster().update(s, &98, Options::new("Not queued"), tx)));
-            rt.poll = Some(poll);
-            rt.frame(0.5 - at);
-            let heard = announcer(&rt);
-            assert_eq!(
-                heard,
-                assertive("First. Second. Third"),
-                "{at} s, {kinds:?}"
-            );
-            assert_eq!(
-                rt.state.closed,
-                [(1, Reason::Timeout), (2, Reason::Timeout)]
-            );
-            assert!(heard_over(&mut rt, 0.2).is_empty());
-        }
+fn what_an_update_reads_and_what_the_next_frame_reads_are_each_read_once() {
+    let (error, success) = (Kind::Error, Kind::Success);
+    let cases = [
+        (
+            0.11,
+            [error, success],
+            [assertive("First"), polite("Second. Third")],
+        ),
+        (
+            0.11,
+            [success, error],
+            [assertive("Second. Third"), polite("First")],
+        ),
+        (
+            0.499,
+            [error, success],
+            [assertive("First. Second"), polite("Third")],
+        ),
+        (
+            0.499,
+            [success, error],
+            [assertive("First. Second"), polite("Third")],
+        ),
+    ];
+    for (at, kinds, heard) in cases {
+        let mut rt = app();
+        rt.poll = Some(window_only);
+        three_in_turn(&mut rt, kinds);
+        let mut link = listening(&mut rt);
+        rt.frame(at - FRAME);
+        assert!(read_out(&mut rt, &mut link).is_empty());
+        rt.update(|s, tx| assert!(!toaster().update(s, &98, Options::new("Not queued"), tx)));
+        rt.poll = Some(poll);
+        rt.frame(0.5 - at);
+        assert_eq!(read_out(&mut rt, &mut link), heard, "{at} s, {kinds:?}");
+        assert_eq!(
+            rt.state.closed,
+            [(1, Reason::Timeout), (2, Reason::Timeout)]
+        );
+        assert!(heard_over(&mut rt, 0.2).is_empty());
     }
 }
 
 #[test]
-fn a_reading_rune_published_is_never_read_again() {
+fn no_reading_is_read_twice() {
     fn calls_but_never_polls_the_toaster(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         WINDOW.poll(s, now, tx);
         assert!(!toaster().update(s, &98, Options::new("Not queued"), tx));
         !s.closed.is_empty()
     }
-    // The second frame comes at the same clock and reads what came due at that clock alone.
     let mut rt = app();
+    let mut link = listening(&mut rt);
     rt.poll = Some(calls_but_never_polls_the_toaster);
     three_in_turn(&mut rt, [Kind::Error, Kind::Success]);
     rt.frame(0.5 - FRAME);
-    assert_eq!(announcer(&rt), assertive("First. Second"));
+    assert_eq!(read_out(&mut rt, &mut link), [assertive("First. Second")]);
     rt.poll = Some(poll);
     rt.frame(0.0);
-    assert_eq!(announcer(&rt), polite("Third"));
+    assert_eq!(read_out(&mut rt, &mut link), [polite("Third")]);
 
-    // The poll reads "First" in a frame that draws nothing, and an update the toaster refuses
-    // closes the first toast before the next poll reads "Second".
     let mut rt = app();
+    let mut link = listening(&mut rt);
     three_in_turn(&mut rt, [Kind::Error, Kind::Success]);
     rt.frame(0.05);
     rt.frame(0.07);
-    assert_eq!(announcer(&rt), assertive("First"));
+    assert_eq!(read_out(&mut rt, &mut link), [assertive("First")]);
     rt.poll = Some(window_only);
     rt.frame(0.08);
     rt.update_if(|s, tx| toaster().update(s, &98, Options::new("Not queued"), tx));
     assert_eq!(rt.state.closed, [(1, Reason::Timeout)]);
     rt.poll = Some(poll);
     rt.frame(0.06);
-    assert_eq!(announcer(&rt), polite("Second"));
+    assert_eq!(read_out(&mut rt, &mut link), [polite("Second")]);
 }

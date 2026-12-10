@@ -748,6 +748,21 @@ fn tab_from_the_trigger_into_a_popover_with_no_stops_continues_past_the_trigger(
 }
 
 #[test]
+fn a_host_keeps_its_poll_mark_with_the_overlays() {
+    let mut overlays = Overlays::new();
+    assert_eq!(*overlays.poll_mark(), None, "new overlays start with none");
+    *overlays.poll_mark() = Some((0.5, 7));
+    let _ = overlays.poll(0.5, FIRST, true);
+    assert_eq!(
+        *overlays.poll_mark(),
+        Some((0.5, 7)),
+        "polls leave it alone"
+    );
+    let mut moved = Box::new(overlays);
+    assert_eq!(*moved.poll_mark(), Some((0.5, 7)), "it moves with them");
+}
+
+#[test]
 fn escape_goes_to_the_topmost_non_modal_popup_in_the_levels_subtree() {
     let mut overlays = Overlays::new();
     assert_eq!(overlays.escape(PAGE, 0.0), Escaped::Nothing);

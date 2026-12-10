@@ -15,14 +15,10 @@ publish = false
 # as the README says.
 rune-ui-behaviors = { path = "../../rune-ui-behaviors" }
 
-# Rune's patches, from the rev rune-ui-behaviors pins. Without them `rune` does not resolve. An app
-# with a GPU backend also patches `naga`, as the README shows; here nothing uses it, and Cargo
-# warns about a patch nothing uses.
+# Rune's patches, from the rev rune-ui-behaviors pins. Without them `rune` does not resolve. The
+# README's table, Rune's whole one, also patches `naga` and `sctk-adwaita`: nothing here uses them,
+# and Cargo warns about a patch nothing uses.
 [patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "272a23c7c6cfbcab68b866f2837e1890aeea9e17" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "beb1ab73528839e23a89fabd2e902bdcd104c2f5" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "beb1ab73528839e23a89fabd2e902bdcd104c2f5" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "beb1ab73528839e23a89fabd2e902bdcd104c2f5" }

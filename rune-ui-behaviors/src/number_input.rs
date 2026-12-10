@@ -265,7 +265,7 @@ impl<S: 'static> NumberInput<S> {
             .preserve_focus_on_press(true)
             .disabled(disabled)
             .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| hold.hold(s, which, d, tx))
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| click.click(s, which, tx))
+            .on_press(move |s: &mut S, tx: &mut Tx| click.click(s, which, tx))
     }
 }
 

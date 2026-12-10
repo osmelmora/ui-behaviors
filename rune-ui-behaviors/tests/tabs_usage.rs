@@ -327,7 +327,7 @@ fn inspector_view(s: &Inspector, cx: &mut Cx<Inspector>) -> El {
         .label("Show style")
         .focusable(true)
         .size(80.0, 24.0)
-        .on_press_tx(|s: &mut Inspector, tx: &mut Tx| {
+        .on_press(|s: &mut Inspector, tx: &mut Tx| {
             panes().select(s, Pane::Style, tx);
         });
     let page = col()
@@ -506,7 +506,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .role("button")
         .label("Show the last tab")
         .size(80.0, 24.0)
-        .on_press_tx(|s: &mut App, tx: &mut Tx| {
+        .on_press(|s: &mut App, tx: &mut Tx| {
             let last = s.tabs.last().map(|t| t.name.clone()).unwrap_or_default();
             strip().select(s, last, tx);
         });

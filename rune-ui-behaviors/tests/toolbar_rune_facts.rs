@@ -1,6 +1,6 @@
 mod common;
 
-use common::drive::{FRAME, SHIFT, click, focus, focused, has, node, plain, space, states};
+use common::drive::{FRAME, SHIFT, click, focus, focused, node, plain, space, states};
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col, el, row};
 
 const NAMES: [&str; 3] = ["Bold", "Italic", "Link"];
@@ -229,16 +229,18 @@ fn enter_presses_the_default_button_unless_the_item_presses_on_return() {
 }
 
 #[test]
-fn the_toolbar_and_a_group_read_with_their_roles_and_a_separator_that_drags_nothing_is_left_out() {
+fn the_toolbar_and_a_group_read_with_their_roles_and_a_keyed_separator_reads_as_a_splitter() {
     let rt = runtime(Bar::default(), true);
     let bar = node(&rt, "bar");
     assert_eq!(
         (bar["role"].as_str(), bar["name"].as_str()),
         (Some("toolbar"), Some("Formatting"))
     );
-    assert!(
-        !has(&rt, "line"),
-        "Rune reads a separator as decoration unless it drags, as a splitter does"
+    assert_eq!(
+        node(&rt, "line")["role"],
+        "splitter",
+        "Rune reads a separator as decoration only while it has no key, label, focus or press. \
+         Rune `272a23c` read every separator that didn't drag as decoration"
     );
     let group = node(&rt, "history");
     assert_eq!(
