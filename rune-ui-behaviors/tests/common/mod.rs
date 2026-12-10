@@ -6,6 +6,7 @@ pub mod drive;
 pub mod menubar;
 pub mod menus;
 pub mod tree;
+pub mod trigger_menu;
 
 use rune::{Cx, El, Env, Runtime, Transition, Tx, col, el, text};
 use rune_ui_behaviors::testing::ExpectedOption;

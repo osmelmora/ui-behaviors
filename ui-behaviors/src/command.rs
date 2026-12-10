@@ -131,7 +131,7 @@ pub const COUNT_DELAY: f64 = 0.5;
 /// Seconds a command runs until [`Announcement::Pending`] is said, vercel's
 /// `PENDING_ANNOUNCE_DELAY`.
 pub const PENDING_DELAY: f64 = 1.0;
-const KEYWORD_WEIGHT: f64 = 0.95;
+pub(crate) const KEYWORD_WEIGHT: f64 = 0.95;
 
 /// The app's commands, every page's in one [`Collection`] in display order. Group headers and
 /// separators sit on a page as commands do.

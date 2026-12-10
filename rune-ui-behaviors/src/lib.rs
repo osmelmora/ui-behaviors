@@ -20,6 +20,9 @@
 //!   app also runs [`Combobox::poll`] from its `poll`.
 //! - [`Command`] and [`CommandPalette`]: a search field over an always-open list of commands, on
 //!   the page or in a dialog that a window-level shortcut opens.
+//! - [`TriggerMenu`]: suggestions at the caret of a text field after a trigger such as `@` or
+//!   `/`, in a non-modal list. Focus stays in the field, and each write is one undo step. The
+//!   app also runs [`TriggerMenu::poll`] from its `poll`.
 //! - [`Tooltip`]: a hint beside a trigger, on hover and keyboard focus. It goes on any
 //!   element, and on a library widget's trigger through the widget's `.tooltip(..)`.
 //! - [`HoverCard`]: a preview beside a trigger, such as a link, that the pointer or keyboard
@@ -229,6 +232,7 @@ mod tooltip;
 mod transfer;
 mod tree;
 mod tree_reorder;
+mod trigger_menu;
 mod r#virtual;
 
 pub use accordion::{Accordion, SectionParts, SectionView};
@@ -267,4 +271,5 @@ pub use tooltip::Tooltip;
 pub use transfer::{Transfer, TransferItemView, TransferListView, TransferState};
 pub use tree::{Tree, TreeRowView, TreeState};
 pub use tree_reorder::{TreeReorder, TreeReorderRowView, TreeReorderState};
+pub use trigger_menu::{TriggerMenu, TriggerMenuParts, TriggerMenuState};
 pub use r#virtual::{InvalidRowHeight, RowHeight, VirtualListbox, VirtualState};

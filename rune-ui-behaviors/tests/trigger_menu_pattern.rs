@@ -1,0 +1,426 @@
+use rune::{Cx, El, Env, Runtime, Tx, col, el, text};
+use rune_ui_behaviors::testing::{
+    AppEdit, Composition, ExpectedAfter, ExpectedArgument, ExpectedArguments, ExpectedLoader,
+    ExpectedSubmit, ExpectedSuggestion, ExpectedTrigger, LateLoads, Pattern, TriggerMenuPattern,
+    TypedCase, check_pattern,
+};
+use rune_ui_behaviors::{Layer, TriggerMenu, TriggerMenuState, Window, lens, window};
+use ui_behaviors::Overlays;
+use ui_behaviors::trigger_menu::{
+    After, Argument, Boundary, Config, Entry, Insertion, Item, Items, OpenReason, Spaces, Trigger,
+    TriggerMenu as Machine,
+};
+
+const WINDOW: Window<App> = window!(App => overlays);
+const NAME: &str = "Message";
+const EMPTY: &str = "No matches";
+const ANSWER: f64 = 0.5;
+const CHANNELS: [&str; 4] = ["design", "devops", "general", "random"];
+
+struct App {
+    overlays: Overlays,
+    composer: TriggerMenuState<String>,
+    single_line: bool,
+    empty_part: bool,
+    opened: String,
+    action: String,
+    submitted: String,
+    refusing: bool,
+    loads: LateLoads,
+}
+
+fn item(key: &str, label: &str) -> Item<String> {
+    Item::new(key.to_owned(), label)
+}
+
+fn triggers() -> Vec<Trigger<String>> {
+    let team = vec![
+        item("alice", "Alice Smith"),
+        item("alan", "Alan Turing"),
+        Item {
+            disabled: true,
+            ..item("dan", "Dan Brown")
+        },
+    ];
+    let people = vec![
+        Entry::Group {
+            label: "Team".into(),
+            items: team,
+        },
+        Entry::Separator,
+        item("bob", "Bob Jones").into(),
+        item("yamada", "山田太郎").into(),
+    ];
+    let models = ["opus", "sonnet"].map(|name| item(name, name).into());
+    let model = Item {
+        arguments: vec![
+            Argument {
+                required: true,
+                items: Some(Items::Data(models.into())),
+                allow_custom_value: false,
+                ..Argument::new("model")
+            },
+            Argument::new("effort"),
+        ],
+        ..item("model", "model")
+    };
+    let send = Item {
+        after: After::Submit,
+        ..item("send", "send")
+    };
+    let urgent = Item {
+        after: After::Continue,
+        ..item("urgent", "urgent")
+    };
+    let pages = vec![
+        item("home", "Home").into(),
+        item("roadmap", "Roadmap").into(),
+    ];
+    vec![
+        Trigger {
+            spaces: Spaces::Words(2),
+            ..Trigger::new("@", Items::Data(people))
+        },
+        Trigger {
+            boundary: Boundary::Start,
+            ..Trigger::new("/", Items::Data(vec![model.into(), send.into()]))
+        },
+        Trigger {
+            boundary: Boundary::Line,
+            max_length: 6,
+            ..Trigger::new(
+                "+",
+                Items::Data(vec![urgent.into(), item("later", "later").into()]),
+            )
+        },
+        Trigger {
+            boundary: Boundary::Anywhere,
+            ..Trigger::new("[[", Items::Data(pages))
+        },
+        Trigger::new("#", Items::Loader),
+    ]
+}
+
+fn reason(reason: OpenReason) -> &'static str {
+    match reason {
+        OpenReason::InputChange => "input-change",
+        OpenReason::CaretMove => "caret-move",
+        OpenReason::ItemPress => "item-press",
+        OpenReason::EscapeKey => "escape-key",
+        OpenReason::OutsidePress => "outside-press",
+        OpenReason::FocusOut => "focus-out",
+        OpenReason::WindowBlur => "window-blur",
+        OpenReason::Imperative => "imperative",
+        OpenReason::Shortcut => "shortcut",
+    }
+}
+
+fn menu() -> TriggerMenu<App, String> {
+    TriggerMenu::new("composer", WINDOW, lens!(App => composer))
+        .surface(|_| col().w(200.0))
+        .row(|_, row| text(row.label.to_string()).h(20.0).w_full())
+        .on_select(|s: &mut App, selection, _: &mut Tx| {
+            let arguments: Vec<String> = (selection.arguments.iter())
+                .map(|(name, value)| format!("{name}={value}"))
+                .collect();
+            s.action = format!("select:{}:{}", selection.key, arguments.join(","));
+            Insertion::Default
+        })
+        .on_open_change(|s: &mut App, change, _: &mut Tx| {
+            s.opened = format!("{}:{}", change.open, reason(change.reason));
+            !(change.open && s.refusing)
+        })
+        .on_load(|s: &mut App, load, _: &mut Tx| s.loads.push(load))
+        .on_submit(|s: &mut App, _: &mut Tx| s.submitted = s.composer.text().to_owned())
+}
+
+fn answer(s: &mut App, now: f64, tx: &mut Tx) -> bool {
+    let due = s.loads.due(now);
+    let answered = !due.is_empty();
+    for load in due {
+        let query = load.request.query.to_lowercase();
+        let found = (CHANNELS.iter())
+            .filter(|channel| channel.contains(&query))
+            .map(|channel| item(channel, channel).into())
+            .collect();
+        menu().loaded(s, load.request.id, Ok(found), tx);
+    }
+    answered
+}
+
+fn readout(key: &str, words: &str) -> El {
+    el().key(key).role("status").label(words).size(200.0, 20.0)
+}
+
+fn view(s: &App, cx: &mut Cx<App>) -> El {
+    let mut layer = Layer::new(WINDOW, s);
+    let menu = match s.single_line {
+        true => menu().single_line(),
+        false => menu(),
+    };
+    let menu = match s.empty_part {
+        true => menu.empty_message(|_| text(EMPTY)),
+        false => menu,
+    };
+    let composer = menu.view(s, cx, NAME, &mut layer, |parts| {
+        col()
+            .child(parts.field.w(300.0).h(60.0))
+            .child(parts.status)
+    });
+    let before = el()
+        .key("before")
+        .role("button")
+        .label("before")
+        .focusable(true)
+        .size(120.0, 24.0);
+    let refuse = el()
+        .key("refuse")
+        .role("button")
+        .label("Refuse openings")
+        .focusable(true)
+        .size(120.0, 24.0)
+        .on_press(|s: &mut App| s.refusing = !s.refusing);
+    let app_edit = el()
+        .key("app-edit")
+        .role("button")
+        .label("Mention Alan")
+        .size(120.0, 24.0)
+        .preserve_focus_on_press(true)
+        .on_press(|s: &mut App| s.composer.editor_mut().insert("@al"));
+    let page = col()
+        .child(before)
+        .child(composer)
+        .child(readout("opened", &s.opened))
+        .child(readout("action", &s.action))
+        .child(readout("submitted", &s.submitted))
+        .child(refuse)
+        .child(app_edit)
+        .child(el().key("outside").size(200.0, 60.0));
+    layer.mount(page).expect("one composer")
+}
+
+fn runtime(config: Config, single_line: bool) -> Runtime<App> {
+    let app = App {
+        overlays: Overlays::new(),
+        composer: TriggerMenuState::new(Machine::new(triggers(), config), ""),
+        single_line,
+        empty_part: config.empty_part,
+        opened: String::new(),
+        action: String::new(),
+        submitted: String::new(),
+        refusing: false,
+        loads: LateLoads::new(ANSWER),
+    };
+    let mut rt = Runtime::new(app, view, (480.0, 480.0), Env::default());
+    rt.poll = Some(|s: &mut App, now, tx| {
+        let changed = WINDOW.poll_with(s, now, tx, &[&|s, now, tx| menu().poll(s, now, tx)]);
+        answer(s, now, tx) | changed
+    });
+    rt.set_full_keyboard_access(true);
+    rt.frame(0.0);
+    rt
+}
+
+fn suggestion(key: &str, name: &str) -> ExpectedSuggestion {
+    ExpectedSuggestion {
+        name: name.to_owned(),
+        key: key.to_owned(),
+        enabled: true,
+        group: None,
+        after: ExpectedAfter::Compose,
+        arguments: Vec::new(),
+    }
+}
+
+fn in_team(key: &str, name: &str) -> ExpectedSuggestion {
+    ExpectedSuggestion {
+        group: Some("Team".to_owned()),
+        ..suggestion(key, name)
+    }
+}
+
+fn case(text: &str, listed: Option<&[&str]>) -> TypedCase {
+    TypedCase {
+        text: text.to_owned(),
+        listed: listed.map(|names| names.iter().map(|name| (*name).to_owned()).collect()),
+    }
+}
+
+const PEOPLE: &[&str] = &[
+    "Alice Smith",
+    "Alan Turing",
+    "Dan Brown",
+    "Bob Jones",
+    "山田太郎",
+];
+const TAGS: &[&str] = &["urgent", "later"];
+
+fn pattern(single_line: bool, config: Config) -> TriggerMenuPattern {
+    let people = vec![
+        in_team("alice", "Alice Smith"),
+        in_team("alan", "Alan Turing"),
+        ExpectedSuggestion {
+            enabled: false,
+            ..in_team("dan", "Dan Brown")
+        },
+        suggestion("bob", "Bob Jones"),
+        suggestion("yamada", "山田太郎"),
+    ];
+    let models = ["opus", "sonnet"].map(|name| suggestion(name, name)).into();
+    let model = ExpectedSuggestion {
+        arguments: vec![
+            ExpectedArgument {
+                name: "model".into(),
+                hint: None,
+                required: true,
+                suggestions: Some(models),
+                allow_custom_value: false,
+            },
+            ExpectedArgument {
+                name: "effort".into(),
+                hint: None,
+                required: false,
+                suggestions: None,
+                allow_custom_value: true,
+            },
+        ],
+        ..suggestion("model", "model")
+    };
+    let commands = vec![
+        model,
+        ExpectedSuggestion {
+            after: ExpectedAfter::Submit,
+            ..suggestion("send", "send")
+        },
+    ];
+    let tags = vec![
+        ExpectedSuggestion {
+            after: ExpectedAfter::Continue,
+            ..suggestion("urgent", "urgent")
+        },
+        suggestion("later", "later"),
+    ];
+    let pages = vec![suggestion("home", "Home"), suggestion("roadmap", "Roadmap")];
+    let channels = CHANNELS.map(|channel| suggestion(channel, channel)).into();
+    let trigger = |text: &str, items| ExpectedTrigger {
+        text: text.to_owned(),
+        items,
+    };
+    let mut typed = vec![
+        case("@", Some(PEOPLE)),
+        case("hi @", Some(PEOPLE)),
+        case("(@", Some(PEOPLE)),
+        case("mail@", None),
+        case("@ ", None),
+        case("/", Some(&["model", "send"])),
+        case(" /", None),
+        case("+", Some(TAGS)),
+        case("a+", None),
+        case("a\n+", Some(TAGS)),
+        case("page[[", Some(&["Home", "Roadmap"])),
+        case("＠", Some(PEOPLE)),
+        case("@al", Some(&["Alice Smith", "Alan Turing"])),
+        case("@ali", Some(&["Alice Smith"])),
+        case("@alice s", Some(&["Alice Smith"])),
+        case("@alice smith x", None),
+        case("@al!", None),
+        case("@zz", Some(&[])),
+        case("+urgent", Some(&["urgent"])),
+        case("+urgentx", None),
+        case("@山", Some(&["山田太郎"])),
+    ];
+    if single_line {
+        typed.retain(|case| !case.text.contains('\n'));
+    }
+    TriggerMenuPattern {
+        field_key: "composer".into(),
+        list_key: "composer-popup".into(),
+        status_key: "composer/status".into(),
+        hint_key: "composer/hint".into(),
+        name: NAME.into(),
+        single_line,
+        auto_highlight: config.auto_highlight,
+        looping: config.looping,
+        empty_message: config.empty_part.then(|| EMPTY.to_owned()),
+        before_key: "before".into(),
+        outside_key: "outside".into(),
+        opened_key: "opened".into(),
+        action_key: "action".into(),
+        triggers: vec![
+            trigger("@", people),
+            trigger("/", commands),
+            trigger("+", tags),
+            trigger("[[", pages),
+            trigger("#", channels),
+        ],
+        narrowing: case("@al", Some(&["Alice Smith", "Alan Turing"])),
+        disabled: Some(case("@", Some(PEOPLE))),
+        before_dismissed: Some(" ".into()),
+        typed,
+        loader: Some(ExpectedLoader {
+            answer: ANSWER,
+            first: case("#d", Some(&["design", "devops", "random"])),
+            newer: case("#de", Some(&["design", "devops"])),
+        }),
+        continuing: Some(case("+u", Some(&["urgent"]))),
+        submitting: Some(ExpectedSubmit {
+            typed: case("/se", Some(&["send"])),
+            submitted_key: "submitted".into(),
+        }),
+        arguments: Some(ExpectedArguments {
+            typed: case("/mo", Some(&["model"])),
+            back_to_first: vec!["opus".into()],
+            back_to_command: vec!["model".into()],
+            unlisted: "haiku".into(),
+        }),
+        refuse_key: Some("refuse".into()),
+        app_edit: Some(AppEdit {
+            key: "app-edit".into(),
+            text: "@al".into(),
+        }),
+        compositions: vec![
+            Composition {
+                typed: case("", None),
+                preedit: "＠".into(),
+                commit: "＠".into(),
+                listed: Some(PEOPLE.iter().map(|name| (*name).to_owned()).collect()),
+            },
+            Composition {
+                typed: case("hi @", Some(PEOPLE)),
+                preedit: "やまだ".into(),
+                commit: "山".into(),
+                listed: Some(vec!["山田太郎".into()]),
+            },
+        ],
+    }
+}
+
+fn check(single_line: bool, config: Config) -> usize {
+    let mut rt = runtime(config, single_line);
+    let pattern = Pattern::TriggerMenu(Box::new(pattern(single_line, config)));
+    let report = check_pattern(&mut rt, pattern);
+    report
+        .unwrap_or_else(|error| panic!("{error:#?}"))
+        .assertions
+}
+
+#[test]
+fn a_multi_line_menu_with_an_empty_part_meets_vercels_specs_and_the_apg() {
+    let config = Config {
+        empty_part: true,
+        ..Config::default()
+    };
+    let assertions = check(false, config);
+    assert!(assertions > 5000, "{assertions} assertions");
+}
+
+#[test]
+fn a_single_line_menu_without_auto_highlight_or_loop_meets_them_too() {
+    let config = Config {
+        auto_highlight: false,
+        looping: false,
+        empty_part: false,
+    };
+    let assertions = check(true, config);
+    assert!(assertions > 5000, "{assertions} assertions");
+}
