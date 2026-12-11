@@ -3,6 +3,7 @@
 mod accordion;
 mod area;
 mod async_combobox;
+mod calendar;
 mod combobox;
 mod command;
 mod drawer;
@@ -51,6 +52,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &select::DEF,
         &radio::RADIO_GROUP,
         &radio::SEGMENTED_CONTROL,
+        &calendar::DEF,
         &listbox::NATIVE,
         &listbox::VIRTUAL,
         &tree::DEF,
