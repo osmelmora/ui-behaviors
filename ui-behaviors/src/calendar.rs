@@ -590,6 +590,13 @@ impl Calendar {
         }
     }
 
+    /// Forgets the day focused last, so the Tab stop goes back to the first selected date shown
+    /// that can be picked, else today, else the first day shown that can be picked, as a date
+    /// picker's popup opens.
+    pub fn reset_focus(&mut self) {
+        self.focused = None;
+    }
+
     /// The pointer rests on `d`, or left the days with `None`: while a range's start waits, the
     /// range previews to it. Returns whether the preview changed.
     pub fn hover(&mut self, d: Option<Date>) -> bool {
