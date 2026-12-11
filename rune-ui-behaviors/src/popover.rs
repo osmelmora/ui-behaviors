@@ -57,7 +57,7 @@ pub struct Popover<S> {
     label: Option<Label<S>>,
 }
 
-type InitialFocus<S> = Rc<dyn Fn(&mut S) -> Option<String>>;
+type InitialFocus<S> = Rc<dyn Fn(&mut S, &mut Tx) -> Option<String>>;
 type Label<S> = Rc<dyn Fn(&S) -> String>;
 
 impl<S: 'static> Popover<S> {
@@ -119,7 +119,10 @@ impl<S: 'static> Popover<S> {
     /// that element shows, in place of the first Tab stop. `target` runs in the transaction that
     /// opens it, so it may change the state the content shows, as a date picker turns its
     /// calendar. `None` keeps the default. Tab, Shift-Tab and the edges work as without it.
-    pub fn initial_focus(mut self, target: impl Fn(&mut S) -> Option<String> + 'static) -> Self {
+    pub fn initial_focus(
+        mut self,
+        target: impl Fn(&mut S, &mut Tx) -> Option<String> + 'static,
+    ) -> Self {
         self.initial_focus = Some(Rc::new(target));
         self
     }
@@ -266,7 +269,7 @@ impl<S: 'static> Wiring<S> {
     fn apply(&self, s: &mut S, input: Input, tx: &mut Tx) {
         let change = popup::transact(s, tx.clock(), self.spot, |_, popup| popup.apply(input));
         if let Some(Change::Opened { visible, .. }) = change
-            && let Some(target) = self.initial_focus.as_ref().and_then(|target| target(s))
+            && let Some(target) = self.initial_focus.as_ref().and_then(|target| target(s, tx))
         {
             return tx.focus_when_shown(target, visible);
         }

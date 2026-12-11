@@ -106,6 +106,8 @@ type Unavailable<S> = Rc<dyn Fn(&S, Date) -> bool>;
 type OnChange<S> = Rc<dyn Fn(&mut S, &Value, &mut Tx)>;
 type OnMonth<S> = Rc<dyn Fn(&mut S, Month, &mut Tx)>;
 type OnPick<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
+pub(crate) type Read<S> = Rc<dyn Fn(&S) -> &Model>;
+pub(crate) type Write<S> = Rc<dyn Fn(&mut S) -> &mut Model>;
 
 /// A calendar over the app's [`CalendarState`] in its root state `S`. A cheap descriptor: build
 /// it where needed, in `view` and in a handler that sets the value.
@@ -156,7 +158,8 @@ pub struct Calendar<S> {
 
 struct Wiring<S> {
     keys: Keys,
-    lens: Lens<S, (), CalendarState>,
+    read: Read<S>,
+    write: Write<S>,
     words: CalendarWords<S>,
     today: Option<Today<S>>,
     unavailable: Option<Unavailable<S>>,
@@ -169,7 +172,8 @@ impl<S> Clone for Wiring<S> {
     fn clone(&self) -> Self {
         Wiring {
             keys: self.keys,
-            lens: self.lens,
+            read: self.read.clone(),
+            write: self.write.clone(),
             words: self.words,
             today: self.today.clone(),
             unavailable: self.unavailable.clone(),
@@ -185,10 +189,17 @@ impl<S: 'static> Calendar<S> {
     /// build panics on a scope that holds a `/` or ends in `-popup`, `-start`, `-end` or
     /// `-tooltip`.
     pub fn new(scope: &'static str, lens: Lens<S, (), CalendarState>) -> Self {
+        let read = reader(move |s| &(lens.read)(s).1.model);
+        Calendar::over(scope, read, writer(move |s| &mut (lens.split)(s).1.model))
+    }
+
+    /// A calendar over a model the app's state holds some other way, as a date picker's.
+    pub(crate) fn over(scope: &'static str, read: Read<S>, write: Write<S>) -> Self {
         Calendar {
             wiring: Wiring {
                 keys: Keys::new(scope),
-                lens,
+                read,
+                write,
                 words: CalendarWords::default(),
                 today: None,
                 unavailable: None,
@@ -279,7 +290,7 @@ impl<S: 'static> Calendar<S> {
     /// out in it and Left and Right read by it, so the two can't disagree. `cx` pins `S` to the
     /// view's root state.
     pub fn view(&self, s: &S, _cx: &Cx<S>, dir: LayoutDirection) -> CalendarParts {
-        let model = &(self.wiring.lens.read)(s).1.model;
+        let model = (self.wiring.read)(s);
         let words = &self.wiring.words;
         let grids = self.wiring.with_days(s, |days| model.grids(days));
         let multiselectable = !matches!(model.config().mode, Mode::Single { .. });
@@ -356,13 +367,13 @@ impl<S: 'static> Calendar<S> {
     /// another month's day, Rune moves focus on to the control after the grids: call
     /// [`Calendar::focus`] in the same handler to keep it on a day.
     pub fn set_month(&self, s: &mut S, month: Month) {
-        let _ = (self.wiring.lens.split)(s).1.model.set_month(month);
+        let _ = (self.wiring.write)(s).set_month(month);
     }
 
     /// Moves focus to `d`, kept within min and max, turning the months to it. Call it from a
     /// handler. Returns `false`, moving nothing, on a disabled calendar.
     pub fn focus(&self, s: &mut S, d: Date, tx: &mut Tx) -> bool {
-        let out = (self.wiring.lens.split)(s).1.model.focus(d);
+        let out = (self.wiring.write)(s).focus(d);
         let Some(to) = out.focus else {
             return false;
         };
@@ -385,17 +396,17 @@ impl<S: 'static> Calendar<S> {
 
     /// Disables or enables the calendar: disabled, no day takes focus, and nothing is picked.
     pub fn set_disabled(&self, s: &mut S, disabled: bool) {
-        (self.wiring.lens.split)(s).1.model.set_disabled(disabled);
+        (self.wiring.write)(s).set_disabled(disabled);
     }
 
     /// Makes the calendar read-only, or editable again: its days take focus and nothing is
     /// picked.
     pub fn set_read_only(&self, s: &mut S, read_only: bool) {
-        (self.wiring.lens.split)(s).1.model.set_read_only(read_only);
+        (self.wiring.write)(s).set_read_only(read_only);
     }
 
     fn step_button(&self, s: &S, forward: bool, dir: LayoutDirection) -> El {
-        let model = &(self.wiring.lens.read)(s).1.model;
+        let model = (self.wiring.read)(s);
         let view = StepButtonView {
             forward,
             disabled: !model.can_step(forward),
@@ -418,7 +429,7 @@ impl<S: 'static> Calendar<S> {
         button
             .press_on_return()
             .on_press(move |s: &mut S, tx: &mut Tx| {
-                let out = (wiring.lens.split)(s).1.model.step(forward);
+                let out = (wiring.write)(s).step(forward);
                 wiring.report(s, &out, false, tx);
             })
     }
@@ -450,7 +461,7 @@ impl<S: 'static> Calendar<S> {
                 })
                 .on_focus_change(move |s: &mut S, now: bool, _: &mut Tx| {
                     if now {
-                        (on_focus.lens.split)(s).1.model.focus_landed(date);
+                        (on_focus.write)(s).focus_landed(date);
                     }
                 });
         } else {
@@ -464,10 +475,10 @@ impl<S: 'static> Calendar<S> {
         let (on_move, on_leave) = (self.wiring.clone(), self.wiring.clone());
         cell = cell
             .on_pointer_move(move |s: &mut S, _| {
-                let _ = (on_move.lens.split)(s).1.model.hover(Some(date));
+                let _ = (on_move.write)(s).hover(Some(date));
             })
             .on_hover_change(move |s: &mut S, now: bool, _: &mut Tx| {
-                let model = &mut (on_leave.lens.split)(s).1.model;
+                let model = (on_leave.write)(s);
                 if !now && model.hover_date() == Some(date) {
                     let _ = model.hover(model.focused());
                 }
@@ -497,9 +508,9 @@ impl<S: 'static> Wiring<S> {
 
     /// Runs `f` on a copy of the model, since the days read `s` while the model changes.
     fn apply<R>(&self, s: &mut S, f: impl FnOnce(&mut Model, &Days<'_>) -> R) -> R {
-        let mut model = (self.lens.read)(s).1.model.clone();
+        let mut model = (self.read)(s).clone();
         let out = self.with_days(s, |days| f(&mut model, days));
-        (self.lens.split)(s).1.model = model;
+        *(self.write)(s) = model;
         out
     }
 
@@ -534,10 +545,20 @@ impl<S: 'static> Wiring<S> {
     }
 
     fn heading(&self, s: &S) -> String {
-        let model = &(self.lens.read)(s).1.model;
+        let model = (self.read)(s);
         let last = model.months().last().unwrap_or(model.month());
         (self.words.heading)(s, model.month(), last)
     }
+}
+
+/// Pins a closure to the signature that ties the model's borrow to the state's.
+pub(crate) fn reader<S>(read: impl Fn(&S) -> &Model + 'static) -> Read<S> {
+    Rc::new(read)
+}
+
+/// [`reader`] for the mutable borrow.
+pub(crate) fn writer<S>(write: impl Fn(&mut S) -> &mut Model + 'static) -> Write<S> {
+    Rc::new(write)
 }
 
 /// Rune's focus doesn't scroll, and a browser's `focus()`, which the source calls, scrolls the

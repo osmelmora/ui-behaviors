@@ -79,7 +79,7 @@ fn filters(modal: bool) -> Popover<App> {
 /// The app's choices for the popover: where focus opens and its own name.
 fn chosen(popover: Popover<App>, s: &App) -> Popover<App> {
     let popover = match s.aiming {
-        true => popover.initial_focus(|s: &mut App| {
+        true => popover.initial_focus(|s: &mut App, _: &mut Tx| {
             s.aims += 1;
             if s.aim_fills {
                 s.content = Content::Full;
