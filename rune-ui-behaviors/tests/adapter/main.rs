@@ -28,6 +28,7 @@ mod command_pattern;
 mod command_rune_facts;
 mod command_usage;
 mod context_menu_usage;
+mod date_picker_rune_facts;
 mod date_picker_usage;
 mod dialog_usage;
 mod drawer_pattern;
