@@ -49,6 +49,10 @@
 //! - [`Toolbar`]: controls with one Tab stop, each taking real focus. A page-level widget.
 //! - [`RadioGroup`]: radios behind one Tab stop, each taking real focus, and a segmented control
 //!   drawn as segments. `ui-behaviors` owns the arrows and Space. A page-level widget.
+//! - [`Calendar`]: a grid of days per month shown, each day taking real focus behind one Tab
+//!   stop. `ui-behaviors` owns every key through a handler on each day, and the months turn
+//!   by keys, Previous and Next, and presses. One date, several, or a range. A page-level
+//!   widget, like [`Tabs`].
 //! - [`Grid`]: a data grid of cells in rows, every cell mounted. One Tab stop with
 //!   `active_descendant`, as in [`Tree`]; `ui-behaviors` owns every key. A page-level widget,
 //!   like [`Tabs`].
@@ -195,6 +199,7 @@ pub use ui_behaviors;
 
 mod accordion;
 mod area;
+mod calendar;
 mod combobox;
 mod command;
 mod context_menu;
@@ -240,6 +245,7 @@ mod r#virtual;
 
 pub use accordion::{Accordion, SectionParts, SectionView};
 pub use area::{Area, AreaState, AreaThumbView};
+pub use calendar::{Calendar, CalendarParts, CalendarState, CalendarWords, StepButtonView};
 pub use combobox::{ChipView, Combobox, ComboboxParts, ComboboxState};
 pub use command::{Command, CommandPalette, CommandParts, CommandRow, CommandState, Ran};
 pub use context_menu::ContextMenu;

@@ -56,6 +56,7 @@
 pub mod accordion;
 pub mod area;
 pub mod async_options;
+pub mod calendar;
 mod collection;
 pub mod combobox;
 pub mod command;
@@ -109,6 +110,7 @@ pub mod undo;
 
 pub use accordion::Accordion;
 pub use area::Area;
+pub use calendar::Calendar;
 pub use collection::{Collection, CollectionError, Item, RowKind, audit};
 pub use combobox::Combobox;
 pub use command::Command;
