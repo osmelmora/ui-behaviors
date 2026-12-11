@@ -1,6 +1,9 @@
 use std::fmt::Write;
 
-use ui_behaviors::date::{self, Date, Matcher, Month, Weekday, days_in_month, is_leap_year};
+use ui_behaviors::date::{
+    self, Date, FieldOrder, Matcher, Month, Weekday, days_in_month, format_numeric, is_leap_year,
+    parse_numeric,
+};
 
 fn date(year: i32, month: u32, day: u32) -> Date {
     Date::new(year, month, day).unwrap()
@@ -657,4 +660,267 @@ fn matchers_name_dates_as_vercels_do() {
     ];
     assert!(date::matches(&list, d));
     assert!(!date::matches(&list[..2], d));
+}
+
+fn read(text: &str, order: FieldOrder, reference: Date) -> Option<String> {
+    parse_numeric(text, order, reference).map(|d| d.to_string())
+}
+
+const IN_2026: (i32, u32, u32) = (2026, 1, 1);
+
+fn ref_date((y, m, d): (i32, u32, u32)) -> Date {
+    date(y, m, d)
+}
+
+#[test]
+fn numeric_dates_read_each_order_with_any_separator() {
+    let today = ref_date(IN_2026);
+    for (text, order) in [
+        ("16.10.2026", FieldOrder::Dmy),
+        ("16/10/2026", FieldOrder::Dmy),
+        ("16 10 2026", FieldOrder::Dmy),
+        ("16-10-2026", FieldOrder::Dmy),
+        ("16 - 10 / 2026", FieldOrder::Dmy),
+        (" 16.10.2026. ", FieldOrder::Dmy),
+        ("(16)·10·2026", FieldOrder::Dmy),
+        ("10/16/2026", FieldOrder::Mdy),
+        ("10.16.2026", FieldOrder::Mdy),
+        ("2026/10/16", FieldOrder::Ymd),
+        ("2026.10.16", FieldOrder::Ymd),
+        ("016.010.02026", FieldOrder::Dmy),
+    ] {
+        assert_eq!(
+            read(text, order, today).as_deref(),
+            Some("2026-10-16"),
+            "{text:?} {order:?}"
+        );
+    }
+}
+
+#[test]
+fn numeric_dates_read_iso_in_every_order_first() {
+    let today = ref_date(IN_2026);
+    for order in [FieldOrder::Dmy, FieldOrder::Mdy, FieldOrder::Ymd] {
+        assert_eq!(
+            read("2026-05-01", order, today).as_deref(),
+            Some("2026-05-01"),
+            "{order:?}"
+        );
+        assert_eq!(
+            read(" 2026-05-01 ", order, today).as_deref(),
+            Some("2026-05-01"),
+            "{order:?}"
+        );
+    }
+    // ISO-shaped text that isn't a real date reads in the order like any other numbers.
+    assert_eq!(read("2026-02-30", FieldOrder::Ymd, today), None);
+    assert_eq!(read("2026-02-30", FieldOrder::Dmy, today), None);
+}
+
+#[test]
+fn numeric_dates_read_digits_alone_as_a_number_pad_types_them() {
+    let today = ref_date(IN_2026);
+    assert_eq!(
+        read("16102026", FieldOrder::Dmy, today).as_deref(),
+        Some("2026-10-16")
+    );
+    assert_eq!(
+        read("10162026", FieldOrder::Mdy, today).as_deref(),
+        Some("2026-10-16")
+    );
+    assert_eq!(
+        read("20261016", FieldOrder::Ymd, today).as_deref(),
+        Some("2026-10-16")
+    );
+    assert_eq!(
+        read("161026", FieldOrder::Dmy, today).as_deref(),
+        Some("2026-10-16")
+    );
+    assert_eq!(
+        read("261016", FieldOrder::Ymd, today).as_deref(),
+        Some("2026-10-16")
+    );
+    for text in ["1", "16102", "1610202", "161020261", "1610202612"] {
+        assert_eq!(read(text, FieldOrder::Dmy, today), None, "{text:?}");
+    }
+    assert_eq!(
+        read("2026", FieldOrder::Ymd, today),
+        None,
+        "four digits are no date"
+    );
+}
+
+#[test]
+fn numeric_dates_without_a_year_take_the_reference_year() {
+    assert_eq!(
+        read("10/16", FieldOrder::Mdy, ref_date(IN_2026)).as_deref(),
+        Some("2026-10-16")
+    );
+    assert_eq!(
+        read("16.10.", FieldOrder::Dmy, ref_date((2027, 5, 1))).as_deref(),
+        Some("2027-10-16")
+    );
+    assert_eq!(
+        read("10/16", FieldOrder::Ymd, ref_date(IN_2026)).as_deref(),
+        Some("2026-10-16"),
+        "year first means month then day without it"
+    );
+    assert_eq!(
+        read("29.02", FieldOrder::Dmy, ref_date(IN_2026)),
+        None,
+        "2026 has no February 29"
+    );
+    assert_eq!(
+        read("29.02", FieldOrder::Dmy, ref_date((2028, 6, 1))).as_deref(),
+        Some("2028-02-29")
+    );
+}
+
+#[test]
+fn two_digit_years_land_in_the_hundred_years_ending_twenty_after_the_reference() {
+    let in_2026 = ref_date(IN_2026);
+    for (text, expected) in [
+        ("10/16/26", Some("2026-10-16")),
+        ("3/4/70", Some("1970-03-04")),
+        ("3/4/46", Some("2046-03-04")),
+        ("3/4/47", Some("1947-03-04")),
+        ("3/4/00", Some("2000-03-04")),
+        ("3/4/7", Some("2007-03-04")),
+        ("3/4/0", Some("2000-03-04")),
+        ("3/4/007", Some("0007-03-04")),
+        ("3/4/0046", Some("0046-03-04")),
+    ] {
+        assert_eq!(
+            read(text, FieldOrder::Mdy, in_2026).as_deref(),
+            expected,
+            "{text:?}"
+        );
+    }
+    let in_1990 = ref_date((1990, 7, 1));
+    assert_eq!(
+        read("1/1/10", FieldOrder::Mdy, in_1990).as_deref(),
+        Some("2010-01-01")
+    );
+    assert_eq!(
+        read("1/1/11", FieldOrder::Mdy, in_1990).as_deref(),
+        Some("1911-01-01")
+    );
+    assert_eq!(
+        read("1/1/05", FieldOrder::Mdy, ref_date((9990, 1, 1))),
+        None,
+        "10005 is past the last date"
+    );
+    assert_eq!(
+        read("1/1/26", FieldOrder::Mdy, Date::MIN),
+        None,
+        "before year 1"
+    );
+    assert_eq!(
+        read("1/1/05", FieldOrder::Mdy, Date::MIN).as_deref(),
+        Some("0005-01-01")
+    );
+}
+
+#[test]
+fn numeric_dates_fold_full_width_digits_and_drop_direction_marks() {
+    let today = ref_date(IN_2026);
+    assert_eq!(
+        read(
+            "\u{FF12}\u{FF10}\u{FF12}\u{FF16}/\u{FF11}\u{FF10}/\u{FF11}\u{FF16}",
+            FieldOrder::Ymd,
+            today
+        )
+        .as_deref(),
+        Some("2026-10-16")
+    );
+    assert_eq!(
+        read(
+            "\u{FF11}\u{FF10}/\u{FF11}\u{FF16}/\u{FF12}\u{FF10}\u{FF12}\u{FF16}",
+            FieldOrder::Mdy,
+            today
+        )
+        .as_deref(),
+        Some("2026-10-16")
+    );
+    assert_eq!(
+        read("\u{200F}16\u{200F}/10/2026\u{200E}", FieldOrder::Dmy, today).as_deref(),
+        Some("2026-10-16")
+    );
+    assert_eq!(
+        read("2026\u{061C}-10-16", FieldOrder::Dmy, today).as_deref(),
+        Some("2026-10-16"),
+        "a mark inside ISO text is dropped before the ISO read"
+    );
+}
+
+#[test]
+fn numeric_dates_that_are_no_real_date_read_as_nothing() {
+    let today = ref_date(IN_2026);
+    for text in [
+        "",
+        "   ",
+        "./-",
+        "02/30/2026",
+        "13/13/2026",
+        "0/1/2026",
+        "1/0/2026",
+        "10/16/10000",
+        "1/2/3/4",
+        "tomorrow",
+        "Oct 16 2026",
+        "10/16/2026 a",
+        "\u{662}\u{660}/\u{661}\u{666}/2026",
+        "\u{967}\u{966}/16/2026",
+        "\u{2160}/16/2026",
+        "\u{B2}/16/2026",
+        "99999999999999999999/1/2026",
+        "1/1/99999999999999999999",
+    ] {
+        assert_eq!(read(text, FieldOrder::Mdy, today), None, "{text:?}");
+    }
+}
+
+#[test]
+fn numeric_format_pads_every_field_and_reads_back_for_every_date() {
+    assert_eq!(
+        format_numeric(Date::MIN, FieldOrder::Dmy, '.'),
+        "01.01.0001"
+    );
+    assert_eq!(
+        format_numeric(Date::MAX, FieldOrder::Mdy, '/'),
+        "12/31/9999"
+    );
+    assert_eq!(
+        format_numeric(date(2026, 3, 4), FieldOrder::Ymd, '-'),
+        "2026-03-04"
+    );
+    assert_eq!(
+        format_numeric(date(2026, 3, 4), FieldOrder::Dmy, ' '),
+        "04 03 2026"
+    );
+    let reference = ref_date(IN_2026);
+    let orders = [
+        (FieldOrder::Dmy, '.'),
+        (FieldOrder::Mdy, '/'),
+        (FieldOrder::Ymd, '/'),
+    ];
+    let mut d = Date::MIN;
+    loop {
+        for (order, sep) in orders {
+            let text = format_numeric(d, order, sep);
+            assert_eq!(parse_numeric(&text, order, reference), Some(d), "{text}");
+        }
+        if d == Date::MAX {
+            break;
+        }
+        d = d.add_days(1);
+    }
+    for sep in [' ', '-', '\u{2013}', ',', '\u{3001}'] {
+        for d in [Date::MIN, date(26, 2, 3), date(2026, 10, 16), Date::MAX] {
+            for (order, _) in orders {
+                let text = format_numeric(d, order, sep);
+                assert_eq!(parse_numeric(&text, order, Date::MAX), Some(d), "{text}");
+            }
+        }
+    }
 }
