@@ -105,6 +105,7 @@ type Today<S> = Rc<dyn Fn(&S) -> Option<Date>>;
 type Unavailable<S> = Rc<dyn Fn(&S, Date) -> bool>;
 type OnChange<S> = Rc<dyn Fn(&mut S, &Value, &mut Tx)>;
 type OnMonth<S> = Rc<dyn Fn(&mut S, Month, &mut Tx)>;
+type OnPick<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 
 /// A calendar over the app's [`CalendarState`] in its root state `S`. A cheap descriptor: build
 /// it where needed, in `view` and in a handler that sets the value.
@@ -140,7 +141,8 @@ type OnMonth<S> = Rc<dyn Fn(&mut S, Month, &mut Tx)>;
 /// does nothing.
 ///
 /// [`Calendar::on_change`] hears a value a user changed. [`Calendar::on_month`] hears months a
-/// user turned. The app's own calls, such as [`Calendar::set_value`], call neither back.
+/// user turned. [`Calendar::on_pick`] hears a pick that completes a value, which closes a date
+/// picker. The app's own calls, such as [`Calendar::set_value`], call none of them back.
 ///
 /// Rune's web build mirrors a cell's selected state from its focus group only, so in a browser
 /// a day doesn't read selected; native assistive technology reads it.
@@ -160,6 +162,7 @@ struct Wiring<S> {
     unavailable: Option<Unavailable<S>>,
     change: Option<OnChange<S>>,
     month: Option<OnMonth<S>>,
+    pick: Option<OnPick<S>>,
 }
 
 impl<S> Clone for Wiring<S> {
@@ -172,6 +175,7 @@ impl<S> Clone for Wiring<S> {
             unavailable: self.unavailable.clone(),
             change: self.change.clone(),
             month: self.month.clone(),
+            pick: self.pick.clone(),
         }
     }
 }
@@ -190,6 +194,7 @@ impl<S: 'static> Calendar<S> {
                 unavailable: None,
                 change: None,
                 month: None,
+                pick: None,
             },
             day: Rc::new(|_, day| column().child(text(day.date.day().to_string()))),
             weekday: None,
@@ -258,6 +263,14 @@ impl<S: 'static> Calendar<S> {
     /// Next, or a press on another month's day.
     pub fn on_month(mut self, month: impl Fn(&mut S, Month, &mut Tx) + 'static) -> Self {
         self.wiring.month = Some(Rc::new(month));
+        self
+    }
+
+    /// Called after a user's pick completes a value: a date in single mode, a range's end. A
+    /// pick of the date already selected counts, though it changes no value. Called after
+    /// [`Calendar::on_change`] and [`Calendar::on_month`], so a date picker can close.
+    pub fn on_pick(mut self, pick: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+        self.wiring.pick = Some(Rc::new(pick));
         self
     }
 
@@ -355,6 +368,19 @@ impl<S: 'static> Calendar<S> {
         };
         focus_and_reveal(tx, self.wiring.day_key(to), true);
         true
+    }
+
+    /// Forgets the day focused last, and returns the key of the day that now holds the Tab stop:
+    /// the first selected date shown that can be picked, else today, else the first day that
+    /// can be picked. For [`Popover::initial_focus`](crate::Popover::initial_focus), so a
+    /// calendar in a popup opens on that day rather than where focus was left. `None` when no
+    /// day takes focus.
+    pub fn reset_focus(&self, s: &mut S) -> Option<String> {
+        let stop = self.wiring.apply(s, |model, days| {
+            model.reset_focus();
+            model.tab_stop(days)
+        });
+        stop.map(|d| self.wiring.day_key(d))
     }
 
     /// Disables or enables the calendar: disabled, no day takes focus, and nothing is picked.
@@ -501,6 +527,9 @@ impl<S: 'static> Wiring<S> {
             if let Some(call) = &self.month {
                 call(s, month, tx);
             }
+        }
+        if let (true, Some(pick)) = (out.picked, &self.pick) {
+            pick(s, tx);
         }
     }
 

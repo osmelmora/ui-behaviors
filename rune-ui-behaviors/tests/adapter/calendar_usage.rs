@@ -14,6 +14,7 @@ struct App {
     calendar: CalendarState,
     changes: Vec<Value>,
     months: Vec<Month>,
+    picks: usize,
     app_keys: usize,
     /// Rune's web focus, where an element with a press takes focus unless it says otherwise.
     web: bool,
@@ -44,6 +45,7 @@ fn calendar() -> Calendar<App> {
         .unavailable(|_, date| weekend(date) && date.of_month() == m(2026, 11))
         .on_change(|s: &mut App, value: &Value, _: &mut Tx| s.changes.push(value.clone()))
         .on_month(|s: &mut App, month: Month, _: &mut Tx| s.months.push(month))
+        .on_pick(|s: &mut App, _: &mut Tx| s.picks += 1)
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -85,6 +87,7 @@ fn app_with(config: Config, value: Value, web: bool, stock: bool) -> Runtime<App
         calendar: CalendarState::new(model),
         changes: Vec::new(),
         months: Vec::new(),
+        picks: 0,
         app_keys: 0,
         web,
         stock,
@@ -337,6 +340,67 @@ fn the_apps_own_changes_call_nothing_back() {
             .iter()
             .any(|e| e.focusable && e.key.as_deref().is_some_and(|k| k.starts_with("cal/d/")))
     );
+}
+
+#[test]
+fn on_pick_hears_a_pick_that_completes_a_value_even_one_that_changes_nothing() {
+    let mut rt = single();
+    click(&mut rt, "cal/d/2026-10-20");
+    assert_eq!((rt.state.changes.len(), rt.state.picks), (1, 1));
+    click(&mut rt, "cal/d/2026-10-20");
+    assert_eq!(
+        (rt.state.changes.len(), rt.state.picks),
+        (1, 2),
+        "the same date again"
+    );
+    plain(&mut rt, Key::Right);
+    plain(&mut rt, Key::Enter);
+    assert_eq!((rt.state.changes.len(), rt.state.picks), (2, 3));
+    // An unavailable day picks nothing.
+    rt.update(|s, _| calendar().set_month(s, m(2026, 11)));
+    rt.frame(FRAME);
+    click(&mut rt, "cal/d/2026-11-07");
+    assert_eq!(rt.state.picks, 3);
+
+    let mut rt = app(
+        Config {
+            mode: Mode::Range(RangeRules::default()),
+            ..Config::default()
+        },
+        Value::Range(None),
+    );
+    click(&mut rt, "cal/d/2026-10-12");
+    assert_eq!(rt.state.picks, 0, "a range's start completes nothing");
+    click(&mut rt, "cal/d/2026-10-14");
+    assert_eq!(rt.state.picks, 1);
+    // The app's own calls hear nothing.
+    rt.update(|s, _| {
+        let _ = calendar().set_value(s, Value::Range(Some((d(2026, 10, 1), d(2026, 10, 2)))));
+    });
+    assert_eq!(rt.state.picks, 1);
+}
+
+#[test]
+fn reset_focus_forgets_the_day_focused_last_and_names_the_tab_stop() {
+    let mut rt = app(Config::default(), Value::Single(Some(d(2026, 10, 20))));
+    click(&mut rt, "cal/d/2026-10-22");
+    plain(&mut rt, Key::Right);
+    assert_eq!(focused(&rt), "cal/d/2026-10-23(ring)");
+    let mut stop = None;
+    rt.update(|s, _| stop = calendar().reset_focus(s));
+    assert_eq!(
+        stop.as_deref(),
+        Some("cal/d/2026-10-22"),
+        "the selected date"
+    );
+    assert_eq!(rt.state.calendar.model().focused(), None);
+
+    let mut rt = single();
+    rt.update(|s, _| stop = calendar().reset_focus(s));
+    assert_eq!(stop.as_deref(), Some("cal/d/2026-10-16"), "today");
+    rt.update(|s, _| calendar().set_disabled(s, true));
+    rt.update(|s, _| stop = calendar().reset_focus(s));
+    assert_eq!(stop, None);
 }
 
 fn named(rt: &Runtime<App>, label: &str) -> Node {
