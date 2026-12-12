@@ -6,6 +6,7 @@ mod async_combobox;
 mod calendar;
 mod combobox;
 mod command;
+mod date_picker;
 mod drawer;
 mod grid;
 mod hover_card;
@@ -53,6 +54,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &radio::RADIO_GROUP,
         &radio::SEGMENTED_CONTROL,
         &calendar::DEF,
+        &date_picker::DEF,
         &listbox::NATIVE,
         &listbox::VIRTUAL,
         &tree::DEF,

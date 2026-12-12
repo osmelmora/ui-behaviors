@@ -15,6 +15,7 @@ const STORIES_WITH_FIELDS: &[&str] = &[
     "Inputs/Combobox",
     "Inputs/Async combobox",
     "Inputs/Command",
+    "Pickers/DatePicker",
     "Overlays/Popover",
 ];
 

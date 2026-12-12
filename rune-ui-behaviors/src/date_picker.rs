@@ -160,6 +160,12 @@ type RenderTrigger<S> = Rc<dyn for<'a> Fn(&S, &TriggerView<'a>) -> El>;
 /// The calendar's keys are the scope's too, as in `scope/d/2026-10-16`. [`DatePicker::on_change`]
 /// hears a value a user changed, by typing, a pick, a preset or Clear. The app's own calls, such
 /// as [`DatePicker::set_value`], call nothing back.
+///
+/// **Where this differs from vercel-labs/ui**, beyond the model's differences in
+/// [`ui_behaviors::date_picker`]: Escape in a field works as in any field of its level, so with
+/// no popup to close it blurs the field, and the blur commits the text. vercel leaves Escape in
+/// the field alone. Typed dates read as ISO 8601 unless the app picks a numeric order
+/// ([`DatePicker::numeric`]) or its own reader; vercel reads the page's locale.
 pub struct DatePicker<S> {
     wiring: Wiring<S>,
     calendar: Calendar<S>,
