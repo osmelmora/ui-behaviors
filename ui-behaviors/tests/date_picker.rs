@@ -590,3 +590,37 @@ fn a_calendar_in_multiple_mode_is_refused() {
     );
     assert_eq!(DatePicker::new(calendar.unwrap()), Err(ModeError::Multiple));
 }
+
+#[test]
+fn text_left_behind_stays_gone_when_the_app_sets_the_old_value_back() {
+    let mut p = single(None);
+    let _ = type_in(&mut p, false, "bad date", &today());
+    assert!(p.invalid(false));
+    let _ = p.set_value(Value::Single(Some(d(2026, 10, 16))), &today());
+    assert_eq!((p.text(false), p.invalid(false)), (None, false));
+    let _ = p.set_value(Value::Single(None), &today());
+    assert_eq!((p.text(false), p.invalid(false)), (None, false));
+}
+
+#[test]
+fn text_left_behind_stays_gone_when_a_pick_comes_back_to_its_date() {
+    let (a, b) = (d(2026, 10, 9), d(2026, 10, 12));
+    let mut p = single(Some(a));
+    let _ = type_in(&mut p, false, "bad", &today());
+    assert!(p.invalid(false));
+    let _ = p.calendar_mut().press(b, &today());
+    assert_eq!(shown(&p, false), "2026-10-12");
+    let _ = p.calendar_mut().press(a, &today());
+    assert_eq!(shown(&p, false), "2026-10-09");
+    assert!(!p.any_invalid());
+}
+
+#[test]
+fn text_typed_stays_while_focus_only_moves_in_the_calendar() {
+    let mut p = single(Some(d(2026, 10, 9)));
+    p.set_text(false, "2026-10-2");
+    let _ = p.calendar_mut().focus(d(2026, 10, 10));
+    let _ = p.calendar_mut().step(true);
+    let _ = p.calendar_mut().hover(Some(d(2026, 11, 3)));
+    assert_eq!(p.text(false), Some("2026-10-2"));
+}

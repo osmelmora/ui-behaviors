@@ -19,7 +19,7 @@
 //!   waits in its field. An end before the start, or a range the range rules refuse, is invalid.
 //! - The value from anywhere else, a pick in the calendar, a preset or the app's own call,
 //!   leaves the typed text behind: it shows only while the value and the range's start are the
-//!   ones it was typed over.
+//!   ones it was typed over, and once they change it is gone, even when they come back.
 //! - A field shows its typed text, else the date it holds ([`DatePicker::date_at`]): the value,
 //!   or in range mode a range's start waiting for its end and a lone end waiting in its field.
 //! - Alt+Down in a field opens the popup, and Enter commits ([`DatePicker::input_key`]).
@@ -200,8 +200,12 @@ impl DatePicker {
     }
 
     /// The calendar, to change as a user would: a key or a press on a day, Previous or Next. A
-    /// change of its value or its range's start leaves the typed text behind.
+    /// change of its value or its range's start leaves the typed text behind, for good: it is
+    /// dropped by the next call that changes the picker, this one included, and doesn't come
+    /// back when the value does. Take the calendar once per change: two changes in one borrow
+    /// that end where they started keep the text.
     pub fn calendar_mut(&mut self) -> &mut Calendar {
+        self.forget_stale();
         &mut self.calendar
     }
 
@@ -271,11 +275,7 @@ impl DatePicker {
     /// The user changed the start field's (`end` false) or the end field's text. Text typed over
     /// a value that has changed since is dropped first.
     pub fn set_text(&mut self, end: bool, text: &str) {
-        if !self.fresh() {
-            self.drafts = [None, None];
-            self.invalid = [false, false];
-            self.over = self.now();
-        }
+        self.forget_stale();
         self.drafts[usize::from(end)] = Some(Draft::Text(text.to_owned()));
     }
 
@@ -292,6 +292,7 @@ impl DatePicker {
         read: &dyn Fn(&str) -> Option<Date>,
         days: &Days<'_>,
     ) -> Outcome {
+        self.forget_stale();
         let at = usize::from(end);
         let Some(Draft::Text(text)) = self.draft(end).cloned() else {
             return Outcome::default();
@@ -446,11 +447,12 @@ impl DatePicker {
     }
 
     /// The app sets the value, as a user could pick it, dropping a range's waiting start and
-    /// turning the calendar to its first date. Refused, changing nothing, where
-    /// [`DatePicker::can_pick`] is false.
+    /// the typed text, and turning the calendar to its first date. Refused, changing nothing,
+    /// where [`DatePicker::can_pick`] is false.
     pub fn set_value(&mut self, value: Value, days: &Days<'_>) -> Result<Outcome, Refused> {
         let first = value.dates().first().copied();
         let out = self.apply(value, days)?;
+        self.clear_drafts();
         Ok(self.revealing(out, first))
     }
 
@@ -502,6 +504,14 @@ impl DatePicker {
 
     fn fresh(&self) -> bool {
         self.over.0 == *self.calendar.value() && self.over.1 == self.calendar.anchor()
+    }
+
+    /// Drops the typed text for good once the value or the range's start it was typed over has
+    /// changed, so returning to them doesn't bring it back.
+    fn forget_stale(&mut self) {
+        if !self.fresh() {
+            self.clear_drafts();
+        }
     }
 
     fn clear_drafts(&mut self) {
