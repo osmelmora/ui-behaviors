@@ -83,6 +83,8 @@ enum NegativeControl {
     UnavailableForgotten,
     /// A Clear of the app's own empties the value and leaves focus on it, calling nothing back.
     ClearOfItsOwn,
+    /// The day's look swallows a press on every day that can be picked.
+    DayPressSwallowed,
 }
 
 struct App {
@@ -101,9 +103,17 @@ fn descriptor(s: &App) -> DatePicker<App> {
     let broken = s.broken;
     let picker = DatePicker::new("due", WINDOW, lens!(App => picker))
         .transition(Transition::none())
-        .day(|_, day| {
-            el().size(32.0, 24.0)
-                .child(text(day.date.day().to_string()))
+        .day(move |_, day| {
+            let number = text(day.date.day().to_string());
+            let inner = match broken {
+                Some(NegativeControl::DayPressSwallowed) if day.date != d(2026, 10, 24) => el()
+                    .size(32.0, 24.0)
+                    .preserve_focus_on_press(true)
+                    .on_press(|_: &mut App| {})
+                    .child(number),
+                _ => number,
+            };
+            el().size(32.0, 24.0).child(inner)
         })
         .blank(|_| el().size(32.0, 24.0))
         .field(|_, field| field.size(160.0, 24.0))
@@ -377,4 +387,34 @@ fn a_date_that_cant_be_picked_typed_and_taken_fails() {
 #[test]
 fn a_clear_that_leaves_focus_and_calls_nothing_back_fails() {
     fails_at(SINGLE, NegativeControl::ClearOfItsOwn, "Clear: focus");
+}
+
+#[test]
+fn a_single_date_set_the_day_before_the_refused_date() {
+    passes(Setup {
+        value: &[(2026, 10, 23)],
+        ..SINGLE
+    });
+}
+
+#[test]
+fn a_day_that_swallows_presses_fails() {
+    fails_at(
+        SINGLE,
+        NegativeControl::DayPressSwallowed,
+        "a press on a day picks it: dialogs open",
+    );
+}
+
+#[test]
+fn a_range_whose_days_swallow_presses_fails() {
+    let setup = Setup {
+        range: true,
+        ..SINGLE
+    };
+    fails_at(
+        setup,
+        NegativeControl::DayPressSwallowed,
+        "a press on a day starts a range: due/end-input's role, name, value",
+    );
 }

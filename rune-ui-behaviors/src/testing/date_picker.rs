@@ -31,14 +31,16 @@ const TEXT_INPUT: &str = "text-input";
 /// - Tab runs through the fields, the trigger and Clear.
 /// - A press on the trigger opens a `dialog` named on its own, with focus on the selected
 ///   day, else today, without the ring; Escape closes it with focus back on the trigger.
-/// - Enter on the trigger opens it with the ring. Enter on a day picks it, closes it, fills the
-///   field and returns focus to the trigger. In range mode the first pick fills the start field
-///   only, keeps it open, and changes nothing.
+/// - Enter on the trigger opens it with the ring. From today, Enter on a day picks it, closes
+///   it, fills the field and returns focus to the trigger. In range mode the first pick fills
+///   the start field only, keeps it open, and changes nothing.
 /// - Alt+Down in a field opens it on the selected day.
 /// - A date typed in the fixture's format commits on Enter and as focus leaves the field.
 ///   In range mode a lone start changes nothing, and an end before the start reads invalid.
 /// - Text that reads as no date, and the refused date typed, keep their text and read invalid.
-/// - A press on the refused date picks nothing and keeps the dialog open.
+/// - A press on the refused date picks nothing and keeps the dialog open. A press on today
+///   picks it as Enter does, focus back on the trigger without the ring; in range mode a press
+///   on the next day ends the range.
 /// - A press outside closes it.
 /// - Clear empties the value and focuses the start field.
 #[derive(Clone, Debug)]
@@ -89,6 +91,7 @@ pub(super) fn check<S: 'static>(
     c.alt_down()?;
     c.typing()?;
     c.refusing()?;
+    c.pointer_pick()?;
     c.outside()?;
     c.clear()?;
     if c.range() {
@@ -306,12 +309,12 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
 
     fn keyboard_pick(&mut self) -> Step {
         let p = self.p;
-        let at = self.stop();
         self.open_by_keyboard("Enter on the trigger opens")?;
+        // Only today and the two days after it are sure to be pickable, wherever focus opened.
+        let key = self.day_key("focus today", p.today)?;
+        self.run.focus("focus today", &key)?;
         if self.range() {
             let start = p.today;
-            let key = self.day_key("focus today", start)?;
-            self.run.focus("focus today", &key)?;
             let step = "Enter picks a range's start";
             let tree = self.run.key(step, Key::Enter, PLAIN)?;
             self.dialogs(step, &tree, true)?;
@@ -329,7 +332,7 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
             self.picked(vec![start, end]);
             return self.expect(step).map(drop);
         }
-        let next = add_days(at, 1);
+        let next = add_days(p.today, 1);
         let tree = self.run.key("Right", Key::Right, PLAIN)?;
         self.on_day("Right", &tree, next, true)?;
         let step = "Enter picks the day";
@@ -426,6 +429,38 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
         self.expect(step)?;
         let tree = self.run.key("Escape", Key::Escape, PLAIN)?;
         self.dialogs("Escape", &tree, false)
+    }
+
+    /// A press on today picks it, or starts a range that a press on the next day ends.
+    fn pointer_pick(&mut self) -> Step {
+        let p = self.p;
+        let tree = self.run.click("a press opens", &p.trigger_key)?;
+        self.dialogs("a press opens", &tree, true)?;
+        let (day, value) = match self.range() {
+            true => {
+                let step = "a press on a day starts a range";
+                let key = self.day_key(step, p.today)?;
+                let tree = self.run.click(step, &key)?;
+                self.dialogs(step, &tree, true)?;
+                // The end's text was typed over the range this start leaves behind.
+                self.texts = vec![show(p, p.today), String::new()];
+                self.invalid = vec![false, false];
+                self.expect(step)?;
+                let end = add_days(p.today, 1);
+                (end, vec![p.today, end])
+            }
+            false => (p.today, vec![p.today]),
+        };
+        let step = match self.range() {
+            true => "a press on a day ends the range",
+            false => "a press on a day picks it",
+        };
+        let key = self.day_key(step, day)?;
+        let tree = self.run.click(step, &key)?;
+        self.dialogs(step, &tree, false)?;
+        self.run.focused(step, &p.trigger_key, false)?;
+        self.picked(value);
+        self.expect(step).map(drop)
     }
 
     fn outside(&mut self) -> Step {
