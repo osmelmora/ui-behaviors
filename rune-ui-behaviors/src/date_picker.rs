@@ -577,13 +577,16 @@ impl<S: 'static> DatePicker<S> {
                     return button;
                 }
                 let wiring = wiring.clone();
-                button.on_press(move |s: &mut S, tx: &mut Tx| {
-                    if let Ok(out) =
-                        wiring.apply(s, |model, _, days| model.pick(value.clone(), days))
-                    {
-                        wiring.report(s, out, tx);
-                    }
-                })
+                // Return presses the preset, not the form's default button.
+                button
+                    .press_on_return()
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
+                        if let Ok(out) =
+                            wiring.apply(s, |model, _, days| model.pick(value.clone(), days))
+                        {
+                            wiring.report(s, out, tx);
+                        }
+                    })
             })
             .collect()
     }
@@ -602,13 +605,16 @@ impl<S: 'static> DatePicker<S> {
             return button;
         }
         let wiring = wiring.clone();
-        button.on_press(move |s: &mut S, tx: &mut Tx| {
-            if let Ok(out) = wiring.apply(s, |model, _, days| model.clear(days)) {
-                wiring.report(s, out, tx);
-            }
-            let ring = tx.by_keys();
-            tx.focus(wiring.input_key(false), ring);
-        })
+        // Return presses Clear, not the form's default button.
+        button
+            .press_on_return()
+            .on_press(move |s: &mut S, tx: &mut Tx| {
+                if let Ok(out) = wiring.apply(s, |model, _, days| model.clear(days)) {
+                    wiring.report(s, out, tx);
+                }
+                let ring = tx.by_keys();
+                tx.focus(wiring.input_key(false), ring);
+            })
     }
 }
 

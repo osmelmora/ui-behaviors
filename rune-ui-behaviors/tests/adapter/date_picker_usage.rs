@@ -529,3 +529,70 @@ fn escape_in_a_field_blurs_it_as_any_wrapped_field_and_the_blur_commits() {
     assert_eq!(picked(&rt), &Value::Single(Some(d(2026, 10, 20))));
     assert!(!open(&rt));
 }
+
+#[test]
+fn enter_on_clear_clears_and_never_submits_the_form() {
+    let mut rt = single(Some(d(2026, 10, 20)));
+    focus(&mut rt, "due/clear");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(
+        (picked(&rt), &rt.state.submits),
+        (&Value::Single(None), &Vec::new()),
+    );
+    assert_eq!(focused(&rt), "due/input(ring)");
+}
+
+#[test]
+fn enter_on_a_preset_picks_it_and_never_submits_the_form() {
+    let mut rt = single(None);
+    open_by_keyboard(&mut rt);
+    plain(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), "due/preset/0(ring)");
+    plain(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert_eq!(
+        (picked(&rt), &rt.state.submits, open(&rt)),
+        (&Value::Single(Some(d(2026, 12, 25))), &Vec::new(), false),
+    );
+    assert_eq!(focused(&rt), "due(ring)");
+}
+
+#[test]
+fn text_left_behind_by_a_dropped_range_start_stays_gone() {
+    let mut rt = range(None);
+    type_in(&mut rt, "due/end-input", "bad date");
+    plain(&mut rt, Key::Enter);
+    assert!(invalid(&rt, "due/end-input"));
+    open_by_keyboard(&mut rt);
+    plain(&mut rt, Key::Enter);
+    assert_eq!(value(&rt, "due/end-input"), "");
+    assert!(!invalid(&rt, "due/end-input"));
+    plain(&mut rt, Key::Escape);
+    assert!(open(&rt));
+    assert_eq!(rt.state.picker.model().calendar().anchor(), None);
+    assert_eq!(
+        (value(&rt, "due/end-input"), invalid(&rt, "due/end-input")),
+        (String::new(), false),
+    );
+}
+
+#[test]
+fn text_left_behind_stays_gone_when_the_app_sets_the_old_value_back() {
+    let mut rt = single(None);
+    type_in(&mut rt, "due/input", "bad date");
+    plain(&mut rt, Key::Enter);
+    assert!(invalid(&rt, "due/input"));
+    rt.update(|s, _| {
+        picker(s)
+            .set_value(s, Value::Single(Some(d(2026, 11, 5))))
+            .unwrap();
+    });
+    rt.frame(FRAME);
+    assert_eq!(value(&rt, "due/input"), "2026-11-05");
+    rt.update(|s, _| picker(s).set_value(s, Value::Single(None)).unwrap());
+    rt.frame(FRAME);
+    assert_eq!(
+        (value(&rt, "due/input"), invalid(&rt, "due/input")),
+        (String::new(), false),
+    );
+}
