@@ -5,7 +5,9 @@ use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Transition, Tx, col, el, r
 use rune_ui_behaviors::ui_behaviors::calendar::{Calendar, Config, Mode, RangeRules, Value};
 use rune_ui_behaviors::ui_behaviors::date::{Date, FieldOrder, Month};
 use rune_ui_behaviors::ui_behaviors::{self, Overlays};
-use rune_ui_behaviors::{DatePicker, DatePickerState, Layer, Window, lens, window};
+use rune_ui_behaviors::{
+    DatePicker, DatePickerState, DatePickerWords, Layer, Window, lens, window,
+};
 
 const WINDOW: Window<App> = window!(App => overlays);
 
@@ -26,6 +28,31 @@ struct App {
     day_first: bool,
     /// Rune's web focus, where an element with a press takes focus unless it says otherwise.
     web: bool,
+    clear: ClearSetup,
+}
+
+/// How the app words and draws Clear.
+#[derive(Clone, Copy, PartialEq)]
+enum ClearSetup {
+    /// The default words and look.
+    Default,
+    /// French words, the default look.
+    Words,
+    /// A look of its own, given before the French words.
+    LookThenWords,
+    /// A look of its own, given after the French words.
+    WordsThenLook,
+}
+
+fn french() -> DatePickerWords<App> {
+    DatePickerWords {
+        clear: |_| "Effacer".to_owned(),
+        ..DatePickerWords::default()
+    }
+}
+
+fn own_clear(_: &App) -> El {
+    el().size(60.0, 24.0).child(text("×"))
 }
 
 fn d(year: i32, month: u32, day: u32) -> Date {
@@ -56,6 +83,12 @@ fn picker(s: &App) -> DatePicker<App> {
             )],
         })
         .on_change(|s: &mut App, value: &Value, _: &mut Tx| s.changes.push(value.clone()));
+    let picker = match s.clear {
+        ClearSetup::Default => picker,
+        ClearSetup::Words => picker.words(french()),
+        ClearSetup::LookThenWords => picker.clear(own_clear).words(french()),
+        ClearSetup::WordsThenLook => picker.words(french()).clear(own_clear),
+    };
     match s.day_first {
         true => picker.numeric(FieldOrder::Dmy, '.'),
         false => picker,
@@ -118,6 +151,7 @@ fn runtime(picker: DatePickerState, day_first: bool, web: bool) -> Runtime<App> 
         submits: Vec::new(),
         day_first,
         web,
+        clear: ClearSetup::Default,
     };
     let mut rt = Runtime::new(app, view, (900.0, 600.0), Env::default());
     rt.poll = Some(|s: &mut App, now, tx| WINDOW.poll(s, now, tx));
@@ -595,4 +629,34 @@ fn text_left_behind_stays_gone_when_the_app_sets_the_old_value_back() {
         (value(&rt, "due/input"), invalid(&rt, "due/input")),
         (String::new(), false),
     );
+}
+
+#[test]
+fn clear_shows_and_is_named_by_the_app_s_words_unless_the_app_draws_it() {
+    let clear_text = |setup| {
+        let mut rt = single(None);
+        rt.update(|s, _| s.clear = setup);
+        rt.frame(FRAME);
+        let clear = node(&rt, "due/clear");
+        let shown: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.key.as_deref() == Some("due/clear"))
+            .filter_map(|e| e.text)
+            .collect();
+        (clear["name"].as_str().unwrap_or_default().to_owned(), shown)
+    };
+    let words = |name: &str, shown: &[&str]| {
+        (
+            name.to_owned(),
+            shown.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(clear_text(ClearSetup::Default), words("Clear", &["Clear"]));
+    assert_eq!(
+        clear_text(ClearSetup::Words),
+        words("Effacer", &["Effacer"])
+    );
+    assert_eq!(clear_text(ClearSetup::LookThenWords), words("Effacer", &[]));
+    assert_eq!(clear_text(ClearSetup::WordsThenLook), words("Effacer", &[]));
 }

@@ -141,7 +141,11 @@ type RenderTrigger<S> = Rc<dyn for<'a> Fn(&S, &TriggerView<'a>) -> El>;
 /// its text. Enter or focus leaving it commits the text through [`DatePicker::parse`], and
 /// Enter goes on to the app, as a form's default button hears it. Alt+Down opens the popup. The
 /// field sits inside [`Layer::field`], so Escape works as in any field of its level. Its
-/// element key is `scope/input`, and the end's `scope/end-input`.
+/// element key is `scope/input`, and the end's `scope/end-input`. A field takes the text it
+/// shows as it gains focus, and a value the picker changes reaches it at once. A format the app
+/// changes on its own, as with [`DatePicker::numeric`] or [`DatePicker::format`], shows at once
+/// but a focused field goes on editing the text it took: change the format while no field has
+/// focus.
 ///
 /// **The trigger** is a button named by the value, as in "Choose date, Friday, October 16,
 /// 2026", keyed `scope`. It opens a `dialog` named "Choose date", whose focus goes to the
@@ -173,7 +177,7 @@ pub struct DatePicker<S> {
     field: Decorate<S>,
     trigger: RenderTrigger<S>,
     surface: Rc<dyn Fn(&S) -> El>,
-    clear: Rc<dyn Fn(&S) -> El>,
+    clear: Option<Rc<dyn Fn(&S) -> El>>,
     preset: PresetRender<S>,
     presets: Option<Presets<S>>,
     layout: Layout<S>,
@@ -250,7 +254,7 @@ impl<S: 'static> DatePicker<S> {
             field: Rc::new(|_, field| field),
             trigger: Rc::new(|_, t| text(t.name.to_owned())),
             surface: Rc::new(|_| col()),
-            clear: Rc::new(|s| text((DatePickerWords::<S>::default().clear)(s))),
+            clear: None,
             preset: Rc::new(|_, preset| text(preset.label.to_owned())),
             presets: None,
             layout: Rc::new(|_, popup| {
@@ -367,9 +371,9 @@ impl<S: 'static> DatePicker<S> {
         self
     }
 
-    /// The kit's look for Clear. Default: its name as text.
+    /// The kit's look for Clear. Default: its name in [`DatePickerWords::clear`] as text.
     pub fn clear(mut self, render: impl Fn(&S) -> El + 'static) -> Self {
-        self.clear = Rc::new(render);
+        self.clear = Some(Rc::new(render));
         self
     }
 
@@ -595,7 +599,11 @@ impl<S: 'static> DatePicker<S> {
         let wiring = &self.wiring;
         let calendar = (wiring.lens.read)(s).1.model.calendar();
         let locked = calendar.disabled() || calendar.read_only();
-        let button = (self.clear)(s)
+        let look = match &self.clear {
+            Some(render) => render(s),
+            None => text((wiring.words.clear)(s)),
+        };
+        let button = look
             .key(wiring.keys.part("clear"))
             .role("button")
             .label((wiring.words.clear)(s))
