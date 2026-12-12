@@ -14,7 +14,8 @@ use crate::tooltip::{self, Tooltip};
 ///
 /// Non-modal by default:
 /// - A press, Space or Return on the trigger toggles it.
-/// - Focus opens on its first Tab stop, else on the popover itself.
+/// - Focus opens on its first Tab stop, else on the popover itself, unless
+///   [`Popover::initial_focus`] names where it goes.
 /// - Tab runs trigger, popover, then what follows the trigger, and closes it on the way out.
 ///   Shift-Tab from its first stop returns to the trigger, and Shift-Tab from the trigger
 ///   closes it and moves to what comes before the trigger.
@@ -52,7 +53,12 @@ pub struct Popover<S> {
     placement: Placement,
     transition: Option<Transition>,
     tooltip: Option<Tooltip<S>>,
+    initial_focus: Option<InitialFocus<S>>,
+    label: Option<Label<S>>,
 }
+
+type InitialFocus<S> = Rc<dyn Fn(&mut S, &mut Tx) -> Option<String>>;
+type Label<S> = Rc<dyn Fn(&S) -> String>;
 
 impl<S: 'static> Popover<S> {
     /// `scope` keys the trigger and prefixes the popover's keys; unique in the window.
@@ -66,6 +72,8 @@ impl<S: 'static> Popover<S> {
             placement: Placement::default(),
             transition: None,
             tooltip: None,
+            initial_focus: None,
+            label: None,
         }
     }
 
@@ -104,6 +112,25 @@ impl<S: 'static> Popover<S> {
     /// A tooltip for the trigger.
     pub fn tooltip(mut self, tooltip: Tooltip<S>) -> Self {
         self.tooltip = Some(tooltip);
+        self
+    }
+
+    /// Where focus goes as it opens, as vercel's `initialFocus`: the key `target` returns, once
+    /// that element shows, in place of the first Tab stop. `target` runs in the transaction that
+    /// opens it, so it may change the state the content shows, as a date picker turns its
+    /// calendar. `None` keeps the default. Tab, Shift-Tab and the edges work as without it.
+    pub fn initial_focus(
+        mut self,
+        target: impl Fn(&mut S, &mut Tx) -> Option<String> + 'static,
+    ) -> Self {
+        self.initial_focus = Some(Rc::new(target));
+        self
+    }
+
+    /// The popover's accessible name, in place of the trigger's: for a trigger whose name
+    /// carries a value, as a date picker's does.
+    pub fn label(mut self, label: impl Fn(&S) -> String + 'static) -> Self {
+        self.label = Some(Rc::new(label));
         self
     }
 
@@ -174,6 +201,7 @@ impl<S: 'static> Popover<S> {
         Rc::new(Wiring {
             keys: self.keys,
             modal: self.modal,
+            initial_focus: self.initial_focus.clone(),
             spot: Spot {
                 window: self.window,
                 id: self.keys.id(),
@@ -186,10 +214,12 @@ impl<S: 'static> Popover<S> {
     fn popover(&self, s: &S, body: El, on_key: OnKey<S>, wiring: &Rc<Wiring<S>>) -> El {
         let keys = self.keys;
         let Placement { side, align, gap } = self.placement;
-        let surface = (self.surface)(s)
-            .key(keys.popup())
-            .role("dialog")
-            .labelled_by(keys.owner())
+        let surface = (self.surface)(s).key(keys.popup()).role("dialog");
+        let surface = match &self.label {
+            Some(label) => surface.label(label(s)),
+            None => surface.labelled_by(keys.owner()),
+        };
+        let surface = surface
             .focusable(true)
             .tab_index(-1)
             .anchored_fit(keys.owner(), side, align, gap)
@@ -217,6 +247,7 @@ impl<S: 'static> Popover<S> {
 struct Wiring<S> {
     keys: Keys,
     modal: bool,
+    initial_focus: Option<InitialFocus<S>>,
     spot: Spot<S>,
 }
 
@@ -237,6 +268,11 @@ impl<S: 'static> Wiring<S> {
 
     fn apply(&self, s: &mut S, input: Input, tx: &mut Tx) {
         let change = popup::transact(s, tx.clock(), self.spot, |_, popup| popup.apply(input));
+        if let Some(Change::Opened { visible, .. }) = change
+            && let Some(target) = self.initial_focus.as_ref().and_then(|target| target(s, tx))
+        {
+            return tx.focus_when_shown(target, visible);
+        }
         match change {
             Some(Change::Opened { visible, .. }) if !self.modal => {
                 self.enter_through_start_edge(tx, visible)

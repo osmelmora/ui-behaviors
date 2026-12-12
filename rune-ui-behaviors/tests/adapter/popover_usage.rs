@@ -35,6 +35,15 @@ struct App {
     kept: usize,
     /// A control that keeps focus where it is, drawn over the trigger.
     cover: bool,
+    /// The popover names where focus opens, with `aim`.
+    aiming: bool,
+    aim: Option<&'static str>,
+    /// Asking where focus opens fills an empty popover.
+    aim_fills: bool,
+    /// Times the popover asked where focus opens.
+    aims: usize,
+    /// The popover's own name.
+    dialog_label: Option<&'static str>,
 }
 
 impl Default for App {
@@ -51,6 +60,11 @@ impl Default for App {
             outside: 0,
             kept: 0,
             cover: false,
+            aiming: false,
+            aim: None,
+            aim_fills: false,
+            aims: 0,
+            dialog_label: None,
         }
     }
 }
@@ -60,6 +74,24 @@ fn filters(modal: bool) -> Popover<App> {
         .modal(modal)
         .transition(Transition::none())
         .surface(|_| col().size(200.0, 200.0))
+}
+
+/// The app's choices for the popover: where focus opens and its own name.
+fn chosen(popover: Popover<App>, s: &App) -> Popover<App> {
+    let popover = match s.aiming {
+        true => popover.initial_focus(|s: &mut App, _: &mut Tx| {
+            s.aims += 1;
+            if s.aim_fills {
+                s.content = Content::Full;
+            }
+            s.aim.map(str::to_owned)
+        }),
+        false => popover,
+    };
+    match s.dialog_label {
+        Some(label) => popover.label(move |_| label.to_owned()),
+        None => popover,
+    }
 }
 
 fn sub() -> Popover<App> {
@@ -127,7 +159,7 @@ fn filters_content(s: &App, cx: &mut Cx<App>, inner: &mut Layer<App>) -> El {
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     let mut layer = Layer::new(WINDOW, s);
-    let popover = filters(s.modal);
+    let popover = chosen(filters(s.modal), s);
     let widget = if s.in_dialog {
         settings().view(s, cx, "Settings", &mut layer, |s, cx, inner| {
             col()
@@ -570,6 +602,98 @@ fn dispatch_opens_and_closes_it() {
     settle(&mut rt);
     assert!(!open(&rt));
     assert_eq!(focused(&rt), "filters");
+}
+
+fn aimed(aim: Option<&'static str>) -> Runtime<App> {
+    runtime(App {
+        aiming: true,
+        aim,
+        ..App::default()
+    })
+}
+
+#[test]
+fn initial_focus_opens_on_its_target_and_tab_runs_as_without_it() {
+    let mut rt = aimed(Some("apply"));
+    open_by_keyboard(&mut rt);
+    assert_eq!(focused(&rt), "apply(ring)");
+    assert_eq!(rt.state.aims, 1);
+    plain(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), "name(ring)");
+    key(&mut rt, Key::Tab, SHIFT);
+    key(&mut rt, Key::Tab, SHIFT);
+    assert_eq!(focused(&rt), "filters/ripe(ring)");
+    key(&mut rt, Key::Tab, SHIFT);
+    settle(&mut rt);
+    assert_eq!(focused(&rt), "filters(ring)");
+    assert!(open(&rt));
+
+    plain(&mut rt, Key::Escape);
+    assert!(!open(&rt));
+    assert_eq!(rt.state.aims, 1, "asked only as it opens");
+    click(&mut rt, "filters");
+    settle(&mut rt);
+    assert_eq!(focused(&rt), "apply", "a press opened it: no ring");
+    assert_eq!(rt.state.aims, 2);
+}
+
+#[test]
+fn initial_focus_without_a_target_opens_on_the_first_stop() {
+    let mut rt = aimed(None);
+    open_by_keyboard(&mut rt);
+    assert_eq!(focused(&rt), "filters/ripe(ring)");
+    assert_eq!(rt.state.aims, 1);
+}
+
+#[test]
+fn initial_focus_lands_on_a_target_its_own_change_shows() {
+    let mut rt = runtime(App {
+        content: Content::Empty,
+        aiming: true,
+        aim: Some("filters/last"),
+        aim_fills: true,
+        ..App::default()
+    });
+    open_by_keyboard(&mut rt);
+    assert_eq!(focused(&rt), "filters/last(ring)");
+}
+
+#[test]
+fn dispatch_opens_on_initial_focus_too() {
+    let mut rt = aimed(Some("apply"));
+    focus(&mut rt, "before");
+    rt.update(|s, tx| chosen(filters(false), s).dispatch(s, Input::Open(Opener::Programmatic), tx));
+    settle(&mut rt);
+    settle(&mut rt);
+    assert!(open(&rt));
+    assert_eq!(focused(&rt), "apply");
+}
+
+#[test]
+fn a_modal_popover_opens_on_initial_focus_and_still_traps_tab() {
+    let mut rt = runtime(App {
+        modal: true,
+        aiming: true,
+        aim: Some("apply"),
+        ..App::default()
+    });
+    open_by_keyboard(&mut rt);
+    assert_eq!(focused(&rt), "apply(ring)");
+    key(&mut rt, Key::Tab, SHIFT);
+    assert_eq!(focused(&rt), "filters/ripe(ring)");
+    key(&mut rt, Key::Tab, SHIFT);
+    assert_eq!(focused(&rt), "filters/last(ring)");
+}
+
+#[test]
+fn a_label_names_the_popover_in_place_of_its_trigger() {
+    let mut rt = runtime(App {
+        dialog_label: Some("Choose filters"),
+        ..App::default()
+    });
+    open_by_keyboard(&mut rt);
+    assert_eq!(node(&rt, "filters-popup")["name"], "Choose filters");
+    assert_eq!(node(&rt, "filters")["name"], "Filters");
 }
 
 fn modal() -> Runtime<App> {

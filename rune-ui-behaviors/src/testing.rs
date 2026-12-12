@@ -13,6 +13,7 @@ mod area;
 mod calendar;
 mod combobox;
 mod command;
+mod date_picker;
 mod drawer;
 mod grid;
 mod hover_card;
@@ -49,6 +50,7 @@ pub use combobox::{
     MultipleCombobox,
 };
 pub use command::{CommandPattern, ExpectedCommand, ExpectedPage, ExpectedPalette};
+pub use date_picker::DatePickerPattern;
 pub use drawer::{DrawerEdge, DrawerPattern};
 pub use grid::{ExpectedCell, ExpectedGridSelection, GridPattern};
 pub use hover_card::HoverCardPattern;
@@ -570,6 +572,18 @@ pub enum Pattern {
     /// focus, nothing inside a day that takes focus, Previous and Next and
     /// their disabled states, the heading, the change callbacks, and focus with its ring.
     Calendar(Box<CalendarPattern>),
+    /// A date picker's fields, trigger, dialog and Clear, by the APG date picker dialog and
+    /// vercel's date picker specs, for one date or a range. Tab through the fields, the trigger
+    /// and Clear. A press or Enter on the trigger, and Alt+Down in a field, open a dialog named
+    /// on its own with focus on the selected day, else today, with the ring by keys; Escape and a
+    /// press outside close it, Escape back to the trigger. Enter on a day picks it, closes, fills
+    /// the field and returns to the trigger; a range's first pick fills the start field only. A
+    /// date typed in the app's format commits on Enter and on blur; a lone start changes
+    /// nothing; an end before its start, unreadable text and a date that can't be picked keep
+    /// their text and read invalid; a press on that date picks nothing. Clear empties the value
+    /// and focuses the field. After every step: each field's role, name, value, description and
+    /// invalid state, the trigger's name from the value's dates, and the change callbacks.
+    DatePicker(Box<DatePickerPattern>),
 }
 
 /// Semantics a pattern requires that the adapters don't expose.
@@ -690,6 +704,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Spans(p) => spans::check(rt, &p),
         Pattern::TriggerMenu(p) => trigger_menu::check(rt, &p),
         Pattern::Calendar(p) => calendar::check(rt, &p),
+        Pattern::DatePicker(p) => date_picker::check(rt, &p),
     }
 }
 

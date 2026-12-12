@@ -53,6 +53,9 @@
 //!   stop. `ui-behaviors` owns every key through a handler on each day, and the months turn
 //!   by keys, Previous and Next, and presses. One date, several, or a range. A page-level
 //!   widget, like [`Tabs`].
+//! - [`DatePicker`]: a text field, or two for a range, where a user types a date, and a trigger
+//!   that opens a [`Calendar`] in a [`Popover`]. Enter and focus leaving a field commit its
+//!   text, Alt+Down opens the calendar, and focus opens on its selected day. A page-level widget.
 //! - [`OtpInput`]: a one-time code drawn as slots, over one invisible text field that a screen
 //!   reader hears as one field. `ui-behaviors` reads every edit and paste whole, and owns the
 //!   arrows, Home and End. A page-level widget.
@@ -206,6 +209,7 @@ mod calendar;
 mod combobox;
 mod command;
 mod context_menu;
+mod date_picker;
 mod dialog;
 mod disclosure;
 mod drawer;
@@ -253,6 +257,9 @@ pub use calendar::{Calendar, CalendarParts, CalendarState, CalendarWords, StepBu
 pub use combobox::{ChipView, Combobox, ComboboxParts, ComboboxState};
 pub use command::{Command, CommandPalette, CommandParts, CommandRow, CommandState, Ran};
 pub use context_menu::ContextMenu;
+pub use date_picker::{
+    DatePicker, DatePickerParts, DatePickerPopup, DatePickerState, DatePickerWords, PresetView,
+};
 pub use dialog::Dialog;
 pub use drawer::{Drawer, DrawerState};
 pub use grid::{CellView, Grid};

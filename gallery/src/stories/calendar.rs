@@ -12,7 +12,7 @@ use crate::script::{Press, Step};
 use crate::staged;
 use crate::story::{Def, Slot, Variant};
 
-const WEEKDAYS: [&str; 7] = [
+pub(super) const WEEKDAYS: [&str; 7] = [
     "Sunday",
     "Monday",
     "Tuesday",
@@ -22,7 +22,7 @@ const WEEKDAYS: [&str; 7] = [
     "Saturday",
 ];
 
-const MONTHS: [&str; 12] = [
+pub(super) const MONTHS: [&str; 12] = [
     "January",
     "February",
     "March",
@@ -38,7 +38,7 @@ const MONTHS: [&str; 12] = [
 ];
 
 /// The stage's today, fixed so every replay reads the same.
-const TODAY: (i32, u32, u32) = (2026, 10, 16);
+pub(super) const TODAY: (i32, u32, u32) = (2026, 10, 16);
 
 #[derive(Clone, Copy)]
 struct Setup {
@@ -69,7 +69,7 @@ pub struct CalendarStory {
 
 staged!(CalendarStory);
 
-fn date((y, m, d): (i32, u32, u32)) -> Date {
+pub(super) fn date((y, m, d): (i32, u32, u32)) -> Date {
     Date::new(y, m, d).expect("a date")
 }
 
@@ -112,7 +112,7 @@ fn with(setup: Setup) -> CalendarStory {
     }
 }
 
-fn day_look(p: Pal) -> impl Fn(&CalendarStory, &ui_behaviors::calendar::DayView) -> El {
+pub(super) fn day_look<S>(p: Pal) -> impl Fn(&S, &ui_behaviors::calendar::DayView) -> El {
     move |_, day| {
         let ends = day.selected && !day.in_range || day.range_start || day.range_end;
         let (fill, ink) = if ends && !day.outside {

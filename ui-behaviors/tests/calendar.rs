@@ -373,6 +373,13 @@ fn the_tab_stop_starts_on_the_selection_else_today_else_the_first_date_that_can_
         Some(d(2026, 10, 3)),
         "the day focused last"
     );
+    c.reset_focus();
+    assert_eq!(c.focused(), None);
+    assert_eq!(
+        c.tab_stop(&today()),
+        Some(d(2026, 10, 16)),
+        "today, once focus is forgotten"
+    );
 }
 
 #[test]

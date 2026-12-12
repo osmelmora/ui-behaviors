@@ -1,6 +1,7 @@
 //! Calendar dates without a time or a time zone, for calendars and date pickers: [`Date`] and
-//! [`Month`] values, whole-day arithmetic, the weeks a month shows ([`month_weeks`]) and the
-//! [`Matcher`]s that name unavailable dates.
+//! [`Month`] values, whole-day arithmetic, the weeks a month shows ([`month_weeks`]), the
+//! [`Matcher`]s that name unavailable dates, and dates typed in numbers ([`parse_numeric`] and
+//! [`format_numeric`]).
 //!
 //! A date runs from [`Date::MIN`], 0001-01-01, to [`Date::MAX`], 9999-12-31, in the proleptic
 //! Gregorian calendar, the years an ISO 8601 string `YYYY-MM-DD` can hold. Arithmetic counts
@@ -29,6 +30,39 @@
 //! assert_eq!(end_of_january.add_months(1).to_string(), "2026-02-28");
 //! ```
 //!
+//! # Numeric dates
+//!
+//! [`parse_numeric`] reads a date someone typed in numbers, in a [`FieldOrder`], as vercel's
+//! `parseDate` reads one (`foundation/date/parse.ts`) without its locale data. Given the text,
+//! the order and a reference date, usually today:
+//!
+//! 1. The text loses the marks that set text direction (U+200E, U+200F and U+061C) wherever they
+//!    are, and the white space at both ends. Full-width digits (U+FF10 to U+FF19), which East
+//!    Asian input methods commit, read as ASCII digits.
+//! 2. Text that is exactly `YYYY-MM-DD` and a real date reads as ISO 8601, whatever the order:
+//!    `2026-10-16`.
+//! 3. A letter, or a digit of any other script, makes the text unreadable: `Oct 16` and
+//!    `١٦/١٠/٢٠٢٦` read as nothing. Every other character separates numbers, one or several,
+//!    mixed or not, before, between and after them: `16.10.2026`, `16/10/2026`, `16 10 2026`,
+//!    `16 - 10 / 2026` and `16.10.` are all numbers with separators.
+//! 4. Three numbers are the three fields in the order. A field may have any count of digits:
+//!    `016` is 16.
+//! 5. Two numbers are the day and the month in the order, and the year is the reference date's:
+//!    `16.10` in [`FieldOrder::Dmy`], `10/16` in [`FieldOrder::Mdy`] and [`FieldOrder::Ymd`].
+//! 6. One number of eight digits, with no separator, is the three fields in the order, with two
+//!    digits for the day and the month and four for the year: `16102026`. One of six digits is
+//!    the same with a two-digit year: `161026`. One of any other length is unreadable.
+//! 7. No number, or four or more, is unreadable.
+//! 8. A year of three digits or more is the year as written: `0026` and `026` are year 26. A
+//!    year of one or two digits lands in the hundred years that end 20 years after the reference
+//!    year: with a reference in 2026, `26` is 2026, `46` is 2046, `47` is 1947, `70` is 1970 and
+//!    `7` is 2007.
+//! 9. The result is a real date from [`Date::MIN`] to [`Date::MAX`], or nothing: `02/30/2026`
+//!    and a two-digit year that lands after 9999 read as nothing.
+//!
+//! [`format_numeric`] writes a date in the order with a separator, the day and the month in two
+//! digits and the year in four, so every date reads back: `16.10.2026`, `10/16/2026`.
+//!
 //! # Where this differs from vercel-labs/ui
 //!
 //! - Values. vercel's dates are ISO strings, and a function given a string that isn't a real
@@ -48,11 +82,21 @@
 //!   extension or a table of CLDR regions.
 //! - Matchers. [`Matcher`] holds the data forms. vercel's function matcher is the closure a
 //!   calendar takes beside the list.
-//! - Left out: reading a date typed in a locale's order (vercel's `parseDate`), and, as the
-//!   app's, month and weekday names, formatted dates and ranges, the numeric pattern and its
-//!   placeholder, today's date, and reading a JavaScript `Date` or a `Temporal.PlainDate`.
+//! - Typed dates. vercel's `parseDate` reads the locale's order, separator and words from
+//!   `Intl`. [`parse_numeric`] takes the order from the app and reads numbers only. It leaves
+//!   out month names, weekday names and the words a locale writes between numbers (`2026年10月
+//!   16日`), a locale's own digits (Arabic-Indic, Devanagari and the like), years of another
+//!   calendar (Buddhist, Republic of China, Japanese eras), a short date's own order typed with
+//!   its separator (Zulu), and Kyrgyz's year, day, month order with dashes, which vercel reads
+//!   before ISO 8601. vercel also refuses a combining mark, which the standard library has no
+//!   table for, so here one separates numbers. vercel writes a year below 1000 in fewer digits,
+//!   which then reads as a two-digit year. [`format_numeric`] writes four, so the date reads
+//!   back.
+//! - Left out, as the app's: month and weekday names, formatted dates and ranges, the numeric
+//!   pattern's placeholder, today's date, and reading a JavaScript `Date` or a
+//!   `Temporal.PlainDate`.
 
-use std::fmt;
+use std::fmt::{self, Write};
 
 /// A calendar date from [`Date::MIN`] to [`Date::MAX`], with no time and no time zone. Dates
 /// order by year, then month, then day.
@@ -442,4 +486,162 @@ impl Matcher {
 /// Whether any matcher in `list` names `d`. `false` for an empty list.
 pub fn matches(list: &[Matcher], d: Date) -> bool {
     list.iter().any(|matcher| matcher.matches(d))
+}
+
+/// The order a date written in numbers puts its day, month and year in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FieldOrder {
+    /// Day, month, year, as in `16.10.2026`: most of the world's order.
+    Dmy,
+    /// Month, day, year, as in `10/16/2026`: the United States' order.
+    Mdy,
+    /// Year, month, day, as in `2026/10/16`: ISO 8601's order, and East Asia's.
+    Ymd,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Year,
+    Month,
+    Day,
+}
+
+impl FieldOrder {
+    fn fields(self) -> [Field; 3] {
+        match self {
+            FieldOrder::Dmy => [Field::Day, Field::Month, Field::Year],
+            FieldOrder::Mdy => [Field::Month, Field::Day, Field::Year],
+            FieldOrder::Ymd => [Field::Year, Field::Month, Field::Day],
+        }
+    }
+}
+
+/// The date `text` writes in numbers in `order`, or `None` when it isn't a real date. A missing
+/// year is `reference`'s, and a two-digit year lands in the hundred years that end 20 years after
+/// `reference`'s. The [module](self) docs give the whole grammar.
+///
+/// ```
+/// use ui_behaviors::date::{Date, FieldOrder, parse_numeric};
+///
+/// let today = Date::new(2026, 1, 1).unwrap();
+/// let read = |text| parse_numeric(text, FieldOrder::Dmy, today).map(|d| d.to_string());
+/// assert_eq!(read("16.10.2026").as_deref(), Some("2026-10-16"));
+/// assert_eq!(read("16/10/26").as_deref(), Some("2026-10-16"));
+/// assert_eq!(read("16102026").as_deref(), Some("2026-10-16"));
+/// assert_eq!(read("16.10.").as_deref(), Some("2026-10-16"));
+/// assert_eq!(read("2026-10-16").as_deref(), Some("2026-10-16"));
+/// assert_eq!(read("31.02.2026"), None);
+/// ```
+pub fn parse_numeric(text: &str, order: FieldOrder, reference: Date) -> Option<Date> {
+    let text: String = text
+        .chars()
+        .filter(|c| !matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}'))
+        .map(|c| match c {
+            '\u{FF10}'..='\u{FF19}' => char::from(b'0' + (c as u32 - 0xFF10) as u8),
+            c => c,
+        })
+        .collect();
+    let text = text.trim();
+    if let Some(date) = Date::parse_iso(text) {
+        return Some(date);
+    }
+    if text
+        .chars()
+        .any(|c| c.is_alphanumeric() && !c.is_ascii_digit())
+    {
+        return None;
+    }
+    let runs: Vec<&str> = text
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|run| !run.is_empty())
+        .collect();
+    let mut found: [Option<&str>; 3] = [None; 3];
+    let mut set = |field: Field, run| found[field as usize] = Some(run);
+    match runs[..] {
+        [digits] => {
+            let year_digits = match digits.len() {
+                8 => 4,
+                6 => 2,
+                _ => return None,
+            };
+            let mut at = 0;
+            for field in order.fields() {
+                let len = if field == Field::Year { year_digits } else { 2 };
+                set(field, &digits[at..at + len]);
+                at += len;
+            }
+        }
+        [_, _] => {
+            let fields = order.fields().into_iter().filter(|&f| f != Field::Year);
+            fields
+                .zip(runs.iter())
+                .for_each(|(field, run)| set(field, run));
+        }
+        [_, _, _] => order
+            .fields()
+            .into_iter()
+            .zip(runs.iter())
+            .for_each(|(field, run)| set(field, run)),
+        _ => return None,
+    }
+    let [year, month, day] = found;
+    let year = match year {
+        Some(text) => full_year(text, reference.year),
+        None => i64::from(reference.year),
+    };
+    Date::new(
+        i32::try_from(year).ok()?,
+        u32::try_from(number(month?)).ok()?,
+        u32::try_from(number(day?)).ok()?,
+    )
+}
+
+/// `d` written in numbers in `order`, with `sep` between the fields: the day and the month in two
+/// digits and the year in four, so [`parse_numeric`] reads it back for any `sep` that is neither
+/// a letter nor a digit.
+///
+/// ```
+/// use ui_behaviors::date::{Date, FieldOrder, format_numeric};
+///
+/// let d = Date::new(2026, 10, 3).unwrap();
+/// assert_eq!(format_numeric(d, FieldOrder::Dmy, '.'), "03.10.2026");
+/// assert_eq!(format_numeric(d, FieldOrder::Mdy, '/'), "10/03/2026");
+/// assert_eq!(format_numeric(Date::MIN, FieldOrder::Ymd, '/'), "0001/01/01");
+/// ```
+pub fn format_numeric(d: Date, order: FieldOrder, sep: char) -> String {
+    let mut text = String::with_capacity(12);
+    for (i, field) in order.fields().into_iter().enumerate() {
+        if i > 0 {
+            text.push(sep);
+        }
+        let _ = match field {
+            Field::Year => write!(text, "{:04}", d.year),
+            Field::Month => write!(text, "{:02}", d.month),
+            Field::Day => write!(text, "{:02}", d.day),
+        };
+    }
+    text
+}
+
+/// A run of ASCII digits as a number, saturating far past any field's range.
+fn number(digits: &str) -> u64 {
+    digits.bytes().fold(0, |n: u64, b| {
+        n.saturating_mul(10).saturating_add(u64::from(b - b'0'))
+    })
+}
+
+/// The year a run of digits writes. One or two digits land in the hundred years that end 20
+/// years after `reference`, as vercel's `fullYear` does.
+fn full_year(digits: &str, reference: u16) -> i64 {
+    let year = i64::try_from(number(digits)).unwrap_or(i64::MAX);
+    if digits.len() > 2 {
+        return year;
+    }
+    let last = i64::from(reference) + 20;
+    let century = last.div_euclid(100) * 100;
+    if century + year > last {
+        century - 100 + year
+    } else {
+        century + year
+    }
 }
