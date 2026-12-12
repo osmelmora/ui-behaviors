@@ -129,6 +129,7 @@ type Presets<S> = Rc<dyn Fn(&S) -> Vec<(String, Value)>>;
 type PresetRender<S> = Rc<dyn Fn(&S, &PresetView<'_>) -> El>;
 type Layout<S> = Rc<dyn Fn(&S, DatePickerPopup) -> El>;
 type Decorate<S> = Rc<dyn Fn(&S, El) -> El>;
+type Look<S> = Rc<dyn Fn(&S) -> El>;
 type RenderTrigger<S> = Rc<dyn for<'a> Fn(&S, &TriggerView<'a>) -> El>;
 
 /// A date picker over the app's [`DatePickerState`] in its root state `S`: one text field, or
@@ -177,7 +178,7 @@ pub struct DatePicker<S> {
     field: Decorate<S>,
     trigger: RenderTrigger<S>,
     surface: Rc<dyn Fn(&S) -> El>,
-    clear: Option<Rc<dyn Fn(&S) -> El>>,
+    clear: Option<Look<S>>,
     preset: PresetRender<S>,
     presets: Option<Presets<S>>,
     layout: Layout<S>,
