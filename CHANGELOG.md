@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.2](https://github.com/osmelmora/ui-behaviors/compare/v0.4.1...v0.4.2) - 2026-12-12
+
+### Added
+
+- *(testing)* check date pickers with Pattern::DatePicker
+- *(date-picker)* bind the DatePicker to Rune
+- *(calendar)* hear a completed pick, and reset focus to the tab stop
+- *(popover)* open focus on a target the app names, and name the dialog
+- *(testing)* check calendars with Pattern::Calendar
+- *(calendar)* bind the calendar to Rune with real roving focus on its days
+- *(otp)* add the OtpInput adapter for Rune
+- *(date-picker)* commit typed dates into a calendar's value
+- *(date)* read and write dates typed in numbers
+- *(calendar)* add a calendar of month grids with roving focus and three selection modes
+- *(otp)* add a one-time code model
+
+### Fixed
+
+- *(testing)* pick from today and check a pointer pick in DatePickerPattern
+- *(date-picker)* show Clear in the app's words
+- *(date-picker)* press Clear and presets on Return
+- *(calendar)* land a turned page at once
+- *(calendar)* read edge days and disabled buttons as their presses act
+- *(date-picker)* show a reversed range's first date
+- *(date-picker)* drop text left behind for good
+
+### Other
+
+- *(date-picker)* name Clear's look type for clippy
+- *(date-picker)* add the DatePicker story, README rows and vercel differences
+- *(date-picker)* pin the Rune facts the date picker rests on
+- Merge branch 'main' into feat/date-picker
+- Merge branch 'main' into feat/otp-input
+- *(otp)* check OtpInput against vercel's OTP input rules
+- *(otp)* pin the Rune text-field facts OtpInput relies on
+- *(calendar)* pin what Rune does with a calendar's days
+- point lists of rows with their own heights at Rune's virtual rows
+- build each crate's integration tests as one binary
+
 ## [0.4.1](https://github.com/osmelmora/ui-behaviors/compare/v0.4.0...v0.4.1) - 2026-12-10
 
 ### Added
