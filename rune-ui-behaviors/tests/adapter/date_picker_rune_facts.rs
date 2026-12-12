@@ -1,4 +1,4 @@
-//! What Rune at beb1ab7 does with the elements a date picker builds: a single-line text field
+//! What Rune at 0424025 does with the elements a date picker builds: a single-line text field
 //! inside [`Layer::field`] with a key handler chained after the layer's, a trigger beside it,
 //! and a form's default button. Each test is one fact the DatePicker adapter rests on.
 

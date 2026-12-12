@@ -1,4 +1,4 @@
-//! What Rune at beb1ab7 does with the elements a calendar builds: days with real roving focus
+//! What Rune at 0424025 does with the elements a calendar builds: days with real roving focus
 //! in rows of a grid. Each test is one fact the Calendar adapter rests on.
 
 use crate::common;

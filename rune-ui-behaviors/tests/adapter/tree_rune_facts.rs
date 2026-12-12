@@ -495,6 +495,10 @@ fn live_only_skips_a_taken_keys_commit_and_is_taken_back_from_a_passed_one() {
     let mut rt = rig(40, |s| s.live_only = true);
     rt.check_live_only(false);
     tab_in(&mut rt);
+    // Let focus and the virtual rows settle before counting the key's commits.
+    for _ in 0..10 {
+        rt.frame(FRAME);
+    }
     let commits = |rt: &mut Runtime<Rig>, k: Key| {
         let before = rune::commit_generation();
         plain(rt, k);

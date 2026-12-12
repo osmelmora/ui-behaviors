@@ -335,7 +335,13 @@ fn a_disabled_item_stays_behind_in_a_group_and_takes_no_nudge_or_drag() {
 
 #[test]
 fn a_touch_pan_from_a_disabled_item_scrolls_the_page() {
-    fn swipe(rt: &mut Runtime<App>, (x, y): (f32, f32)) -> f32 {
+    // Rune boosts successive flings. Compare each start on a page at rest.
+    fn swipe(on_item: bool) -> f32 {
+        let rt = &mut run(Setup::Scrolls);
+        rt.update(|s, _| s.stickers[1].pinned = true);
+        tick(rt);
+        let (lemon_x, y) = center(rt, "stickers/row/Lemon");
+        let x = if on_item { lemon_x } else { 200.0 };
         let start = rect(rt, "footer")[1];
         rt.touch(1, TouchPhase::Started, x, y, 0.01);
         tick(rt);
@@ -346,17 +352,13 @@ fn a_touch_pan_from_a_disabled_item_scrolls_the_page() {
         }
         rt.touch(1, TouchPhase::Ended, x, y - 48.0, 0.11);
         tick(rt);
+        assert!(rt.state.heard.is_empty());
         start - rect(rt, "footer")[1]
     }
-    let mut rt = run(Setup::Scrolls);
-    rt.update(|s, _| s.stickers[1].pinned = true);
-    tick(&mut rt);
-    let lemon = center(&rt, "stickers/row/Lemon");
-    let from_the_item = swipe(&mut rt, lemon);
-    let from_the_board = swipe(&mut rt, (200.0, lemon.1));
+    let from_the_item = swipe(true);
+    let from_the_board = swipe(false);
     assert!(from_the_board > 20.0, "the board scrolls {from_the_board}");
     assert_eq!(from_the_item, from_the_board);
-    assert!(rt.state.heard.is_empty());
 }
 
 #[test]
