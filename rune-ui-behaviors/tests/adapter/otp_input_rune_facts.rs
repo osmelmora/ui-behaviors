@@ -1,4 +1,4 @@
-//! The Rune `beb1ab7` text-field behavior `OtpInput` relies on: how an edit, an input method,
+//! The Rune `0424025` text-field behavior `OtpInput` relies on: how an edit, an input method,
 //! a paste and a press reach the app, what the field's node says, and that hidden slots add
 //! no nodes. F17 also pins why the field has no `max_len`. F21 pins the undo history that
 //! tells `OtpInput` an edit's kind.

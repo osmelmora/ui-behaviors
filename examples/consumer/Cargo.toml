@@ -19,6 +19,6 @@ rune-ui-behaviors = { path = "../../rune-ui-behaviors" }
 # README's table, Rune's whole one, also patches `naga` and `sctk-adwaita`: nothing here uses them,
 # and Cargo warns about a patch nothing uses.
 [patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "beb1ab73528839e23a89fabd2e902bdcd104c2f5" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "beb1ab73528839e23a89fabd2e902bdcd104c2f5" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "beb1ab73528839e23a89fabd2e902bdcd104c2f5" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "04240250a2fbcfc7dcf17fbdb72e0d7737a1cb2c" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "04240250a2fbcfc7dcf17fbdb72e0d7737a1cb2c" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "04240250a2fbcfc7dcf17fbdb72e0d7737a1cb2c" }

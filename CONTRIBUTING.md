@@ -117,12 +117,12 @@ The doc gate is `RUSTDOCFLAGS="-D warnings -D missing_docs" cargo doc --no-deps 
 
 ### Moving the Rune pin
 
-Rune's revision appears in the workspace's `Cargo.toml` (the `rune` dependency and seven
-patches), in `examples/consumer/Cargo.toml` and in the README. To move it:
+Rune's revision appears in the workspace's `Cargo.toml` for the `rune` dependency and its
+patches, in `examples/consumer/Cargo.toml` and in the README.
 
 1. Check Rune's root `Cargo.toml` at the new revision for its `[patch.crates-io]` table. The
-   workspace patches every crate there that it uses, which leaves out `naga`, and the README shows
-   the whole table.
+   workspace and consumer app patch the crates their dependency graphs use. The README shows
+   the whole table for apps with other features enabled.
 2. Change the revision everywhere it appears, then run `mise run check`. The consumer app's test
    fails if the README or the app still names the old revision, or patches a different set.
 3. Rerun `mise run msrv`, since Rune bounds `rune-ui-behaviors`' oldest Rust.

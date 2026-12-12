@@ -542,7 +542,10 @@ fn escape_while_a_locked_windows_corner_is_pressed_reaches_the_app() {
 
 #[test]
 fn a_touch_pan_from_a_locked_box_or_its_handle_scrolls_the_page() {
-    fn swipe(rt: &mut Runtime<App>, (x, y): (f32, f32)) -> f32 {
+    // Rune boosts successive flings. Compare each start on a page at rest.
+    fn swipe(at: impl FnOnce(&Runtime<App>) -> (f32, f32)) -> f32 {
+        let rt = &mut run(Setup::Scrolls);
+        let (x, y) = at(rt);
         let start = rect(rt, "footer")[1];
         rt.touch(1, TouchPhase::Started, x, y, 0.01);
         tick(rt);
@@ -553,18 +556,18 @@ fn a_touch_pan_from_a_locked_box_or_its_handle_scrolls_the_page() {
         }
         rt.touch(1, TouchPhase::Ended, x, y - 48.0, 0.11);
         tick(rt);
+        assert!(rt.state.heard.is_empty());
         start - rect(rt, "footer")[1]
     }
-    let mut rt = run(Setup::Scrolls);
-    let handle = center(&rt, "area/row/Frame/s");
-    let from_the_handle = swipe(&mut rt, handle);
-    let [x, y, _, _] = rect(&rt, "area/row/Frame");
-    let from_the_box = swipe(&mut rt, (x + 40.0, y + 40.0));
-    let from_the_area = swipe(&mut rt, (20.0, y + 40.0));
+    let from_the_handle = swipe(|rt| center(rt, "area/row/Frame/s"));
+    let from_the_box = swipe(|rt| {
+        let [x, y, _, _] = rect(rt, "area/row/Frame");
+        (x + 40.0, y + 40.0)
+    });
+    let from_the_area = swipe(|rt| (20.0, rect(rt, "area/row/Frame")[1] + 40.0));
     assert!(from_the_area > 20.0, "the area scrolls {from_the_area}");
     assert_eq!(from_the_handle, from_the_area);
     assert_eq!(from_the_box, from_the_area);
-    assert!(rt.state.heard.is_empty());
 }
 
 #[test]

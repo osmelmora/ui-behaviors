@@ -117,7 +117,7 @@ pub struct TriggerMenuParts {
 /// accepts an item's last argument. That argument's label is written before the app hears the
 /// choice, so it is a step of its own before the choice's write, unless it is the text already
 /// typed. Each edit the app makes in [`TriggerMenu::on_select`] is a step of its own too. Rune
-/// `beb1ab7` has no way to join writes into one history entry across the app's callback.
+/// `0424025` has no way to join writes into one history entry across the app's callback.
 ///
 /// # Roles
 ///
