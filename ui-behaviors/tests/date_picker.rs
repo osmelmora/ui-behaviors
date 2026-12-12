@@ -624,3 +624,24 @@ fn text_typed_stays_while_focus_only_moves_in_the_calendar() {
     let _ = p.calendar_mut().hover(Some(d(2026, 11, 3)));
     assert_eq!(p.text(false), Some("2026-10-2"));
 }
+
+#[test]
+fn a_range_given_in_reverse_shows_its_first_date_s_month() {
+    let (start, end) = (d(2026, 11, 2), d(2026, 12, 8));
+    for preset in [true, false] {
+        let mut p = range(None);
+        let value = Value::Range(Some((end, start)));
+        let out = if preset {
+            p.pick(value, &today())
+        } else {
+            p.set_value(value, &today())
+        }
+        .unwrap();
+        assert_eq!(p.calendar().value(), &Value::Range(Some((start, end))));
+        assert_eq!(
+            (p.calendar().month(), out.month),
+            (m(2026, 11), Some(m(2026, 11))),
+            "preset {preset}"
+        );
+    }
+}

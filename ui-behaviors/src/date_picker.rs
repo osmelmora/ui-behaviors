@@ -411,9 +411,9 @@ impl DatePicker {
     /// [`Outcome::close`] asks to close the popup when `close_on_select` is on. Refused, changing
     /// nothing, where [`DatePicker::can_pick`] is false.
     pub fn pick(&mut self, value: Value, days: &Days<'_>) -> Result<Outcome, Refused> {
-        let first = value.dates().first().copied();
         let out = self.apply(value, days)?;
         self.clear_drafts();
+        let first = self.calendar.value().dates().first().copied();
         let mut out = self.revealing(out, first);
         out.close = self.close_on_select;
         Ok(out)
@@ -450,9 +450,9 @@ impl DatePicker {
     /// the typed text, and turning the calendar to its first date. Refused, changing nothing,
     /// where [`DatePicker::can_pick`] is false.
     pub fn set_value(&mut self, value: Value, days: &Days<'_>) -> Result<Outcome, Refused> {
-        let first = value.dates().first().copied();
         let out = self.apply(value, days)?;
         self.clear_drafts();
+        let first = self.calendar.value().dates().first().copied();
         Ok(self.revealing(out, first))
     }
 
