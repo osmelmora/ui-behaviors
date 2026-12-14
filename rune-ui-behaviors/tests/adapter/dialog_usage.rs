@@ -6,7 +6,9 @@ use rune::{
     Cx, El, Env, Key, KeyEvent, Mods, Runtime, TextEdit, TextStyle, Transition, Tx, col, el, text,
     text_input,
 };
-use rune_ui_behaviors::{Dialog, Layer, PartKey, Select as RuneSelect, Window, lens, window};
+use rune_ui_behaviors::{
+    AppDialog, Dialog, Layer, Panel, PartKey, Select as RuneSelect, Tabs, Window, lens, window,
+};
 use ui_behaviors::popup::{CloseReason, Input, Opener};
 use ui_behaviors::{Overlays, Select};
 
@@ -26,6 +28,8 @@ struct App {
     overlays: Overlays,
     fruits: Vec<Fruit>,
     fruit: Select<&'static str>,
+    tabs: ui_behaviors::Tabs<&'static str>,
+    show_shortcuts: bool,
     name: TextEdit,
     note: TextEdit,
     content: Content,
@@ -143,6 +147,9 @@ fn runtime_over(
         overlays: Overlays::new(),
         fruits: FRUIT.map(Fruit::from).into(),
         fruit: Select::new(Some("Banana")),
+        tabs: ui_behaviors::Tabs::new(Some("Apple"))
+            .with_activation(ui_behaviors::tabs::Activation::Manual),
+        show_shortcuts: true,
         name: TextEdit::default(),
         note: TextEdit::default(),
         content,
@@ -505,4 +512,209 @@ fn window_blur_closes_the_select_inside_a_dialog_and_leaves_the_dialog() {
     rt.frame(FRAME);
     rt.frame(FRAME);
     assert!(!has(&rt, "fruit-popup") && has(&rt, "settings-popup"));
+}
+
+fn shortcuts() -> AppDialog<App> {
+    settings().align_top(32.0).without_trigger()
+}
+
+fn warning() -> AppDialog<App> {
+    confirm().without_trigger()
+}
+
+fn shortcuts_view(s: &App, cx: &mut Cx<App>) -> El {
+    let mut layer = Layer::new(WINDOW, s).on_key(|s, ev, tx| {
+        if ev.key != Key::Function(1) || !s.show_shortcuts {
+            return false;
+        }
+        shortcuts().open(s, tx);
+        true
+    });
+    let tabs = Tabs::new("pages", lens!(App => fruits, tabs))
+        .tab(|_, tab| text(tab.label.to_string()).size(76.0, 24.0))
+        .view(s, cx, "Pages", layer.direction(), |_| {
+            Panel::Static(text("Page"))
+        });
+    if s.show_shortcuts {
+        shortcuts().view(s, cx, &mut layer, |s, cx, inner| {
+            warning().view(s, cx, inner, |_, _, alert| {
+                col()
+                    .child(alert.title(text("Reset shortcuts?")))
+                    .child(button("reset").autofocus())
+                    .child(alert.cancel(
+                        KEEP,
+                        button("keep").on_press(|s: &mut App, tx: &mut Tx| warning().close(s, tx)),
+                    ))
+            });
+            col()
+                .child(inner.title(text("Shortcuts")))
+                .child(button("first").on_press(|s: &mut App, tx: &mut Tx| warning().open(s, tx)))
+                .child(button("last").on_press(|s: &mut App, tx: &mut Tx| shortcuts().close(s, tx)))
+        });
+    }
+    layer
+        .mount(col().child(tabs.list).children(tabs.panel))
+        .unwrap()
+}
+
+#[test]
+fn shortcut_escape_restores_the_focused_tab_without_selecting_it() {
+    let mut rt = runtime_over(shortcuts_view, Content::Full, 1);
+    focus(&mut rt, "pages/tab/Apple");
+    plain(&mut rt, Key::End);
+    assert_eq!(focused(&rt), "pages/tab/Cherry(ring)");
+    plain(&mut rt, Key::Function(1));
+    assert_eq!(focused(&rt), "first(ring)");
+    plain(&mut rt, Key::Escape);
+    assert_eq!(focused(&rt), "pages/tab/Cherry(ring)");
+    assert_eq!(rt.state.tabs.selected(&rt.state.fruits), Some(0));
+}
+
+#[test]
+fn shortcut_alert_opens_on_cancel_with_a_ring() {
+    let mut rt = showing_shortcuts();
+    space(&mut rt);
+    assert_eq!(focused(&rt), "confirm/keep(ring)");
+}
+
+fn showing_shortcuts() -> Runtime<App> {
+    let mut rt = runtime_over(shortcuts_view, Content::Full, 1);
+    focus(&mut rt, "pages/tab/Apple");
+    plain(&mut rt, Key::Function(1));
+    assert!(shortcuts().is_open(&rt.state));
+    rt
+}
+
+#[test]
+fn shortcut_sheet_is_centered_at_its_top_inset_without_any_trigger() {
+    let rt = showing_shortcuts();
+    assert!(!mounted(&rt, "settings"));
+    assert!(!mounted(&rt, "confirm"));
+    assert_eq!(rect(&rt, "settings-popup"), [110.0, 32.0, 260.0, 280.0]);
+    let sheet = node(&rt, "settings-popup");
+    assert_eq!(sheet["name"], "Shortcuts");
+    assert!(states(&sheet).contains(&"modal"));
+}
+
+#[test]
+fn shortcut_sheet_traps_tab_in_both_directions() {
+    let mut rt = showing_shortcuts();
+    key(&mut rt, Key::Tab, SHIFT);
+    assert_eq!(focused(&rt), "last(ring)");
+    plain(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), "first(ring)");
+}
+
+#[test]
+fn shortcut_escape_closes_one_level_at_a_time() {
+    let mut rt = showing_shortcuts();
+    space(&mut rt);
+    assert!(warning().is_open(&rt.state));
+    plain(&mut rt, Key::Escape);
+    assert!(!warning().is_open(&rt.state));
+    assert!(shortcuts().is_open(&rt.state));
+    assert_eq!(focused(&rt), "first(ring)");
+    plain(&mut rt, Key::Escape);
+    assert_eq!(focused(&rt), "pages/tab/Apple(ring)");
+}
+
+#[test]
+fn shortcut_alert_ignores_outside_presses_and_pointer_open_has_no_ring() {
+    let mut rt = showing_shortcuts();
+    click(&mut rt, "first");
+    assert_eq!(focused(&rt), "confirm/keep");
+    click(&mut rt, "pages/tab/Cherry");
+    assert!(warning().is_open(&rt.state));
+    assert_eq!(focused(&rt), "confirm/keep");
+    assert_eq!(rt.state.tabs.selected(&rt.state.fruits), Some(0));
+    click(&mut rt, "confirm/keep");
+    assert_eq!(focused(&rt), "first");
+}
+
+#[test]
+fn shortcut_removed_from_the_view_closes_without_a_stale_open() {
+    let mut rt = showing_shortcuts();
+    rt.update(|s, _| s.show_shortcuts = false);
+    settle(&mut rt);
+    assert!(!shortcuts().is_open(&rt.state));
+    assert_eq!(focused(&rt), "pages/tab/Apple(ring)");
+    rt.update(|s, _| s.show_shortcuts = true);
+    settle(&mut rt);
+    assert!(!mounted(&rt, "settings-popup"));
+}
+
+#[test]
+fn shortcut_app_close_and_reopen_restores_each_opener() {
+    let mut rt = showing_shortcuts();
+    click(&mut rt, "last");
+    assert_eq!(focused(&rt), "pages/tab/Apple");
+    focus(&mut rt, "pages/tab/Cherry");
+    rt.update(|s, tx| shortcuts().open(s, tx));
+    settle(&mut rt);
+    assert_eq!(focused(&rt), "first(ring)");
+    rt.update(|s, tx| shortcuts().close(s, tx));
+    settle(&mut rt);
+    assert_eq!(focused(&rt), "pages/tab/Cherry(ring)");
+}
+
+#[test]
+fn shortcut_closing_the_parent_also_closes_its_alert() {
+    let mut rt = showing_shortcuts();
+    space(&mut rt);
+    assert!(warning().is_open(&rt.state));
+    rt.update(|s, tx| shortcuts().close(s, tx));
+    settle(&mut rt);
+    assert!(!warning().is_open(&rt.state));
+    assert!(!shortcuts().is_open(&rt.state));
+    assert_eq!(focused(&rt), "pages/tab/Apple(ring)");
+}
+
+#[test]
+fn shortcut_refusing_escape_keeps_focus_until_the_app_closes_the_dialog() {
+    let mut rt = showing_shortcuts();
+    rt.state.locked = true;
+    plain(&mut rt, Key::Tab);
+    plain(&mut rt, Key::Escape);
+    assert_eq!(log(&rt), "refused Escape");
+    assert_eq!(focused(&rt), "last(ring)");
+    rt.update(|s, tx| shortcuts().close(s, tx));
+    settle(&mut rt);
+    assert_eq!(focused(&rt), "pages/tab/Apple(ring)");
+}
+
+#[test]
+fn shortcut_outside_press_restores_focus_without_activating_the_tab_under_it() {
+    let mut rt = showing_shortcuts();
+    click(&mut rt, "pages/tab/Cherry");
+    assert!(!shortcuts().is_open(&rt.state));
+    assert_eq!(focused(&rt), "pages/tab/Apple");
+    assert_eq!(rt.state.tabs.selected(&rt.state.fruits), Some(0));
+}
+
+#[test]
+fn shortcut_on_a_dialog_with_a_trigger_can_restore_previous_focus_too() {
+    fn view(s: &App, cx: &mut Cx<App>) -> El {
+        let mut layer = Layer::new(WINDOW, s);
+        let trigger = settings().returns_focus_where_it_was().view(
+            s,
+            cx,
+            "Settings",
+            &mut layer,
+            settings_content,
+        );
+        layer
+            .mount(col().child(button("before")).child(trigger))
+            .unwrap()
+    }
+    let mut rt = runtime_over(view, Content::Full, 1);
+    focus(&mut rt, "before");
+    rt.update(|s, tx| {
+        settings()
+            .returns_focus_where_it_was()
+            .dispatch(s, Input::Open(Opener::Programmatic), tx)
+    });
+    settle(&mut rt);
+    assert!(mounted(&rt, "settings-popup"));
+    plain(&mut rt, Key::Escape);
+    assert_eq!(focused(&rt), "before(ring)");
 }

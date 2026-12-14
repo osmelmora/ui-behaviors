@@ -15,16 +15,16 @@ type Dismissible<S> = Rc<dyn Fn(&S) -> bool>;
 type OnRefused<S> = Rc<dyn Fn(&mut S, CloseReason, &mut Tx)>;
 type OnOpened<S> = Rc<dyn Fn(&mut S, &Popup, &mut Tx)>;
 
-/// A modal dialog, or an alert dialog ([`Dialog::alert`]), with a trigger button. A cheap
-/// descriptor: build it where needed.
+/// A modal dialog, or an alert dialog ([`Dialog::alert`]). Build it where needed. For a
+/// shortcut or an app event with no trigger button, use [`Dialog::without_trigger`].
 ///
-/// While open the dialog is a modal `dialog` (`alertdialog`) centered in the window. Its
-/// content is built with the dialog's own [`Layer`] level, which marks the parts:
+/// While open the dialog is a modal `dialog` (`alertdialog`) centered in the window unless
+/// [`Dialog::align_top`] places it at the top. The dialog's own [`Layer`] marks its parts:
 /// [`Layer::title`] names it (required), [`Layer::description`] describes it, and
 /// [`Layer::field`] wraps each text field. Focus opens on an `autofocus` element, else the
 /// first Tab stop, else the dialog itself. Tab is trapped. Escape closes it unless the app
-/// says it isn't [`dismissible`](Dialog::dismissible) now, and focus returns to the trigger.
-/// The trigger opens it on a press, Space or Return.
+/// says it isn't [`dismissible`](Dialog::dismissible) now, and focus returns to the trigger
+/// by default. The trigger opens it on a press, Space or Return.
 ///
 /// An outside press closes a dialog on press down, which is when Rune's modal sees it. A
 /// press that starts inside and ends outside, as a text selection can, never closes it. An
@@ -44,6 +44,7 @@ pub struct Dialog<S> {
     kind: Kind,
     trigger: RenderTrigger<S>,
     surface: Rc<dyn Fn(&S) -> El>,
+    top: Option<f32>,
     transition: Option<Transition>,
     tooltip: Option<Tooltip<S>>,
     dismissible: Option<Dismissible<S>>,
@@ -89,6 +90,26 @@ impl<S: 'static> Dialog<S> {
         self
     }
 
+    /// Place the dialog at the top of the window, horizontally centered, with `inset`
+    /// points above it. Without this the dialog is centered on both axes.
+    pub fn align_top(mut self, inset: f32) -> Self {
+        self.top = Some(inset.max(0.0));
+        self
+    }
+
+    /// Let Rune return focus to the control that held it before the dialog opened.
+    /// Useful when a shortcut can open the same dialog as a trigger button.
+    pub fn returns_focus_where_it_was(mut self) -> Self {
+        self.restores_focus = true;
+        self
+    }
+
+    /// Let the app open and close this dialog without rendering a trigger button.
+    /// Closing it restores the previous focus, as in [`Dialog::returns_focus_where_it_was`].
+    pub fn without_trigger(self) -> AppDialog<S> {
+        AppDialog(self.returns_focus_where_it_was())
+    }
+
     /// The dialog's motion; see [`Select::transition`](crate::Select::transition).
     pub fn transition(mut self, transition: Transition) -> Self {
         self.transition = Some(transition);
@@ -127,14 +148,30 @@ impl<S: 'static> Dialog<S> {
         layer: &mut Layer<S>,
         content: impl FnOnce(&S, &mut Cx<S>, &mut Layer<S>) -> El,
     ) -> El {
-        let within = layer.within();
         let open = layer.overlays(s).is_open(self.keys.id());
         let trigger = self.trigger_view(s, name, layer, open);
-        if let Some(Surface { el, level }) = self.surface_view(s, cx, layer, content) {
-            let modal = self.modal(el, within);
-            layer.push_modal(popup::centered(modal), level);
-        }
+        self.mount(s, cx, layer, content);
         trigger
+    }
+
+    fn mount(
+        &self,
+        s: &S,
+        cx: &mut Cx<S>,
+        layer: &mut Layer<S>,
+        content: impl FnOnce(&S, &mut Cx<S>, &mut Layer<S>) -> El,
+    ) {
+        if let Some(Surface { el, level }) = self.surface_view(s, cx, layer, content) {
+            let modal = self.modal(el, layer.within());
+            let placed = match self.top {
+                None => popup::centered(modal),
+                Some(top) => rune::col()
+                    .pin(Some(0.0), Some(top), Some(0.0), Some(0.0))
+                    .items_center()
+                    .child(modal),
+            };
+            layer.push_modal(placed, level);
+        }
     }
 
     pub(crate) fn trigger_view(&self, s: &S, name: &str, layer: &mut Layer<S>, open: bool) -> El {
@@ -204,6 +241,7 @@ impl<S: 'static> Dialog<S> {
             kind,
             trigger: Rc::new(|_, t| rune::text(t.name.to_owned())),
             surface: Rc::new(|_| rune::col()),
+            top: None,
             transition: None,
             tooltip: None,
             dismissible: None,
@@ -219,11 +257,6 @@ impl<S: 'static> Dialog<S> {
 
     pub(crate) fn drawer_modal(mut self, modal: bool) -> Self {
         self.kind = Kind::Drawer { modal };
-        self
-    }
-
-    pub(crate) fn returns_focus_where_it_was(mut self) -> Self {
-        self.restores_focus = true;
         self
     }
 
@@ -341,6 +374,81 @@ impl<S: 'static> Dialog<S> {
     }
 }
 
+/// A [`Dialog`] the app controls without a trigger. Build one with [`Dialog::without_trigger`].
+/// Its open state lives in the window's overlays. Call [`Self::view`] on every build, even
+/// while closed, and [`Self::open`] from a shortcut or other app handler.
+///
+/// ```
+/// use rune_ui_behaviors::{AppDialog, Dialog, Layer, Window, window};
+/// use rune_ui_behaviors::rune::{Cx, El, Env, Key, KeyEvent, Runtime, col, text};
+/// use rune_ui_behaviors::ui_behaviors::Overlays;
+///
+/// struct App { overlays: Overlays }
+/// const WINDOW: Window<App> = window!(App => overlays);
+///
+/// fn shortcuts() -> AppDialog<App> {
+///     Dialog::new("shortcuts", WINDOW).align_top(24.0).without_trigger()
+/// }
+///
+/// fn view(s: &App, cx: &mut Cx<App>) -> El {
+///     let mut layer = Layer::new(WINDOW, s);
+///     shortcuts().view(s, cx, &mut layer, |_, _, inner| {
+///         col().child(inner.title(text("Shortcuts"))).child(text("Esc closes this sheet"))
+///     });
+///     layer.mount(col().child(text("Press F1 for shortcuts"))).unwrap()
+/// }
+///
+/// let app = App { overlays: Overlays::new() };
+/// let mut rt = Runtime::new(app, view, (480.0, 320.0), Env::default());
+/// rt.poll = Some(|s, now, tx| WINDOW.poll(s, now, tx));
+/// rt.on_key = Some(|s, ev, tx| {
+///     if ev.key == Key::Function(1) && !tx.key_repeat() {
+///         shortcuts().open(s, tx);
+///         return true;
+///     }
+///     WINDOW.on_key(s, ev, tx)
+/// });
+/// rt.frame(0.0);
+/// for (key, open) in [(Key::Function(1), true), (Key::Escape, false)] {
+///     rt.key(KeyEvent { key, mods: Default::default() });
+///     rt.frame(1.0 / 60.0);
+///     assert_eq!(shortcuts().is_open(&rt.state), open);
+/// }
+/// ```
+pub struct AppDialog<S>(Dialog<S>);
+
+impl<S: 'static> AppDialog<S> {
+    /// Register the dialog at this level and build its content only while open. As with
+    /// [`Dialog::view`], mark its title with [`Layer::title`] and an alert's Cancel action
+    /// with [`Layer::cancel`]. Removing it from the view closes it on the next layout report.
+    pub fn view(
+        &self,
+        s: &S,
+        cx: &mut Cx<S>,
+        layer: &mut Layer<S>,
+        content: impl FnOnce(&S, &mut Cx<S>, &mut Layer<S>) -> El,
+    ) {
+        layer.site(self.0.keys.owner(), false);
+        self.0.mount(s, cx, layer, content);
+    }
+
+    /// Open at the level where [`Self::view`] was last laid out, or at the page before that.
+    pub fn open(&self, s: &mut S, tx: &mut Tx) {
+        self.0.dispatch(s, Input::Open(Opener::Programmatic), tx);
+    }
+
+    /// Close this dialog and its descendants and restore the previous focus.
+    pub fn close(&self, s: &mut S, tx: &mut Tx) {
+        self.0
+            .dispatch(s, Input::Close(CloseReason::Programmatic), tx);
+    }
+
+    /// Whether this dialog is open.
+    pub fn is_open(&self, s: &S) -> bool {
+        (self.0.window.read)(s).is_open(self.0.keys.id())
+    }
+}
+
 /// Asks for the next frame on every key the drawer hears. Rune runs the window's poll before a
 /// frame's input and asks for no other frame after a key moves focus, so the poll that finds
 /// focus moved inside the drawer ([`Overlays::tick_on_focus_moves`]) would wait for the next
@@ -403,11 +511,12 @@ impl<S: 'static> Wiring<S> {
                     refused(s, reason, tx);
                 }
             }
-            Some(Change::Opened { focus, visible, .. }) => {
+            Some(Change::Opened { by, focus, visible }) => {
                 // Asked for here, focus lands on the cancel part even when the content marks
                 // something before it `autofocus`, which Rune's modal would open on.
                 if let Some(PartKey(cancel)) = self.cancel {
-                    tx.focus_when_shown(self.keys.part(cancel), visible);
+                    let ring = visible || (by == Opener::Programmatic && tx.by_keys());
+                    tx.focus_when_shown(self.keys.part(cancel), ring);
                 } else if focus == InitialFocus::Surface {
                     tx.focus_when_shown(self.keys.popup(), visible);
                 }
