@@ -11,7 +11,7 @@
 //! - [`ContextMenu`]: the same menu, opened from an area of the app's by a right-click, the
 //!   Menu key or Shift+F10, at the pointer.
 //! - [`Menubar`]: a row of items with one Tab stop, each opening the same menu below it.
-//! - [`Dialog`] (and its alert form) and [`Popover`]: popups that build their content with
+//! - [`Dialog`] (and its alert form), [`AppDialog`] and [`Popover`]: popups that build their content with
 //!   their own [`Layer`] level. Popups built in that content nest in it, mount in the order
 //!   Rune needs, and close before it does.
 //! - [`Drawer`]: a dialog against an edge of the window that rests on snap points and follows
@@ -260,7 +260,7 @@ pub use context_menu::ContextMenu;
 pub use date_picker::{
     DatePicker, DatePickerParts, DatePickerPopup, DatePickerState, DatePickerWords, PresetView,
 };
-pub use dialog::Dialog;
+pub use dialog::{AppDialog, Dialog};
 pub use drawer::{Drawer, DrawerState};
 pub use grid::{CellView, Grid};
 pub use hover_card::HoverCard;
