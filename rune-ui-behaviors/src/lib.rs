@@ -59,6 +59,8 @@
 //! - [`OtpInput`]: a one-time code drawn as slots, over one invisible text field that a screen
 //!   reader hears as one field. `ui-behaviors` reads every edit and paste whole, and owns the
 //!   arrows, Home and End. A page-level widget.
+//! - [`Form`] and [`Field`]: a label, a hint and an error for any control, errors that wait for a
+//!   submit, and focus on the first field in error after a refused one.
 //! - [`Grid`]: a data grid of cells in rows, every cell mounted. One Tab stop with
 //!   `active_descendant`, as in [`Tree`]; `ui-behaviors` owns every key. A page-level widget,
 //!   like [`Tabs`].
@@ -213,6 +215,7 @@ mod date_picker;
 mod dialog;
 mod disclosure;
 mod drawer;
+mod field;
 mod grid;
 mod hover_card;
 mod js;
@@ -262,6 +265,7 @@ pub use date_picker::{
 };
 pub use dialog::{AppDialog, Dialog};
 pub use drawer::{Drawer, DrawerState};
+pub use field::{Field, Form};
 pub use grid::{CellView, Grid};
 pub use hover_card::HoverCard;
 pub use lasso::{Lasso, LassoItemView, LassoState};
