@@ -342,16 +342,17 @@ impl<O: Outline + ?Sized> RangeOrder for OutlineOrder<'_, O> {
     }
 }
 
-/// How much of a collection's selectable rows a [`Selection`] holds, from
-/// [`Selection::coverage`]. A "select all" checkbox reads checked for [`Coverage::All`] and
-/// mixed for [`Coverage::Partial`].
+/// How much of a collection is selected or checked. [`Selection::coverage`] counts the rows that
+/// can be selected, and [`CheckboxGroup::parent`](crate::CheckboxGroup::parent) every box,
+/// disabled or not. A "select all" checkbox reads checked for [`Coverage::All`] and mixed for
+/// [`Coverage::Partial`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Coverage {
-    /// No selectable row is selected, or no row is selectable.
+    /// No row that counts is selected, or no row counts.
     None,
-    /// Some selectable rows are selected, and some aren't.
+    /// Some rows that count are selected, and some aren't.
     Partial,
-    /// Every selectable row is selected, and there is at least one.
+    /// Every row that counts is selected, and there is at least one.
     All,
 }
 
