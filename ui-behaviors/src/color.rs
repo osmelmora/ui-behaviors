@@ -1,7 +1,7 @@
 //! Colors as plain values, for color pickers: a [`Color`] in one of four [`Space`]s, read from CSS
 //! text ([`Color::parse`]), converted ([`Color::to`]), fitted to what a screen shows
 //! ([`Color::fit_srgb`]), written as hex or CSS, and put in words a screen reader says
-//! ([`Color::describe`]).
+//! ([`Color::describe`]). [`crate::color_picker`] edits one.
 //!
 //! HSV is the square and the hue strip people know from pickers. sRGB is red, green and blue, and
 //! hex. HSL is what people paste. OKLCH has a lightness that looks even from hue to hue, and can
