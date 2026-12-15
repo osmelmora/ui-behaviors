@@ -42,6 +42,7 @@ mod group_usage;
 mod hover_card_pattern;
 mod hover_card_rune_facts;
 mod hover_card_usage;
+mod inline_edit_pattern;
 mod inline_edit_rune_facts;
 mod inline_edit_usage;
 mod input_rune_facts;
