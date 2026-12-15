@@ -500,14 +500,14 @@ pub enum FieldOrder {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Field {
+pub(crate) enum Field {
     Year,
     Month,
     Day,
 }
 
 impl FieldOrder {
-    fn fields(self) -> [Field; 3] {
+    pub(crate) fn fields(self) -> [Field; 3] {
         match self {
             FieldOrder::Dmy => [Field::Day, Field::Month, Field::Year],
             FieldOrder::Mdy => [Field::Month, Field::Day, Field::Year],
