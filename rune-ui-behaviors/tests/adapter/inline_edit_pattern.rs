@@ -28,6 +28,7 @@ enum NegativeControl {
     NotATabStop,
     LockedIsATabStop,
     LockedHint,
+    LockedAction,
     LockedStarts,
     /// The app's own key handler on the value takes Enter.
     EnterTaken,
@@ -187,12 +188,16 @@ fn value(s: &App, cx: &Cx<App>, i: usize) -> El {
         .role(VALUES[i].0)
         .size(200.0, 40.0)
         .child(text(s.values[i].clone()))
-        .on_key(move |s: &mut App, ev: &KeyEvent, tx: &mut Tx| own_key(s, i, ev, tx));
+        .on_key(move |s: &mut App, ev: &KeyEvent, tx: &mut Tx| own_key(s, i, ev, tx))
+        .a11y_action("copy", "Copy", |_: &mut App, _: &mut Tx| {});
     if i == LOCKED {
-        let shown = edit.value(s, cx, &i, shown);
+        let shown = edit.value(s, cx, &i, shown).description("Set by the owner");
         return match s.broken {
             Some(Broken::LockedIsATabStop) => shown.focusable(true),
             Some(Broken::LockedHint) => shown.description(HINT),
+            Some(Broken::LockedAction) => {
+                shown.a11y_action("edit", "Edit", |_: &mut App, _: &mut Tx| {})
+            }
             // The app gives every row the same double press, over an editor with no lock.
             Some(Broken::LockedStarts) => shown.on_double_press(move |s: &mut App, tx: &mut Tx| {
                 let start = Start::new(StartReason::DoubleClick);
@@ -269,8 +274,16 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         )
 }
 
+/// What value `i` holds at the start: the title takes two lines where the field does.
+fn text_at_start(i: usize, multiline: bool) -> &'static str {
+    match (i, multiline) {
+        (0, true) => "Crew\nof three",
+        _ => VALUES[i].1,
+    }
+}
+
 fn pattern(multiline: bool) -> Pattern {
-    let values = VALUES.iter().enumerate().map(|(i, (role, text, name))| {
+    let values = VALUES.iter().enumerate().map(|(i, (role, _, name))| {
         let role = match *role {
             "listitem" => "list-item",
             role => role,
@@ -278,7 +291,7 @@ fn pattern(multiline: bool) -> Pattern {
         ExpectedInlineValue {
             key: format!("edit/value/{i}"),
             role: role.into(),
-            text: (*text).into(),
+            text: text_at_start(i, multiline).into(),
             input_name: (*name).into(),
             editable: i != LOCKED,
             refuses: (i == NAMED).then(String::new),
@@ -301,7 +314,9 @@ fn pattern(multiline: bool) -> Pattern {
 
 fn run(multiline: bool, broken: Option<NegativeControl>) -> Runtime<App> {
     let app = App {
-        values: VALUES.map(|(_, text, _)| text.to_owned()).into(),
+        values: (0..VALUES.len())
+            .map(|i| text_at_start(i, multiline).to_owned())
+            .collect(),
         edit: InlineEditState::new(),
         multiline,
         broken,
@@ -358,11 +373,9 @@ fn a_value_that_reads_wrong_fails() {
         (Broken::NoAction, words),
         (Broken::RoleReplaced, shown),
         (Broken::NameReplaced, shown),
-        (
-            Broken::LockedHint,
-            "start: edit/value/2 says whether and how it can be edited",
-        ),
     ]);
+    let locked = "start: edit/value/2 says whether and how it can be edited";
+    fail(&[(Broken::LockedHint, locked), (Broken::LockedAction, locked)]);
 }
 
 #[test]
@@ -415,6 +428,11 @@ fn a_start_that_is_missing_or_shows_the_wrong_text_fails() {
             "Enter on edit/value/0 edits its text, selected: focus",
         ),
     ]);
+    fails_in(
+        true,
+        Broken::DoubleClickTypes,
+        "a double click on edit/value/0 edits its text, selected: the field's selection",
+    );
 }
 
 #[test]

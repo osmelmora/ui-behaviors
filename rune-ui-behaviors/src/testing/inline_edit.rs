@@ -41,7 +41,8 @@ pub struct ExpectedInlineValue {
 /// action put a text field in its place, or inside it, with the value's text selected; a
 /// character starts over with it, the caret after it, and loses none typed right after. Space
 /// and keys with Control, Alt or Command reach the app and start nothing. A value that can't be
-/// edited says neither, and a double click on it starts nothing.
+/// edited says neither, and a double click on it starts nothing. Either can have actions, and
+/// one that can't be edited a description, of the app's own.
 ///
 /// In the field, Enter and Tab save the text and Escape puts the old one back, with focus on
 /// the value again and no default button pressed. A press elsewhere saves and leaves focus where
@@ -108,8 +109,8 @@ pub(super) fn check<S: 'static>(
 struct Editing {
     value: usize,
     text: String,
-    /// The selection in characters, checked while the field has focus.
-    selection: Option<(usize, usize)>,
+    /// The selection's anchor and focus, in bytes, checked while the field has focus.
+    selection: Option<[usize; 2]>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -199,17 +200,16 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
             (expected.role.clone(), self.texts[value].clone()),
             (read("role"), shown_text(node)),
         )?;
-        let words = match expected.editable {
-            true => (p.hint.clone(), vec![p.action.clone()]),
-            false => (String::new(), vec![]),
-        };
         self.run.check(
             &format!(
                 "{step}: {} says whether and how it can be edited",
                 expected.key
             ),
-            words,
-            (read("description"), action_names(node)),
+            (expected.editable, expected.editable),
+            (
+                read("description") == p.hint,
+                action_id(node, &p.action).is_some(),
+            ),
         )
     }
 
@@ -237,15 +237,12 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
             return Ok(());
         };
         self.focus_is_on(step, &p.input_key)?;
-        // Rune gives an empty field no selection, and each line its own characters.
-        if editing.text.is_empty() || editing.text.contains('\n') {
-            return Ok(());
-        }
-        let at = |i: usize| field["selection"][i].as_u64().map(|n| n as usize);
+        let mut elements = self.run.rt.elements().into_iter();
+        let observed = elements.find(|e| e.focused).and_then(|e| e.edit_range);
         self.run.check(
-            &format!("{step}: the field's selection, in characters"),
-            (Some(selection.0), Some(selection.1)),
-            (at(1), at(3)),
+            &format!("{step}: the field's selection, in bytes"),
+            Some(selection),
+            observed,
         )
     }
 
@@ -287,11 +284,11 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
     /// The field opens on the value's text, selected.
     fn opens(&mut self, step: &str, value: usize) -> Result<(), PatternError> {
         let text = self.texts[value].clone();
-        let end = text.chars().count();
+        let end = text.len();
         self.editing = Some(Editing {
             value,
             text,
-            selection: Some((0, end)),
+            selection: Some([0, end]),
         });
         self.expect(step)
     }
@@ -324,10 +321,9 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
         for c in text.chars() {
             self.run.key(step, Key::Text(c.to_string()), PLAIN)?;
         }
-        let end = text.chars().count();
         if let Some(editing) = &mut self.editing {
             editing.text = text.to_owned();
-            editing.selection = Some((end, end));
+            editing.selection = Some([text.len(); 2]);
         }
         self.expect(step)
     }
@@ -394,11 +390,11 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
             });
         }
         self.run.rt.frame(FRAME);
-        let end = text.chars().count();
+        let end = text.len();
         self.editing = Some(Editing {
             value,
             text,
-            selection: Some((end, end)),
+            selection: Some([end; 2]),
         });
         self.expect(&step)?;
         self.escape("Escape after typing")
@@ -465,6 +461,7 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
             self.run.key(step, Key::Enter, SHIFT)?;
             if let Some(editing) = &mut self.editing {
                 editing.text.push('\n');
+                editing.selection = Some([editing.text.len(); 2]);
             }
             self.expect(step)?;
             self.escape("Escape after a new line")?;
@@ -548,17 +545,8 @@ fn shown_text(node: &Value) -> String {
     }
 }
 
-fn custom_actions(node: &Value) -> impl Iterator<Item = &Value> {
-    node["customActions"].as_array().into_iter().flatten()
-}
-
-fn action_names(node: &Value) -> Vec<String> {
-    custom_actions(node)
-        .filter_map(|a| a["description"].as_str().map(str::to_owned))
-        .collect()
-}
-
 fn action_id(node: &Value, name: &str) -> Option<i32> {
-    let action = custom_actions(node).find(|a| a["description"] == name)?;
+    let mut actions = node["customActions"].as_array()?.iter();
+    let action = actions.find(|a| a["description"] == name)?;
     i32::try_from(action["id"].as_i64()?).ok()
 }
