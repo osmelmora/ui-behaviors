@@ -55,6 +55,7 @@
 //!   vercel moves slides to the other end, so its loop has no seam unless the slides are too few.
 //! - Pages come from the count of slides, `per_page` to each. vercel can also measure slides of
 //!   any width and put on a page as many as fit (`slidesPerPage: "auto"`).
+//! - `per_page` stays as the carousel was made. vercel's can change with the window.
 //! - Pages count from 0. vercel counts them from 1.
 //! - The app hears of a page change and can't cancel it.
 //! - A page that doesn't exist is refused. vercel takes the nearest one.
