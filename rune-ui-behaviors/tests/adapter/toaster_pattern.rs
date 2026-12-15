@@ -16,6 +16,7 @@ struct App {
     actions: usize,
     dismissals: Vec<Reason>,
     flaw: Option<Flaw>,
+    grown: bool,
 }
 
 /// A mistake of the app or its kit that the check must catch.
@@ -23,6 +24,8 @@ struct App {
 enum Flaw {
     ButtonsSkippedByTab,
     LiveBookkeeping,
+    /// A press on a toast grows the region over the window, so the pointer never leaves it.
+    PressGrowsTheRegion,
 }
 
 const WINDOW: Window<App> = window!(App => overlays);
@@ -55,20 +58,25 @@ fn options(key: u32) -> Options {
 
 fn toaster() -> Toaster<App, u32> {
     Toaster::new("toasts", WINDOW, lens!(App => toasts))
-        .region(|_, _| {
-            col()
+        .region(|s: &App, _| match s.grown {
+            true => col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)),
+            false => col()
                 .pin(None, None, Some(10.0), Some(10.0))
                 .w(260.0)
-                .gap(8.0)
+                .gap(8.0),
         })
-        .toast(|_, _, parts| {
-            col()
+        .toast(|s: &App, _, parts| {
+            let toast = col()
                 .w(240.0)
                 .padding(6.0)
                 .gap(4.0)
                 .child(parts.title)
                 .children(parts.description)
-                .child(row().gap(6.0).children(parts.action).children(parts.close))
+                .child(row().gap(6.0).children(parts.action).children(parts.close));
+            match s.flaw {
+                Some(Flaw::PressGrowsTheRegion) => toast.on_press(|s: &mut App| s.grown = true),
+                _ => toast,
+            }
         })
         .button(|s: &App, _, label| {
             let button = text(label.to_owned()).px(6.0).h(22.0);
@@ -191,6 +199,7 @@ fn app_with(config: Config, flaw: Option<Flaw>) -> Runtime<App> {
         actions: 0,
         dismissals: Vec::new(),
         flaw,
+        grown: false,
     };
     let mut rt = Runtime::new(app, view, (720.0, 480.0), Env::default());
     rt.poll = Some(poll);
@@ -224,6 +233,10 @@ fn the_pattern_fails_a_flawed_toaster_or_fixture() {
     let flaws = [
         (Flaw::ButtonsSkippedByTab, "the buttons Tab reached"),
         (Flaw::LiveBookkeeping, "is not a live region"),
+        (
+            Flaw::PressGrowsTheRegion,
+            "the pointer after a press let go, time up",
+        ),
     ];
     for (flaw, failed) in flaws {
         let mut rt = app_with(Config::default(), Some(flaw));

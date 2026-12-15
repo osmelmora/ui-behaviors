@@ -385,10 +385,10 @@ pub enum Pattern {
     /// its description, with its buttons named. What a reader hears and how: each toast once
     /// as it shows, title then description with one sentence stop, assertive for an error, two
     /// shown together read once newest first, and one shown again after a newer closed not read
-    /// again. When each closes on its own, and its time held by the pointer, by focus, by a
-    /// hidden window and by an inactive window, going on with the time left. The action and
-    /// close buttons, Escape on a dismissible toast and on one that isn't, F6 into the toasts,
-    /// and where focus goes when a focused toast closes.
+    /// again. When each closes on its own, and its time held by the pointer, after a press on it
+    /// too, by focus F6 moves in, by a hidden window and by an inactive window, going on with the
+    /// time left. The action and close buttons, Escape on a dismissible toast and on one that
+    /// isn't, F6 into the toasts, and where focus goes when a focused toast closes.
     Toaster(Box<ToasterPattern>),
     /// A reorderable list, by vercel's reorder specs, horizontal or vertical, left to right or
     /// right to left: each handle a Tab stop, Space or Enter picking its item up, the arrow
