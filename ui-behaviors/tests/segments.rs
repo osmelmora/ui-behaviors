@@ -433,6 +433,24 @@ fn a_separator_after_a_digit_that_moved_on_doesnt_skip_a_segment() {
 }
 
 #[test]
+fn a_change_to_the_segment_moved_to_ends_the_wait_for_a_separator() {
+    for key in [KeyName::Up, KeyName::PageDown, KeyName::Home, KeyName::End] {
+        let mut host = Host::at(mdy(), Some(date("2026-11-25")), Month);
+        host.type_text("12");
+        host.key(key);
+        host.type_text("/");
+        assert_eq!(host.focus, Some(Year), "{key:?}");
+    }
+    // An input to another segment doesn't.
+    let mut host = Host::at(mdy(), Some(date("2026-11-25")), Month);
+    host.type_text("12");
+    assert_eq!(host.model.typed(Year, "x"), Outcome::default());
+    assert!(host.model.set_number(Year, 2027.0).changed.is_some());
+    host.type_text("/");
+    assert_eq!(host.focus, Some(Day));
+}
+
+#[test]
 fn text_committed_whole_fills_the_segments_like_the_same_text_typed() {
     for text in [
         "12/25/2027",
@@ -524,6 +542,39 @@ fn am_and_pm_go_by_the_apps_names_then_by_english() {
     );
     host.type_text("a");
     assert_eq!(host.value(), some("09:30:00"));
+}
+
+#[test]
+fn a_name_of_am_or_pm_counts_inside_a_longer_commit() {
+    let after_noon = twelve("오전", "오후");
+    let last = || Layout::time(after_noon.clone(), Precision::Minute);
+    // Over an empty field and over a filled one, whose hour a separator would move on from.
+    for start in [None, Some(time("09:30"))] {
+        for (layout, first, text) in [
+            (last(), Hour, "2:45 오후"),
+            (last(), Hour, "2:45오후"),
+            (korean(), DayPeriod, "오후 2:45"),
+            (korean(), DayPeriod, "오후2:45"),
+            (korean(), DayPeriod, "pm 2:45"),
+        ] {
+            let mut host = Host::at(layout, start, first);
+            host.commit(text);
+            assert_eq!(host.value(), some("14:45:00"), "{text} over {start:?}");
+        }
+    }
+    let spanish = Layout::time(twelve("a. m.", "p. m."), Precision::Minute);
+    for text in ["p. m.", "2:45 p. m."] {
+        let mut host = Host::at(spanish.clone(), Some(time("02:45")), Hour);
+        host.commit(text);
+        assert_eq!(host.value(), some("14:45:00"), "{text}");
+    }
+    // Letters that start no name go one at a time: the last that names a half wins.
+    for (text, value) in [("ap", "21:30:00"), ("pa", "09:30:00"), ("xyz", "09:30:00")] {
+        let mut host = Host::at(english(), Some(time("09:30")), Hour);
+        host.commit(text);
+        assert_eq!(host.value(), some(value), "{text}");
+        assert_eq!(host.focus, Some(Hour), "{text}");
+    }
 }
 
 #[test]
@@ -901,6 +952,15 @@ fn replaced_text_starts_the_segment_over() {
 }
 
 #[test]
+fn replaced_text_runs_on_into_the_next_segments() {
+    let mut host = Host::at(mdy(), Some(date("2026-11-02")), Month);
+    let out = host.model.replaced(Month, "12/25/2027");
+    host.carry_out(out);
+    assert_eq!(host.heard(), vec![some("2027-12-25")]);
+    assert_eq!(host.focus, Some(Year));
+}
+
+#[test]
 fn assistive_technology_steps_and_sets_a_segment_without_moving_focus() {
     let mut model = Segments::new(mdy(), Some(date("2026-11-02")));
     let out = model.stepped(Day, 3, None);
@@ -1014,6 +1074,31 @@ fn a_pasted_date_alone_is_midnight_in_a_field_with_a_time() {
         ("09:30", None),
     ] {
         assert_eq!(pasted(both(), text, None).as_deref(), read, "{text:?}");
+    }
+}
+
+#[test]
+fn a_pasted_time_never_reads_as_a_date() {
+    let today = Some(date("2028-07-14"));
+    for text in [
+        "12:30",
+        "9:30",
+        "１２：３０",
+        "02:45:00",
+        "02:45:00.250",
+        "2:45 PM",
+        "12:05:2026",
+    ] {
+        for today in [None, today] {
+            let filled = date_time("2027-01-02T09:30");
+            let both = Layout::date_time(mdy(), " ", clock24());
+            let mut model = Segments::new(both, Some(filled));
+            assert_eq!(model.pasted(text, today), Outcome::default(), "{text}");
+            assert_eq!(model.value(), Some(filled));
+            let mut model = Segments::new(mdy(), Some(filled.date));
+            assert_eq!(model.pasted(text, today), Outcome::default(), "{text}");
+            assert_eq!(model.value(), Some(filled.date));
+        }
     }
 }
 

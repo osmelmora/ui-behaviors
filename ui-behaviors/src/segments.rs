@@ -55,11 +55,15 @@
 //!   NFKC. Here only full-width forms become ASCII, as in [`crate::otp`], in all typed and pasted
 //!   text, so a full-width `１４：３０` pastes too.
 //! - Pasting. A numeric date reads as [`crate::date::parse_numeric`] says, without month names.
-//!   vercel also reads ISO text with nothing on one side of its `T`.
+//!   vercel also reads ISO text with nothing on one side of its `T`. Text with a `:` is never a
+//!   numeric date here, where vercel reads `12:30` as December 30.
 //! - AM and PM. Text is compared with the names whole before it is read letter by letter, so an
 //!   input method can commit `오후`. vercel reads the last letter alone, which starts neither name
 //!   there. In a date without a time a letter does nothing, where vercel's settles the digits
 //!   being typed on a 12-hour clock.
+//! - Separators. One typed after a digit moved focus on is ignored, as in vercel, but not once the
+//!   new segment was stepped, set or emptied, where vercel ignores it still. One typed after AM or PM
+//!   moved focus on is ignored too, where vercel's skips the hour of `오후 2:45`.
 //! - Replaced text. Text that replaces a segment's starts it over. vercel adds its digits to the
 //!   ones being typed, since a browser replaces the selected segment on every digit.
 //! - Focus. Text for a segment without focus fills that segment alone and settles at once, as an
@@ -555,8 +559,8 @@ impl<V> Default for Outcome<V> {
 #[derive(Clone, Copy, Debug)]
 struct Focus {
     unit: Unit,
-    /// A digit that finished the segment before moved focus here, so the separator typed next, as
-    /// in 12/25, stays here.
+    /// Text that finished the segment before moved focus here, so the separator typed next, as in
+    /// 12/25, stays here.
     arrived: bool,
 }
 
@@ -709,10 +713,10 @@ impl<V: Value> Segments<V> {
     ///   largest starts the segment over. When no other digit could follow, focus moves on, and
     ///   the rest of the text goes to the next segment.
     /// - White space, `/`, `.`, `,`, `:`, `-` or `–` settles the segment and moves on. An empty
-    ///   segment ignores it, and so does one the last digit just moved to, so `12/25` fills two
-    ///   segments.
-    /// - On a 12-hour clock a letter that starts the name of AM or PM sets it, from any segment,
-    ///   by the app's names or the English ones.
+    ///   segment ignores it, and so does one the text before it just moved to, so `12/25` fills
+    ///   two segments. Once that segment was stepped, set or emptied, it moves on again.
+    /// - On a 12-hour clock a name of AM or PM sets it, from any segment, and so does the start of
+    ///   one, by the app's names or the English ones. From its own segment it moves on.
     ///
     /// Anything else does nothing. A segment without focus takes the text alone: focus doesn't
     /// move, and its digits settle at once.
@@ -723,7 +727,9 @@ impl<V: Value> Segments<V> {
 
     /// `text` replaced the whole text of `unit`'s field, as when an assistive technology sets it
     /// or a soft keyboard deletes from it. Its digits start the segment over, and its letters
-    /// count when it has no digits. With neither, the segment empties.
+    /// count when it has no digits. With neither, the segment empties. As in [`Segments::typed`],
+    /// digits left over when the focused segment is done run on into the next ones, so dictating
+    /// a whole date over the month fills every segment.
     pub fn replaced(&mut self, unit: Unit, text: &str) -> Outcome<V> {
         if self.segment(unit).is_some_and(|shown| shown.text == text) {
             return Outcome::default();
@@ -748,7 +754,7 @@ impl<V: Value> Segments<V> {
     /// the field takes what it holds. A date alone in a field with a time is midnight. Then a
     /// numeric date reads in the layout's order, as [`date::parse_numeric`] says, with the year of
     /// `today`, or else of the value, as its reference. Without either, only a date with its whole
-    /// year reads.
+    /// year reads. Text with a `:` is never a numeric date, so a time can't change the date.
     ///
     /// Text that reads as nothing changes nothing.
     pub fn pasted(&mut self, text: &str, today: Option<Date>) -> Outcome<V> {
@@ -957,6 +963,7 @@ impl<V: Value> Segments<V> {
 
     /// `unit` holds `number`, with no digits being typed.
     fn put(&mut self, unit: Unit, number: Option<u16>) {
+        self.take_arrival(unit);
         self.typing = None;
         self.numbers[unit as usize] = number;
         self.refresh();
@@ -978,18 +985,43 @@ impl<V: Value> Segments<V> {
         Some(to)
     }
 
+    /// Moves focus on from `unit`, which typed text just finished.
+    fn advance(&mut self, unit: Unit) -> Option<Unit> {
+        let next = self.go(unit, 1)?;
+        self.focus = Some(Focus {
+            unit: next,
+            arrived: true,
+        });
+        Some(next)
+    }
+
+    /// Whether typed text moved focus to `unit` and nothing was typed or changed there since.
+    /// Asking ends it.
+    fn take_arrival(&mut self, unit: Unit) -> bool {
+        match &mut self.focus {
+            Some(focus) if focus.unit == unit => std::mem::take(&mut focus.arrived),
+            _ => false,
+        }
+    }
+
     /// vercel's `insert`: text typed into `unit` and on into the segments after it.
     fn insert(&mut self, unit: Unit, text: &str) {
         let focused = self.has_focus(unit);
-        // An input method commits "오후" whole, and no letter of it alone tells it from "오전".
-        let pieces: Vec<&str> = match self.layout.period(text) {
-            Some(_) => vec![text],
-            None => text.split_inclusive(|_| true).collect(),
-        };
         let mut at = Some(unit);
-        for piece in pieces {
-            let Some(unit) = at else { break };
+        let mut rest = text;
+        while let (Some(unit), Some(first)) = (at, rest.chars().next()) {
+            // A name of AM or PM goes in whole, since no letter of "오후" alone tells it from
+            // "오전". It is all that's left, as "p. m." is, or the letters up to anything else.
+            let letters = rest
+                .find(|c: char| !c.is_alphabetic())
+                .unwrap_or(rest.len());
+            let end = [rest.len(), letters]
+                .into_iter()
+                .find(|&end| self.layout.period(&rest[..end]).is_some())
+                .unwrap_or(first.len_utf8());
+            let (piece, after) = rest.split_at(end);
             at = self.insert_piece(unit, piece);
+            rest = after;
         }
         if !focused {
             self.settle();
@@ -999,21 +1031,13 @@ impl<V: Value> Segments<V> {
     /// Takes a character or a whole name typed into `unit`. Returns the segment the text after it
     /// goes to, or `None` when `unit` is done and focus can't move on.
     fn insert_piece(&mut self, unit: Unit, piece: &str) -> Option<Unit> {
-        let arrived = match &mut self.focus {
-            Some(focus) => std::mem::take(&mut focus.arrived),
-            None => false,
-        };
+        let arrived = self.take_arrival(unit);
         let first = piece.chars().next()?;
         if first.is_ascii_digit() && unit != Unit::DayPeriod {
             if !self.digit(unit, first) {
                 return Some(unit);
             }
-            let next = self.go(unit, 1)?;
-            self.focus = Some(Focus {
-                unit: next,
-                arrived: true,
-            });
-            return Some(next);
+            return self.advance(unit);
         }
         if first.is_whitespace() || matches!(first, '/' | '.' | ',' | ':' | '-' | '–') {
             let empty = !self.is_typing(unit) && self.numbers[unit as usize].is_none();
@@ -1026,7 +1050,7 @@ impl<V: Value> Segments<V> {
         if let Some(period) = self.layout.period(piece) {
             self.put(Unit::DayPeriod, Some(period));
             if unit == Unit::DayPeriod {
-                return self.go(unit, 1);
+                return self.advance(unit);
             }
         }
         Some(unit)
@@ -1088,6 +1112,10 @@ impl<V: Value> Segments<V> {
     }
 
     fn read_numeric(&self, text: &str, today: Option<Date>) -> Option<Date> {
+        // `12:30` is a time, not December 30.
+        if text.contains(':') {
+            return None;
+        }
         let order = self.layout.field_order()?;
         let read = |reference| date::parse_numeric(text, order, reference);
         match today.or_else(|| self.value?.split().0) {
