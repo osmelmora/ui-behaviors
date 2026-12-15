@@ -13,6 +13,7 @@ const TOLERANCE: f32 = 0.5;
 const STORIES_WITH_FIELDS: &[&str] = &[
     "Inputs/Number input",
     "Inputs/Field",
+    "Inputs/Inline edit",
     "Inputs/Combobox",
     "Inputs/Async combobox",
     "Inputs/Command",

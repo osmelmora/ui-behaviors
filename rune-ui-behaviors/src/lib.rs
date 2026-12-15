@@ -61,6 +61,9 @@
 //!   arrows, Home and End. A page-level widget.
 //! - [`Form`] and [`Field`]: a label, a hint and an error for any control, errors that wait for a
 //!   submit, and focus on the first field in error after a refused one.
+//! - [`InlineEdit`]: a value edited where it's shown, on any element of the app's. Enter, F2, a
+//!   typed character or a double click puts a text field in its place, and Enter, Tab or leaving
+//!   the field saves. A page-level widget.
 //! - [`Grid`]: a data grid of cells in rows, every cell mounted. One Tab stop with
 //!   `active_descendant`, as in [`Tree`]; `ui-behaviors` owns every key. A page-level widget,
 //!   like [`Tabs`].
@@ -218,6 +221,7 @@ mod drawer;
 mod field;
 mod grid;
 mod hover_card;
+mod inline_edit;
 mod js;
 mod keys;
 mod lasso;
@@ -268,6 +272,7 @@ pub use drawer::{Drawer, DrawerState};
 pub use field::{Field, Form};
 pub use grid::{CellView, Grid};
 pub use hover_card::HoverCard;
+pub use inline_edit::{InlineEdit, InlineEditState};
 pub use lasso::{Lasso, LassoItemView, LassoState};
 pub use layer::{Layer, LayerError, PartKey, Poll, Window};
 pub use lens::Lens;

@@ -48,6 +48,7 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Inputs/OTP input", "Right to left", Pass),
     ("Inputs/Field", "Shipping", Pass),
     ("Inputs/Field", "Server error", Pass),
+    ("Inputs/Inline edit", "Crew", Pass),
     ("Inputs/Combobox", "Strict", Pass),
     ("Inputs/Combobox", "Inline completion", Pass),
     ("Inputs/Combobox", "Grouped", Pass),

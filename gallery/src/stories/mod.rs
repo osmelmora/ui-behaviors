@@ -11,6 +11,7 @@ mod drawer;
 mod field;
 mod grid;
 mod hover_card;
+mod inline_edit;
 mod lasso;
 mod listbox;
 mod menubar;
@@ -48,6 +49,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &number_input::DEF,
         &otp_input::DEF,
         &field::DEF,
+        &inline_edit::DEF,
         &combobox::DEF,
         &async_combobox::DEF,
         &command::DEF,

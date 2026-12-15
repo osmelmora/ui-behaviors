@@ -18,6 +18,7 @@ mod drawer;
 mod field;
 mod grid;
 mod hover_card;
+mod inline_edit;
 mod lasso;
 mod listbox;
 mod menubar;
@@ -56,6 +57,7 @@ pub use drawer::{DrawerEdge, DrawerPattern};
 pub use field::{ExpectedField, ExpectedLaterMistake, ExpectedMistake, FieldPattern};
 pub use grid::{ExpectedCell, ExpectedGridSelection, GridPattern};
 pub use hover_card::HoverCardPattern;
+pub use inline_edit::{ExpectedInlineValue, InlineEditPattern};
 pub use lasso::{ExpectedLassoItem, LassoPattern};
 pub use listbox::{FocusModel, ListboxPattern, TypeaheadStep};
 pub use menubar::{ExpectedBarItem, MenubarPattern};
@@ -370,6 +372,19 @@ pub enum Pattern {
     /// read-only states, its selection while it has focus, and how often the change and complete
     /// callbacks ran.
     OtpInput(Box<OtpInputPattern>),
+    /// Values edited where they're shown, by vercel's inline edit: each one a Tab stop with the
+    /// role and name the app gives it, that says how to edit it and offers an action that does.
+    /// Enter, F2, a double click and the action put a text field in its place with the text
+    /// selected, and typed characters start over, none lost. Space and keys with Control, Alt or
+    /// Command reach the app. Enter, Tab and a press elsewhere save once, unchanged text saves
+    /// nothing, and Escape puts the old text back, with focus on the value again after a key and
+    /// where it went after a press. Shift+Enter is a new line in a field of several lines.
+    /// Refused text keeps the field open, with focus in it unless a press left it, and a held
+    /// Enter asks the app once. A value that can't be edited says so by saying nothing, and a double click
+    /// on it starts nothing. After every step it reads every shown value, the field's role, name,
+    /// text and selection, and how often the app was asked to save and heard a key, and the
+    /// default button was pressed.
+    InlineEdit(Box<InlineEditPattern>),
     /// A data grid with no selection or a rectangle selection, left to right or right to left:
     /// rows as the grid's children and cells as theirs, laid out in the layout direction, each
     /// cell one node with its row and column index and the grid with both counts, one Tab stop
@@ -703,6 +718,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::RadioGroup(p) => radio::check(rt, &p),
         Pattern::NumberInput(p) => number_input::check(rt, &p),
         Pattern::OtpInput(p) => otp_input::check(rt, &p),
+        Pattern::InlineEdit(p) => inline_edit::check(rt, &p),
         Pattern::Grid(p) => grid::check(rt, &p),
         Pattern::Toaster(p) => toaster::check(rt, &p),
         Pattern::Reorder(p) => reorder::check(rt, &p),
