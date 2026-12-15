@@ -5,10 +5,13 @@ use crate::common;
 
 use std::num::NonZeroUsize;
 
-use common::drive::{FRAME, click, focus, focused, has, listening, plain, read_out, rect, typed};
+use common::drive::{
+    FRAME, SHIFT, click, focus, focused, has, listening, node, plain, read_out, rect, typed,
+};
+use rune::accesskit::Action as Ak;
 use rune::{
-    Cx, El, Env, Key, Runtime, TextEdit, TextStyle, TouchPhase, Tx, WheelEvent, col, el, row,
-    text_input,
+    Cx, El, Env, Key, Runtime, ScrollSnapAlign, ScrollSpec, TextEdit, TextStyle, TouchPhase, Tx,
+    WheelEvent, col, el, row, text_input,
 };
 use rune_ui_behaviors::{Carousel, CarouselState, SlideAlign, lens};
 use ui_behaviors::carousel::Reason;
@@ -39,6 +42,12 @@ struct App {
     share: f32,
     /// The app made the viewport a Tab stop.
     viewport_stop: bool,
+    /// The look gives every slide a snap alignment of its own.
+    look_snaps: bool,
+    /// The page around the carousel is taller than the window and scrolls.
+    page_scrolls: bool,
+    /// The app adds this slide and goes to it when a scroll turns the page.
+    adds: Option<&'static str>,
     caption: TextEdit,
     drawn: bool,
     heard: Vec<(usize, Reason)>,
@@ -55,6 +64,9 @@ impl App {
             align: SlideAlign::Start,
             share: 1.0,
             viewport_stop: false,
+            look_snaps: false,
+            page_scrolls: false,
+            adds: None,
             caption: TextEdit::new("at the lake"),
             drawn: true,
             heard: Vec::new(),
@@ -98,13 +110,26 @@ fn carousel(s: &App) -> Carousel<App, Vec<Photo>> {
                     .focusable(true)
                     .on_press(|_: &mut App, _: &mut Tx| {}),
             };
-            match s.orientation {
+            let slide = match s.orientation {
                 Orientation::Horizontal => col().w_frac(share).h_full(),
                 Orientation::Vertical => col().h_frac(share).w_full(),
-            }
-            .child(content)
+            };
+            let slide = match s.look_snaps {
+                true => slide.scroll_snap_align(ScrollSnapAlign::Start),
+                false => slide,
+            };
+            slide.child(content)
         })
-        .on_page(|s: &mut App, moved, _: &mut Tx| s.heard.push((moved.page, moved.reason)))
+        .on_page(|s: &mut App, moved, tx: &mut Tx| {
+            s.heard.push((moved.page, moved.reason));
+            if moved.reason == Reason::Scroll
+                && let Some(photo) = s.adds.take()
+            {
+                s.photos.push(Photo(photo));
+                let last = s.photos.len() - 1;
+                assert!(carousel(s).go(s, last, tx));
+            }
+        })
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -123,7 +148,14 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(viewport.w_full().h(HEIGHT))
         .child(row().child(parts.previous).child(parts.next))
         .child(parts.indicators);
-    page.child(carousel.root(s, "Photos", s.dir, body))
+    let page = page.child(carousel.root(s, "Photos", s.dir, body));
+    match s.page_scrolls {
+        true => page
+            .key("page")
+            .scroll(ScrollSpec::default())
+            .child(el().w_full().h(800.0).shrink_by(0.0)),
+        false => page,
+    }
 }
 
 fn run(app: App) -> Runtime<App> {
@@ -523,6 +555,156 @@ fn a_centered_slide_shows_its_neighbors_which_no_reader_finds() {
     assert_eq!((x, x + w), (30.0, 270.0));
     press_next(&mut rt);
     rests_on(&mut rt, 2, "C");
+}
+
+/// How far `slide` lies into the viewport, as a share of the room it leaves there.
+fn rests_at(rt: &Runtime<App>, slide: &str) -> f32 {
+    let [x, y, w, h] = rect(rt, "photos/viewport");
+    let [sx, sy, sw, sh] = rect(rt, &format!("photos/slide/{slide}"));
+    match (rt.state.orientation, rt.state.dir) {
+        (Orientation::Vertical, _) => (sy - y) / (h - sh),
+        (_, LayoutDirection::LeftToRight) => (sx - x) / (w - sw),
+        (_, LayoutDirection::RightToLeft) => (x + w - sx - sw) / (w - sw),
+    }
+}
+
+#[test]
+fn a_slide_narrower_than_half_the_viewport_rests_where_the_alignment_says() {
+    let ways = [
+        (Orientation::Horizontal, LayoutDirection::LeftToRight),
+        (Orientation::Horizontal, LayoutDirection::RightToLeft),
+        (Orientation::Vertical, LayoutDirection::LeftToRight),
+    ];
+    for (orientation, dir) in ways {
+        for (align, share) in [
+            (SlideAlign::Start, 0.0),
+            (SlideAlign::Center, 0.5),
+            (SlideAlign::End, 1.0),
+        ] {
+            let seven = App::new(&["A", "B", "C", "D", "E", "F", "G"], 1, Edge::Clamp);
+            let mut rt = run(App {
+                orientation,
+                dir,
+                align,
+                share: 0.4,
+                ..seven.opens_on(3)
+            });
+            let rests = |rt: &mut Runtime<App>, at: usize, slide: &str| {
+                come_to_rest(rt);
+                let what = format!("{slide}, {align:?}, {orientation:?}, {dir:?}");
+                assert_eq!((page(rt), read(rt).as_str()), (at, slide), "{what}");
+                let rests_at = rests_at(rt, slide);
+                assert!((rests_at - share).abs() < 0.01, "{what}: at {rests_at}");
+            };
+            rests(&mut rt, 3, "D");
+            click(&mut rt, "photos/previous");
+            rests(&mut rt, 2, "C");
+            press_next(&mut rt);
+            rests(&mut rt, 3, "D");
+        }
+    }
+}
+
+#[test]
+fn the_app_adds_a_slide_and_goes_to_it_as_it_hears_of_a_page_change() {
+    let mut rt = run(App {
+        adds: Some("F"),
+        ..App::five()
+    });
+    wheel(&mut rt, -60.0, 0.0);
+    rests_on(&mut rt, 5, "F");
+    heard(&mut rt, &[(1, Reason::Scroll)]);
+}
+
+#[test]
+fn a_wheel_that_scrolls_the_page_around_the_slides_leaves_their_glide_alone() {
+    let mut rt = run(App {
+        page_scrolls: true,
+        ..App::five()
+    });
+    press_next(&mut rt);
+    frames(&mut rt, 3);
+    let mostly_down = WheelEvent::new(-1.0, -60.0).precise(true);
+    rt.wheel_event(mostly_down.at(WIDTH / 2.0, HEIGHT / 2.0));
+    rests_on(&mut rt, 1, "B");
+    heard(&mut rt, &[(1, Reason::Next)]);
+    let (_, down) = rt.scroll_offset_f64("page").expect("the page scrolls");
+    assert!(down > 0.0, "the page took the wheel");
+}
+
+#[test]
+fn shift_with_a_mouse_wheel_turns_a_horizontal_carousel_and_no_vertical_one() {
+    for (orientation, end) in [(Orientation::Horizontal, 0), (Orientation::Vertical, 1)] {
+        let mut rt = run(App {
+            orientation,
+            ..App::five()
+        });
+        press_next(&mut rt);
+        heard(&mut rt, &[(1, Reason::Next)]);
+        frames(&mut rt, 3);
+        let back = WheelEvent::new(0.0, 400.0).mods(SHIFT).notch(true);
+        rt.wheel_event(back.at(WIDTH / 2.0, HEIGHT / 2.0));
+        rests_on(&mut rt, end, ["A", "B"][end]);
+        let turned: &[_] = match end {
+            0 => &[(0, Reason::Scroll)],
+            _ => &[],
+        };
+        heard(&mut rt, turned);
+    }
+}
+
+#[test]
+fn a_press_on_an_indicator_focuses_it_and_shows_a_ring_for_a_reader_not_a_mouse() {
+    let mut rt = run(App::five());
+    focus(&mut rt, "photos/next");
+    assert!(rt.accessibility_action("photos/page/2", Ak::Click, None));
+    rests_on(&mut rt, 2, "C");
+    assert_eq!(focused(&rt), "photos/page/2(ring)");
+    click(&mut rt, "photos/page/3");
+    rests_on(&mut rt, 3, "D");
+    assert_eq!(focused(&rt), "photos/page/3");
+    heard(&mut rt, &[(2, Reason::Indicator), (3, Reason::Indicator)]);
+}
+
+#[test]
+fn the_indicator_of_the_page_shown_names_its_first_slide_and_the_others_name_none() {
+    let mut rt = run(App::seven_by_three());
+    let slides = ["A", "D", "G"];
+    for (at, slide) in slides.into_iter().enumerate() {
+        come_to_rest(&mut rt);
+        for page in 0..slides.len() {
+            let named = match page == at {
+                true => serde_json::json!([format!("photos/slide/{slide}")]),
+                false => serde_json::Value::Null,
+            };
+            let indicator = node(&rt, &format!("photos/page/{page}"));
+            assert_eq!(indicator["controls"], named, "page {page} on page {at}");
+        }
+        press_next(&mut rt);
+    }
+}
+
+#[test]
+fn a_look_that_snaps_every_slide_leaves_the_pages_whole() {
+    let mut rt = run(App {
+        look_snaps: true,
+        ..App::seven_by_three()
+    });
+    wheel(&mut rt, -60.0, 0.0);
+    rests_on(&mut rt, 1, "DEF");
+}
+
+#[test]
+fn slides_sorted_into_other_pages_leave_the_reader_the_ones_in_view() {
+    let nine = ["A", "B", "C", "D", "E", "F", "G", "H", "I"];
+    let mut rt = run(App::new(&nine, 3, Edge::Clamp).opens_on(1));
+    rt.update(|s, _| {
+        let first_shown = s.photos.remove(3);
+        s.photos.push(first_shown);
+    });
+    come_to_rest(&mut rt);
+    let at = page(&rt);
+    rests_on(&mut rt, at, ["ABC", "EFG", "HID"][at]);
 }
 
 #[test]

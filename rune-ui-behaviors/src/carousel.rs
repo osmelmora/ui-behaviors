@@ -170,14 +170,19 @@ type OnPage<S, K> = Rc<dyn Fn(&mut S, &Moved<K>, &mut Tx)>;
 /// vertical carousel. Slides of other sizes can leave two pages resting at one offset, so a
 /// press on Next seems to do nothing.
 ///
+/// **Changing the slides.** The app may add, remove and sort them at any time. With several to a
+/// page, sorting can leave the current slide in the middle of a page: Rune then rests on the page
+/// nearest to where the slides were, and the carousel follows. An app that removes the slide focus
+/// is in moves focus itself.
+///
 /// **Keys.** Without modifiers, the arrows along the carousel, Home and End turn the page from
-/// anywhere inside the root, Left and Right swapped right to left, and in a vertical carousel so
-/// do Page Up and Page Down. They are the carousel's even where they turn nothing. A control in a slide that takes a key, such as a text field its
-/// arrows, keeps it. Focus in a slide that leaves goes to the first slide of the new page, with
-/// the ring if it had one. The indicators are one Tab stop, and there the arrows of both axes
-/// turn the page and focus follows. With [`Edge::Wrap`] Next, the arrows and the indicators go
-/// on from the last page to the first, back through the slides between them: there is no endless
-/// loop.
+/// anywhere inside the root, Left and Right swapped right to left. In a vertical carousel so do
+/// Page Up and Page Down. They are the carousel's even where they turn nothing. A control in a
+/// slide that takes a key, such as a text field its arrows, keeps it. Focus in a slide that leaves
+/// goes to the first slide of the new page, with the ring if it had one. The indicators are one
+/// Tab stop, and there the arrows of both axes turn the page and focus follows. A press on an
+/// indicator focuses it too. With [`Edge::Wrap`] Next, the arrows and the indicators go on from
+/// the last page to the first, back through the slides between them: there is no endless loop.
 ///
 /// [`Edge::Wrap`]: ui_behaviors::Edge::Wrap
 ///
@@ -191,7 +196,7 @@ type OnPage<S, K> = Rc<dyn Fn(&mut S, &Moved<K>, &mut Tx)>;
 /// - A slide: key, role, role description, label, focus, Tab index, snap align and snap stop,
 ///   and outside the page inert and hidden.
 /// - A button: key, role, label, focus, `aria_disabled` and `on_press`. An indicator also its
-///   selected state, its place in the set and `on_key`.
+///   selected state, its place in the set, the slide it controls and `on_key`.
 ///
 /// Where this differs from vercel, beyond the model's differences ([`ui_behaviors::carousel`]):
 ///
@@ -201,6 +206,9 @@ type OnPage<S, K> = Rc<dyn Fn(&mut S, &Moved<K>, &mut Tx)>;
 ///   and the indicators are. An app that draws neither makes the viewport one:
 ///   `parts.viewport.focusable(true)`.
 /// - The indicators wrap when the carousel does. vercel's always do.
+/// - The indicator of the page shown names the page's first slide as the one it controls. The
+///   others name none, as Rune names no element a reader can't find. vercel's name every slide of
+///   their page.
 /// - A page change is announced in words the app can set. vercel makes the slides a polite live
 ///   region, so a reader reads the new slide's content.
 /// - With several slides to a page, a page rests against the viewport's start whatever
@@ -215,7 +223,6 @@ pub struct Carousel<S, C: Collection + ?Sized> {
     slide: SlideRender<S, C::Key>,
     button: Option<ButtonRender<S>>,
     indicator: IndicatorRender<S>,
-    align: SlideAlign,
 }
 
 struct Wiring<S, C: Collection + ?Sized> {
@@ -223,6 +230,7 @@ struct Wiring<S, C: Collection + ?Sized> {
     lens: Lens<S, C, CarouselState<C::Key>>,
     words: CarouselWords<S>,
     orientation: Orientation,
+    align: SlideAlign,
     change: Option<OnPage<S, C::Key>>,
 }
 
@@ -233,6 +241,7 @@ impl<S, C: Collection + ?Sized> Clone for Wiring<S, C> {
             lens: self.lens,
             words: self.words,
             orientation: self.orientation,
+            align: self.align,
             change: self.change.clone(),
         }
     }
@@ -253,12 +262,12 @@ where
                 lens,
                 words: CarouselWords::default(),
                 orientation: Orientation::default(),
+                align: SlideAlign::default(),
                 change: None,
             },
             slide: Rc::new(|_, slide| el().w_full().child(text(slide.label.to_string()))),
             button: None,
             indicator: Rc::new(|_, indicator| text((indicator.page + 1).to_string())),
-            align: SlideAlign::default(),
         }
     }
 
@@ -290,7 +299,7 @@ where
     /// Where a page of one slide rests in the viewport. A page of several rests at the start.
     /// Default: [`SlideAlign::Start`].
     pub fn align(mut self, align: SlideAlign) -> Self {
-        self.align = align;
+        self.wiring.align = align;
         self
     }
 
@@ -410,12 +419,12 @@ where
         }
         let per_page = state.model.per_page().get();
         if !index.is_multiple_of(per_page) {
-            return slide;
+            return slide.scroll_snap_align(ScrollSnapAlign::None);
         }
-        let align = match self.align {
-            SlideAlign::Center if per_page == 1 => ScrollSnapAlign::Center,
-            SlideAlign::End if per_page == 1 => ScrollSnapAlign::End,
-            _ => ScrollSnapAlign::Start,
+        let align = match self.wiring.page_align(per_page) {
+            SlideAlign::Start => ScrollSnapAlign::Start,
+            SlideAlign::Center => ScrollSnapAlign::Center,
+            SlideAlign::End => ScrollSnapAlign::End,
         };
         slide
             .scroll_snap_align(align)
@@ -458,6 +467,7 @@ where
         let words = &self.wiring.words;
         let on = state.model.page(slides);
         let count = state.model.page_count(slides);
+        let per_page = state.model.per_page().get();
         let tabs = (0..count).map(|page| {
             let view = IndicatorView {
                 page,
@@ -471,12 +481,16 @@ where
                 .focusable(true)
                 .focus_selected(view.selected)
                 .position_in_set(page + 1, count)
+                .controls(self.wiring.slide_key(&slides.key(page * per_page)))
                 .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
                     key.indicator_key_down(s, ev, dir, tx)
                 })
                 .press_on_return()
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     press.go(s, page, Reason::Indicator, tx);
+                    // Its name says the page, and a reader's press leaves focus where it was.
+                    let ring = tx.focus_visible();
+                    tx.focus(press.indicator_key(page), ring);
                 })
         });
         let (list, along) = match self.wiring.orientation {
@@ -544,6 +558,14 @@ where
         self.keys.part(&format!("page/{page}"))
     }
 
+    /// Where a page rests: [`Carousel::align`] is for a page of one slide.
+    fn page_align(&self, per_page: usize) -> SlideAlign {
+        match per_page {
+            1 => self.align,
+            _ => SlideAlign::Start,
+        }
+    }
+
     fn key(&self, s: &mut S, ev: &KeyEvent, dir: LayoutDirection, tx: &mut Tx) -> bool {
         let Some(press) = keys::press(ev, tx).filter(|press| press.mods == Mods::NONE) else {
             return false;
@@ -604,12 +626,22 @@ where
         self.change(s, tx, |model, slides, now| model.grabbed(slides, now)) || caught_up
     }
 
-    /// Whether a wheel turns the slides rather than what is around them. Shift turns a mouse's
-    /// wheel sideways.
+    /// Whether Rune scrolls the slides by this wheel, and not what is around them. A wheel that is
+    /// mostly sideways goes to a horizontal viewport, and any other to a vertical one by its
+    /// vertical part. Shift turns a mouse's wheel sideways, which macOS does itself, and leaves a
+    /// trackpad there alone.
     fn turned_by(&self, ev: &WheelEvent) -> bool {
+        let turned = ev.mods.shift
+            && !ev.mods.ctrl
+            && ev.dx == 0.0
+            && !(cfg!(target_os = "macos") && ev.precise);
+        let (dx, dy) = match turned {
+            true => (ev.dy, 0.0),
+            false => (ev.dx, ev.dy),
+        };
         match self.orientation {
-            Orientation::Horizontal => ev.dx != 0.0 || ev.mods.shift,
-            Orientation::Vertical => ev.dy != 0.0,
+            Orientation::Horizontal => dx.abs() > dy.abs(),
+            Orientation::Vertical => dy != 0.0,
         }
     }
 
@@ -626,8 +658,11 @@ where
     }
 
     fn deliver(&self, s: &mut S, dir: LayoutDirection, tx: &mut Tx) {
+        let glide = std::mem::take(&mut (self.lens.split)(s).1.glide);
         self.catch_up(s, tx);
-        if std::mem::take(&mut (self.lens.split)(s).1.glide) {
+        // A page the app went to as it heard of this one is the next messenger's: its slides may
+        // not be laid out yet.
+        if glide && !(self.lens.read)(s).1.glide {
             self.scroll(s, dir, Motion::Glide, tx);
         }
     }
@@ -678,31 +713,50 @@ where
 
     /// Scrolls the page the carousel is on to where it rests.
     ///
-    /// The offset is how far the page's first slide lies from the first slide of all. Both scroll
-    /// alike, so the distance is the same at any offset, and it counts from the right edge right
-    /// to left, as Rune's offset does. Rune then rests on the slide that snaps nearest.
+    /// The offset is how far the page's first slide lies from the first slide of all, less the
+    /// part of the viewport the alignment leaves before it. Both slides scroll alike, so the
+    /// distance is the same at any offset, and it counts from the right edge right to left, as
+    /// Rune's offset does. Rune then rests on the slide that snaps nearest.
     fn scroll(&self, s: &mut S, dir: LayoutDirection, motion: Motion, tx: &mut Tx) {
         let (slides, state) = (self.lens.read)(s);
         let Some(page) = state.model.page(slides) else {
             return;
         };
-        let to = slides.key(page * state.model.per_page().get());
+        let per_page = state.model.per_page().get();
+        let before = match self.page_align(per_page) {
+            SlideAlign::Start => 0.0,
+            SlideAlign::Center => 0.5,
+            SlideAlign::End => 1.0,
+        };
+        let orientation = self.orientation;
+        let to = self.slide_key(&slides.key(page * per_page));
         let viewport = self.viewport_key();
-        let first = Rc::new(Cell::new(None));
-        let laid = Rc::clone(&first);
-        tx.read_layout(
-            self.slide_key(&slides.key(0)),
-            move |_: &mut S, rect, _: &mut Tx| laid.set(rect),
-        );
-        tx.read_layout(self.slide_key(&to), move |_: &mut S, rect, tx: &mut Tx| {
-            let (Some(first), Some(to)): (Option<[f32; 4]>, _) = (first.get(), rect) else {
+        let laid: Rc<Cell<[Option<[f32; 4]>; 2]>> = Rc::default();
+        for (i, key) in [viewport.clone(), self.slide_key(&slides.key(0))]
+            .into_iter()
+            .enumerate()
+        {
+            let laid = Rc::clone(&laid);
+            tx.read_layout(key, move |_: &mut S, rect, _: &mut Tx| {
+                let mut rects = laid.get();
+                rects[i] = rect;
+                laid.set(rects);
+            });
+        }
+        tx.read_layout(to, move |_: &mut S, rect, tx: &mut Tx| {
+            let ([Some(view), Some(first)], Some(to)) = (laid.get(), rect) else {
                 return;
             };
-            let x = match dir {
-                LayoutDirection::LeftToRight => to[0] - first[0],
-                LayoutDirection::RightToLeft => first[0] + first[2] - to[0] - to[2],
+            let (x, y) = match (orientation, dir) {
+                (Orientation::Vertical, _) => (0.0, to[1] - first[1] - before * (view[3] - to[3])),
+                (_, LayoutDirection::LeftToRight) => {
+                    (to[0] - first[0] - before * (view[2] - to[2]), 0.0)
+                }
+                (_, LayoutDirection::RightToLeft) => (
+                    first[0] + first[2] - to[0] - to[2] - before * (view[2] - to[2]),
+                    0.0,
+                ),
             };
-            let y = to[1] - first[1];
             match motion {
                 Motion::Glide => tx.scroll_to(viewport, x, y),
                 Motion::Instant => tx.scroll_to_instant(viewport, x, y),
