@@ -102,6 +102,7 @@ pub mod splitter;
 pub mod stick_to_bottom;
 pub mod tabs;
 pub mod time;
+pub mod time_axis;
 pub mod toast;
 mod token;
 pub mod toolbar;
