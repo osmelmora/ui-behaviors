@@ -500,7 +500,7 @@ fn code_in(text: &[char], charset: Charset) -> Option<Vec<char>> {
 }
 
 /// The ASCII form of a full-width form, and a space for the ideographic space.
-fn narrow(c: char) -> char {
+pub(crate) fn narrow(c: char) -> char {
     match c {
         '\u{FF01}'..='\u{FF5E}' => char::from_u32(u32::from(c) - 0xFEE0).unwrap_or(c),
         '\u{3000}' => ' ',

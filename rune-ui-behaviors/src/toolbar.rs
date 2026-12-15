@@ -56,6 +56,67 @@ type OnPress<S, K> = Rc<dyn Fn(&mut S, K, &mut Tx)>;
 /// handler around the toolbar. Enter and Space on an enabled item reach it too, before the item
 /// presses, as a page's keydown listener sees a key before a button's click. A handler that
 /// consumes one stops the press.
+///
+/// # A group of toggles
+///
+/// Toggles are items like any other. The app keeps the pressed ones in a
+/// [`Selection`](ui_behaviors::Selection), flips one from [`Toolbar::on_press`], and calls
+/// `.checked(on)` on each look, which makes the item read as pressed or not. An arrow moves focus
+/// and presses nothing. With `Selection::single` one toggle at most is pressed, and a second
+/// press on it clears it. With `Selection::multi` any number are.
+///
+/// Read the state with `stored_contains`, so that a pressed toggle still reads as pressed once it
+/// is disabled. `Selection::set` skips a disabled item, so set one that starts pressed and
+/// disabled before you disable it. The group reads as a `toolbar`. An app that needs a `group` can
+/// use `Segmented::as_toggle` from Rune's `rune-headless` crate.
+///
+/// ```
+/// use rune_ui_behaviors::rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, text};
+/// use rune_ui_behaviors::ui_behaviors::{self, Item, LayoutDirection, Selection};
+/// use rune_ui_behaviors::{Toolbar, lens};
+///
+/// struct Style(&'static str);
+///
+/// impl Item for Style {
+///     type Key = &'static str;
+///     fn key(&self) -> &'static str {
+///         self.0
+///     }
+///     fn label(&self) -> &str {
+///         self.0
+///     }
+/// }
+///
+/// struct App {
+///     styles: Vec<Style>,
+///     bar: ui_behaviors::Toolbar<&'static str>,
+///     on: Selection<&'static str>,
+/// }
+///
+/// fn view(s: &App, cx: &mut Cx<App>) -> El {
+///     Toolbar::new("style", lens!(App => styles, bar))
+///         .row(|s: &App, row| {
+///             text(row.label.to_string()).checked(s.on.stored_contains(row.key))
+///         })
+///         .on_press(|s: &mut App, style, _: &mut Tx| {
+///             s.on.toggle(&s.styles, &style);
+///         })
+///         .view(s, cx, "Text style", LayoutDirection::LeftToRight)
+/// }
+///
+/// let app = App {
+///     styles: vec![Style("Bold"), Style("Italic")],
+///     bar: ui_behaviors::Toolbar::new(),
+///     on: Selection::multi(false),
+/// };
+/// let mut rt = Runtime::new(app, view, (480.0, 320.0), Env::default());
+/// rt.frame(0.0);
+/// for key in [Key::Tab, Key::Right, Key::Enter] {
+///     rt.key(KeyEvent { key, mods: Mods::default() });
+///     rt.frame(1.0 / 60.0);
+/// }
+/// assert_eq!(rt.state.on.selected_keys(&rt.state.styles), ["Italic"]);
+/// ```
 pub struct Toolbar<S, C: Collection + ?Sized> {
     wiring: Wiring<S, C>,
     render: RowRender<S, C::Key>,
