@@ -120,6 +120,7 @@ type Callback<S> = Rc<dyn Fn(&mut S, &str, &mut Tx)>;
 pub struct OtpInput<S> {
     wiring: Wiring<S>,
     name: String,
+    field: Decorate<S>,
     slot: RenderSlot<S>,
     slots: Decorate<S>,
 }
@@ -154,6 +155,7 @@ impl<S: 'static> OtpInput<S> {
                 complete: None,
             },
             name: "Verification code".to_owned(),
+            field: Rc::new(|_, field| field),
             slot: Rc::new(|_, _| rune::el()),
             slots: Rc::new(|_, slots| slots),
         }
@@ -169,6 +171,14 @@ impl<S: 'static> OtpInput<S> {
     /// The kit's row of slots, which lays out the slots it is handed, such as with a gap.
     pub fn slots(mut self, decorate: impl Fn(&S, El) -> El + 'static) -> Self {
         self.slots = Rc::new(decorate);
+        self
+    }
+
+    /// The app's words and states for the invisible text field, such as a
+    /// [`Field::control`](crate::Field::control). The adapter builds that input and adds its key,
+    /// name, look, states and handlers afterwards.
+    pub fn field(mut self, decorate: impl Fn(&S, El) -> El + 'static) -> Self {
+        self.field = Rc::new(decorate);
         self
     }
 
@@ -226,8 +236,7 @@ impl<S: 'static> OtpInput<S> {
             wiring.clone(),
             wiring.clone(),
         );
-        let field = text_input(&state.editor, FIELD_TEXT)
-            .single_line()
+        let field = (self.field)(s, text_input(&state.editor, FIELD_TEXT).single_line())
             .key(keys.owner())
             .label(self.name.clone())
             .color(Color::TRANSPARENT)
