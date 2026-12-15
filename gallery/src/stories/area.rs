@@ -14,7 +14,7 @@ use crate::staged;
 use crate::story::{Def, Slot, Variant};
 
 const SCOPE: &str = "pad";
-const SIZE: (f32, f32) = (240.0, 160.0);
+pub(super) const SIZE: (f32, f32) = (240.0, 160.0);
 const THUMB: f32 = 16.0;
 
 struct Config {
@@ -90,7 +90,7 @@ fn color_words(x: f64, y: f64) -> String {
     format!("{x}% saturation, {y}% brightness")
 }
 
-fn reason(reason: Reason) -> &'static str {
+pub(super) fn reason(reason: Reason) -> &'static str {
     match reason {
         Reason::TrackPress => "track-press",
         Reason::Drag => "drag",
@@ -99,7 +99,7 @@ fn reason(reason: Reason) -> &'static str {
     }
 }
 
-fn written(p: Point) -> String {
+pub(super) fn written(p: Point) -> String {
     format!("{}, {}", p.x, p.y)
 }
 
@@ -158,23 +158,27 @@ fn surface(p: Pal, s: &AreaStory) -> El {
             .child(line(fx * w, 0.0, 1.0, h))
             .child(line(0.0, (1.0 - fy) * h, w, 1.0));
     }
-    let clear = |c: Color| Color { a: 0.0, ..c };
-    pad.fill(shade(1.0, 1.0))
-        .child(
-            el().absolute(0.0, 0.0)
-                .size(w, h)
-                .radius(look::RADIUS)
-                .linear_gradient(FRAC_PI_2, [(0.0, Color::WHITE), (1.0, clear(Color::WHITE))]),
-        )
-        .child(
-            el().absolute(0.0, 0.0)
-                .size(w, h)
-                .radius(look::RADIUS)
-                .gradient(clear(Color::BLACK), Color::BLACK),
-        )
+    tints_and_shades(shade(1.0, 1.0))
 }
 
-fn readout(p: Pal, key: &'static str, caption: &str, value: String, width: f32) -> El {
+/// Every saturation of `pure`, left to right, and every brightness, bottom to top.
+pub(super) fn tints_and_shades(pure: Color) -> El {
+    let (w, h) = SIZE;
+    let layer = || {
+        el().absolute(0.0, 0.0)
+            .size(w, h)
+            .radius(look::RADIUS)
+            .a11y_hidden()
+    };
+    let white = [(0.0, Color::WHITE), (1.0, Color::WHITE.alpha(0.0))];
+    el().size(w, h)
+        .radius(look::RADIUS)
+        .fill(pure)
+        .child(layer().linear_gradient(FRAC_PI_2, white))
+        .child(layer().gradient(Color::BLACK.alpha(0.0), Color::BLACK))
+}
+
+pub(super) fn readout(p: Pal, key: &'static str, caption: &str, value: String, width: f32) -> El {
     row()
         .gap(4.0)
         .center_y()
