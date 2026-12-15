@@ -2,7 +2,7 @@ use rune::{Key, Runtime};
 use serde_json::Value;
 
 use super::overlay::{PLAIN, PatternRun};
-use super::{PatternError, PatternReport, all, states};
+use super::{PatternError, PatternReport, all, new_words, said, states};
 
 const STATUS: &str = "status";
 const LIVE: &str = "live-polite";
@@ -19,20 +19,25 @@ const GLIDE_SECONDS: f64 = 1.0;
 /// submits nothing.
 ///
 /// A mistake shows from the start when it says [`at_once`](ExpectedMistake::at_once), else from
-/// the first refused submit. A refused submit shows every field's error, puts focus, with its
-/// ring, on the first field in error, and announces none of them, since focus reads the first.
+/// the first refused submit. One that shows from the start is announced politely. A refused submit
+/// shows every field's error, puts focus, with its ring, on the first field in error, and announces
+/// none of them, since focus reads the first. Where focus lands inside a group, which the focused
+/// control doesn't read, the submit announces that group's error and nothing else.
 /// A fixed value takes its field's error away and no other's. A mistake made after that
 /// shows as it is made and is announced politely. The form takes a submit once no field is in
 /// error.
 ///
 /// After every step it reads each control's role, name, description, required and invalid, and
 /// each error's role, name and place in the tree.
+///
+/// Describe controls that aren't invalid by themselves at the start, as a number input past its
+/// range is: the check reads invalid as the field's error showing.
 #[derive(Clone, Debug)]
 pub struct FieldPattern {
     /// Every field of the form, in reading order. At least one starts with a
     /// [`mistake`](ExpectedField::mistake).
     pub fields: Vec<ExpectedField>,
-    /// What submits the form when pressed.
+    /// What submits the form when pressed, a control that takes focus.
     pub submit_key: String,
     /// Named by how many submits the form took, which a refused one isn't.
     pub accepted_key: String,
@@ -56,7 +61,8 @@ pub struct ExpectedField {
     pub label_key: Option<String>,
     /// The error, in the tree only while it shows.
     pub error_key: String,
-    /// Where focus on the control lands: `control_key`, or the first control inside a group.
+    /// Where focus on the control lands: `control_key`, or for a group, such as a radio group, the
+    /// first control inside it. A refused submit must then announce the error.
     pub focus_key: String,
     /// What is wrong with the field at the start, `None` for a field that starts right.
     pub mistake: Option<ExpectedMistake>,
@@ -103,6 +109,13 @@ pub(super) fn check<S: 'static>(
         accepted,
     };
     c.fields("start", &tree)?;
+    for field in p
+        .fields
+        .iter()
+        .filter(|f| f.mistake.as_ref().is_some_and(|m| m.at_once))
+    {
+        c.is_announced("start", &tree, &field.error_key, true)?;
+    }
     c.labels()?;
     c.refused_submits()?;
     c.accepted += 1;
@@ -196,9 +209,16 @@ impl<S: 'static> Check<'_, '_, S> {
         )
     }
 
-    fn is_live(&mut self, step: &str, tree: &Value, key: &str) -> Result<bool, PatternError> {
-        let error = self.run.keyed(step, tree, key)?;
-        Ok(states(error).contains(&LIVE))
+    fn is_announced(
+        &mut self,
+        step: &str,
+        tree: &Value,
+        key: &str,
+        expected: bool,
+    ) -> Result<(), PatternError> {
+        let live = states(self.run.keyed(step, tree, key)?).contains(&LIVE);
+        self.run
+            .check(&format!("{step}: {key} is announced"), expected, live)
     }
 
     fn labels(&mut self) -> Result<(), PatternError> {
@@ -229,14 +249,20 @@ impl<S: 'static> Check<'_, '_, S> {
             for (shown, field) in self.shown.iter_mut().zip(fields).skip(index) {
                 *shown = field.mistake.as_ref().map(|m| m.words.clone());
             }
+            // From the field itself, focus wouldn't move and the submit would have to announce.
+            let tree = self.run.focus(&step, &self.p.submit_key)?;
+            let before = said(&tree);
             let tree = self.run.click(&step, &self.p.submit_key)?;
             self.fields(&step, &tree)?;
             self.run.focused(&step, &field.focus_key, true)?;
+            let is_group = field.focus_key != field.control_key;
+            self.run.check(
+                &format!("{step}: what the submit announces"),
+                is_group.then(|| mistake.words.clone()),
+                new_words(said(&tree), &before),
+            )?;
             for wrong in fields.iter().skip(index).filter(|f| f.mistake.is_some()) {
-                let key = &wrong.error_key;
-                let live = self.is_live(&step, &tree, key)?;
-                self.run
-                    .check(&format!("{step}: {key} is announced"), false, live)?;
+                self.is_announced(&step, &tree, &wrong.error_key, false)?;
             }
 
             self.keys(&format!("{name} put right"), index, &mistake.fix, None)?;
@@ -245,9 +271,7 @@ impl<S: 'static> Check<'_, '_, S> {
             };
             let step = format!("a later mistake in {name}");
             let tree = self.keys(&step, index, &later.keys, Some(&later.words))?;
-            let live = self.is_live(&step, &tree, &field.error_key)?;
-            self.run
-                .check(&format!("{step}: its error is announced"), true, live)?;
+            self.is_announced(&step, &tree, &field.error_key, true)?;
             self.keys(&format!("{name} put right again"), index, &later.fix, None)?;
         }
         Ok(())

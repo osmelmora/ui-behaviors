@@ -589,11 +589,12 @@ pub enum Pattern {
     /// A form's fields, by vercel's field: each control named, with a description that ends in
     /// its hint and then its error, required where its field is, and invalid only while its
     /// error shows. An error waits for a refused submit unless the app shows it at once. A
-    /// refused submit shows every error, announces none, and focuses the first field in error
-    /// with the ring; a value put right takes its own error away; a later mistake is announced
-    /// politely; the form takes a submit once every field is right. A press on a label focuses
-    /// its control without the ring. After every step it reads every control, every error and
-    /// the count of submits the form took.
+    /// refused submit shows every error, focuses the first field in error with the ring, and
+    /// announces nothing, or that field's error when focus lands inside a group; a value put
+    /// right takes its own error away; a later mistake is announced politely; the form takes a
+    /// submit once every field is right. A press on a label focuses its control without the
+    /// ring. After every step it reads every control, every error and the count of submits the
+    /// form took.
     Field(Box<FieldPattern>),
 }
 

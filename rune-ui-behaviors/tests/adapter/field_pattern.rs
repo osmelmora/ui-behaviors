@@ -7,7 +7,7 @@ use rune_ui_behaviors::testing::{
 };
 use rune_ui_behaviors::{Field, Form, RadioGroup, lens};
 use ui_behaviors::LayoutDirection;
-use ui_behaviors::form::Problem;
+use ui_behaviors::form::{Problem, Submit};
 
 use crate::common::Fruit;
 
@@ -29,10 +29,16 @@ enum NegativeControl {
     InvalidForgotten,
     /// `submit` is given the fields last to first.
     ReadingOrderLost,
-    /// Errors are never live.
+    /// The email's error is never live.
     LaterErrorSilent,
+    /// The note's error, there from the start, is never live.
+    AtOnceErrorSilent,
     /// Errors are always live.
     SubmitLoud,
+    /// The app announces the email's error on a submit that also moves focus to it.
+    SubmitAnnounces,
+    /// The app moves focus itself, so nothing reads the error of the radio group it lands in.
+    GroupErrorSilent,
     /// The email's error stays drawn after the value is right.
     ErrorStays,
     /// The app draws the email's error itself, with no name, so it reads out its icon too.
@@ -100,10 +106,40 @@ fn submit(s: &mut App, tx: &mut Tx) {
     if s.broken == Some(NegativeControl::ReadingOrderLost) {
         fields.reverse();
     }
-    let accepted = form().submit(s, &fields, tx);
+    let accepted = match s.broken {
+        Some(NegativeControl::GroupErrorSilent) => submit_by_hand(s, tx),
+        _ => form().submit(s, &fields, tx),
+    };
+    if s.broken == Some(NegativeControl::SubmitAnnounces)
+        && let Some(words) = form_error(s)
+    {
+        tx.announce(words, LiveRegion::Polite);
+    }
     s.last_error = form_error(s);
     if accepted || s.broken == Some(NegativeControl::RefusalIgnored) {
         s.accepted += 1;
+    }
+}
+
+fn submit_by_hand(s: &mut App, tx: &mut Tx) -> bool {
+    let wrong = |is_wrong: bool, words: &str| is_wrong.then(|| Problem::OnSubmit(words.into()));
+    let problems = [
+        ("email", wrong(s.email.text.is_empty(), "Enter your email")),
+        ("note", wrong(s.note.text.len() > 3, "Too long")),
+        (
+            "speed",
+            wrong(s.speed.checked().is_none(), "Choose a speed"),
+        ),
+    ];
+    match s
+        .form
+        .submit(problems.iter().map(|(k, p)| (*k, p.as_ref())))
+    {
+        Submit::Accepted => true,
+        Submit::Refused { focus } => {
+            tx.focus(focus, true);
+            false
+        }
     }
 }
 
@@ -137,7 +173,12 @@ fn error(s: &App, field: &Field<App>) -> Option<El> {
     let look = |words: &str| row().child(text("!")).child(text(words.to_owned()));
     let drawn = field.error(s, look);
     match s.broken {
-        Some(NegativeControl::LaterErrorSilent) => drawn.map(|e| e.live_region(LiveRegion::Off)),
+        Some(NegativeControl::LaterErrorSilent) if field.name() == "Email" => {
+            drawn.map(|e| e.live_region(LiveRegion::Off))
+        }
+        Some(NegativeControl::AtOnceErrorSilent) if field.name() == "Note" => {
+            drawn.map(|e| e.live_region(LiveRegion::Off))
+        }
         Some(NegativeControl::SubmitLoud) => drawn.map(|e| e.live_region(LiveRegion::Polite)),
         _ => drawn,
     }
@@ -374,7 +415,31 @@ fn focus_on_the_last_field_in_error_fails() {
 fn a_later_error_nobody_announces_fails() {
     fails_at(
         NegativeControl::LaterErrorSilent,
-        "a later mistake in Email: its error is announced",
+        "a later mistake in Email: email/field-error is announced",
+    );
+}
+
+#[test]
+fn an_error_there_from_the_start_that_nobody_announces_fails() {
+    fails_at(
+        NegativeControl::AtOnceErrorSilent,
+        "start: note/field-error is announced",
+    );
+}
+
+#[test]
+fn an_error_the_app_announces_over_the_focus_move_fails() {
+    fails_at(
+        NegativeControl::SubmitAnnounces,
+        "a submit with Email the first in error: what the submit announces",
+    );
+}
+
+#[test]
+fn a_group_whose_error_nothing_reads_fails() {
+    fails_at(
+        NegativeControl::GroupErrorSilent,
+        "a submit with Delivery the first in error: what the submit announces",
     );
 }
 
