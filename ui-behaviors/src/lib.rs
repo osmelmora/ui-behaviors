@@ -58,6 +58,7 @@ pub mod area;
 pub mod async_options;
 pub mod calendar;
 mod collection;
+pub mod color;
 pub mod combobox;
 pub mod command;
 mod cursor;
