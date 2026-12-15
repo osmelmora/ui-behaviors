@@ -268,6 +268,10 @@ where
     /// How many window points one unit of a box takes, like a canvas's zoom, read at each
     /// pointer move. A drag divides the pointer's travel by it, so the edge keeps up with the
     /// pointer on an area the app draws scaled. Default: 1.
+    ///
+    /// On the plane of a [`Viewport`](crate::Viewport), pass its zoom:
+    /// `.scale(|s| s.view.zoom())`. Travel is measured in window points, so a wheel that pans the
+    /// canvas during a drag leaves the edge behind the pointer by what it panned.
     pub fn scale(mut self, scale: impl Fn(&S) -> f64 + 'static) -> Self {
         self.wiring.scale = Some(Rc::new(scale));
         self
