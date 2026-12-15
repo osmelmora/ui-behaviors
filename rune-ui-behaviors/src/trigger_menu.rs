@@ -768,6 +768,7 @@ where
             machine, editor, ..
         } = (self.lens.split)(s).1;
         let highlighted = machine.highlighted().cloned();
+        let hovered = matches!(input, Input::Hover(_));
         let (start, end) = editor.range();
         let field = Field {
             text: &editor.text,
@@ -779,7 +780,7 @@ where
         let machine = &(self.lens.read)(s).1.machine;
         if let Some(key) = machine
             .highlighted()
-            .filter(|&key| highlighted.as_ref() != Some(key))
+            .filter(|&key| !hovered && highlighted.as_ref() != Some(key))
         {
             tx.scroll_into_view_in(self.keys.popup(), self.keys.row(key));
         }
