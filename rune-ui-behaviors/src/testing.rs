@@ -581,9 +581,10 @@ pub enum Pattern {
     /// the field and returns to the trigger; a range's first pick fills the start field only. A
     /// date typed in the app's format commits on Enter and on blur; a lone start changes
     /// nothing; an end before its start, unreadable text and a date that can't be picked keep
-    /// their text and read invalid; a press on that date picks nothing. Clear empties the value
-    /// and focuses the field. After every step: each field's role, name, value, description and
-    /// invalid state, the trigger's name from the value's dates, and the change callbacks.
+    /// their text and read invalid, as a value holding that date does; a press on that date picks
+    /// nothing. Clear empties the value and focuses the field. After every step: each field's role,
+    /// name, value, description and invalid state, the trigger's name from the value's dates, and
+    /// the change callbacks.
     DatePicker(Box<DatePickerPattern>),
 }
 

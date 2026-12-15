@@ -267,9 +267,22 @@ impl DatePicker {
         self.fresh() && self.invalid[usize::from(end)]
     }
 
-    /// Either field is [`invalid`](Self::invalid).
+    /// Either field is [`invalid`](Self::invalid). It doesn't count a value that can't be picked
+    /// ([`DatePicker::holds_blocked`]).
     pub fn any_invalid(&self) -> bool {
         self.invalid(false) || self.invalid(true)
+    }
+
+    /// The start (`end` false) or the end of the calendar's value can't be picked: it is out of
+    /// bounds or unavailable, as a value the app sets can be. The field reads invalid for it, as
+    /// in vercel. A range's first day waiting for its end isn't the value yet, so it never counts.
+    pub fn holds_blocked(&self, end: bool, days: &Days<'_>) -> bool {
+        let held = match self.calendar.value() {
+            Value::Single(d) => d.filter(|_| !end),
+            Value::Range(range) => range.map(|(start, finish)| if end { finish } else { start }),
+            Value::Multiple(_) => None,
+        };
+        held.is_some_and(|d| self.blocked(d, days))
     }
 
     /// The user changed the start field's (`end` false) or the end field's text. Text typed over

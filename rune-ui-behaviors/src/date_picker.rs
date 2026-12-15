@@ -138,15 +138,15 @@ type RenderTrigger<S> = Rc<dyn for<'a> Fn(&S, &TriggerView<'a>) -> El>;
 /// sets the value. See [`ui_behaviors::date_picker`] for the behavior it binds.
 ///
 /// **The fields.** Each is a text field named by [`DatePickerWords`], described by the hint, and
-/// read invalid while its committed text isn't a date that can be picked. Typing changes only
-/// its text. Enter or focus leaving it commits the text through [`DatePicker::parse`], and
-/// Enter goes on to the app, as a form's default button hears it. Alt+Down opens the popup. The
-/// field sits inside [`Layer::field`], so Escape works as in any field of its level. Its
-/// element key is `scope/input`, and the end's `scope/end-input`. A field takes the text it
-/// shows as it gains focus, and a value the picker changes reaches it at once. A format the app
-/// changes on its own, as with [`DatePicker::numeric`] or [`DatePicker::format`], shows at once
-/// but a focused field goes on editing the text it took: change the format while no field has
-/// focus.
+/// read invalid while its committed text isn't a date that can be picked, or while the value's
+/// own date for it can't be picked, as one the app sets can be. Typing changes only its text.
+/// Enter or focus leaving it commits the text through [`DatePicker::parse`], and Enter goes on to
+/// the app, as a form's default button hears it. Alt+Down opens the popup. The field sits inside
+/// [`Layer::field`], so Escape works as in any field of its level. Its element key is
+/// `scope/input`, and the end's `scope/end-input`. A field takes the text it shows as it gains
+/// focus, and a value the picker changes reaches it at once. A format the app changes on its own,
+/// as with [`DatePicker::numeric`] or [`DatePicker::format`], shows at once but a focused field
+/// goes on editing the text it took: change the format while no field has focus.
 ///
 /// **The trigger** is a button named by the value, as in "Choose date, Friday, October 16,
 /// 2026", keyed `scope`. It opens a `dialog` named "Choose date", whose focus goes to the
@@ -538,7 +538,9 @@ impl<S: 'static> DatePicker<S> {
             .key(wiring.input_key(end))
             .label(name)
             .description(wiring.hint(s))
-            .invalid(model.invalid(end))
+            .invalid(
+                model.invalid(end) || wiring.with_days(s, |days| model.holds_blocked(end, days)),
+            )
             .disabled(calendar.disabled())
             .read_only(calendar.read_only())
             .on_edit(move |s: &mut S| &mut (lens.split)(s).1.editors[usize::from(end)])

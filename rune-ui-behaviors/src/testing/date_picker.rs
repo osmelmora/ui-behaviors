@@ -38,6 +38,8 @@ const TEXT_INPUT: &str = "text-input";
 /// - A date typed in the fixture's format commits on Enter and as focus leaves the field.
 ///   In range mode a lone start changes nothing, and an end before the start reads invalid.
 /// - Text that reads as no date, and the refused date typed, keep their text and read invalid.
+///   A value that holds the refused date reads invalid too, in the field of that end, even while
+///   a new range waits for its end.
 /// - A press on the refused date picks nothing and keeps the dialog open. A press on today
 ///   picks it as Enter does, focus back on the trigger without the ring; in range mode a press
 ///   on the next day ends the range.
@@ -65,7 +67,8 @@ pub struct DatePickerPattern {
     pub hint: String,
     /// Today's date, which the calendar shows at the start.
     pub today: CalendarDate,
-    /// The value at the start: none or one date, or none or a range's start and end.
+    /// The value at the start: none or one date, or none or a range's start and end. It can hold
+    /// the refused date, whose field then reads invalid until the value leaves it.
     pub value: Vec<CalendarDate>,
     /// A date in today's month that can't be typed or picked: unavailable, or past min or max.
     pub refused: CalendarDate,
@@ -108,7 +111,7 @@ struct Check<'a, 'p, S: 'static> {
     value: Vec<CalendarDate>,
     /// What each field shows.
     texts: Vec<String>,
-    /// Each field reads invalid.
+    /// Each field's text was committed and is no date that can be picked.
     invalid: Vec<bool>,
     changes: u64,
 }
@@ -174,9 +177,17 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
         }
     }
 
-    /// The date the calendar's Tab stop holds as it opens: the value's first, else today.
+    /// The date the calendar's Tab stop holds as it opens: the value's first that can be picked,
+    /// else today.
     fn stop(&self) -> CalendarDate {
-        self.value.first().copied().unwrap_or(self.p.today)
+        let mut held = self.value.iter();
+        let pickable = held.find(|&&date| date != self.p.refused);
+        pickable.copied().unwrap_or(self.p.today)
+    }
+
+    /// The value's own date for the field `i` can't be picked.
+    fn holds_refused(&self, i: usize) -> bool {
+        self.value.get(i) == Some(&self.p.refused)
     }
 
     fn expect(&mut self, step: &str) -> Step<Value> {
@@ -198,7 +209,7 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
                     p.field_names[i].as_str(),
                     self.texts[i].as_str(),
                     p.hint.as_str(),
-                    self.invalid[i],
+                    self.invalid[i] || self.holds_refused(i),
                 ),
                 read,
             )?;
