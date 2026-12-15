@@ -34,6 +34,7 @@ mod transfer;
 mod tree;
 mod tree_reorder;
 mod trigger_menu;
+mod viewport;
 
 use crate::story::Entry;
 
@@ -78,6 +79,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &area::DEF,
         &lasso::DEF,
         &spans::DEF,
+        &viewport::DEF,
         &accordion::ACCORDION,
         &accordion::COLLAPSIBLE,
     ]
