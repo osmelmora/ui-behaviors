@@ -65,9 +65,10 @@ type OnPress<S, K> = Rc<dyn Fn(&mut S, K, &mut Tx)>;
 /// and presses nothing. With `Selection::single` one toggle at most is pressed, and a second
 /// press on it clears it. With `Selection::multi` any number are.
 ///
-/// Read the state with `stored_contains`, so that a disabled toggle still reads as pressed. The
-/// group reads as a `toolbar`. An app that needs a `group` can use `Segmented::as_toggle` from
-/// Rune's `rune-headless` crate.
+/// Read the state with `stored_contains`, so that a pressed toggle still reads as pressed once it
+/// is disabled. `Selection::set` skips a disabled item, so set one that starts pressed and
+/// disabled before you disable it. The group reads as a `toolbar`. An app that needs a `group` can
+/// use `Segmented::as_toggle` from Rune's `rune-headless` crate.
 ///
 /// ```
 /// use rune_ui_behaviors::rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, text};

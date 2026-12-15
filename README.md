@@ -76,7 +76,7 @@ revision as `rune`.
 | One toggle or a switch | `rune_headless::Toggle` or `Switch`. Enter flips a switch, so call `.press_on_return(false)` on it if Enter should submit your form instead, as on the web. |
 | A group of toggles | `Toolbar`, above. Call `.checked(on)` on the look you return from `.row(..)`, as the example in its docs does. |
 | A wheel that scrolls to a value | `WheelPicker`, `DateWheel` or `TimeWheel` from `rune-kit`. To choose from a list without a wheel, use `Select` or a listbox. |
-| A row that swipes to show its actions | `SwipeRow` from `rune-kit`. Only touch swipes it, so mount its `swipe_context_menu` for the mouse and the keyboard. Or `rune_headless::swipe_row` for the gesture's state alone, which you feed from the row's `on_drag`. It has no keys, so put the same actions in a `ContextMenu` on the row. |
+| A row that swipes to show its actions | `SwipeRow` from `rune-kit`. Only touch swipes it, so mount its `swipe_context_menu` for the mouse and the keyboard. The menu's keys need focus in the row, so call `.focusable(true)` on a row with nothing to focus. Or `rune_headless::swipe_row` for the gesture's state alone, which you feed from the row's `on_drag`. It has no keys, so put the same actions in a `ContextMenu` on the row. |
 
 ## Status
 
