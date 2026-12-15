@@ -73,6 +73,12 @@
 //! - [`Lasso`]: a surface where a pointer draws a rectangle that selects the items it touches.
 //! - [`Spans`]: ranges on tracks that a pointer drag draws, moves and resizes, and the arrows move.
 //!
+//! # A color picker
+//!
+//! There is no color picker widget. An app builds one from [`Area`], [`Slider`] and
+//! [`NumberInput`] over [`ui_behaviors::ColorPicker`], with Rune's own text field and radios.
+//! [`ui_behaviors::color_picker`] says which part takes what, and how to keep them on one color.
+//!
 //! # Group headers and separators
 //!
 //! A row whose [`Collection::row_kind`](ui_behaviors::Collection::row_kind) is a group header
