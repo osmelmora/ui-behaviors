@@ -122,14 +122,15 @@ impl<'a, 'p, S: 'static> CarouselCheck<'a, 'p, S> {
             rests_at: 0.0,
             heard,
         };
-        c.rests_at = c.first_slide_starts_at("start", &tree)?;
+        let root = c.run.keyed("start", &tree, &p.root_key)?;
+        c.rests_at = c.first_slide_starts_at("start", root)?;
         c.expect("start", &tree, None)?;
         Ok(c)
     }
 
-    fn first_slide_starts_at(&mut self, step: &str, tree: &Value) -> Result<f32, PatternError> {
+    fn first_slide_starts_at(&mut self, step: &str, root: &Value) -> Result<f32, PatternError> {
         let name = self.p.shown(self.page)[0];
-        let found = all(tree, |n| n["role"] == GROUP && n["name"] == name);
+        let found = all(root, |n| n["role"] == GROUP && n["name"] == name);
         self.run
             .check(&format!("{step}: a slide named {name}"), 1, found.len())?;
         let [x, y, w, _] = bounds(found[0]);
@@ -149,8 +150,10 @@ impl<'a, 'p, S: 'static> CarouselCheck<'a, 'p, S> {
             [REGION, &p.name, &p.description].map(str::to_owned),
             ["role", "name", "roleDescription"].map(|field| text(root, field)),
         )?;
+        // A slide by its name or by what it is described as, so one nobody expected shows too.
         let slides: Vec<(String, String)> = all(root, |n| {
-            n["role"] == GROUP && p.slides.iter().any(|slide| n["name"] == slide.as_str())
+            let named = p.slides.iter().any(|slide| n["name"] == slide.as_str());
+            n["role"] == GROUP && (named || n["roleDescription"] == p.slide_description.as_str())
         })
         .into_iter()
         .map(|n| (text(n, "name"), text(n, "roleDescription")))
@@ -163,7 +166,7 @@ impl<'a, 'p, S: 'static> CarouselCheck<'a, 'p, S> {
             shown,
             slides,
         )?;
-        let starts_at = self.first_slide_starts_at(step, tree)?;
+        let starts_at = self.first_slide_starts_at(step, root)?;
         self.run.check(
             &format!(
                 "{step}: the page rests where the first did, at {}",

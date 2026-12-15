@@ -52,6 +52,8 @@ enum Broken {
     IndicatorMissing,
     /// The slide after the page shown is left for a reader to find.
     HiddenSlideRead,
+    /// A slide is left for a reader to find under a name the app never gave one.
+    StrangeSlideRead,
     /// The slides are described as nothing.
     SlideUndescribed,
     /// The region is described as nothing.
@@ -79,6 +81,8 @@ enum Broken {
 struct App {
     config: Config,
     broken: Option<Broken>,
+    /// The page has a group outside the carousel named like its first slide.
+    namesake: bool,
     photos: Vec<Photo>,
     carousel: CarouselState<&'static str>,
 }
@@ -152,6 +156,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         };
         el().role("group").role_description("slide").label(name)
     });
+    let strange = (s.broken == Some(Broken::StrangeSlideRead))
+        .then(|| el().role("group").role_description("slide").label("Stale"));
     let indicators = match s.broken {
         Some(Broken::IndicatorsNoTabList) => parts.indicators.role("group"),
         Some(Broken::IndicatorsManyStops) => {
@@ -178,13 +184,18 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(parts.viewport.w_full().h(120.0))
         .child(row().child(parts.previous).child(parts.next))
         .child(row().child(indicators).children(cover))
-        .children(leaked);
+        .children(leaked)
+        .children(strange);
     let root = carousel.root(s, "Photos", dir, body);
     let root = match s.broken {
         Some(Broken::KeysUnheard) => root.on_key(|_: &mut App, _, _| false),
         _ => root,
     };
-    col().size(300.0, 300.0).child(root)
+    let namesake = s.namesake.then(|| {
+        let name = format!("{}, 1 of {}", PHOTOS[0], s.photos.len());
+        el().role("group").label(name).size(40.0, 20.0)
+    });
+    col().size(300.0, 300.0).children(namesake).child(root)
 }
 
 fn run(config: Config, broken: Option<Broken>) -> Runtime<App> {
@@ -196,6 +207,7 @@ fn run(config: Config, broken: Option<Broken>) -> Runtime<App> {
     let app = App {
         config,
         broken,
+        namesake: false,
         photos: PHOTOS[..config.photos].iter().copied().map(Photo).collect(),
         carousel: CarouselState::new(Model::new(per_page, edge)),
     };
@@ -302,6 +314,22 @@ fn a_hidden_slide_left_in_the_tree_fails() {
             "start: the slides a reader finds, and what each is"
         );
     }
+}
+
+#[test]
+fn a_readable_slide_whose_name_nobody_expects_fails() {
+    assert_eq!(
+        fails(ONE, Broken::StrangeSlideRead),
+        "start: the slides a reader finds, and what each is"
+    );
+}
+
+#[test]
+fn a_group_outside_the_carousel_named_like_a_slide_is_none_of_its_slides() {
+    let mut rt = run(ONE, None);
+    rt.update(|s, _| s.namesake = true);
+    let result = check_pattern(&mut rt, Pattern::Carousel(Box::new(pattern(&ONE))));
+    assert!(result.is_ok(), "{result:?}");
 }
 
 #[test]
