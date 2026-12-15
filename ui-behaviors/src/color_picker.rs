@@ -99,8 +99,8 @@
 //!
 //! Text typed in the text field and not taken yet counts as a change too. A press on a `Slider`
 //! takes the field's focus before it moves anything, so the app has read the text by then. A press
-//! on an `Area` moves the color first. So read the text at the start of every other part's change,
-//! or that change writes over it.
+//! on an `Area` moves the color first, and a screen reader's step on any part moves no focus. So
+//! read the text at the start of every other part's change, or that change writes over it.
 //!
 //! The gallery's story, `gallery/src/stories/color_picker.rs`, is a whole picker connected this
 //! way.

@@ -175,7 +175,8 @@ impl ColorStory {
     }
 
     /// The user moved channels with a part, live. Text typed and not taken yet comes first, as
-    /// when focus leaves its field: a press on the area changes the color before focus moves.
+    /// when focus leaves its field: a press on the area changes the color before focus moves, and
+    /// a screen reader's step on any part moves no focus.
     fn moved(&mut self, moves: &[(Channel, f64)], by: Option<Part>) {
         self.take_text();
         let mut changed = false;

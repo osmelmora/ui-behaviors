@@ -2,6 +2,7 @@
 //! the Playground's stage. Each change reaches every part, and no part interrupts another.
 
 use gallery::script::{Press, Step};
+use rune::accesskit::Action;
 use rune::{App, Env, Runtime};
 use serde_json::Value;
 
@@ -272,6 +273,21 @@ fn a_press_on_another_part_takes_the_typed_color_first() {
         s.release(at);
         assert_eq!(s.reads(["text"]), [text], "{key}");
         assert_eq!(s.name("saves"), "2", "{key}: teal, then the press");
+    }
+}
+
+#[test]
+fn a_screen_readers_steps_take_the_typed_color_and_go_on_from_what_the_part_shows() {
+    for key in ["hue/thumb/0", "hue-number"] {
+        let mut s = Stage::open(HSV);
+        s.type_over("text", "teal");
+        // The part still shows 210 degrees. The rest of the color is teal's.
+        for (hue, text) in [("211", "#003e80"), ("212", "#003c80")] {
+            assert!(s.0.accessibility_action(key, Action::Increment, None));
+            s.frames();
+            assert_eq!(s.reads(["hue-number", "text"]), [hue, text], "{key}");
+            assert_eq!(s.focused(), "text", "{key}: a step moves no focus");
+        }
     }
 }
 
