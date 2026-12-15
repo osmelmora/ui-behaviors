@@ -547,6 +547,9 @@ fn focus_an_app_moves_as_it_refuses_stays_there() {
     plain(&mut rt, Key::Enter);
     assert_eq!(focused(&rt), "before(ring)");
     assert!(has(&rt, INPUT));
+    // Focus left the input, which asks again.
+    let asked = ["Enter(Forward)", "FocusOut"].map(|reason| format!("commit name-1 \"\" {reason}"));
+    assert_eq!(take(&mut rt), asked);
 }
 
 #[test]
@@ -896,4 +899,156 @@ fn a_start_from_code_goes_back_to_the_hosts_target_not_to_the_button() {
     settle(&mut rt);
     plain(&mut rt, Key::Escape);
     assert_eq!(focused(&rt), "host(ring)");
+}
+
+#[test]
+fn a_save_from_code_takes_in_what_an_input_method_composes() {
+    let composing = |reason| {
+        let mut rt = editing(App::default());
+        rt.ime(Ime::Preedit("東京".into(), None, Vec::new()));
+        rt.frame(FRAME);
+        rt.update(move |s, tx| assert!(editor().end(s, reason, tx)));
+        settle(&mut rt);
+        assert_eq!(focused(&rt).trim_end_matches("(ring)"), ADA);
+        rt
+    };
+    let rt = composing(EndReason::Programmatic);
+    assert_eq!(rt.state.values[1], "東京");
+    let mut rt = composing(EndReason::Cancelled);
+    assert_eq!(rt.state.values[1], "Ada");
+    assert_eq!(take(&mut rt), ["end name-1 Cancelled"]);
+}
+
+/// Ada's name, in one of two places.
+fn moving_view(s: &App, cx: &mut Cx<App>) -> El {
+    let place = if s.holds_input { "compact" } else { "wide" };
+    let name = editor().input(s, cx, &Field::Name(1));
+    let name = name.unwrap_or_else(|| value(s, cx, Field::Name(1)));
+    col()
+        .size(480.0, 420.0)
+        .child(button("before"))
+        .child(col().key(place).child(name))
+}
+
+#[test]
+fn an_input_drawn_elsewhere_with_focus_goes_on_editing() {
+    let mut rt = runtime_over(App::default(), moving_view);
+    focus(&mut rt, ADA);
+    plain(&mut rt, Key::Enter);
+    typed(&mut rt, "Ida");
+    take(&mut rt);
+    rt.update(|s, tx| {
+        s.holds_input = true;
+        tx.focus(INPUT, true);
+    });
+    settle(&mut rt);
+    assert_eq!(take(&mut rt), Vec::<String>::new());
+    assert_eq!(focused(&rt), "edit/input(ring)");
+    assert_eq!(input(&rt).0, "Ida");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(rt.state.values[1], "Ida");
+}
+
+#[test]
+fn focus_a_listener_returns_or_moves_wins_over_the_adapters_return() {
+    let asks: [fn(&mut Tx); 2] = [
+        |tx| tx.return_focus("before", true),
+        |tx| tx.focus("before", true),
+    ];
+    for ask in asks {
+        let mut rt = editing(App::default());
+        rt.update(move |s, tx| {
+            let edit = editor().on_end(move |_, _, _, tx| ask(tx));
+            assert!(edit.end(s, EndReason::Programmatic, tx));
+        });
+        settle(&mut rt);
+        assert_eq!(focused(&rt), "before(ring)");
+    }
+}
+
+#[test]
+fn an_edit_a_listener_starts_keeps_focus_in_its_input() {
+    let mut rt = editing(App::default());
+    rt.update(|s, tx| {
+        let edit = editor().on_end(|s, _, _, tx| {
+            let start = Start::new(StartReason::Programmatic);
+            assert!(editor().start(s, &Field::Name(2), start, tx));
+        });
+        assert!(edit.end(s, EndReason::Programmatic, tx));
+    });
+    settle(&mut rt);
+    assert_eq!(input(&rt).0, "Bob");
+    assert_eq!(focused(&rt).trim_end_matches("(ring)"), INPUT);
+}
+
+#[test]
+fn tab_then_typing_in_one_frame_edits_the_hosts_next_value() {
+    let mut rt = runtime_over(
+        App {
+            active: 1,
+            ..App::default()
+        },
+        host_view,
+    );
+    focus(&mut rt, "host");
+    typed(&mut rt, "Ida");
+    take(&mut rt);
+    for key in [
+        Key::Tab,
+        Key::Text("R".into()),
+        Key::Text("ob".into()),
+        Key::Enter,
+    ] {
+        rt.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+    }
+    rt.frame(FRAME);
+    settle(&mut rt);
+
+    assert_eq!(rt.state.values[1], "Ida");
+    assert_eq!(rt.state.values[2], "Rob");
+    assert_eq!(focused(&rt), "host(ring)");
+    assert_eq!(
+        take(&mut rt),
+        [
+            "commit name-1 \"Ida\" Tab(Forward)",
+            "end name-1 Tab(Forward)",
+            "active 2",
+            "start name-2 Typed",
+            "took true",
+            "commit name-2 \"Rob\" Enter(Forward)",
+            "end name-2 Enter(Forward)",
+            "active 2",
+        ]
+    );
+}
+
+#[test]
+fn a_window_that_loses_focus_keeps_the_input_and_its_text() {
+    let mut rt = editing(App::default());
+    typed(&mut rt, "Ida");
+    rt.window_focus(false);
+    settle(&mut rt);
+    assert_eq!(input(&rt).0, "Ida");
+    assert_eq!(rt.state.values[1], "Ada");
+    assert!(take(&mut rt).is_empty());
+
+    rt.window_focus(true);
+    settle(&mut rt);
+    plain(&mut rt, Key::Enter);
+    assert_eq!(rt.state.values[1], "Ida");
+}
+
+#[test]
+fn untouched_text_doesnt_overwrite_a_value_the_app_changed() {
+    let mut rt = editing(App::default());
+    rt.update(|s, _| s.values[1] = "Adele".to_owned());
+    settle(&mut rt);
+    plain(&mut rt, Key::Enter);
+
+    assert_eq!(rt.state.values[1], "Adele");
+    assert_eq!(take(&mut rt), ["end name-1 Enter(Forward)"]);
+    assert_eq!(focused(&rt), "edit/value/name-1(ring)");
 }

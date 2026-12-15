@@ -120,14 +120,20 @@ type Target<K> = Rc<dyn Fn(&K) -> String>;
 ///
 /// The app's commit may refuse the text. The input then stays with its text and focus. Focus
 /// that left the input stays where it went, and the input waits for the user to come back.
-/// Text that is still the value ends editing without a commit.
+/// Leaving the input asks the app again, also when its commit moved focus itself. Text that is
+/// still the value ends editing without a commit.
+///
+/// A value removed while its input has focus is still asked to save, with its old key. End the
+/// edit with [`EndReason::Cancelled`] before removing it, or refuse a key that is gone.
 ///
 /// When editing ends, focus goes back to the element that had it when editing started. If that
 /// one is gone, it goes to the value's element, whose key is [`InlineEdit::value_key`], and then
 /// where Rune's own rescue puts it: the next Tab stop in the nearest element around the input,
-/// else that element. Focus the app moves in its commit or in [`InlineEdit::on_end`] stays there,
-/// as focus that left the input does. A press on blank space moves focus nowhere, so it goes to
-/// the value's element too.
+/// else that element. Focus goes to the first element in the window with the key, so where
+/// several share it, such as a Rename button in each row, name another with
+/// [`InlineEdit::focus_return`]. Focus the app moves in its commit, or moves or returns in
+/// [`InlineEdit::on_end`], stays there, as focus that left the input does. A press on blank
+/// space moves focus nowhere, so it goes to the value's element too.
 ///
 /// # What a screen reader hears
 ///
@@ -387,9 +393,11 @@ impl<S: 'static, K: Clone + PartialEq + Display + 'static> InlineEdit<S, K> {
                     on_key.input_key_pressed(s, ev, tx)
                 })
                 .chain_on_focus_change(move |s: &mut S, focused, tx: &mut Tx| {
-                    // Rune tells a removed field that it lost focus too, when another value may
-                    // be the one being edited.
-                    if !focused && on_leave.editing(s) == Some(&left) {
+                    // Rune tells a removed field that it lost focus too. Another value may be
+                    // the one being edited by then, or the app drew the input somewhere else,
+                    // where it has focus.
+                    let gone = !focused && !on_leave.input_focused(tx);
+                    if gone && on_leave.editing(s) == Some(&left) {
                         on_leave.end(s, EndReason::FocusOut, tx);
                     }
                 }),
@@ -442,10 +450,14 @@ impl<S: 'static, K: Clone + PartialEq + Display + 'static> InlineEdit<S, K> {
     }
 
     /// Ends editing from the app's own code, and returns whether it ended:
-    /// [`EndReason::Programmatic`] saves, and [`EndReason::Cancelled`] puts the text back. The
-    /// app may refuse the save, which leaves focus in the input.
+    /// [`EndReason::Programmatic`] saves, with the text an input method is still composing, and
+    /// [`EndReason::Cancelled`] puts the text back. The app may refuse the save, which leaves
+    /// focus in the input.
     pub fn end(&self, s: &mut S, reason: EndReason, tx: &mut Tx) -> bool {
         let state = self.state(s);
+        if reason.saves() {
+            state.editor.finish_composition();
+        }
         let mut outcome = state.model.end(&state.editor.text, reason);
         if let Outcome::Save { key, text, reason } = outcome {
             let saved = (self.commit)(s, &key, &text, reason, tx);
@@ -453,11 +465,12 @@ impl<S: 'static, K: Clone + PartialEq + Display + 'static> InlineEdit<S, K> {
         }
         match outcome {
             Outcome::Ended { key, reason, focus } => {
-                for listener in &self.ended {
-                    listener(s, &key, reason, tx);
-                }
+                // First, so that focus a listener moves or returns elsewhere wins.
                 if let Some(origin) = focus.filter(|_| self.input_focused(tx)) {
                     tx.return_focus(origin, tx.by_keys());
+                }
+                for listener in &self.ended {
+                    listener(s, &key, reason, tx);
                 }
                 true
             }

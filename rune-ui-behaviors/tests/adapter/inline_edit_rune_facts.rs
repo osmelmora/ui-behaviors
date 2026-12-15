@@ -1,7 +1,8 @@
 //! The Rune `0424025` behavior `InlineEdit` relies on: what a double press runs, when a field
 //! that a key opens starts hearing keys, where focus goes as a focused field is removed, which
 //! keys a field's key handler keeps from everything around it, what an accessibility action adds
-//! to an element, when a list item has a name, and when a held key stops repeating.
+//! to an element, when a list item has a name, when a held key stops repeating, what a field
+//! that moves hears, and what ends a composition.
 //! `combobox_rune_facts.rs` pins that a field's key handler hears a key pressed while an input
 //! method composes, with the composition still open.
 
@@ -212,6 +213,7 @@ fn the_last_focus_a_handler_asks_for_wins_and_a_return_yields_to_it() {
         (vec![Focus("before"), Return("after")], "before(ring)"),
         (vec![Return("after"), Focus("before")], "before(ring)"),
         (vec![Return("after")], "after(ring)"),
+        (vec![Return("before"), Return("after")], "after(ring)"),
     ] {
         let mut rt = editing(S {
             close: Some(asks),
@@ -508,4 +510,41 @@ fn a_held_enter_or_escape_stops_repeating_once_focus_moved() {
         repeat(&mut rt);
         assert_eq!(take(&mut rt), vec![format!("second:{held:?}"); 3]);
     }
+}
+
+/// F18. So the handler can tell a field that moved from one that was left.
+#[test]
+fn a_focused_field_drawn_under_another_parent_hears_it_lost_focus_to_its_own_key() {
+    let view = |s: &S, _: &mut Cx<S>| {
+        let place = if s.multiline { "one" } else { "other" };
+        col()
+            .size(300.0, 300.0)
+            .child(stop("value"))
+            .child(col().key(place).child(field(s)))
+    };
+    let mut rt = editing_over(S::default(), view);
+    rt.update(|s, tx| {
+        s.multiline = true;
+        tx.focus("field", true);
+    });
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    assert_eq!(focused(&rt), "field(ring)");
+    let log = take(&mut rt);
+    assert!(
+        log.contains(&"field:false:Some(\"field\")".to_owned()),
+        "{log:?}"
+    );
+}
+
+/// F19.
+#[test]
+fn a_finished_composition_is_in_the_editors_text() {
+    let mut rt = editing(S::default());
+    rt.ime(Ime::Preedit("か".into(), None, Vec::new()));
+    rt.frame(FRAME);
+    assert!(!rt.state.edit.text.contains('か'));
+    rt.update(|s, _| assert!(s.edit.finish_composition()));
+    assert!(rt.state.edit.text.contains('か'));
+    assert!(!rt.state.edit.is_composing());
 }
