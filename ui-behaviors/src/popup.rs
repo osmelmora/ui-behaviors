@@ -50,8 +50,8 @@ pub enum Escape {
     /// Escape dismisses it, which the app may refuse ([`Input::Dismiss`]).
     Dismiss,
     /// Escape dismisses it, which the app may refuse, when its own level hears the key: focus
-    /// is inside it. An Escape the page or a popup beneath it hears leaves it open, as for a
-    /// non-modal drawer ([`drawer::policy`](crate::drawer::policy)).
+    /// is inside it. An Escape the page or a popup beneath it hears leaves it open and goes to
+    /// the next popup, as for a non-modal drawer ([`drawer::policy`](crate::drawer::policy)).
     DismissFromInside,
 }
 
@@ -676,6 +676,11 @@ impl PopupPolicy {
 
     pub(crate) fn escapes_from_beneath(self) -> bool {
         self.escape() == Escape::Dismiss
+    }
+
+    /// Only an Escape from inside dismisses it: one heard beneath it goes to the next popup.
+    pub(crate) fn closes_only_from_inside(self) -> bool {
+        self.escape() == Escape::DismissFromInside
     }
 
     fn escape(self) -> Escape {

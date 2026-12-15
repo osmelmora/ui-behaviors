@@ -827,6 +827,40 @@ fn escape_beneath_a_non_modal_drawer_leaves_it_open_and_from_inside_is_its_own()
 }
 
 #[test]
+fn escape_passes_a_non_modal_drawer_on_top_and_closes_the_popup_opened_before_it() {
+    let mut overlays = Overlays::new();
+    let sheet = drawer::policy(false);
+    open(&mut overlays, "card", PAGE, popover(), Opener::Press);
+    open(&mut overlays, "sheet", PAGE, sheet, Opener::Programmatic);
+    assert_eq!(
+        overlays.escape(PAGE, 0.0),
+        Escaped::Closed(vec![gone("card", Opener::Press, CloseReason::Escape)])
+    );
+    assert_eq!(overlays.escape(PAGE, 0.0), Escaped::Nothing);
+    assert_eq!(tree(&overlays), [("sheet", None)]);
+
+    open(&mut overlays, "card", PAGE, popover(), Opener::Press);
+    open(&mut overlays, "filters", within("sheet"), popover(), ENTER);
+    assert_eq!(
+        overlays.escape(PAGE, 0.0),
+        Escaped::Closed(vec![gone("filters", ENTER, CloseReason::Escape)]),
+        "a popover in the drawer opened last"
+    );
+    assert_eq!(
+        overlays.escape(within("sheet"), 0.0),
+        Escaped::Own,
+        "the drawer's own, from inside it"
+    );
+
+    open(&mut overlays, "settings", PAGE, dialog(), ENTER);
+    assert_eq!(
+        overlays.escape(PAGE, 0.0),
+        Escaped::Nothing,
+        "a modal on top keeps the key"
+    );
+}
+
+#[test]
 fn window_blur_closes_what_the_presets_say_children_first() {
     let mut overlays = Overlays::new();
     open(&mut overlays, "filters", PAGE, popover(), Opener::Press);

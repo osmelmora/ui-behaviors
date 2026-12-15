@@ -307,14 +307,21 @@ impl OpenTree {
 
     /// The topmost popup at level `from` (`None`: the page): from there down, the child whose
     /// subtree holds the most recently opened popup, until one with no open children. A popup's
-    /// open descendants sit above it, so they come first however its subtree moved. `None`
-    /// when nothing is open at the page, and `from`'s own popup when nothing is open above it.
-    /// O(open popups).
+    /// open descendants sit above it, so they come first however its subtree moved. A popup
+    /// that only an Escape from inside closes is passed over with the popups open in it, unless
+    /// one of those takes the key. `None` when nothing that takes it is open at the page, and
+    /// `from`'s own popup when nothing that takes it is open above. O(open popups).
     fn top(&self, from: Option<PopupId>) -> Option<&Open> {
         let parents: Vec<Option<usize>> = (self.opens.iter())
             .map(|open| open.parent.and_then(|parent| self.at.get(&parent).copied()))
             .collect();
-        let mut latest: Vec<u64> = self.opens.iter().map(|open| open.seq).collect();
+        // 0, below every popup's, for one that lets the key through.
+        let mut latest: Vec<u64> = (self.opens.iter())
+            .map(|open| match open.policy.closes_only_from_inside() {
+                true => 0,
+                false => open.seq,
+            })
+            .collect();
         for at in (0..parents.len()).rev() {
             if let Some(parent) = parents[at] {
                 latest[parent] = latest[parent].max(latest[at]);
@@ -327,7 +334,7 @@ impl OpenTree {
                 Some(parent) => &mut on_top[*parent],
                 None => &mut on_top_of_page,
             };
-            if best.is_none_or(|best| latest[best] < latest[at]) {
+            if latest[at] > best.map_or(0, |best| latest[best]) {
                 *best = Some(at);
             }
         }
@@ -1261,8 +1268,8 @@ impl Overlays {
     /// surface). It goes to the topmost thing open in that level's subtree: the tooltip first,
     /// then the most recently opened popup, a popup's open descendants above it however its
     /// subtree moved. A non-modal popup that Escape closes only from inside
-    /// ([`Escape::DismissFromInside`](crate::popup::Escape::DismissFromInside)) stays open, and
-    /// nothing closes. O(open popups).
+    /// ([`Escape::DismissFromInside`](crate::popup::Escape::DismissFromInside)) lets the key
+    /// through to the next one, and stays open. O(open popups).
     pub fn escape(&mut self, from: Within, now: f64) -> Escaped {
         self.escape_heard(from, FocusAsHeard::Kept, now)
     }
