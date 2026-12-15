@@ -36,6 +36,7 @@ On the web the side column makes a variant's report when the variant is first sh
 | Navigation | Navigation menu | Site, Vertical |
 | Inputs | Slider | Volume, Price range, Right to left |
 | Inputs | Number input | Quantity, Amount, German amount |
+| Inputs | Inline edit | Crew |
 | Inputs | Combobox | Strict, Inline completion |
 | Inputs | Async combobox | Search, Without messages |
 | Inputs | Command | Inline and palette, Right to left |
