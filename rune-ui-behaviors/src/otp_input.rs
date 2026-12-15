@@ -176,7 +176,9 @@ impl<S: 'static> OtpInput<S> {
 
     /// The app's words and states for the invisible text field, such as a
     /// [`Field::control`](crate::Field::control). The adapter builds that input and adds its key,
-    /// name, look, states and handlers afterwards.
+    /// name, look, states and handlers afterwards. Return the input you were given, and leave what
+    /// it accepts, such as its length, to `OtpInput`: a limit there cuts a code short before
+    /// `OtpInput` reads it.
     pub fn field(mut self, decorate: impl Fn(&S, El) -> El + 'static) -> Self {
         self.field = Rc::new(decorate);
         self
