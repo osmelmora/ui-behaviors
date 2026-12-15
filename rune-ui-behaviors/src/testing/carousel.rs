@@ -1,0 +1,373 @@
+use rune::accesskit::Action as Ak;
+use rune::{Key, Runtime};
+use serde_json::Value;
+use ui_behaviors::LayoutDirection;
+
+use super::overlay::{PLAIN, PatternRun, SHIFT};
+use super::tabs::ExpectedOrientation;
+use super::{
+    ExpectedEdge, GROUP, PatternError, PatternReport, actions, all, bounds, new_words, said, states,
+};
+
+const REGION: &str = "region";
+const BUTTON: &str = "button";
+const TABLIST: &str = "tab-list";
+const TAB: &str = "tab";
+/// Longer than a glide across every slide, whose last part alone Rune animates.
+const GLIDE_SECONDS: f64 = 1.5;
+
+/// A carousel of two pages or more, by the APG's carousel pattern with a tab list of indicators,
+/// and vercel's carousel. The check reads which slides assistive technology finds, and where
+/// they lie, never where the slides are scrolled to.
+///
+/// The fixture starts at rest on its first page, with every slide sized to its share of the
+/// viewport. Expected values come from here and the pattern's rules, never from `ui-behaviors`.
+#[derive(Clone, Debug)]
+pub struct CarouselPattern {
+    /// The region that holds the carousel and its controls.
+    pub root_key: String,
+    /// The region's accessible name.
+    pub name: String,
+    /// What the region is described as: "carousel".
+    pub description: String,
+    /// The slides' accessible names, in order. Unique.
+    pub slides: Vec<String>,
+    /// What each slide is described as: "slide".
+    pub slide_description: String,
+    /// How many slides a page shows.
+    pub per_page: usize,
+    /// The axis the slides run along, which sets the arrows that turn the page.
+    pub orientation: ExpectedOrientation,
+    /// The layout direction, which swaps Left and Right.
+    pub direction: LayoutDirection,
+    /// What Next does on the last page and Previous on the first: with [`ExpectedEdge::Clamp`]
+    /// the button reads disabled there and still takes focus.
+    pub edge: ExpectedEdge,
+    /// The Previous button.
+    pub previous_key: String,
+    /// The Previous button's accessible name.
+    pub previous_name: String,
+    /// The Next button.
+    pub next_key: String,
+    /// The Next button's accessible name.
+    pub next_name: String,
+    /// The tab list of indicators.
+    pub indicators_key: String,
+    /// The indicators' accessible names, one per page, in order.
+    pub indicators: Vec<String>,
+    /// What is said as each page comes up, in order. Each unlike the others.
+    pub said: Vec<String>,
+}
+
+impl CarouselPattern {
+    fn pages(&self) -> usize {
+        self.slides.len().div_ceil(self.per_page.max(1))
+    }
+
+    /// The slides in view on `page`: the last page is full.
+    fn shown(&self, page: usize) -> Vec<&str> {
+        let full = self.slides.len().saturating_sub(self.per_page);
+        let from = (page * self.per_page).min(full);
+        let shown = self.slides[from..].iter().take(self.per_page);
+        shown.map(String::as_str).collect()
+    }
+
+    /// The keys for the page after and the page before.
+    fn arrows(&self) -> [Key; 2] {
+        match (self.orientation, self.direction) {
+            (ExpectedOrientation::Vertical, _) => [Key::Down, Key::Up],
+            (_, LayoutDirection::LeftToRight) => [Key::Right, Key::Left],
+            (_, LayoutDirection::RightToLeft) => [Key::Left, Key::Right],
+        }
+    }
+}
+
+pub(super) fn check<S: 'static>(
+    rt: &mut Runtime<S>,
+    p: &CarouselPattern,
+) -> Result<PatternReport, PatternError> {
+    let mut c = CarouselCheck::new(rt, p)?;
+    c.the_buttons_turn_each_page()?;
+    c.the_keys_turn_the_page()?;
+    c.the_indicators_are_tabs()?;
+    c.run.report.result()
+}
+
+struct CarouselCheck<'a, 'p, S: 'static> {
+    run: PatternRun<'a, S>,
+    p: &'p CarouselPattern,
+    page: usize,
+    /// Where the first slide shown starts on every page, along the carousel.
+    rests_at: f32,
+    heard: String,
+}
+
+impl<'a, 'p, S: 'static> CarouselCheck<'a, 'p, S> {
+    fn new(rt: &'a mut Runtime<S>, p: &'p CarouselPattern) -> Result<Self, PatternError> {
+        let mut run = PatternRun::new(rt);
+        run.settle_waits_first = GLIDE_SECONDS;
+        run.check("fixture: slides to a page", true, p.per_page > 0)?;
+        run.check("fixture: two pages or more", true, p.pages() > 1)?;
+        let mut names = p.slides.clone();
+        names.sort();
+        names.dedup();
+        run.check("fixture: unique names", p.slides.len(), names.len())?;
+        run.check("fixture: words per page", p.pages(), p.said.len())?;
+        let tree = run.settle("start")?;
+        let heard = said(&tree);
+        let mut c = CarouselCheck {
+            run,
+            p,
+            page: 0,
+            rests_at: 0.0,
+            heard,
+        };
+        c.rests_at = c.first_slide_starts_at("start", &tree)?;
+        c.expect("start", &tree, None)?;
+        Ok(c)
+    }
+
+    fn first_slide_starts_at(&mut self, step: &str, tree: &Value) -> Result<f32, PatternError> {
+        let name = self.p.shown(self.page)[0];
+        let found = all(tree, |n| n["role"] == GROUP && n["name"] == name);
+        self.run
+            .check(&format!("{step}: a slide named {name}"), 1, found.len())?;
+        let [x, y, w, _] = bounds(found[0]);
+        Ok(match (self.p.orientation, self.p.direction) {
+            (ExpectedOrientation::Vertical, _) => y,
+            (_, LayoutDirection::LeftToRight) => x,
+            (_, LayoutDirection::RightToLeft) => x + w,
+        })
+    }
+
+    /// The whole carousel on the page it should be on, and what was said on the way.
+    fn expect(&mut self, step: &str, tree: &Value, says: Option<&str>) -> Result<(), PatternError> {
+        let p = self.p;
+        let root = self.run.keyed(step, tree, &p.root_key)?;
+        self.run.check(
+            &format!("{step}: the region's role, name and description"),
+            [REGION, &p.name, &p.description].map(str::to_owned),
+            ["role", "name", "roleDescription"].map(|field| text(root, field)),
+        )?;
+        let slides: Vec<(String, String)> = all(root, |n| {
+            n["role"] == GROUP && p.slides.iter().any(|slide| n["name"] == slide.as_str())
+        })
+        .into_iter()
+        .map(|n| (text(n, "name"), text(n, "roleDescription")))
+        .collect();
+        let shown = (p.shown(self.page).into_iter())
+            .map(|slide| (slide.to_owned(), p.slide_description.clone()))
+            .collect();
+        self.run.check(
+            &format!("{step}: the slides a reader finds, and what each is"),
+            shown,
+            slides,
+        )?;
+        let starts_at = self.first_slide_starts_at(step, tree)?;
+        self.run.check(
+            &format!(
+                "{step}: the page rests where the first did, at {}",
+                self.rests_at
+            ),
+            true,
+            (starts_at - self.rests_at).abs() < 1.0,
+        )?;
+        self.button(step, tree, &p.previous_key, &p.previous_name, 0)?;
+        self.button(step, tree, &p.next_key, &p.next_name, p.pages() - 1)?;
+        self.indicators(step, root)?;
+        let now = said(tree);
+        self.run.check(
+            &format!("{step}: what a reader hears"),
+            says.map(str::to_owned),
+            new_words(now.clone(), &self.heard),
+        )?;
+        self.heard = now;
+        Ok(())
+    }
+
+    /// A button that goes nowhere from `last`, unless the carousel wraps.
+    fn button(
+        &mut self,
+        step: &str,
+        tree: &Value,
+        key: &str,
+        name: &str,
+        last: usize,
+    ) -> Result<(), PatternError> {
+        let node = self.run.keyed(step, tree, key)?;
+        let disabled = self.p.edge == ExpectedEdge::Clamp && self.page == last;
+        self.run.check(
+            &format!("{step}: {key}'s role, name, whether disabled and whether it takes focus"),
+            (BUTTON.to_owned(), name.to_owned(), disabled, true),
+            (
+                text(node, "role"),
+                text(node, "name"),
+                states(node).contains(&"disabled"),
+                actions(node).contains(&"focus"),
+            ),
+        )
+    }
+
+    fn indicators(&mut self, step: &str, root: &Value) -> Result<(), PatternError> {
+        let p = self.p;
+        let list = self.run.keyed(step, root, &p.indicators_key)?;
+        let along = match p.orientation {
+            ExpectedOrientation::Horizontal => "horizontal",
+            ExpectedOrientation::Vertical => "vertical",
+        };
+        self.run.check(
+            &format!("{step}: the indicators' role and orientation, and whether they have a name"),
+            (TABLIST.to_owned(), along.to_owned(), true),
+            (
+                text(list, "role"),
+                text(list, "orientation"),
+                !text(list, "name").is_empty(),
+            ),
+        )?;
+        let tabs = all(list, |n| n["role"] == TAB).into_iter();
+        let expected: Vec<(String, bool)> = (p.indicators.iter().enumerate())
+            .map(|(page, name)| (name.clone(), page == self.page))
+            .collect();
+        self.run.check(
+            &format!("{step}: one indicator per page, and which is selected"),
+            expected,
+            tabs.map(|n| (text(n, "name"), states(n).contains(&"selected")))
+                .collect(),
+        )
+    }
+
+    /// Where a step one way goes from the page shown, or `None` at an end it stops at.
+    fn next(&self, forward: bool) -> Option<usize> {
+        let pages = self.p.pages();
+        match (forward, self.page, self.p.edge) {
+            (true, page, ExpectedEdge::Clamp) if page + 1 == pages => None,
+            (false, 0, ExpectedEdge::Clamp) => None,
+            (true, page, _) => Some((page + 1) % pages),
+            (false, page, _) => Some((page + pages - 1) % pages),
+        }
+    }
+
+    /// `tree` after a step that goes to `to`, or nowhere, and says the page it comes to.
+    fn turned(&mut self, step: &str, tree: &Value, to: Option<usize>) -> Result<(), PatternError> {
+        let p = self.p;
+        self.page = to.unwrap_or(self.page);
+        self.expect(step, tree, to.map(|page| p.said[page].as_str()))
+    }
+
+    fn press(&mut self, step: &str, forward: bool) -> Result<(), PatternError> {
+        let to = self.next(forward);
+        let key = match forward {
+            true => &self.p.next_key,
+            false => &self.p.previous_key,
+        };
+        self.run.rt.accessibility_action(key, Ak::Click, None);
+        self.run.rt.frame(super::FRAME);
+        let tree = self.run.settle(step)?;
+        self.turned(step, &tree, to)
+    }
+
+    /// Next to the last page and past it, then Previous to the first and past it.
+    fn the_buttons_turn_each_page(&mut self) -> Result<(), PatternError> {
+        for (name, forward) in [("Next", true), ("Previous", false)] {
+            for _ in 0..self.p.pages() {
+                let step = format!("{name} on page {}", self.page + 1);
+                self.press(&step, forward)?;
+            }
+        }
+        while self.page != 0 {
+            self.press("Previous back to the first page", false)?;
+        }
+        Ok(())
+    }
+
+    /// With focus on a button: what bubbles from a slide's control arrives alike.
+    fn the_keys_turn_the_page(&mut self) -> Result<(), PatternError> {
+        let last = self.p.pages() - 1;
+        let [after, before] = self.p.arrows();
+        let next_key = self.p.next_key.clone();
+        self.run.focus("focus on Next", &next_key)?;
+        for (name, key) in [
+            ("the arrow on", after.clone()),
+            ("the arrow back", before.clone()),
+            ("the arrow back from the first page", before),
+            ("End", Key::End),
+            ("End on the last page", Key::End),
+            ("the arrow on from the last page", after.clone()),
+            ("Home", Key::Home),
+            ("Home on the first page", Key::Home),
+        ] {
+            let to = match key {
+                Key::Home => Some(0),
+                Key::End => Some(last),
+                ref key => self.next(*key == after),
+            };
+            let to = to.filter(|&to| to != self.page);
+            let tree = self.run.key(name, key, PLAIN)?;
+            self.turned(name, &tree, to)?;
+            self.run.focused(name, &next_key, true)?;
+        }
+        Ok(())
+    }
+
+    /// Focus follows the selected tab, whose name says the page, so nothing else is said.
+    fn the_indicators_are_tabs(&mut self) -> Result<(), PatternError> {
+        let last = self.p.pages() - 1;
+        let [after, before] = self.p.arrows();
+        let step = "focus on the selected indicator";
+        let tree = self.run.settle(step)?;
+        let tabs = self.tab_keys(step, &tree)?;
+        self.run.focus(step, &tabs[self.page])?;
+        for (name, key, to) in [
+            ("the arrow on from an indicator", after, Some(1)),
+            ("the arrow back from an indicator", before, Some(0)),
+            ("End on an indicator", Key::End, Some(last)),
+            ("Home on an indicator", Key::Home, Some(0)),
+        ] {
+            let tree = self.run.key(name, key, PLAIN)?;
+            self.page = to.unwrap_or(self.page);
+            self.expect(name, &tree, None)?;
+            self.run.focused(name, &tabs[self.page], true)?;
+        }
+        let tree = self.run.key("End before Tab", Key::End, PLAIN)?;
+        self.page = last;
+        self.expect("End before Tab", &tree, None)?;
+        for (name, mods, back) in [
+            ("Tab off the indicators", PLAIN, SHIFT),
+            ("Shift-Tab off the indicators", SHIFT, PLAIN),
+        ] {
+            self.run.key(name, Key::Tab, mods)?;
+            let on_a_tab = (self.run.rt.elements().iter())
+                .any(|e| e.focused && e.key.as_ref().is_some_and(|key| tabs.contains(key)));
+            self.run.check(
+                &format!("{name}: the indicators are one Tab stop"),
+                false,
+                on_a_tab,
+            )?;
+            let step = format!("{name} and back");
+            self.run.key(&step, Key::Tab, back)?;
+            self.run.focused(&step, &tabs[last], true)?;
+        }
+        let step = "a press on the first indicator";
+        let tree = self.run.click(step, &tabs[0])?;
+        self.page = 0;
+        self.expect(step, &tree, None)
+    }
+
+    fn tab_keys(&mut self, step: &str, tree: &Value) -> Result<Vec<String>, PatternError> {
+        let list = self.run.keyed(step, tree, &self.p.indicators_key)?;
+        let keys: Vec<String> = all(list, |n| n["role"] == TAB)
+            .into_iter()
+            .map(|n| text(n, "key"))
+            .collect();
+        self.run.check(
+            &format!("{step}: every indicator has a key"),
+            false,
+            keys.iter().any(String::is_empty),
+        )?;
+        Ok(keys)
+    }
+}
+
+fn text(node: &Value, field: &str) -> String {
+    node[field].as_str().unwrap_or_default().to_owned()
+}

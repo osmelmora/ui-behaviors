@@ -17,6 +17,7 @@ mod async_options_usage;
 mod calendar_pattern;
 mod calendar_rune_facts;
 mod calendar_usage;
+mod carousel_pattern;
 mod carousel_rune_facts;
 mod carousel_usage;
 mod combobox_a11y;
