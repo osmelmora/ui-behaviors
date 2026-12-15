@@ -84,7 +84,9 @@ pub enum Edge {
 #[non_exhaustive]
 pub enum Part<'a> {
     /// One of the two stops a flow popup mounts first and last in its surface. Focus lands on
-    /// one only by Tab, so it tells which way Tab left.
+    /// one by Tab, so it tells which way Tab left. A host may also move focus to the last one
+    /// when the content's only Tab stop leaves or turns disabled, which reads as Tab leaving, so
+    /// an app keeps one Tab stop there while the content changes.
     Edge(&'a str, Edge),
     /// The surface of the popup with this scope: the popup itself, not an element in it.
     Surface(&'a str),
