@@ -83,6 +83,7 @@ fn view(s: &S, cx: &mut Cx<S>) -> El {
     let watched = input(s, "watched")
         .disabled(s.disabled)
         .on_focus_change(|s: &mut S, focused, _: &mut Tx| s.log.push(format!("focused={focused}")));
+    let sibling = input(s, "radios/sibling");
     let error = s.error.map(|(words, live)| {
         col()
             .child(
@@ -122,6 +123,7 @@ fn view(s: &S, cx: &mut Cx<S>) -> El {
         ))
         .child(described(select))
         .child(described(radios()))
+        .child(sibling)
         .child(wrapper)
         .children(error)
 }
@@ -198,6 +200,51 @@ fn focus_asked_for_a_group_goes_to_its_first_focusable_child_not_the_checked_one
     let mut rt = runtime(S::default());
     focus(&mut rt, "radios");
     assert_eq!(focused(&rt), "first(ring)");
+}
+
+/// A read that a read asks for waits a frame, so a chain of them finds the focus its handler
+/// asked for, in the elements: the `Tx` of a read names no focus. The radio it lands on reads
+/// nothing of its group's description.
+#[test]
+fn reads_that_ask_for_the_next_find_focus_once_it_lands() {
+    fn chain(left: usize, tx: &mut Tx) {
+        tx.read_elements(move |s: &mut S, elements, tx| {
+            let focused = elements.iter().find(|e| e.focused);
+            let within = focused.and_then(|e| elements[e.parent?].key.as_deref());
+            let key = focused.and_then(|e| e.key.as_deref());
+            s.log.push(format!("{key:?} in {within:?}"));
+            if left > 0 {
+                chain(left - 1, tx);
+            }
+        });
+    }
+    let mut rt = runtime(S::default());
+    rt.update(|_, tx| {
+        tx.focus("radios", true);
+        chain(3, tx);
+    });
+    for _ in 0..4 {
+        rt.frame(FRAME);
+    }
+    let mut seen = log(&mut rt);
+    seen.dedup();
+    assert_eq!(
+        seen,
+        ["None in None", "Some(\"first\") in Some(\"radios\")"]
+    );
+    assert_eq!(node(&rt, "first").get("description"), None);
+}
+
+#[test]
+fn focus_on_a_sibling_keyed_under_a_group_is_not_within_it() {
+    let mut rt = runtime(S::default());
+    focus(&mut rt, "radios/sibling");
+    assert_eq!(focused(&rt), "radios/sibling(ring)");
+    let mut within = None;
+    rt.update(|_, tx| {
+        within = Some((tx.focus_within("radios"), tx.focus_within("radios/sibling")))
+    });
+    assert_eq!(within, Some((false, true)));
 }
 
 #[test]

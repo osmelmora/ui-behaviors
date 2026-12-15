@@ -8,11 +8,12 @@ use std::num::NonZeroU8;
 
 use common::Fruit;
 use common::drive::{
-    FRAME, click, focus, focused, has, listening, node, plain, read_out, states, typed,
+    FRAME, click, focus, focused, has, listening, node, plain, read_out, rect, resting, states,
+    typed,
 };
 use rune::{
-    Cx, El, Env, Key, KeyEvent, Runtime, TextEdit, TextStyle, Transition, Tx, col, el, row, text,
-    text_input,
+    Cx, El, Env, Key, KeyEvent, Runtime, ScrollSpec, TextEdit, TextStyle, Transition, Tx, col, el,
+    row, text, text_input,
 };
 use rune_ui_behaviors::{
     Combobox, ComboboxState, DatePicker, DatePickerState, Field, Form, Layer, NumberInput,
@@ -57,6 +58,12 @@ struct App {
     commits: usize,
     email_disabled: bool,
     web_focus: bool,
+    /// The delivery isn't on the page, as behind another tab.
+    speed_away: bool,
+    /// The page scrolls in a viewport too short for it.
+    scrolls: bool,
+    /// An input of its own, keyed under the email's key.
+    confirmation: TextEdit,
 }
 
 fn form() -> Form<App> {
@@ -168,19 +175,32 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .size(80.0, 24.0)
         .default_button()
         .on_press(submit);
-    let page = col()
-        .size(600.0, 900.0)
+    let confirmation = text_input(&s.confirmation, TextStyle::new(14.0, 400.0))
+        .single_line()
+        .key("email/confirmation")
+        .label("Confirm email")
+        .size(120.0, 24.0)
+        .on_edit(|s: &mut App| &mut s.confirmation);
+    let page = match s.scrolls {
+        true => col()
+            .key("viewport")
+            .size(600.0, 150.0)
+            .scroll(ScrollSpec::default()),
+        false => col().size(600.0, 900.0),
+    };
+    let page = page
         .child(laid_out(s, "email", email))
         .child(laid_out(s, "quantity", number))
         .child(laid_out(s, "due/input", start))
         .child(laid_out(s, "due/end-input", end))
         .child(laid_out(s, "fruit", fruit))
         .child(laid_out(s, "size", size))
-        .child(laid_out(s, "speed", speed))
+        .children((!s.speed_away).then(|| laid_out(s, "speed", speed)))
         .child(laid_out(s, "code", code().view(s, cx, dir)))
+        .child(confirmation)
         .child(save);
     layer
-        .mount(page)
+        .mount(col().size(600.0, 900.0).child(page))
         .unwrap_or_else(|error| text(error.to_string()).key("mount-error"))
 }
 
@@ -217,6 +237,9 @@ fn app() -> App {
         commits: 0,
         email_disabled: false,
         web_focus: false,
+        speed_away: false,
+        scrolls: false,
+        confirmation: TextEdit::default(),
     }
 }
 
@@ -416,6 +439,87 @@ fn enter_in_the_field_in_error_announces_the_error_since_focus_is_there_already(
     plain(&mut rt, Key::Enter);
     assert_eq!(focused(&rt), "email(ring)");
     assert_eq!(read_out(&mut rt, &mut reader), [""; 0]);
+}
+
+#[test]
+fn a_refused_submit_announces_a_radio_groups_error_once_since_its_radio_reads_none_of_it() {
+    let mut rt = with(&[on_submit("speed"), on_submit("code")]);
+    focus(&mut rt, "save");
+    let mut reader = listening(&mut rt);
+    click(&mut rt, "save");
+    assert_eq!(focused(&rt), "speed/row/Apple(ring)");
+    assert_eq!(description(&rt, "speed/row/Apple"), "");
+    assert_eq!(read_out(&mut rt, &mut reader), ["Fill this in"]);
+}
+
+#[test]
+fn a_radio_groups_error_is_announced_in_a_window_that_draws_only_the_frames_it_asks_for() {
+    let mut rt = with(&[on_submit("speed")]);
+    let mut reader = listening(&mut rt);
+    resting(&mut rt, |rt| rt.update(submit));
+    assert_eq!(focused(&rt), "speed/row/Apple(ring)");
+    assert_eq!(read_out(&mut rt, &mut reader), ["Fill this in"]);
+}
+
+#[test]
+fn a_group_the_submits_handler_brings_on_screen_takes_focus_and_its_error_is_announced() {
+    let mut rt = run(App {
+        speed_away: true,
+        problems: vec![on_submit("speed")],
+        ..app()
+    });
+    let mut reader = listening(&mut rt);
+    rt.update(|s, tx| {
+        s.speed_away = false;
+        submit(s, tx);
+    });
+    for _ in 0..4 {
+        rt.frame(FRAME);
+    }
+    assert_eq!(focused(&rt), "speed/row/Apple(ring)");
+    assert_eq!(read_out(&mut rt, &mut reader), ["Fill this in"]);
+}
+
+#[test]
+fn enter_in_a_sibling_keyed_under_the_field_in_error_announces_nothing() {
+    let mut rt = with(&[on_submit("email")]);
+    focus(&mut rt, "email/confirmation");
+    let mut reader = listening(&mut rt);
+    plain(&mut rt, Key::Enter);
+    assert_eq!(focused(&rt), "email(ring)");
+    assert_eq!(read_out(&mut rt, &mut reader), [""; 0]);
+}
+
+#[test]
+fn enter_in_a_date_pickers_end_in_error_announces_it_and_from_its_start_moves_there() {
+    for (from, announced) in [
+        ("due/end-input", vec!["Fill this in"]),
+        ("due/input", vec![]),
+    ] {
+        let mut rt = with(&[on_submit("due/end-input")]);
+        focus(&mut rt, from);
+        let mut reader = listening(&mut rt);
+        plain(&mut rt, Key::Enter);
+        assert_eq!(focused(&rt), "due/end-input(ring)");
+        assert_eq!(read_out(&mut rt, &mut reader), announced, "from {from}");
+    }
+}
+
+#[test]
+fn a_refused_submit_scrolls_the_first_field_in_error_into_view() {
+    let mut rt = run(App {
+        scrolls: true,
+        problems: vec![on_submit("code")],
+        ..app()
+    });
+    let bottom = |rt: &Runtime<App>, key: &str| rect(rt, key)[1] + rect(rt, key)[3];
+    assert!(rect(&rt, "code")[1] > bottom(&rt, "viewport"));
+    rt.update(submit);
+    rt.frame(FRAME);
+    rt.frame(1.0);
+    assert_eq!(focused(&rt), "code(ring)");
+    assert!(bottom(&rt, "code") <= bottom(&rt, "viewport") + 1.0);
+    assert!(rect(&rt, "code")[1] >= rect(&rt, "viewport")[1] - 1.0);
 }
 
 #[test]

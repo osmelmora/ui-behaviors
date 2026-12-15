@@ -1,6 +1,7 @@
 use std::rc::Rc;
+use std::time::Duration;
 
-use rune::{El, LiveRegion, Tx};
+use rune::{El, ElementInfo, LiveRegion, Tx};
 use ui_behaviors::form::{Problem, Submit};
 
 use crate::lens::Lens;
@@ -13,9 +14,10 @@ type Check<S> = Rc<dyn Fn(&S) -> Option<Problem>>;
 ///
 /// The app keeps its values, its rules and its submit button. [`Form::submit`] says whether to go
 /// ahead. A refused submit shows every field's error and moves focus, with its ring, to the
-/// first field in error. The errors it shows aren't announced, since focus lands on the first
-/// and reads it. Where focus is on that field already, as after Enter in it, nothing would read
-/// the error, so `submit` announces it.
+/// first field in error, which it scrolls into view. The errors it shows aren't announced, since
+/// focus lands on the first and reads it. Where focus reads nothing, `submit` announces the error:
+/// focus is on that field already, as after Enter in it, or lands on a control inside it, as on a
+/// [`RadioGroup`](crate::RadioGroup)'s radio.
 ///
 /// # Example
 ///
@@ -109,6 +111,9 @@ impl<S: 'static> Form<S> {
     /// problem. Otherwise every error shows and focus goes to the first field in error. When a
     /// server turns the form down, store its answer where [`Field::problem`] reads it and call
     /// this again.
+    ///
+    /// Focus only goes to a control on screen. When the field is in a closed popover or another
+    /// tab, open that in the same handler.
     pub fn submit(&self, s: &mut S, fields: &[Field<S>], tx: &mut Tx) -> bool {
         let problems: Vec<Option<Problem>> = fields.iter().map(|f| f.current(s)).collect();
         let found = fields.iter().zip(&problems);
@@ -118,18 +123,16 @@ impl<S: 'static> Form<S> {
         let Submit::Refused { focus } = submit else {
             return true;
         };
-        let already_there = tx.focused().is_some_and(|at| {
-            // A radio group's focus is on one of its radios.
-            at.strip_prefix(focus)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-        });
-        if already_there {
-            let field = fields.iter().find(|field| field.control == focus);
-            if let Some(words) = field.and_then(|field| field.shown(s)) {
-                tx.announce(words, LiveRegion::Polite);
-            }
-        }
+        let was_there = tx.focus_within(focus);
         tx.focus(focus, true);
+        // Rune moves focus without scrolling, unlike a browser.
+        tx.scroll_into_view(focus);
+        let field = fields.iter().find(|field| field.control == focus);
+        match field.and_then(|field| field.shown(s)) {
+            Some(words) if was_there => tx.announce(words, LiveRegion::Polite),
+            Some(words) => announce_inside_a_group::<S>(focus, words, FRAMES_TO_LAND, tx),
+            None => {}
+        }
         false
     }
 
@@ -138,6 +141,36 @@ impl<S: 'static> Form<S> {
     pub fn reset(&self, s: &mut S) {
         (self.lens.split)(s).1.reset();
     }
+}
+
+/// Frames a focus request has to land in, with room for a popover that opens for it.
+const FRAMES_TO_LAND: u8 = 8;
+
+/// Waits for focus to land in `control`, then announces `words` unless it landed on `control`
+/// itself, which reads them. A control inside a group, such as a radio, doesn't carry the group's
+/// description, and only where focus lands tells a group from a control.
+fn announce_inside_a_group<S: 'static>(
+    control: &'static str,
+    words: String,
+    frames: u8,
+    tx: &mut Tx,
+) {
+    // A read that a read asks for runs in the next frame, and its `Tx` doesn't know the focus.
+    tx.read_elements(move |_: &mut S, elements, tx| {
+        let is_control = |e: &ElementInfo| e.key.as_deref() == Some(control);
+        let focused = elements.iter().find(|e| e.focused);
+        if focused.is_some_and(is_control) {
+            return;
+        }
+        let parent = |e: &&ElementInfo| elements.get(e.parent?);
+        if std::iter::successors(focused, parent).any(is_control) {
+            tx.announce(words, LiveRegion::Polite);
+        } else if frames > 0 {
+            // A window at rest draws no next frame unasked.
+            tx.wake_after(Duration::ZERO);
+            announce_inside_a_group::<S>(control, words, frames - 1, tx);
+        }
+    });
 }
 
 /// A control's label, hint and error, from [`Form::field`]. It works on any finished control:
@@ -175,11 +208,12 @@ impl<S: 'static> Form<S> {
 ///   even if another is checked. vercel's also presses a checkbox, a switch, a radio group and a
 ///   plain button. For a checkbox or a switch, put the app's own press on its label.
 /// - vercel stays silent when a submit finds an error in the field that has focus. Here it is
-///   announced.
+///   announced, and so is the error of a group, whose focused radio doesn't read it.
 /// - An error already there when its page appears in an open window is announced. vercel's first
 ///   render stays quiet.
-/// - A control that names its description with `described_by` loses those words, since Rune reads
-///   a description before it. No control of this crate does.
+/// - A control that names its description with `described_by` loses those words to a hint or an
+///   error, since Rune reads a description before it. A [`Select`](crate::Select) with a tooltip
+///   does, so under a field with either, a reader doesn't hear the tooltip.
 pub struct Field<S> {
     form: Form<S>,
     control: &'static str,
