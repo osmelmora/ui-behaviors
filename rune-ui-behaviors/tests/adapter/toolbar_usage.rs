@@ -5,7 +5,7 @@ use rune::accesskit::Action as Ak;
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col, el, text};
 use rune_ui_behaviors::{Toolbar, lens};
 use ui_behaviors::toolbar::DisabledItems;
-use ui_behaviors::{Item, LayoutDirection, Orientation, RowKind};
+use ui_behaviors::{Item, LayoutDirection, Orientation, RowKind, Selection};
 
 struct Tool {
     key: &'static str,
@@ -366,4 +366,104 @@ fn focus_stays_on_an_item_the_app_moves_to_another_group() {
             "fka={full_keyboard_access}"
         );
     }
+}
+
+struct Toggles {
+    tools: Vec<Tool>,
+    bar: ui_behaviors::Toolbar<&'static str>,
+    on: Selection<&'static str>,
+}
+
+fn toggles_view(s: &Toggles, cx: &mut Cx<Toggles>) -> El {
+    Toolbar::new("format", lens!(Toggles => tools, bar))
+        .row(|s: &Toggles, row| {
+            text(row.label.to_string())
+                .size(60.0, 24.0)
+                .checked(s.on.stored_contains(row.key))
+        })
+        .on_press(|s: &mut Toggles, key, _: &mut Tx| {
+            s.on.toggle(&s.tools, &key);
+        })
+        .view(s, cx, "Formatting", LayoutDirection::LeftToRight)
+}
+
+fn toggles(on: Selection<&'static str>, names: [&'static str; 3]) -> Runtime<Toggles> {
+    let s = Toggles {
+        tools: names
+            .map(|name| tool(name, RowKind::Choice, name != "Locked"))
+            .into(),
+        bar: ui_behaviors::Toolbar::new(),
+        on,
+    };
+    let mut rt = Runtime::new(s, toggles_view, (640.0, 240.0), Env::default());
+    rt.frame(0.0);
+    rt
+}
+
+fn read(rt: &Runtime<Toggles>) -> Vec<String> {
+    rt.state
+        .tools
+        .iter()
+        .map(|tool| {
+            let node = node(rt, &item(tool.key));
+            assert_eq!(node["role"], "button");
+            let mut states = states(&node);
+            states.retain(|state| *state != "focused");
+            format!("{} {}", tool.key, states.join(" "))
+        })
+        .collect()
+}
+
+#[test]
+fn toggles_of_which_one_is_pressed_read_pressed_or_not_and_a_second_press_clears_it() {
+    let mut rt = toggles(Selection::single(false), ["Left", "Center", "Right"]);
+    let none = ["Left unchecked", "Center unchecked", "Right unchecked"];
+    assert_eq!(read(&rt), none);
+    common::drive::key(&mut rt, Key::Tab, Mods::default());
+    plain(&mut rt, Key::Right);
+    assert_eq!(focused(&rt), ring("Center"));
+    assert_eq!(read(&rt), none, "an arrow presses nothing");
+    space(&mut rt);
+    assert_eq!(
+        read(&rt),
+        ["Left unchecked", "Center checked", "Right unchecked"]
+    );
+    click(&mut rt, &item("Right"));
+    assert_eq!(
+        read(&rt),
+        ["Left unchecked", "Center unchecked", "Right checked"]
+    );
+    plain(&mut rt, Key::Enter);
+    assert_eq!(read(&rt), none);
+}
+
+#[test]
+fn toggles_of_which_several_are_pressed_each_flip_and_a_locked_one_stays_pressed() {
+    let names = ["Bold", "Locked", "Italic"];
+    let mut on = Selection::multi(false);
+    on.set(
+        &names.map(|name| tool(name, RowKind::Choice, true))[..],
+        ["Locked"],
+    );
+    let mut rt = toggles(on, names);
+    for name in ["Locked", "Bold", "Italic"] {
+        click(&mut rt, &item(name));
+    }
+    assert_eq!(
+        read(&rt),
+        ["Bold checked", "Locked disabled checked", "Italic checked"]
+    );
+    plain(&mut rt, Key::Left);
+    assert_eq!(focused(&rt), ring("Locked"));
+    space(&mut rt);
+    plain(&mut rt, Key::Left);
+    space(&mut rt);
+    assert_eq!(
+        read(&rt),
+        [
+            "Bold unchecked",
+            "Locked disabled checked",
+            "Italic checked"
+        ]
+    );
 }
