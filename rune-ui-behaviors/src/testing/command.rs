@@ -24,7 +24,7 @@ pub struct ExpectedCommand {
     /// `"action:<value>"`. Unused for a command that opens a page.
     pub ran: String,
     /// The keys that run it as vercel writes them, such as `"mod+p"`: `mod`, `shift` and `alt`
-    /// with one character. The option must read them as Rune's
+    /// with one character or `enter`. The option must read them as Rune's
     /// [`Keybind::label`](rune::Keybind::label) writes them for this platform.
     pub shortcut: Option<String>,
 }
@@ -179,7 +179,11 @@ fn chord(spec: &str) -> (Key, Mods) {
             other => key = other.to_owned(),
         }
     }
-    (Key::Text(key), mods)
+    let key = match key.as_str() {
+        "enter" => Key::Enter,
+        _ => Key::Text(key),
+    };
+    (key, mods)
 }
 
 impl<'a, S: 'static> CommandCheck<'a, S> {
@@ -341,7 +345,11 @@ impl<'a, S: 'static> CommandCheck<'a, S> {
             self.run
                 .key("hide every command", Key::Text(c.to_string()), PLAIN)?;
         }
-        for command in &p.commands {
+        // The command that ran last comes after the others: run first, it would leave the last
+        // action as it was, and nothing would tell that it ran.
+        let (again, others): (Vec<_>, Vec<_>) =
+            (p.commands.iter()).partition(|command| command.ran == self.last_action);
+        for command in others.into_iter().chain(again) {
             let Some(spec) = &command.shortcut else {
                 continue;
             };

@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use rune::{Cx, El, Env, KeyEvent, Keybind, Runtime, Transition, Tx, col, el, text};
+use rune::{Cx, El, Env, Key, KeyEvent, Keybind, Mods, Runtime, Transition, Tx, col, el, text};
 use rune_ui_behaviors::{
     Command, CommandPalette, CommandState, Layer, Ran, RowHeight, Window, lens, window,
 };
@@ -143,6 +143,8 @@ pub struct App {
     pub rtl: bool,
     /// A command's key and the words its row draws under its label.
     pub subtitle: Option<(&'static str, &'static str)>,
+    /// The page around the inline list takes Enter with a modifier first, and does nothing.
+    pub keeps_modified_enter: bool,
 }
 
 fn heard(s: &mut App, key: String, _: &mut Tx) -> Ran {
@@ -238,7 +240,15 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     });
     let mut page = col().gap(4.0).instant_changes().child(button("before"));
     if s.show_inline {
-        page = page.child(inline().view(s, FIELD_NAME, &mut layer, laid));
+        let inline = inline().view(s, FIELD_NAME, &mut layer, laid);
+        page = page.child(match s.keeps_modified_enter {
+            true => col()
+                .child(inline)
+                .on_key_preview(|_: &mut App, ev: &KeyEvent, _: &mut Tx| {
+                    ev.key == Key::Enter && ev.mods != Mods::default()
+                }),
+            false => inline,
+        });
     }
     if s.show_long {
         page = page.child(long().view(s, "Search items", &mut layer, laid));
@@ -272,6 +282,7 @@ pub fn app(config: Config) -> App {
         slow: false,
         rtl: false,
         subtitle: None,
+        keeps_modified_enter: false,
     }
 }
 
