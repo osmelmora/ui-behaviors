@@ -8,6 +8,7 @@ mod combobox;
 mod command;
 mod date_picker;
 mod drawer;
+mod field;
 mod grid;
 mod hover_card;
 mod lasso;
@@ -46,6 +47,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &slider::DEF,
         &number_input::DEF,
         &otp_input::DEF,
+        &field::DEF,
         &combobox::DEF,
         &async_combobox::DEF,
         &command::DEF,
