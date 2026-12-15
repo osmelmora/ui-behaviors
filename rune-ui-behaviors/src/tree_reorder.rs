@@ -12,7 +12,7 @@ use ui_behaviors::{Collection, KeyName, KeyPress, LayoutDirection, Mods, Point, 
 
 use crate::keys::{self, Keys, rune_dir};
 use crate::lens::Lens;
-use crate::placed::{Placed, Places, at_places, read_placed};
+use crate::placed::{Placed, Places, at_places, floating, origin, read_placed};
 use crate::reorder::places_from_elements;
 
 /// A reorderable tree's state for the app to store. It holds the
@@ -116,7 +116,8 @@ type OnMove<S, K> = Rc<dyn Fn(&mut S, &Commit<K>, &mut Tx) -> bool>;
 /// raised, inert and out of the accessibility tree. A release drops the item. Escape, a window
 /// blur, a modal opening or the handle leaving the view cancel the drag, as Rune ends it with a
 /// cancelled release. A press while a drag is still open cancels that drag first. Touch drags at
-/// once.
+/// once. A drag scrolls a scroll area around the tree, or the tree itself, once the app [turns
+/// that on](crate#scrolling-while-dragging).
 ///
 /// What a reader hears at each step is said assertively: "Picked up Site, level 2 in Projects,
 /// position 1 of 2.", "Site, level 2 in Projects, position 2 of 2.", "Dropped Site at level 2
@@ -144,11 +145,12 @@ type OnMove<S, K> = Rc<dyn Fn(&mut S, &Commit<K>, &mut Tx) -> bool>;
 ///   Rune hands focus to the next handle in the tree, else the one before it. Vercel leaves what
 ///   renders to the app. An app that keeps the item in view expands its new parent in
 ///   [`TreeReorder::on_move`].
-/// - The copy that follows the pointer is the kit's look of the picked-up row built again, as a
-///   child of the tree, so the tree's clip clips it. Vercel's `preview` clones the element into
-///   the top layer. The copy is raised, and Rune stacks raised elements in tree order, so it
-///   stacks under every popup the window's [`Layer`](crate::Layer) mounts.
-/// - A drag scrolls nothing. Vercel's auto-scroll near a scroll area's edge is left out.
+/// - The copy that follows the pointer is the kit's look of the picked-up row built again, in
+///   an inert element of no size at the tree's top left corner, keyed `scope/origin`, so the
+///   tree's clip clips it. Vercel's `preview` clones the element into the top layer. The copy is
+///   raised, and Rune stacks raised elements in tree order, so it stacks under every popup the
+///   window's [`Layer`](crate::Layer) mounts.
+/// - Vercel's drag always scrolls near a scroll area's edge. Here the app turns that on.
 /// - A release away from the last move reaches the drag as a move to that point, then the
 ///   release, as in the [`Reorder`] adapter.
 ///
@@ -343,11 +345,11 @@ where
             .label(name)
             .dir(rune_dir(dir))
             .children(items);
-        if let Some(copy) = self.preview(s, state, &index, measured) {
-            tree = tree.child(copy);
-        }
         if measured {
-            tree = tree.child(self.rebaser(rows));
+            let copy = self.preview(s, state, &index);
+            tree = tree
+                .child(origin(keys).children(copy))
+                .child(self.rebaser(rows));
         }
         tree
     }
@@ -430,15 +432,11 @@ where
         s: &S,
         state: &TreeReorderState<C::Key>,
         index: &HashMap<C::Key, usize>,
-        measured: bool,
     ) -> Option<El> {
         let (rows, _) = (self.wiring.lens.read)(s);
         let capture = state.capture.as_ref()?;
         let start = capture.start_rect?;
         let moving = state.model.moving(rows).filter(|m| m.pointer)?;
-        let tree = measured
-            .then(|| rune::memo::window_layout(self.wiring.keys.owner()))
-            .flatten()?;
         let &at = index.get(&moving.key)?;
         let head = moving.rows.iter().find(|r| r.key == moving.key)?;
         let view = TreeReorderRowView {
@@ -451,19 +449,8 @@ where
             dragging: false,
             preview: true,
         };
-        let [dx, dy] = capture.travel;
-        let x = start.x as f32 - tree[0] + dx;
-        let y = start.y as f32 - tree[1] + dy;
-        let handle = (self.handle)(s, &view);
-        let copy = (self.row)(s, &view, handle)
-            .key(self.wiring.keys.part("preview"))
-            .absolute(x, y)
-            .unmirrored()
-            .size(start.w as f32, start.h as f32)
-            .raise()
-            .inert()
-            .a11y_hidden();
-        Some(copy)
+        let copy = (self.row)(s, &view, (self.handle)(s, &view));
+        floating(self.wiring.keys, copy, start, capture.travel)
     }
 }
 

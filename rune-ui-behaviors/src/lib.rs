@@ -142,6 +142,117 @@
 //! accessibility tree, readable but inert, and the dialog around it. An open dialog leaves only itself, so a
 //! dialog's trigger and its state read only while the dialog is closed.
 //!
+//! # Scrolling while dragging
+//!
+//! A pointer drag held near the edge of a scroll area can scroll it, to reach what is out of
+//! view. Rune does the scrolling, and the app turns it on for each area with
+//! [`El::scroll_drag_auto_scroll`](rune::El::scroll_drag_auto_scroll). [`Reorder`],
+//! [`TreeReorder`], [`Transfer`], [`Move`], [`Resize`], [`Area`], [`Lasso`] and [`Spans`] follow
+//! the content that scrolls under a still pointer, and a release lands where the pointer is.
+//!
+//! Turn it on while the widget's own model has a pointer drag, as the example does, and not for
+//! good. Rune counts every held press, so an area that always has it on also scrolls under a
+//! click that shakes near its edge and under a slider's drag. For [`Reorder`], [`TreeReorder`]
+//! and [`Transfer`] that is `moving(..)` with
+//! [`Moving::pointer`](ui_behaviors::reorder::Moving::pointer) set. For [`Move`], [`Resize`],
+//! [`Lasso`] and [`Spans`] it is `draft(..)`, and for [`Area`]
+//! [`drag_id()`](ui_behaviors::Area::drag_id).
+//!
+//! ```
+//! use rune_ui_behaviors::rune::{
+//!     Cx, DragAutoScroll, El, Env, Runtime, ScrollSpec, Tx, col, row, text,
+//! };
+//! use rune_ui_behaviors::ui_behaviors::{self, Item, LayoutDirection, reorder::Layout};
+//! use rune_ui_behaviors::{Reorder, ReorderState, lens};
+//!
+//! struct Track(usize, String);
+//!
+//! impl Item for Track {
+//!     type Key = usize;
+//!     fn key(&self) -> usize {
+//!         self.0
+//!     }
+//!     fn label(&self) -> &str {
+//!         &self.1
+//!     }
+//! }
+//!
+//! struct App {
+//!     tracks: Vec<Track>,
+//!     order: ReorderState<usize>,
+//! }
+//!
+//! fn view(s: &App, cx: &mut Cx<App>) -> El {
+//!     let list = Reorder::new("tracks", lens!(App => tracks, order))
+//!         .item(|_, item, handle| {
+//!             row().h(40.0).gap(8.0).child(handle).child(text(item.label.to_string()))
+//!         })
+//!         .on_reorder(|s: &mut App, order, _, _: &mut Tx| {
+//!             s.tracks.sort_by_key(|t| order.iter().position(|key| *key == t.0));
+//!             true
+//!         })
+//!         .view(s, cx, "Playlist", LayoutDirection::LeftToRight);
+//!     let dragging = s.order.model().moving(&s.tracks).is_some_and(|m| m.pointer);
+//!     col()
+//!         .h(200.0)
+//!         .scroll(ScrollSpec::default())
+//!         .scroll_drag_auto_scroll(DragAutoScroll::default().on_pointer_drag(dragging))
+//!         .child(list)
+//! }
+//!
+//! let app = App {
+//!     tracks: (0..20).map(|n| Track(n, format!("Track {n}"))).collect(),
+//!     order: ReorderState::new(ui_behaviors::Reorder::new(Layout::Vertical)),
+//! };
+//! let mut rt = Runtime::new(app, view, (300.0, 200.0), Env::default());
+//! rt.frame(0.0);
+//! let handle = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("tracks/handle/0"));
+//! let [x, y, ..] = handle.unwrap().rect;
+//! rt.pointer_down(x + 5.0, y + 5.0);
+//! for y in [100.0, 190.0, 191.0] {
+//!     rt.pointer_move(x + 5.0, y);
+//!     rt.frame(1.0 / 60.0);
+//! }
+//! for _ in 0..180 {
+//!     rt.frame(1.0 / 60.0); // the pointer holds still near the bottom
+//! }
+//! rt.pointer_up(x + 5.0, 191.0);
+//! rt.frame(1.0 / 60.0);
+//! assert_eq!(rt.state.tracks.last().unwrap().0, 0);
+//! ```
+//!
+//! - [`DragAutoScroll`](rune::DragAutoScroll) sets how deep the zone along each edge is and how
+//!   fast the area scrolls. By default the zone is 48 points, or a third of a shorter area, and
+//!   the speed grows with the square of how deep the pointer is in it, up to 900 points a second.
+//! - The scroll area is an element around the widget, or the list, tree, row of lists, board or
+//!   boxes' area the widget's view gives. Each list of a [`Transfer`] can be one too, in
+//!   [`Transfer::list`]. An [`Area`]'s surface, a [`Lasso`]'s and all of a [`Spans`]'s tracks go
+//!   inside one scroll area instead, since they read the pointer from the element pressed, which
+//!   its own scroll doesn't move.
+//! - The scrolling stops when the pointer leaves the zone or the area, at the content's end, on
+//!   the release and on Escape. Outside the area the drag goes on, and back at its edge the area
+//!   scrolls again.
+//! - A drag picked up inside the zone scrolls from the pointer's next move, since the view turns
+//!   the area on after the move that picked the item up.
+//! - While the area scrolls, what an [`Area`], a [`Lasso`] or a [`Spans`] draws is up to a frame
+//!   behind the pointer, 15 points at full speed and 60 frames a second. It catches up when the
+//!   scrolling stops.
+//! - The area draws at its own size. Under a scale other than 1, Rune gives how far it scrolled
+//!   unscaled, so a [`Move`] or a [`Resize`] leaves the pointer as the content scrolls. A scaled
+//!   board inside the area is followed.
+//!
+//! Where this differs from vercel's `createAutoScroll`:
+//!
+//! - It is off until the app turns it on, for each area. Vercel's reorder, tree reorder, transfer
+//!   and spans always scroll the nearest area under the pointer that can, else the page, and its
+//!   move, resize, area and lasso scroll nothing.
+//! - Vercel keeps scrolling an area at full speed while the pointer is past its edge. Rune stops.
+//! - Vercel's speed grows evenly to 18 points a frame.
+//! - Vercel's `inset` starts the zone past what covers the area's edge, such as a sticky header.
+//!   Rune has no such option. Make the zone deeper by the header's height with
+//!   [`DragAutoScroll::edge_zone`](rune::DragAutoScroll::edge_zone), which deepens it at the
+//!   other edge too.
+//!
 //! # Example
 //!
 //! Tabs over the app's sections, driven headless as an app's own test drives them. Tab focuses

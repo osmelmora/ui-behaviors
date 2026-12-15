@@ -114,7 +114,8 @@ const DEFAULT_GRIP_POINTS: f32 = 6.0;
 /// opening or the pressed element leaving the view cancel the drag and put the span back, as
 /// Rune ends it with a cancelled release. Once the app removed the span, that cancel says
 /// nothing. A press on any span or track while a drag is still open cancels that drag first, as
-/// in vercel. Touch drags at once.
+/// in vercel. Touch drags at once. A drag scrolls the scroll area around the tracks once the app
+/// [turns that on](crate#scrolling-while-dragging).
 ///
 /// What a reader hears after a change the app takes is said politely, as vercel's `announce`
 /// says it: "Added New, Birch, 9:00 to 10:30.", "Deleted Standup, Atlas, 9:30 to 11:00.",
@@ -174,8 +175,7 @@ const DEFAULT_GRIP_POINTS: f32 = 6.0;
 /// - A touch cancels a mouse drag still open, as Rune hands the pointer to the touch, and says so
 ///   for a move or a resize. Rune cancels the mouse's drag in the frame of the touch's press,
 ///   wherever the touch lands. Vercel refuses the touch and keeps the mouse's drag to its release.
-/// - A drag scrolls nothing. Vercel's auto-scroll near a scroll area's edge is left out, and a
-///   scroll during a drag moves the span with the next pointer move.
+/// - Vercel's drag always scrolls near a scroll area's edge. Here the app turns that on.
 /// - A release away from the last move reaches the drag as a move to that point, then the
 ///   release, as in the [`Move`](crate::Move) adapter.
 pub struct Spans<S, B: Timeline + ?Sized> {

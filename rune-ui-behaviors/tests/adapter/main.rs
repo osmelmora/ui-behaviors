@@ -35,6 +35,8 @@ mod dialog_usage;
 mod drawer_pattern;
 mod drawer_rune_facts;
 mod drawer_usage;
+mod edge_scroll_rune_facts;
+mod edge_scroll_usage;
 mod grid_pattern;
 mod grid_rune_facts;
 mod grid_usage;

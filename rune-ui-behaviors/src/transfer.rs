@@ -12,7 +12,7 @@ use ui_behaviors::{Collection, KeyName, KeyPress, LayoutDirection, Mods, Point, 
 
 use crate::keys::{self, Keys, rune_dir};
 use crate::lens::Lens;
-use crate::placed::{Placed, at_places, read_placed};
+use crate::placed::{Placed, at_places, floating, origin, origin_key, read_placed};
 
 type Model<L, K> = ui_behaviors::Transfer<L, K>;
 
@@ -119,7 +119,9 @@ struct Rects<L, K> {
 /// of it follows the pointer, raised, inert and out of the accessibility tree. Focus follows the
 /// handle into the list it moves to. A release drops the item. Escape, a window blur, a modal
 /// opening or the item leaving the view cancel the drag, as Rune ends it with a cancelled
-/// release. A press while a drag is still open cancels that drag first. Touch drags at once.
+/// release. A press while a drag is still open cancels that drag first. Touch drags at once. A
+/// drag scrolls a scroll area around the lists, the row of lists or a list, once the app [turns
+/// that on](crate#scrolling-while-dragging).
 ///
 /// What a reader hears at each step is said assertively: "Picked up Boots, Closet, position 2
 /// of 3.", "Boots, Bag, position 3 of 3.", "Dropped Boots in Bag, position 3 of 3." and "Moved
@@ -135,7 +137,7 @@ struct Rects<L, K> {
 /// drag. Inside each list an inert element keyed `scope/list/` and the list's key's `Display`
 /// text spans the list, out of the accessibility tree, which the adapter measures the list by.
 /// The row holds an inert element keyed `scope/origin` too, which measures how far the row and
-/// what holds it are scrolled.
+/// what holds it are scrolled, and holds the copy that follows the pointer.
 ///
 /// A drag goes to the list whose box holds the pointer, as the window shows that box after the
 /// row and what holds it scroll, and not as the list scrolls its items. So a list the kit makes
@@ -161,11 +163,11 @@ struct Rects<L, K> {
 /// - The keys are on a handle `button` in a `list`, as the [`Reorder`](crate::Reorder) adapter
 ///   has them. Vercel's examples make the whole item the one focus target, an `option` in a
 ///   `listbox` with roving focus, and drag it from anywhere on it.
-/// - The copy that follows the pointer is the kit's look built again, as a child of the row of
-///   lists, so the row's clip clips it. Vercel clones the element into the top layer. The copy is
-///   raised, and Rune stacks raised elements in tree order, so it stacks under every popup the
-///   window's [`Layer`](crate::Layer) mounts and over one the app draws without it.
-/// - A drag scrolls nothing. Vercel's auto-scroll near a scroll area's edge is left out.
+/// - The copy that follows the pointer is the kit's look built again, inside the row of lists, so
+///   the row's clip clips it. Vercel clones the element into the top layer. The copy is raised,
+///   and Rune stacks raised elements in tree order, so it stacks under every popup the window's
+///   [`Layer`](crate::Layer) mounts and over one the app draws without it.
+/// - Vercel's drag always scrolls near a scroll area's edge. Here the app turns that on.
 /// - A release away from the last move reaches the drag as a move to that point, then the
 ///   release, as in the [`Reorder`](crate::Reorder) adapter. So the release drops where that
 ///   point lands.
@@ -369,12 +371,10 @@ where
             };
             built.push((self.list)(s, &view, element));
         }
+        let copy = self.preview(s, state, &places, &shown);
         let mut board = (row().key(keys.owner()).dir(rune_dir(dir)))
             .children(built)
-            .child(origin(keys));
-        if let Some(copy) = self.preview(s, state, &places, &shown) {
-            board = board.child(copy);
-        }
+            .child(origin(keys).children(copy));
         if state.model.is_active() {
             board = board.child(self.rebaser(lists, moving.is_some()));
         }
@@ -477,7 +477,6 @@ where
         let capture = state.capture.as_ref()?;
         let start = capture.start_rect?;
         let moving = state.model.moving(lists).filter(|m| m.pointer)?;
-        let board = rune::memo::window_layout(self.wiring.keys.owner())?;
         let &(home, row) = places.get(&moving.key)?;
         let (list, position) = (shown.iter())
             .find_map(|(list, keys)| Some((list, keys.iter().position(|k| *k == moving.key)?)))?;
@@ -491,19 +490,8 @@ where
             dragging: false,
             preview: true,
         };
-        let [dx, dy] = capture.travel;
-        let x = start.x as f32 - board[0] + dx;
-        let y = start.y as f32 - board[1] + dy;
-        let handle = (self.handle)(s, &view);
-        let copy = (self.item)(s, &view, handle)
-            .key(self.wiring.keys.part("preview"))
-            .absolute(x, y)
-            .unmirrored()
-            .size(start.w as f32, start.h as f32)
-            .raise()
-            .inert()
-            .a11y_hidden();
-        Some(copy)
+        let copy = (self.item)(s, &view, (self.handle)(s, &view));
+        floating(self.wiring.keys, copy, start, capture.travel)
     }
 }
 
@@ -742,7 +730,7 @@ where
     L: Clone + Eq + Hash + Display,
     K: Clone + Display,
 {
-    let origin = keys.part("origin");
+    let origin = origin_key(keys);
     let scrolled = rune::memo::window_layout(&origin).zip(rune::memo::layout(&origin));
     let [dx, dy] = scrolled.map_or([0.0, 0.0], |(at, laid)| [at[0] - laid[0], at[1] - laid[1]]);
     let lists = (shown.iter())
@@ -782,7 +770,7 @@ where
     let mut items: HashMap<String, &K> = (shown.iter().flat_map(|(_, items)| items))
         .map(|k| (keys.row(k), k))
         .collect();
-    let origin = keys.part("origin");
+    let origin = origin_key(keys);
     let live = || placed.elements.iter().filter(|e| !e.exiting);
     let origin = live().find(|e| e.key.as_deref() == Some(origin.as_str()))?;
     let mut rects = Rects {
@@ -805,13 +793,6 @@ where
         }
     }
     Some(rects)
-}
-
-fn origin(keys: Keys) -> El {
-    el().key(keys.part("origin"))
-        .absolute(0.0, 0.0)
-        .inert()
-        .a11y_hidden()
 }
 
 fn frame(keys: Keys, list: &impl Display) -> El {

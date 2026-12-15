@@ -3,8 +3,11 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::rc::Rc;
 
-use rune::{ElementInfo, Tx};
-use ui_behaviors::Rect;
+use rune::{Drag, El, ElementInfo, Tx, el};
+use ui_behaviors::drag::THRESHOLD;
+use ui_behaviors::{Point, Rect};
+
+use crate::keys::Keys;
 
 /// Each item's key and rect in the window, in the order the view drew the items. `None` for an
 /// item a build drew whose rect Rune didn't give it.
@@ -51,6 +54,62 @@ pub(crate) fn at_places<'k, K: Eq + Hash>(
     (keys.into_iter().zip(places))
         .filter_map(|(key, rect)| Some((key, rect?)))
         .collect()
+}
+
+/// An empty, inert child that marks the top left corner of what an adapter's element holds. Every
+/// scroll that moves the content moves it too, the scroll of the adapter's own element included,
+/// which that element's rect leaves out.
+pub(crate) fn origin(keys: Keys) -> El {
+    el().key(origin_key(keys))
+        .absolute(0.0, 0.0)
+        .inert()
+        .a11y_hidden()
+}
+
+pub(crate) fn origin_key(keys: Keys) -> String {
+    keys.part("origin")
+}
+
+/// `copy` as a child for the [`origin`], placed `travel` window points from `start`, where the
+/// item it copies was in the window. `None` until a build reads where the origin is. Rune
+/// measures how far an element scrolls by its direct children, so inside the origin the copy
+/// gives a list that scrolls itself nothing more to scroll to.
+pub(crate) fn floating(keys: Keys, copy: El, start: Rect, travel: [f32; 2]) -> Option<El> {
+    let [ox, oy, _, _] = rune::memo::window_layout(&origin_key(keys))?;
+    let (x, y) = (start.x as f32 - ox, start.y as f32 - oy);
+    let copy = copy
+        .key(keys.part("preview"))
+        .absolute(x + travel[0], y + travel[1])
+        .unmirrored()
+        .size(start.w as f32, start.h as f32)
+        .raise()
+        .inert()
+        .a11y_hidden();
+    Some(copy)
+}
+
+/// Hands `f`, after the handler and before the next input's, where `d`'s pointer is on the
+/// content the [`origin`] marks, in window points from it. A drag measured by it counts the
+/// content that scrolled under the pointer as well as how far the pointer went. The origin is
+/// where `Tx::read_layout` puts it, which counts a scroll unscaled. An origin that isn't drawn
+/// leaves the pointer in the window.
+pub(crate) fn read_over_content<S: 'static>(
+    tx: &mut Tx,
+    keys: Keys,
+    d: &Drag,
+    f: impl FnOnce(&mut S, Point) + 'static,
+) {
+    let [x, y] = d.window_point().map(f64::from);
+    tx.read_layout(origin_key(keys), move |s: &mut S, rect, _: &mut Tx| {
+        let [ox, oy, _, _] = rect.unwrap_or_default().map(f64::from);
+        f(s, Point::new(x - ox, y - oy));
+    });
+}
+
+/// The pointer is still within the threshold of its press in the window, however far the content
+/// scrolled under it, so a wheel over a held press picks nothing up.
+pub(crate) fn within_threshold(d: &Drag) -> bool {
+    f64::from(d.dx).hypot(f64::from(d.dy)) < THRESHOLD
 }
 
 /// Queues, after the handler, `Tx::read_layout` of the element keyed `owner` and then

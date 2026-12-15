@@ -14,7 +14,7 @@ use ui_behaviors::{
 
 use crate::keys::{self, Keys, rune_dir};
 use crate::lens::Lens;
-use crate::placed::{Placed, Places, at_places, read_placed};
+use crate::placed::{Placed, Places, at_places, floating, origin, read_placed};
 
 /// A reorderable list's state for the app to store. It holds the [`ui_behaviors::Reorder`] and
 /// what the adapter keeps for a pointer drag.
@@ -94,7 +94,9 @@ type OnReorder<S, K> = Rc<dyn Fn(&mut S, Vec<K>, Reason, &mut Tx) -> bool>;
 /// drop, painting [`ReorderItemView::dragging`], and a copy of it follows the pointer, raised, inert
 /// and out of the accessibility tree. A release drops the item. Escape, a window blur, a modal
 /// opening or the item leaving the view cancel the drag, as Rune ends it with a cancelled
-/// release. A press while a drag is still open cancels that drag first. Touch drags at once.
+/// release. A press while a drag is still open cancels that drag first. Touch drags at once. A
+/// drag scrolls a scroll area around the list, or the list itself, once the app [turns that
+/// on](crate#scrolling-while-dragging).
 ///
 /// What a reader hears at each step is said assertively: "Picked up Apple, position 2 of 4.",
 /// "Apple, position 3 of 4.", "Dropped Apple at position 3 of 4." and "Moved Apple back to
@@ -125,11 +127,12 @@ type OnReorder<S, K> = Rc<dyn Fn(&mut S, Vec<K>, Reason, &mut Tx) -> bool>;
 /// - The keys are on a handle `button` in a `list`, the form vercel's docs give for items with
 ///   controls in them. Vercel's examples also make the whole item the one focus target, an
 ///   `option` in a `listbox` with roving focus, which this adapter doesn't build.
-/// - The copy that follows the pointer is the kit's look built again, as a child of the list,
-///   so the list's clip clips it. Vercel clones the element into the top layer. The copy is
-///   raised, and Rune stacks raised elements in tree order, so it stacks under every popup the
-///   window's [`Layer`](crate::Layer) mounts and over one the app draws without it.
-/// - A drag scrolls nothing. Vercel's auto-scroll near a scroll area's edge is left out.
+/// - The copy that follows the pointer is the kit's look built again, in an inert element of no
+///   size at the list's top left corner, keyed `scope/origin`, so the list's clip clips it.
+///   Vercel clones the element into the top layer. The copy is raised, and Rune stacks raised
+///   elements in tree order, so it stacks under every popup the window's
+///   [`Layer`](crate::Layer) mounts and over one the app draws without it.
+/// - Vercel's drag always scrolls near a scroll area's edge. Here the app turns that on.
 /// - Vercel's default drag moves the item itself with the pointer (`--drag-x`). The adapter
 ///   always floats a copy, as vercel's `preview` option does.
 /// - A release away from the last move reaches the drag as a move to that point, then the
@@ -346,11 +349,11 @@ where
         .label(name)
         .dir(rune_dir(dir))
         .children(items);
-        if let Some(copy) = self.preview(s, state, &index, measured) {
-            list = list.child(copy);
-        }
         if measured {
-            list = list.child(self.rebase_on_drawn_rows(rows));
+            let copy = self.preview(s, state, &index);
+            list = list
+                .child(origin(keys).children(copy))
+                .child(self.rebase_on_drawn_rows(rows));
         }
         list
     }
@@ -438,15 +441,11 @@ where
         s: &S,
         state: &ReorderState<C::Key>,
         index: &HashMap<C::Key, usize>,
-        measured: bool,
     ) -> Option<El> {
         let (rows, _) = (self.wiring.lens.read)(s);
         let capture = state.capture.as_ref()?;
         let start = capture.start_rect?;
         let moving = state.model.moving(rows).filter(|m| m.pointer)?;
-        let list = measured
-            .then(|| rune::memo::window_layout(self.wiring.keys.owner()))
-            .flatten()?;
         let &at = index.get(&moving.key)?;
         let view = ReorderItemView {
             key: &moving.key,
@@ -457,19 +456,8 @@ where
             dragging: false,
             preview: true,
         };
-        let [dx, dy] = capture.travel;
-        let x = start.x as f32 - list[0] + dx;
-        let y = start.y as f32 - list[1] + dy;
-        let handle = (self.handle)(s, &view);
-        let copy = (self.item)(s, &view, handle)
-            .key(self.wiring.keys.part("preview"))
-            .absolute(x, y)
-            .unmirrored()
-            .size(start.w as f32, start.h as f32)
-            .raise()
-            .inert()
-            .a11y_hidden();
-        Some(copy)
+        let copy = (self.item)(s, &view, (self.handle)(s, &view));
+        floating(self.wiring.keys, copy, start, capture.travel)
     }
 }
 
