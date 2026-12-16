@@ -175,7 +175,8 @@ const DEFAULT_GRIP_POINTS: f32 = 6.0;
 /// - A touch cancels a mouse drag still open, as Rune hands the pointer to the touch, and says so
 ///   for a move or a resize. Rune cancels the mouse's drag in the frame of the touch's press,
 ///   wherever the touch lands. Vercel refuses the touch and keeps the mouse's drag to its release.
-/// - Vercel's drag always scrolls near a scroll area's edge. Here the app turns that on.
+/// - Vercel's drag scrolls near a scroll area's edge unless the app opts out. Here the app turns
+///   that on.
 /// - A release away from the last move reaches the drag as a move to that point, then the
 ///   release, as in the [`Move`](crate::Move) adapter.
 pub struct Spans<S, B: Timeline + ?Sized> {

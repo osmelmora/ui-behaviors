@@ -234,6 +234,9 @@
 //!   scrolls again.
 //! - A drag picked up inside the zone scrolls from the pointer's next move, since the view turns
 //!   the area on after the move that picked the item up.
+//! - A wheel during a drag also scrolls the area, and a [`Move`] or a [`Resize`] is back under the
+//!   pointer at the pointer's next move. A release with no move between leaves it where the wheel
+//!   took it.
 //! - While the area scrolls, what an [`Area`], a [`Lasso`] or a [`Spans`] draws is up to a frame
 //!   behind the pointer, 15 points at full speed and 60 frames a second. It catches up when the
 //!   scrolling stops.
@@ -243,9 +246,10 @@
 //!
 //! Where this differs from vercel's `createAutoScroll`:
 //!
-//! - It is off until the app turns it on, for each area. Vercel's reorder, tree reorder, transfer
-//!   and spans always scroll the nearest area under the pointer that can, else the page, and its
-//!   move, resize, area and lasso scroll nothing.
+//! - It is off until the app turns it on, for each area. Vercel's transfer and spans scroll in
+//!   every drag, and its reorder and tree reorder in a drag with a `preview`, unless the app opts
+//!   out. They scroll the nearest area under the pointer that can, else the page. Its move,
+//!   resize, area and lasso scroll nothing.
 //! - Vercel keeps scrolling an area at full speed while the pointer is past its edge. Rune stops.
 //! - Vercel's speed grows evenly to 18 points a frame.
 //! - Vercel's `inset` starts the zone past what covers the area's edge, such as a sticky header.
