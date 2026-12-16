@@ -59,6 +59,8 @@
 //! - [`OtpInput`]: a one-time code drawn as slots, over one invisible text field that a screen
 //!   reader hears as one field. `ui-behaviors` reads every edit and paste whole, and owns the
 //!   arrows, Home and End. A page-level widget.
+//! - [`Form`] and [`Field`]: a label, a hint and an error for any control, errors that wait for a
+//!   submit, and focus on the first field in error after a refused one.
 //! - [`InlineEdit`]: a value edited where it's shown, on any element of the app's. Enter, F2, a
 //!   typed character or a double click puts a text field in its place, and Enter, Tab or leaving
 //!   the field saves. A page-level widget.
@@ -216,6 +218,7 @@ mod date_picker;
 mod dialog;
 mod disclosure;
 mod drawer;
+mod field;
 mod grid;
 mod hover_card;
 mod inline_edit;
@@ -266,6 +269,7 @@ pub use date_picker::{
 };
 pub use dialog::{AppDialog, Dialog};
 pub use drawer::{Drawer, DrawerState};
+pub use field::{Field, Form};
 pub use grid::{CellView, Grid};
 pub use hover_card::HoverCard;
 pub use inline_edit::{InlineEdit, InlineEditState};

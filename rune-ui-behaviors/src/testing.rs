@@ -15,6 +15,7 @@ mod combobox;
 mod command;
 mod date_picker;
 mod drawer;
+mod field;
 mod grid;
 mod hover_card;
 mod inline_edit;
@@ -53,6 +54,7 @@ pub use combobox::{
 pub use command::{CommandPattern, ExpectedCommand, ExpectedPage, ExpectedPalette};
 pub use date_picker::DatePickerPattern;
 pub use drawer::{DrawerEdge, DrawerPattern};
+pub use field::{ExpectedField, ExpectedLaterMistake, ExpectedMistake, FieldPattern};
 pub use grid::{ExpectedCell, ExpectedGridSelection, GridPattern};
 pub use hover_card::HoverCardPattern;
 pub use inline_edit::{ExpectedInlineValue, InlineEditPattern};
@@ -599,6 +601,16 @@ pub enum Pattern {
     /// and focuses the field. After every step: each field's role, name, value, description and
     /// invalid state, the trigger's name from the value's dates, and the change callbacks.
     DatePicker(Box<DatePickerPattern>),
+    /// A form's fields, by vercel's field: each control named, with a description that ends in
+    /// its hint and then its error, required where its field is, and invalid only while its
+    /// error shows. An error waits for a refused submit unless the app shows it at once. A
+    /// refused submit shows every error, focuses the first field in error with the ring, and
+    /// announces nothing, or that field's error when focus lands inside a group; a value put
+    /// right takes its own error away; a later mistake is announced politely; the form takes a
+    /// submit once every field is right. A press on a label focuses its control without the
+    /// ring. After every step it reads every control, every error and the count of submits the
+    /// form took.
+    Field(Box<FieldPattern>),
 }
 
 /// Semantics a pattern requires that the adapters don't expose.
@@ -721,6 +733,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::TriggerMenu(p) => trigger_menu::check(rt, &p),
         Pattern::Calendar(p) => calendar::check(rt, &p),
         Pattern::DatePicker(p) => date_picker::check(rt, &p),
+        Pattern::Field(p) => field::check(rt, &p),
     }
 }
 
