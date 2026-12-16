@@ -876,3 +876,65 @@ fn select_without_selection_only_moves_the_active_cell() {
     assert_eq!(active(&grid, &s), "b2");
     assert_eq!(grid.range(&s.grid()), None);
 }
+
+#[test]
+fn a_drag_goes_on_from_the_pressed_cell_until_it_ends_and_keeps_its_range() {
+    let (mut grid, s) = a1_to_b2(THREE_BY_THREE);
+    assert!(!grid.dragging());
+    let out = grid.start_drag(&s.grid(), &"c2", Mods::NONE);
+    assert_eq!(
+        out,
+        Outcome {
+            handled: true,
+            changes: changed(true, true),
+            focus: true,
+            reveal: None,
+            announce: None,
+        }
+    );
+    assert_eq!(
+        (active(&grid, &s), selected(&grid, &s), grid.dragging()),
+        ("c2", vec![], true)
+    );
+    let _ = select(&mut grid, &s, "c2", "b3");
+    assert!(grid.dragging());
+    grid.end_drag();
+    assert!(!grid.dragging());
+    assert_eq!(selected(&grid, &s), ["b2", "c2", "b3", "c3"]);
+}
+
+#[test]
+fn a_drag_with_shift_selects_to_its_pressed_cell_and_goes_no_further() {
+    let s = sheet(THREE_BY_THREE);
+    let mut grid = Grid::multiple();
+    press(&mut grid, &s, "b2");
+    let out = grid.start_drag(&s.grid(), &"c3", SHIFT);
+    assert!(out.handled && out.focus);
+    assert_eq!(
+        (active(&grid, &s), selected(&grid, &s), grid.dragging()),
+        ("b2", vec!["b2", "c2", "b3", "c3"], false)
+    );
+    let mut fresh = Grid::multiple();
+    let _ = fresh.start_drag(&s.grid(), &"c3", SHIFT);
+    assert_eq!(
+        (active(&fresh, &s), selected(&fresh, &s), fresh.dragging()),
+        ("c3", vec![], true),
+        "before any cell is active, Shift selects nothing"
+    );
+}
+
+#[test]
+fn no_drag_starts_on_a_disabled_or_missing_cell_or_without_selection() {
+    let s = sheet("a1 b1- / a2 b2");
+    for pressed in ["b1", "z9"] {
+        let mut grid = Grid::multiple();
+        let out = grid.start_drag(&s.grid(), &pressed, Mods::NONE);
+        assert_eq!((out.handled, grid.dragging()), (false, false), "{pressed}");
+    }
+    let mut grid = Grid::none();
+    let out = grid.start_drag(&s.grid(), &"b2", Mods::NONE);
+    assert_eq!(
+        (out.handled, active(&grid, &s), grid.dragging()),
+        (true, "b2", false)
+    );
+}
