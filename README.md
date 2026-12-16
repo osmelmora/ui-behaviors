@@ -67,6 +67,22 @@ browser with WebGPU.
 Popups nest and close in the right order, focus returns where it should, and every popup's state
 lives in one `Overlays` per window.
 
+There is no color picker widget. An app builds one from the widgets above and
+`ui_behaviors::ColorPicker`, which holds the one color they edit, in HSV, HSL, sRGB or OKLCH. Its
+`Color` reads CSS text, and says in words what a screen reader hears, such as "dark vivid blue":
+
+| Part of the picker | Use |
+| --- | --- |
+| Saturation and brightness | `Area` |
+| A hue, opacity or other channel's slider | `Slider` with one thumb |
+| A channel's number | `NumberInput` |
+| The color as text | Rune's `text_input`, read with `Color::parse` |
+| Swatches | Rune's `radiogroup` with `no_focus_follows`, each named with `Color::describe` |
+
+The docs of `ui_behaviors::color_picker` say what each part takes and how to keep the parts on one
+color. The gallery's [color picker story](gallery/src/stories/color_picker.rs) is a whole one to
+start from.
+
 Group fields with `.role("group").label("Shipping address")` on the element around them, and
 disable each field inside to disable the group.
 
@@ -85,6 +101,8 @@ revision as `rune`.
 | A picture or a drawing that pans and zooms, with nothing in it to focus | `rune_headless::ZoomPan`. For a canvas of controls, use `Viewport`, above. |
 | A wheel that scrolls to a value | `WheelPicker`, `DateWheel` or `TimeWheel` from `rune-kit`. To choose from a list without a wheel, use `Select` or a listbox. |
 | A row that swipes to show its actions | `SwipeRow` from `rune-kit`. Only touch swipes it, so mount its `swipe_context_menu` for the mouse and the keyboard. The menu's keys need focus in the row, so call `.focusable(true)` on a row with nothing to focus. Or `rune_headless::swipe_row` for the gesture's state alone, which you feed from the row's `on_drag`. It has no keys, so put the same actions in a `ContextMenu` on the row. |
+| A waterfall of requests or trace spans | `Tree`, above. Draw each row's bar with `time_axis` from `ui-behaviors`, and put the times in the row's label after its name. If a screen reader should read each column as a cell, use `Table` from `rune-kit` with `.row_nesting(..)`. Its arrows move by row too. |
+| An event history or a list of steps | Elements of `rune` itself: role `list` with `.focus_group()`, role `listitem` with `.focusable(true)` on each event, and `.current(Current::Step)` on the current one. For tracks of ranges that a user edits, use `Spans`, above. |
 
 ## Status
 

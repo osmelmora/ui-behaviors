@@ -23,11 +23,14 @@ const WINDOW: Window<DatePickerStory> = window!(DatePickerStory => overlays);
 struct Setup {
     range: bool,
     day_first: bool,
+    /// The single date picked at the start.
+    picked: Option<(i32, u32, u32)>,
 }
 
 const SINGLE: Setup = Setup {
     range: false,
     day_first: false,
+    picked: None,
 };
 
 pub struct DatePickerStory {
@@ -52,8 +55,11 @@ fn with(setup: Setup) -> DatePickerStory {
         mode,
         ..Config::default()
     };
-    let calendar =
-        Calendar::new(config, Value::empty(mode), date(TODAY).of_month()).expect("a calendar");
+    let value = match setup.picked {
+        Some(picked) => Value::Single(Some(date(picked))),
+        None => Value::empty(mode),
+    };
+    let calendar = Calendar::new(config, value, date(TODAY).of_month()).expect("a calendar");
     DatePickerStory {
         overlays: Overlays::new(),
         picker: DatePickerState::new(Model::new(calendar).expect("a single or range calendar")),
@@ -244,7 +250,7 @@ fn pattern(s: &DatePickerStory) -> Pattern {
         dialog_name: dialog_name.into(),
         hint: hint.into(),
         today: TODAY,
-        value: Vec::new(),
+        value: setup.picked.into_iter().collect(),
         refused: BOOKED,
         unreadable: "not a date".into(),
         format,
@@ -297,6 +303,23 @@ const DAY_FIRST_SCRIPT: &[Step] = &[
     Step::key(Press::Enter, "Enter picks November 20, read 20.11.2026"),
 ];
 
+const BOOKED_OUT_SCRIPT: &[Step] = &[
+    Step::key(
+        Press::Tab,
+        "Tab to the field, which holds October 24 and reads invalid",
+    ),
+    Step::key(Press::Tab, "Tab to the trigger"),
+    Step::key(
+        Press::Enter,
+        "Enter opens the calendar on today, since October 24 can't be picked",
+    ),
+    Step::key(Press::Right, "Right goes a day on"),
+    Step::key(
+        Press::Enter,
+        "Enter picks October 17, and the field reads valid",
+    ),
+];
+
 pub static DEF: Def<DatePickerStory> = Def {
     path: "Pickers/DatePicker",
     init: || with(SINGLE),
@@ -334,6 +357,18 @@ pub static DEF: Def<DatePickerStory> = Def {
             },
             start: "before",
             script: DAY_FIRST_SCRIPT,
+            pattern: Some(pattern),
+        },
+        Variant {
+            name: "Booked out",
+            apply: |s| {
+                *s = with(Setup {
+                    picked: Some(BOOKED),
+                    ..SINGLE
+                })
+            },
+            start: "before",
+            script: BOOKED_OUT_SCRIPT,
             pattern: Some(pattern),
         },
     ],

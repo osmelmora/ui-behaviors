@@ -408,10 +408,10 @@ pub enum Pattern {
     /// its description, with its buttons named. What a reader hears and how: each toast once
     /// as it shows, title then description with one sentence stop, assertive for an error, two
     /// shown together read once newest first, and one shown again after a newer closed not read
-    /// again. When each closes on its own, and its time held by the pointer, by focus, by a
-    /// hidden window and by an inactive window, going on with the time left. The action and
-    /// close buttons, Escape on a dismissible toast and on one that isn't, F6 into the toasts,
-    /// and where focus goes when a focused toast closes.
+    /// again. When each closes on its own, and its time held by the pointer, after a press on it
+    /// too, by focus F6 moves in, by a hidden window and by an inactive window, going on with the
+    /// time left. The action and close buttons, Escape on a dismissible toast and on one that
+    /// isn't, F6 into the toasts, and where focus goes when a focused toast closes.
     Toaster(Box<ToasterPattern>),
     /// A reorderable list, by vercel's reorder specs, horizontal or vertical, left to right or
     /// right to left: each handle a Tab stop, Space or Enter picking its item up, the arrow
@@ -567,18 +567,19 @@ pub enum Pattern {
     /// the longest and with a full-width trigger. The arrows, PageDown and PageUp wrap or stop, a
     /// disabled item among them, and the next edit takes the highlight from readers. End closes the
     /// list. Enter and Tab insert the highlighted item, its trigger and a space, and then ask for
-    /// its arguments or do what it does once chosen. Undo takes the insertion back in one step.
-    /// Nothing chooses a disabled item. The pointer highlights unheard and chooses with focus kept
-    /// in the field. Escape dismisses the match through typing and through text typed before it,
-    /// and the shortcut reopens it. The caret moving out closes the list, and moving back in opens
-    /// nothing. A press outside, focus leaving and the window's blur close it with their reasons.
-    /// A load lands after its pause with its status, and a newer query's replaced load lists
-    /// nothing. An item continues on the same trigger, and one submits on Enter and not on Tab. A
-    /// command asks for its arguments, Tab moves to the next, Backspace goes back past an
-    /// argument's start and past the first, Enter finishes once only optional ones are left, and a
-    /// required one takes no Enter. Enter takes text no suggestion matches only where the argument
-    /// takes custom values. The app refuses an opening, its own edit opens nothing, and an input
-    /// method's composition changes nothing until it commits.
+    /// its arguments or do what it does once chosen. ⌘Enter, or Ctrl+Enter off Apple platforms,
+    /// chooses and submits nothing while the list is open. Undo takes the insertion back in one
+    /// step. Nothing chooses a disabled item. The pointer highlights unheard, scrolls nothing and
+    /// chooses with focus kept in the field. Escape dismisses the match through typing and through
+    /// text typed before it, and the shortcut reopens it. The caret moving out closes the list, and
+    /// moving back in opens nothing. A press outside, focus leaving and the window's blur close it
+    /// with their reasons. A load lands after its pause with its status, and a newer query's
+    /// replaced load lists nothing. An item continues on the same trigger, and one submits on Enter
+    /// and not on Tab. A command asks for its arguments, Tab moves to the next, Backspace goes back
+    /// past an argument's start and past the first, Enter finishes once only optional ones are
+    /// left, and a required one takes no Enter. Enter takes text no suggestion matches only where
+    /// the argument takes custom values. The app refuses an opening, its own edit opens nothing,
+    /// and an input method's composition changes nothing until it commits.
     TriggerMenu(Box<TriggerMenuPattern>),
     /// A calendar's grids of days, by the APG date picker dialog's grid and vercel's calendar
     /// specs, in single, multiple or range selection, left to right or right to left. One Tab
@@ -621,9 +622,10 @@ pub enum Pattern {
     /// the field and returns to the trigger; a range's first pick fills the start field only. A
     /// date typed in the app's format commits on Enter and on blur; a lone start changes
     /// nothing; an end before its start, unreadable text and a date that can't be picked keep
-    /// their text and read invalid; a press on that date picks nothing. Clear empties the value
-    /// and focuses the field. After every step: each field's role, name, value, description and
-    /// invalid state, the trigger's name from the value's dates, and the change callbacks.
+    /// their text and read invalid, as a value holding that date does; a press on that date picks
+    /// nothing. Clear empties the value and focuses the field. After every step: each field's role,
+    /// name, value, description and invalid state, the trigger's name from the value's dates, and
+    /// the change callbacks.
     DatePicker(Box<DatePickerPattern>),
     /// A drag in a scroll area whose content overflows, by vercel's `createAutoScroll`: held
     /// still near the area's end it scrolls on toward the content's end and no further, near its

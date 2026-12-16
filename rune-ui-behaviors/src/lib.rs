@@ -83,6 +83,12 @@
 //! - [`Viewport`]: a pane onto a larger canvas that the user pans and zooms, and that brings an
 //!   item into view when keyboard focus reaches it.
 //!
+//! # A color picker
+//!
+//! There is no color picker widget. An app builds one from [`Area`], [`Slider`] and
+//! [`NumberInput`] over [`ui_behaviors::ColorPicker`], with Rune's own text field and radios.
+//! [`ui_behaviors::color_picker`] says which part takes what, and how to keep them on one color.
+//!
 //! # Group headers and separators
 //!
 //! A row whose [`Collection::row_kind`](ui_behaviors::Collection::row_kind) is a group header
