@@ -231,6 +231,15 @@ fn typing_a_number_keeps_its_text_and_caret_and_moves_the_others_live() {
 }
 
 #[test]
+fn a_number_between_the_steps_stays_as_typed_until_the_field_is_left() {
+    let mut s = Stage::open(HSV);
+    s.type_over("hue-number", "10.6");
+    assert_eq!(s.reads(["hue/thumb/0"]), ["11 degrees"]);
+    s.key(Press::Tab);
+    assert_eq!(s.reads(["hue-number", "hue/thumb/0"]), ["11", "11 degrees"]);
+}
+
+#[test]
 fn a_typed_color_is_taken_on_enter_and_on_tab_and_other_text_goes_back() {
     let mut s = Stage::open(HSV);
     let parts = ["hue-number", "area/thumb", "alpha-number", "text"];
@@ -289,6 +298,48 @@ fn a_screen_readers_steps_take_the_typed_color_and_go_on_from_what_the_part_show
             assert_eq!(s.focused(), "text", "{key}: a step moves no focus");
         }
     }
+}
+
+#[test]
+fn a_screen_readers_step_on_one_part_leaves_half_typed_text_in_another() {
+    for part in ["green/thumb/0", "green-number"] {
+        let mut s = Stage::open(RGB);
+        s.select("red-number");
+        s.key(Press::Backspace);
+        assert!(s.0.accessibility_action(part, Action::Increment, None));
+        s.frames();
+        assert_eq!(
+            s.reads(["red-number", "green-number", "text"]),
+            ["", "131", "#3b83f6"],
+            "{part}"
+        );
+        s.key(Press::Text("7"));
+        assert_eq!(s.reads(["red-number", "text"]), ["7", "#0783f6"], "{part}");
+    }
+}
+
+#[test]
+fn a_step_on_the_area_after_typing_moves_one_axis_and_a_press_sets_both() {
+    let mut s = Stage::open(HSV);
+    s.type_over("text", "teal");
+    assert!(s.0.accessibility_action("area/thumb", Action::Increment, None));
+    s.frames();
+    assert_eq!(
+        s.reads(["area/thumb", "hue-number"]),
+        ["Saturation 61%, Brightness 50%", "180"],
+        "one step from the 60% it showed, at teal's brightness"
+    );
+
+    let mut s = Stage::open(HSV);
+    s.type_over("text", "teal");
+    // The saturation the area shows already, where teal has 100%.
+    let at = s.at("area", 0.6, 0.3);
+    s.press(at);
+    s.release(at);
+    assert_eq!(
+        s.reads(["area/thumb", "hue-number"]),
+        ["Saturation 60%, Brightness 70%", "180"]
+    );
 }
 
 #[test]

@@ -16,6 +16,7 @@ use rune_ui_behaviors::testing::{
 use rune_ui_behaviors::{
     Area, AreaState, Lens, NumberInput, NumberInputState, Slider, SliderState, ThumbSize, lens,
 };
+use ui_behaviors::area::Reason;
 use ui_behaviors::color::{Color, Space};
 use ui_behaviors::color_picker::{Channel, ColorPicker};
 use ui_behaviors::number::Separators;
@@ -199,17 +200,20 @@ impl ColorStory {
         self.show(None);
     }
 
-    /// Writes the color to every part that holds its own value, but the one that made the change.
-    /// Setting a slider ends its drag, and setting a number input drops half-typed text. The area
-    /// and the swatches read the color each time they are drawn.
+    /// Writes the color to every part that holds its own value, but the one that made the change
+    /// and those that have the value already. Setting a slider ends its drag, and setting a number
+    /// input drops half-typed text, which a screen reader's step on another part leaves there. The
+    /// area and the swatches read the color each time they are drawn.
     fn show(&mut self, except: Option<Part>) {
         for (index, row) in self.config.rows.iter().enumerate() {
             let value = self.channel(row.channel);
-            if except != Some(Part::Slider(index)) {
+            let shown = self.sliders[index].model().values();
+            if except != Some(Part::Slider(index)) && shown != [value] {
                 let set = slider(self.config, index).set_values(self, [value]);
                 set.expect("one value for one thumb");
             }
-            if except != Some(Part::Field(index)) {
+            let shown = self.fields[index].model().value();
+            if except != Some(Part::Field(index)) && shown != value {
                 let set = field(self.config, index).set_value(self, value);
                 set.expect("a channel is a number");
             }
@@ -257,8 +261,13 @@ fn area() -> Area<ColorStory> {
             if s.refuse {
                 return false;
             }
+            // A step moves one axis. The other number is the one the area showed, from before
+            // any text that this change takes first.
             let Point { x, y } = change.value;
-            s.moved(&[(Channel::Saturation, x), (Channel::Brightness, y)], None);
+            let step = change.reason == Reason::StepKey;
+            let mut moves = vec![(Channel::Saturation, x), (Channel::Brightness, y)];
+            moves.retain(|&(channel, to)| !step || to != s.channel(channel));
+            s.moved(&moves, None);
             true
         })
         .on_commit(|s: &mut ColorStory, commit, _: &mut Tx| {
@@ -549,14 +558,13 @@ fn poll(s: &mut ColorStory, _: f64, _: &mut Tx) -> bool {
     s.app_keys != s.shown_keys.get()
 }
 
-fn area_pattern(s: &ColorStory) -> Pattern {
+fn area_pattern(_: &ColorStory) -> Pattern {
     let axis = |label: &str| ExpectedAreaAxis {
         min: 0.0,
         max: 100.0,
         step: 1.0,
         label: Some(label.to_owned()),
     };
-    let Point { x, y } = s.point();
     Pattern::Area(Box::new(AreaPattern {
         surface_key: AREA.into(),
         thumb_key: format!("{AREA}/thumb"),
@@ -565,7 +573,7 @@ fn area_pattern(s: &ColorStory) -> Pattern {
         after_key: "hue/thumb/0".into(),
         x: axis("Saturation"),
         y: axis("Brightness"),
-        initial: (x, y),
+        initial: (60.0, 80.0),
         value_text: None,
         rtl: false,
         value_key: "value".into(),
@@ -576,7 +584,7 @@ fn area_pattern(s: &ColorStory) -> Pattern {
     }))
 }
 
-fn red_pattern(s: &ColorStory) -> Pattern {
+fn red_pattern(_: &ColorStory) -> Pattern {
     Pattern::Slider(Box::new(SliderPattern {
         group_key: "red".into(),
         name: "Red".into(),
@@ -585,7 +593,7 @@ fn red_pattern(s: &ColorStory) -> Pattern {
         thumbs: vec![ExpectedThumb {
             key: "red/thumb/0".into(),
             name: "Red".into(),
-            initial: s.channel(Channel::Red),
+            initial: 59.0,
             value_text: |v| format!("{v}"),
         }],
         min: 0.0,
