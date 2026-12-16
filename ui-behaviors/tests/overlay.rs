@@ -5,8 +5,8 @@ use ui_behaviors::overlay::{
     PopupId, Site, Within,
 };
 use ui_behaviors::popup::{
-    CloseReason, Input, Opener, OpeningKey, OutsideTarget, PopupKind, PopupPolicy, ReturnPlan,
-    ReturnTarget, Scoped,
+    CloseReason, Escape, Input, Opener, OpeningKey, OutsideTarget, PopupKind, PopupPolicy,
+    ReturnPlan, ReturnTarget, Scoped,
 };
 
 const PAGE: Within = Within::PAGE;
@@ -858,6 +858,37 @@ fn escape_passes_a_non_modal_drawer_on_top_and_closes_the_popup_opened_before_it
         Escaped::Nothing,
         "a modal on top keeps the key"
     );
+}
+
+#[test]
+fn a_modal_that_escape_closes_only_from_inside_keeps_the_key_from_what_is_under_it() {
+    let mut policy = dialog();
+    let PopupPolicy::Modal { dismiss, .. } = &mut policy else {
+        panic!("a dialog is modal");
+    };
+    dismiss.escape = Escape::DismissFromInside;
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "card", PAGE, popover(), Opener::Press);
+    open(&mut overlays, "settings", PAGE, policy, ENTER);
+    assert_eq!(overlays.escape(PAGE, 0.0), Escaped::Nothing);
+    assert!(overlays.is_open(PopupId("card")));
+    assert_eq!(overlays.escape(within("settings"), 0.0), Escaped::Own);
+}
+
+#[test]
+fn escape_on_the_page_passes_two_drawers_and_takes_the_popover_in_one_before_the_one_beneath() {
+    let mut overlays = Overlays::new();
+    let sheet = drawer::policy(false);
+    open(&mut overlays, "card", PAGE, popover(), Opener::Press);
+    open(&mut overlays, "left", PAGE, sheet, Opener::Programmatic);
+    open(&mut overlays, "filters", within("left"), popover(), ENTER);
+    open(&mut overlays, "right", PAGE, sheet, Opener::Programmatic);
+    for (id, by) in [("filters", ENTER), ("card", Opener::Press)] {
+        let closed = Escaped::Closed(vec![gone(id, by, CloseReason::Escape)]);
+        assert_eq!(overlays.escape(PAGE, 0.0), closed);
+    }
+    assert_eq!(overlays.escape(PAGE, 0.0), Escaped::Nothing);
+    assert_eq!(tree(&overlays), [("left", None), ("right", None)]);
 }
 
 #[test]
