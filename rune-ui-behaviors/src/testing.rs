@@ -11,10 +11,12 @@
 mod accordion;
 mod area;
 mod calendar;
+mod carousel;
 mod combobox;
 mod command;
 mod date_picker;
 mod drawer;
+mod edge_scroll;
 mod field;
 mod grid;
 mod hover_card;
@@ -48,6 +50,7 @@ mod trigger_menu;
 pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
 pub use area::{AreaPattern, ExpectedAreaAxis};
 pub use calendar::{CalendarDate, CalendarPattern, ExpectedCalendarMode};
+pub use carousel::CarouselPattern;
 pub use combobox::{
     AsyncComboboxPattern, ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase,
     MultipleCombobox,
@@ -55,6 +58,7 @@ pub use combobox::{
 pub use command::{CommandPattern, ExpectedCommand, ExpectedPage, ExpectedPalette};
 pub use date_picker::DatePickerPattern;
 pub use drawer::{DrawerEdge, DrawerPattern};
+pub use edge_scroll::EdgeScrollPattern;
 pub use field::{ExpectedField, ExpectedLaterMistake, ExpectedMistake, FieldPattern};
 pub use grid::{ExpectedCell, ExpectedGridSelection, GridPattern};
 pub use hover_card::HoverCardPattern;
@@ -597,6 +601,18 @@ pub enum Pattern {
     /// focus, nothing inside a day that takes focus, Previous and Next and
     /// their disabled states, the heading, the change callbacks, and focus with its ring.
     Calendar(Box<CalendarPattern>),
+    /// A carousel, by the APG's carousel pattern with a tab list of indicators, horizontal or
+    /// vertical, left to right or right to left, wrapping or not, one slide to a page or several.
+    /// Assistive technology's Click on Next shows each page in turn and then wraps or stops, and
+    /// on Previous the same way back. The arrows along the carousel, Home and End turn the page
+    /// from one of its buttons and leave focus there. On an indicator they move focus with the
+    /// page, the indicators are one Tab stop on the selected one, and a press on one goes to its
+    /// page. After every step: the region's name and description, exactly the slides of the page
+    /// in the tree, each a group with its name and description, the page's first slide where the
+    /// first page's was, each button's name and, at an end a carousel stops at, that it reads
+    /// disabled and still takes focus, one tab per page with only the page's selected, and the
+    /// page said once, but for a step on an indicator, where focus says it.
+    Carousel(Box<CarouselPattern>),
     /// A date picker's fields, trigger, dialog and Clear, by the APG date picker dialog and
     /// vercel's date picker specs, for one date or a range. Tab through the fields, the trigger
     /// and Clear. A press or Enter on the trigger, and Alt+Down in a field, open a dialog named
@@ -609,6 +625,14 @@ pub enum Pattern {
     /// and focuses the field. After every step: each field's role, name, value, description and
     /// invalid state, the trigger's name from the value's dates, and the change callbacks.
     DatePicker(Box<DatePickerPattern>),
+    /// A drag in a scroll area whose content overflows, by vercel's `createAutoScroll`: held
+    /// still near the area's end it scrolls on toward the content's end and no further, near its
+    /// start it scrolls back, and in its middle the content holds still. What the widget draws
+    /// under the pointer stays there while the content scrolls, at most a frame behind. The item
+    /// it moves lands at the pointer, Escape stops the scroll and puts the item back where it
+    /// was in the content, and a press near the edge that shakes a point scrolls nothing. It
+    /// runs on any widget that drags, beside that widget's own pattern.
+    EdgeScroll(EdgeScrollPattern),
     /// A form's fields, by vercel's field: each control named, with a description that ends in
     /// its hint and then its error, required where its field is, and invalid only while its
     /// error shows. An error waits for a refused submit unless the app shows it at once. A
@@ -705,6 +729,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Dialog(p) => overlay::check_dialog(rt, &p, false),
         Pattern::AlertDialog(p) => overlay::check_dialog(rt, &p, true),
         Pattern::Drawer(p) => drawer::check(rt, &p),
+        Pattern::EdgeScroll(p) => edge_scroll::check(rt, &p),
         Pattern::Tooltip(p) => overlay::check_tooltip(rt, &p),
         Pattern::HoverCard(p) => hover_card::check(rt, &p),
         Pattern::NavigationMenu(p) => navigation_menu::check(rt, &p, false),
@@ -741,6 +766,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Spans(p) => spans::check(rt, &p),
         Pattern::TriggerMenu(p) => trigger_menu::check(rt, &p),
         Pattern::Calendar(p) => calendar::check(rt, &p),
+        Pattern::Carousel(p) => carousel::check(rt, &p),
         Pattern::DatePicker(p) => date_picker::check(rt, &p),
         Pattern::Field(p) => field::check(rt, &p),
     }

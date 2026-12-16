@@ -91,7 +91,8 @@ type OnCommit<S> = Rc<dyn Fn(&mut S, Change, &mut Tx)>;
 /// Escape, a window blur, a modal opening and the surface leaving the view end the drag the same
 /// way, since Rune ends it with a cancelled release. A press while a drag is open, as Rune sends
 /// for a mouse whose release it lost, commits that drag with the value the app holds and starts
-/// another. Touch drags at once.
+/// another. Touch drags at once. A drag scrolls a scroll area around the surface once the app
+/// [turns that on](crate#scrolling-while-dragging).
 ///
 /// Two clear elements the adapter lays over the surface and the thumb take every press and move.
 /// One covers the surface, above all the app puts on it, so every press on the surface is the
@@ -147,6 +148,7 @@ type OnCommit<S> = Rc<dyn Fn(&mut S, Change, &mut Tx)>;
 ///   the touch and keeps the mouse drag to its release.
 /// - Assistive technology's Increment and Decrement step x. Vercel's area has no handler of its
 ///   own for them.
+/// - An app can have the drag scroll a scroll area. Vercel's scrolls none.
 pub struct Area<S> {
     wiring: Wiring<S>,
     size: ThumbSize,

@@ -93,7 +93,8 @@ type MessageWords<S> = Rc<dyn Fn(&S, usize) -> String>;
 /// with a cancelled release. A second press, a touch's or the mouse's with no release between,
 /// lets go of a press still open and selects nothing for it, since Rune ends that press with a
 /// cancelled release, as vercel's drag session does for a release it missed. A touch draws at
-/// once.
+/// once. A drag scrolls a scroll area around the surface once the app [turns that
+/// on](crate#scrolling-while-dragging), and the rectangle goes on over what comes into view.
 ///
 /// The items' semantics are the app's, as in vercel's example. The kit's look gives each item its
 /// role, its name and its selected state from the app's selection, such as a `checkbox` and its
@@ -123,6 +124,7 @@ type MessageWords<S> = Rc<dyn Fn(&S, usize) -> String>;
 ///   during the drag keeps the press's corner on the point pressed. Vercel measures every sample
 ///   from where the surface was at the press. On a surface drawn scaled, the threshold counts in
 ///   the surface's points.
+/// - An app can have the drag scroll a scroll area. Vercel's scrolls none.
 /// - An item Rune didn't draw in the last frame it presented has no rect, and no rectangle
 ///   touches it. Vercel reads every item from the page.
 /// - A window blur, a modal opening and the surface leaving the view cancel a drag, as Rune ends

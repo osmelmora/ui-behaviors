@@ -4,6 +4,8 @@ mod accordion;
 mod area;
 mod async_combobox;
 mod calendar;
+mod carousel;
+mod color_picker;
 mod combobox;
 mod command;
 mod date_picker;
@@ -37,6 +39,7 @@ mod transfer;
 mod tree;
 mod tree_reorder;
 mod trigger_menu;
+mod waterfall;
 
 use crate::story::Entry;
 
@@ -61,9 +64,11 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &radio::SEGMENTED_CONTROL,
         &calendar::DEF,
         &date_picker::DEF,
+        &color_picker::DEF,
         &listbox::NATIVE,
         &listbox::VIRTUAL,
         &tree::DEF,
+        &waterfall::DEF,
         &grid::DEF,
         &reorder::DEF,
         &tree_reorder::DEF,
@@ -79,6 +84,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &hover_card::DEF,
         &toast::DEF,
         &splitter::DEF,
+        &carousel::DEF,
         &moving::DEF,
         &resize::DEF,
         &area::DEF,
