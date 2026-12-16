@@ -177,12 +177,19 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
         }
     }
 
-    /// The date the calendar's Tab stop holds as it opens: the value's first that can be picked,
-    /// else today.
-    fn stop(&self) -> CalendarDate {
-        let mut held = self.value.iter();
-        let pickable = held.find(|&&date| date != self.p.refused);
-        pickable.copied().unwrap_or(self.p.today)
+    /// The date the calendar's Tab stop holds as it opens: the value's first that can be picked
+    /// in the months it shows, else today. A day of the months around them reads no selected
+    /// state and takes no focus.
+    fn stop(&self, tree: &Value) -> CalendarDate {
+        let shown = |date: CalendarDate| {
+            let day = name(self.p, date);
+            let cells = all(tree, |n| n["role"] == CELL && n["name"] == day.as_str());
+            let of_its_month = |state: &&str| matches!(*state, "selected" | "unselected");
+            (cells.into_iter()).any(|cell| states(cell).iter().any(of_its_month))
+        };
+        let mut held = self.value.iter().copied();
+        held.find(|&date| date != self.p.refused && shown(date))
+            .unwrap_or(self.p.today)
     }
 
     /// The value's own date for the field `i` can't be picked.
@@ -301,7 +308,7 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
         let step = "a press on the trigger opens";
         let tree = self.run.click(step, &p.trigger_key)?;
         self.dialogs(step, &tree, true)?;
-        let stop = self.stop();
+        let stop = self.stop(&tree);
         self.on_day(step, &tree, stop, false)?;
         let tree = self.run.key("Escape", Key::Escape, PLAIN)?;
         self.dialogs("Escape", &tree, false)?;
@@ -313,7 +320,7 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
         self.run.focus(step, &self.p.trigger_key)?;
         let tree = self.run.key(step, Key::Enter, PLAIN)?;
         self.dialogs(step, &tree, true)?;
-        let stop = self.stop();
+        let stop = self.stop(&tree);
         self.on_day(step, &tree, stop, true)?;
         Ok(tree)
     }
@@ -375,7 +382,7 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
         self.run.focus(step, &p.input_key)?;
         let tree = self.run.key(step, Key::Down, ALT)?;
         self.dialogs(step, &tree, true)?;
-        let stop = self.stop();
+        let stop = self.stop(&tree);
         self.on_day(step, &tree, stop, true)?;
         let tree = self.run.key("Escape after Alt+Down", Key::Escape, PLAIN)?;
         self.dialogs("Escape after Alt+Down", &tree, false)?;
