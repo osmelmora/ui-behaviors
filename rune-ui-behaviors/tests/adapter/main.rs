@@ -81,6 +81,7 @@ mod resize_pattern;
 mod resize_rune_facts;
 mod resize_usage;
 mod rune_facts;
+mod segments_input_pattern;
 mod segments_input_rune_facts;
 mod segments_input_usage;
 mod select_multiple_rune_facts;
