@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::num::NonZeroUsize;
 
-use rune::{Cx, Direction, El, KeyEvent, ScrollSpec, Tx, col, row, text};
+use rune::{Cx, Direction, DragAutoScroll, El, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_ui_behaviors::testing::{ExpectedCell, ExpectedGridSelection, GridPattern, Pattern};
 use rune_ui_behaviors::{CellView, Grid, lens};
 use ui_behaviors::{Collection, Grid as Pure, LayoutDirection, Rectangular};
@@ -142,6 +142,7 @@ fn view(s: &GridStory, cx: &mut Cx<GridStory>) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
+        .scroll_drag_auto_scroll(DragAutoScroll::default().on_pointer_drag(s.grid.dragging()))
         .radius(look::RADIUS)
         .fill(p.surface)
         .outline(1.0, 0.0, p.line)
@@ -151,7 +152,7 @@ fn view(s: &GridStory, cx: &mut Cx<GridStory>) -> El {
         .view(s, cx, host, s.name, s.dir);
     let selected = Rectangular::new(&s.cells, s.cells.columns)
         .map_or(0, |cells| s.grid.selection(&cells).selected(&cells).len());
-    let note = "Arrows move by cell, Home and End by row, ⌘ with them to the corners. Shift grows a range while focus stays, Shift+Space takes rows, ⌘+Space columns, ⌘A every cell.";
+    let note = "Arrows move by cell, Home and End by row, ⌘ with them to the corners. Shift grows a range while focus stays, Shift+Space takes rows, ⌘+Space columns, ⌘A every cell. A drag selects to the cell it reaches, and scrolls the grid near its edge.";
     let page = look::page(p, "Data grid", note)
         .child(row().child(look::stop::<GridStory>(p, "before", "Before")))
         .child(
