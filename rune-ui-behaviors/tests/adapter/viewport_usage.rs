@@ -606,22 +606,69 @@ fn an_item_released_right_after_a_wheel_lands_where_the_wheel_left_it() {
     assert_eq!(rt.state.cards[0].rect.x, 140.0);
 }
 
-/// The doc's limit: the press is measured from the canvas's origin, which the zoom takes away.
+/// Lets a drop land where the pointer leaves it, to a thousandth.
+fn land_anywhere(rt: &mut Runtime<App>) {
+    rt.update(|s, _| {
+        let (step, large_step) = (0.001, None);
+        s.moving.set_options(MoveOptions { step, large_step });
+        s.resize.set_options(ResizeOptions { step, large_step });
+    });
+    tick(rt);
+}
+
 #[test]
-fn a_zoom_during_a_move_or_a_resize_takes_it_from_the_pointer_at_the_next_move() {
-    for (plane, pressed) in [
-        (Plane::Move, [280.0, 200.0]),
-        (Plane::Resize, [320.0, 240.0]),
-    ] {
+fn a_zoom_during_a_move_or_a_resize_leaves_it_under_the_pointer_where_a_release_drops_it() {
+    for plane in [Plane::Move, Plane::Resize] {
         let mut rt = run(plane);
-        let pointer = pick_up(&mut rt);
-        wheel(&mut rt, pointer, (0.0, 20.0), CMD);
+        land_anywhere(&mut rt);
+        let mut pointer = pick_up(&mut rt);
+        for turn in [20.0, -50.0] {
+            wheel(&mut rt, pointer, (0.0, turn), CMD);
+            assert_off(&rt, pointer, [0.0, 0.0]);
+            pointer = (pointer.0 + 7.0, pointer.1 + 5.0);
+            rt.pointer_move(pointer.0, pointer.1);
+            tick(&mut rt);
+            assert_off(&rt, pointer, [0.0, 0.0]);
+        }
+        rt.pointer_up(pointer.0, pointer.1);
+        tick(&mut rt);
         assert_off(&rt, pointer, [0.0, 0.0]);
-        let pointer = (pointer.0 + 1.0, pointer.1);
+    }
+}
+
+#[test]
+fn a_zoom_between_the_press_and_the_pickup_leaves_the_item_under_the_pointer() {
+    for plane in [Plane::Move, Plane::Resize] {
+        let mut rt = run(plane);
+        land_anywhere(&mut rt);
+        let [x, y] = held(&rt);
+        let from = at(&rt, x, y);
+        press_with(&mut rt, PointerButton::Primary, from, (0.0, 0.0));
+        wheel(&mut rt, from, (0.0, 50.0), CMD);
+        rt.pointer_move(from.0 + 2.0, from.1);
+        tick(&mut rt);
+        assert_off(&rt, from, [0.0, 0.0]);
+        let pointer = (from.0 + 4.0, from.1);
         rt.pointer_move(pointer.0, pointer.1);
         tick(&mut rt);
-        let grown = 0.2_f32.exp() - 1.0;
-        assert_off(&rt, pointer, pressed.map(|from| from * grown));
+        assert_off(&rt, pointer, [0.0, 0.0]);
+        rt.pointer_up(pointer.0, pointer.1);
+        tick(&mut rt);
+        assert_off(&rt, pointer, [0.0, 0.0]);
+    }
+}
+
+#[test]
+fn a_zoom_and_a_move_in_one_frame_leave_the_item_under_the_pointer_at_the_next_move() {
+    for plane in [Plane::Move, Plane::Resize] {
+        let mut rt = run(plane);
+        let (x, y) = pick_up(&mut rt);
+        rt.wheel_event(WheelEvent::new(0.0, 20.0).mods(CMD).at(x, y));
+        for pointer in [(x + 1.0, y), (x + 2.0, y)] {
+            rt.pointer_move(pointer.0, pointer.1);
+            tick(&mut rt);
+        }
+        assert_off(&rt, (x + 2.0, y), [0.0, 0.0]);
     }
 }
 

@@ -272,13 +272,15 @@ where
         self
     }
 
-    /// How many window points one unit of a box takes, like a canvas's zoom, read at each
-    /// pointer move. A drag divides the pointer's travel by it, so the edge keeps up with the
-    /// pointer on an area the app draws scaled. Default: 1.
+    /// How many window points one unit of a box takes, like a canvas's zoom, read at the press and
+    /// at each pointer move. A drag divides the pointer's travel by it, so the edge keeps up with
+    /// the pointer on an area the app draws scaled. Default: 1.
     ///
     /// On the plane of a [`Viewport`](crate::Viewport), pass its zoom:
-    /// `.scale(|s| s.view.zoom())`. Travel is measured in window points, so a wheel that pans the
-    /// canvas during a drag leaves the edge behind the pointer by what it panned.
+    /// `.scale(|s| s.view.zoom())`. A wheel that pans the canvas during a drag leaves the edge
+    /// behind until the pointer's next move. A zoom leaves it under the pointer, where the area's
+    /// top left corner is the point the app scales about, as at the plane's corner. A zoom and a
+    /// pointer move in one frame take it away until the next move.
     pub fn scale(mut self, scale: impl Fn(&S) -> f64 + 'static) -> Self {
         self.wiring.scale = Some(Rc::new(scale));
         self
@@ -451,9 +453,10 @@ where
             Phase::Down => {
                 let heard = self.holds_focus(on, handle, tx).then(|| tx.mods().shift);
                 let (lens, on) = (self.lens, on.clone());
+                let scale = self.scale.as_ref().map_or(1.0, |scale| scale(s));
                 read_over_content(tx, self.keys, d, move |s: &mut S, at| {
                     let (boxes, state) = (lens.split)(s);
-                    let _ = state.model.press(boxes, &on, handle, at);
+                    let _ = state.model.press_scaled(boxes, &on, handle, at, scale);
                     state.shift = heard;
                 });
             }

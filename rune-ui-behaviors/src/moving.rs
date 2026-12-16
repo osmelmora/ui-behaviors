@@ -167,13 +167,15 @@ where
         self
     }
 
-    /// How many window points one unit of position takes, like a canvas's zoom, read at each
-    /// pointer move. A drag divides the pointer's travel by it, so the item keeps up with the
-    /// pointer on a board the app draws scaled. Default: 1.
+    /// How many window points one unit of position takes, like a canvas's zoom, read at the press
+    /// and at each pointer move. A drag divides the pointer's travel by it, so the item keeps up
+    /// with the pointer on a board the app draws scaled. Default: 1.
     ///
     /// On the plane of a [`Viewport`](crate::Viewport), pass its zoom:
-    /// `.scale(|s| s.view.zoom())`. Travel is measured in window points, so a wheel that pans the
-    /// canvas during a drag leaves the item behind the pointer by what it panned.
+    /// `.scale(|s| s.view.zoom())`. A wheel that pans the canvas during a drag leaves the item
+    /// behind until the pointer's next move. A zoom leaves it under the pointer, where the board's
+    /// top left corner is the point the app scales about, as at the plane's corner. A zoom and a
+    /// pointer move in one frame take it away until the next move.
     pub fn scale(mut self, scale: impl Fn(&S) -> f64 + 'static) -> Self {
         self.wiring.scale = Some(Rc::new(scale));
         self
@@ -295,10 +297,11 @@ where
         tx.instant();
         match d.phase {
             Phase::Down => {
-                let (lens, on) = (self.lens, on.clone());
+                let (wiring, on) = (self.clone(), on.clone());
                 read_over_content(tx, self.keys, d, move |s: &mut S, at| {
-                    let (board, model) = (lens.split)(s);
-                    let _ = model.press(board, &on, at);
+                    let scale = wiring.scale.as_ref().map_or(1.0, |scale| scale(s));
+                    let (board, model) = (wiring.lens.split)(s);
+                    let _ = model.press_scaled(board, &on, at, scale);
                 });
             }
             Phase::Move => {
