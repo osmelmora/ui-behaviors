@@ -10,6 +10,8 @@ struct App {
     dismissed: usize,
     toast_presses: usize,
     hovers: Vec<bool>,
+    /// What each [`Entry`] into the region and out of it found.
+    entries: Vec<Entry>,
     toasts: Vec<&'static str>,
     labelled: bool,
     seen_visible: Vec<bool>,
@@ -21,6 +23,13 @@ struct App {
     poll_says: Option<&'static str>,
     poll_changes: bool,
     commits_in_poll: Vec<u64>,
+}
+
+/// What the region's `on_focus_within_change` reads as focus crosses its boundary.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Entry {
+    inside: bool,
+    ring: bool,
 }
 
 fn button(key: &str) -> El {
@@ -73,6 +82,10 @@ fn view(s: &App, _: &mut Cx<App>) -> El {
         .pin(Some(10.0), Some(200.0), None, None)
         .raise()
         .on_hover_change(|s: &mut App, inside, _| s.hovers.push(inside))
+        .on_focus_within_change(|s: &mut App, inside, tx: &mut Tx| {
+            let ring = tx.focus_visible();
+            s.entries.push(Entry { inside, ring });
+        })
         .child(
             col()
                 .key("list")
@@ -310,6 +323,57 @@ fn f6_moves_focus_to_a_named_region_and_reads_its_parts() {
         find(&tree, "toast").expect("the toast")["role"],
         "list-item"
     );
+}
+
+/// What the region heard as `enters` brought focus into it from the page.
+fn entry(enters: impl FnOnce(&mut Runtime<App>)) -> Vec<Entry> {
+    let mut rt = with_a_toast(false);
+    press(&mut rt, "page-button");
+    enters(&mut rt);
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    rt.state.entries
+}
+
+fn press(rt: &mut Runtime<App>, key: &str) {
+    let (x, y) = center(rt, key);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+}
+
+#[test]
+fn focus_a_press_brings_into_the_region_shows_no_ring() {
+    let pressed = Entry {
+        inside: true,
+        ring: false,
+    };
+    assert_eq!(entry(|rt| press(rt, "toast")), [pressed]);
+    assert_eq!(entry(|rt| press(rt, "toast-button")), [pressed]);
+}
+
+#[test]
+fn focus_the_keyboard_or_a_screen_reader_brings_into_the_region_shows_its_ring() {
+    let ringed = Entry {
+        inside: true,
+        ring: true,
+    };
+    assert_eq!(entry(|rt| press_key(rt, Key::Tab)), [ringed], "Tab");
+    assert_eq!(entry(|rt| press_key(rt, Key::Function(6))), [ringed], "F6");
+    let assistive = |key: &'static str, action| {
+        entry(move |rt| assert!(rt.accessibility_action(key, action, None)))
+    };
+    assert_eq!(assistive("toast", Ak::Focus), [ringed]);
+    assert_eq!(assistive("toast-button", Ak::Focus), [ringed]);
+}
+
+/// A screen reader's Click presses the control and moves no focus, so the region hears nothing.
+#[test]
+fn a_screen_readers_click_in_the_region_moves_no_focus() {
+    let heard = entry(|rt| assert!(rt.accessibility_action("toast-button", Ak::Click, None)));
+    assert_eq!(heard, []);
 }
 
 #[test]

@@ -343,6 +343,74 @@ fn focus_in_the_toasts_holds_their_time_and_escape_gives_focus_back() {
 }
 
 #[test]
+fn a_click_in_the_toasts_holds_their_time_only_while_the_pointer_is_over_them() {
+    let mut rt = app();
+    for key in [1, 2] {
+        add(&mut rt, key, Options::new(format!("Toast {key}")));
+    }
+    wait(&mut rt, 1.0);
+    click(&mut rt, &toast_key(1));
+    assert_eq!(focused(&rt), Some(toast_key(1)), "a press takes focus");
+    wait(&mut rt, 10.0);
+    assert_eq!(listed(&rt).len(), 2, "the pointer is over them");
+    hover(&mut rt, "away");
+    wait(&mut rt, 5.1);
+    assert_eq!(listed(&rt), Vec::<String>::new());
+    assert!(
+        rt.state
+            .closed
+            .iter()
+            .all(|(_, why)| *why == Reason::Timeout)
+    );
+}
+
+#[test]
+fn pressing_close_on_one_toast_leaves_the_others_timers_running() {
+    let mut rt = app();
+    for key in [1, 2] {
+        add(
+            &mut rt,
+            key,
+            Options::new(format!("Toast {key}")).cancel("Dismiss"),
+        );
+    }
+    wait(&mut rt, 1.0);
+    click(&mut rt, "toasts/toast/2/close");
+    assert_eq!(listed(&rt), [toast_key(1)]);
+    hover(&mut rt, "away");
+    wait(&mut rt, 5.1);
+    assert_eq!(listed(&rt), Vec::<String>::new());
+}
+
+#[test]
+fn focus_from_the_keyboard_or_a_screen_reader_holds_the_toasts_time() {
+    type Enters = fn(&mut Runtime<App>);
+    let entries: [(&str, Enters); 3] = [
+        ("Tab", |rt| {
+            focus(rt, "away");
+            press_key(rt, Key::Tab);
+        }),
+        ("F6", |rt| press_key(rt, Key::Function(6))),
+        ("a screen reader", |rt| {
+            assert!(rt.accessibility_action(&toast_key(1), Ak::Focus, None));
+            rt.frame(FRAME);
+        }),
+    ];
+    for (entry, enters) in entries {
+        let mut rt = app();
+        click(&mut rt, "away");
+        add(&mut rt, 1, Options::new("Saved"));
+        enters(&mut rt);
+        assert_eq!(focused(&rt), Some(toast_key(1)), "{entry}");
+        wait(&mut rt, 10.0);
+        assert_eq!(listed(&rt), [toast_key(1)], "{entry} holds it");
+        focus(&mut rt, "before");
+        wait(&mut rt, 5.1);
+        assert_eq!(listed(&rt), Vec::<String>::new(), "{entry} let go");
+    }
+}
+
+#[test]
 fn a_toast_closing_with_focus_hands_it_to_the_next_toast_else_the_one_before() {
     let mut rt = app();
     focus(&mut rt, "before");

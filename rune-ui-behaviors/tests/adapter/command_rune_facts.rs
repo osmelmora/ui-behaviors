@@ -122,6 +122,30 @@ fn a_primary_letter_in_a_focused_field_types_nothing_and_reaches_the_windows_on_
     );
 }
 
+/// So a command whose shortcut is an Enter with a modifier is run from the field's own key hook.
+#[test]
+fn a_focused_field_takes_enter_from_the_windows_on_key_whatever_is_held_with_it() {
+    let mut rt = runtime();
+    rt.on_key = Some(|s: &mut App, ev: &KeyEvent, _: &mut Tx| {
+        s.log.push(format!("on_key {:?}", ev.key));
+        false
+    });
+    let alt = Mods {
+        alt: true,
+        ..Mods::default()
+    };
+    for mods in [Mods::default(), PRIMARY, alt] {
+        focus(&mut rt, "page-field");
+        rt.state.log.clear();
+        key(&mut rt, Key::Enter, mods);
+        assert_eq!(rt.state.log, ["key Enter sees \"\""], "{mods:?}");
+        focus(&mut rt, "before");
+        rt.state.log.clear();
+        key(&mut rt, Key::Enter, mods);
+        assert_eq!(rt.state.log, ["on_key Enter"], "{mods:?} on a button");
+    }
+}
+
 #[test]
 fn the_windows_on_key_runs_while_a_modal_is_open_with_focus_in_its_field() {
     let mut rt = runtime();

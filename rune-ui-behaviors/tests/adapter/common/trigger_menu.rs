@@ -18,8 +18,12 @@ pub struct App {
     pub edit_on_select: fn(&mut TextEdit),
     pub refuse_closes: bool,
     pub submitted: usize,
+    /// How often the field itself submitted, which is how Rune tells an app to send.
+    pub sent: usize,
     pub clear_on_submit: bool,
     pub single_line: bool,
+    /// Return types a new line, so the platform's ⌘Enter or Ctrl+Enter sends.
+    pub return_inserts_newline: bool,
     pub in_dialog: bool,
 }
 
@@ -125,9 +129,10 @@ fn composer(s: &App, cx: &mut Cx<App>, layer: &mut Layer<App>) -> El {
         false => menu(),
     };
     menu.view(s, cx, NAME, layer, |parts| {
-        col()
-            .child(parts.field.w(300.0).h(60.0))
-            .child(parts.status)
+        let field = (parts.field)
+            .return_inserts_newline(s.return_inserts_newline)
+            .on_submit(|s: &mut App, _: &mut Tx| s.sent += 1);
+        col().child(field.w(300.0).h(60.0)).child(parts.status)
     })
 }
 
@@ -155,8 +160,10 @@ pub fn app(text: &str, config: Config) -> App {
         edit_on_select: |_| {},
         refuse_closes: false,
         submitted: 0,
+        sent: 0,
         clear_on_submit: false,
         single_line: false,
+        return_inserts_newline: false,
         in_dialog: false,
     }
 }

@@ -131,8 +131,12 @@ type OnDismiss<S, K> = Rc<dyn Fn(&mut S, K, Reason, &mut Tx)>;
 ///   due at one call or poll is one reading, and a batch with both priorities is read as one
 ///   assertive reading, assertive words first. Rune reads every reading in turn, assertive ones
 ///   ahead of polite ones, so what comes due at two calls in one frame is read as two readings.
-/// - The timers stop while the pointer is over the region, while focus is in it, while the
-///   window is inactive and while it is hidden. The app runs [`Toaster::poll`] from its `poll`.
+/// - The timers stop while the pointer is over the region, once the keyboard, an assistive
+///   technology or the app's focus with a ring brings focus into it and until focus leaves it,
+///   while the window is inactive and while it is hidden. A press inside leaves them running
+///   once the pointer goes, as in vercel. Rune tells the toasts only of focus that crosses the
+///   region's edge, so after a press, Tab inside the toasts stops nothing until focus has left
+///   them and come back. The app runs [`Toaster::poll`] from its `poll`.
 /// - Each call, and each pause the pointer, focus or the window makes, catches up first through
 ///   [`ui_behaviors::Toaster::catch_up`]: [`Toaster::on_dismiss`] hears each toast whose time
 ///   ran out before the millisecond of the frame's clock, with [`Reason::Timeout`], and the
@@ -507,7 +511,7 @@ where
             let from = state.last_focused_outside.as_deref();
             let keyed = from.filter(|key| !crate::keys::is_unkeyed(key));
             state.return_to = keyed.filter(|_| inside).map(str::to_owned);
-            pause(s, inside, tx);
+            pause(s, inside && tx.focus_visible(), tx);
         }
     }
 
