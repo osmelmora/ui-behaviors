@@ -92,6 +92,7 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Lists/Data grid", "Right to left", Pass),
     ("Lists/Reorder", "Playlist", Pass),
     ("Lists/Reorder", "Right to left", Pass),
+    ("Lists/Reorder", "Long list", Pass),
     ("Lists/Tree reorder", "Pages", Pass),
     ("Lists/Tree reorder", "Right to left", Pass),
     ("Lists/Stick to bottom", "Build log", Pass),

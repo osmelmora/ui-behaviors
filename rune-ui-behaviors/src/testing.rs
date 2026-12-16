@@ -16,6 +16,7 @@ mod combobox;
 mod command;
 mod date_picker;
 mod drawer;
+mod edge_scroll;
 mod field;
 mod grid;
 mod hover_card;
@@ -56,6 +57,7 @@ pub use combobox::{
 pub use command::{CommandPattern, ExpectedCommand, ExpectedPage, ExpectedPalette};
 pub use date_picker::DatePickerPattern;
 pub use drawer::{DrawerEdge, DrawerPattern};
+pub use edge_scroll::EdgeScrollPattern;
 pub use field::{ExpectedField, ExpectedLaterMistake, ExpectedMistake, FieldPattern};
 pub use grid::{ExpectedCell, ExpectedGridSelection, GridPattern};
 pub use hover_card::HoverCardPattern;
@@ -615,6 +617,14 @@ pub enum Pattern {
     /// and focuses the field. After every step: each field's role, name, value, description and
     /// invalid state, the trigger's name from the value's dates, and the change callbacks.
     DatePicker(Box<DatePickerPattern>),
+    /// A drag in a scroll area whose content overflows, by vercel's `createAutoScroll`: held
+    /// still near the area's end it scrolls on toward the content's end and no further, near its
+    /// start it scrolls back, and in its middle the content holds still. What the widget draws
+    /// under the pointer stays there while the content scrolls, at most a frame behind. The item
+    /// it moves lands at the pointer, Escape stops the scroll and puts the item back where it
+    /// was in the content, and a press near the edge that shakes a point scrolls nothing. It
+    /// runs on any widget that drags, beside that widget's own pattern.
+    EdgeScroll(EdgeScrollPattern),
     /// A form's fields, by vercel's field: each control named, with a description that ends in
     /// its hint and then its error, required where its field is, and invalid only while its
     /// error shows. An error waits for a refused submit unless the app shows it at once. A
@@ -711,6 +721,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Dialog(p) => overlay::check_dialog(rt, &p, false),
         Pattern::AlertDialog(p) => overlay::check_dialog(rt, &p, true),
         Pattern::Drawer(p) => drawer::check(rt, &p),
+        Pattern::EdgeScroll(p) => edge_scroll::check(rt, &p),
         Pattern::Tooltip(p) => overlay::check_tooltip(rt, &p),
         Pattern::HoverCard(p) => hover_card::check(rt, &p),
         Pattern::NavigationMenu(p) => navigation_menu::check(rt, &p, false),

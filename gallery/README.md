@@ -50,7 +50,7 @@ On the web the side column makes a variant's report when the variant is first sh
 | Lists | Virtual listbox | Single, Multiple |
 | Lists | Tree | Single, Multiple, Right to left, Checkboxes, Ten thousand rows |
 | Lists | Data grid | Sheet, Seats, Right to left |
-| Lists | Reorder | Playlist, Right to left |
+| Lists | Reorder | Playlist, Right to left, Long list |
 | Lists | Tree reorder | Pages, Right to left |
 | Lists | Stick to bottom | Build log, Wide threshold |
 | Lists | Transfer | Board, Right to left |
