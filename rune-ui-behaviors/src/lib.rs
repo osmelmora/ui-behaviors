@@ -65,6 +65,10 @@
 //! - [`PasswordInput`]: a password field and a button that shows the password with the caret kept,
 //!   a warning while Caps Lock is on, and the hint that tells a password manager a current
 //!   password from a new one. A screen reader never reads a shown password. A page-level widget.
+//! - [`DateInput`], [`TimeInput`] and [`DateTimeInput`]: a date, a time or both, typed in segments
+//!   that a screen reader hears as spin buttons. Each segment is a text field and a Tab stop, and
+//!   `ui-behaviors` reads every edit and paste and owns the keys. They are one
+//!   [`SegmentsInput`]. A page-level widget.
 //! - [`Form`] and [`Field`]: a label, a hint and an error for any control, errors that wait for a
 //!   submit, and focus on the first field in error after a refused one.
 //! - [`InlineEdit`]: a value edited where it's shown, on any element of the app's. Enter, F2, a
@@ -83,6 +87,12 @@
 //! - [`Area`]: a value in two dimensions that a press, a drag or the keys pick on a surface.
 //! - [`Lasso`]: a surface where a pointer draws a rectangle that selects the items it touches.
 //! - [`Spans`]: ranges on tracks that a pointer drag draws, moves and resizes, and the arrows move.
+//!
+//! # A color picker
+//!
+//! There is no color picker widget. An app builds one from [`Area`], [`Slider`] and
+//! [`NumberInput`] over [`ui_behaviors::ColorPicker`], with Rune's own text field and radios.
+//! [`ui_behaviors::color_picker`] says which part takes what, and how to keep them on one color.
 //!
 //! # Group headers and separators
 //!
@@ -365,6 +375,7 @@ mod radio;
 mod reorder;
 mod resize;
 mod row;
+mod segments_input;
 mod select;
 mod slider;
 mod spans;
@@ -416,6 +427,10 @@ pub use radio::{RadioGroup, RadioView};
 pub use reorder::{Reorder, ReorderItemView, ReorderState};
 pub use resize::{Resize, ResizeBoxView, ResizeHandleView, ResizeState};
 pub use row::RowView;
+pub use segments_input::{
+    DateInput, DateTimeInput, SegmentView, SegmentWords, SegmentsInput, SegmentsInputState,
+    TimeInput,
+};
 pub use select::Select;
 pub use slider::{InvalidThumbSize, Slider, SliderState, ThumbSize, ThumbView};
 pub use spans::{SpanEdgeView, SpanTrackView, SpanView, Spans};

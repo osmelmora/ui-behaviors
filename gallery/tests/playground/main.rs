@@ -4,6 +4,7 @@
 //!
 //! A file here builds only through its `mod` line below.
 
+mod color_picker;
 mod fields;
 mod popups;
 mod stage_modal_trap;

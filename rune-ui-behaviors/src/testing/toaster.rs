@@ -28,13 +28,13 @@ const ACTION: &str = "Action";
 /// each button does when the pointer, Space or Enter presses it: whether the app's action ran
 /// and whether the toast closed. For every close it drives, it checks the reason the app heard,
 /// and that the app heard no other close and ran no other action. It holds the first toast's time
-/// with the pointer over the toasts, focus in them, a hidden window and an inactive window, and
-/// goes on with the time left after each. It shows two toasts in one frame and hears those that
-/// show once together, newest first. Wherever toasts stack, only the newest
-/// [`ToasterPattern::max_visible`] show, newest first, and one coming back into view is not read
-/// again. F6 moves focus onto the toast, and Tab from there reaches each of its buttons, as each
-/// of vercel's toast buttons is a Tab stop. When a focused toast closes, focus goes to the next
-/// shown toast, else the one before, else back where it came from. After every frame it checks
+/// with the pointer over the toasts, after a press there too, focus F6 moves into them, a hidden
+/// window and an inactive window, and goes on with the time left after each. It shows two toasts in
+/// one frame and hears those that show once together, newest first. Wherever toasts stack, only the
+/// newest [`ToasterPattern::max_visible`] show, newest first, and one coming back into view is not
+/// read again. F6 moves focus onto the toast, and Tab from there reaches each of its buttons, as
+/// each of vercel's toast buttons is a Tab stop. When a focused toast closes, focus goes to the
+/// next shown toast, else the one before, else back where it came from. After every frame it checks
 /// every shown toast and the region, and records every reading.
 ///
 /// Expected values come from here and vercel's toast, never from `ui-behaviors`.
@@ -165,6 +165,7 @@ impl<S: 'static> Check<'_, S> {
             self.alone(at)?;
         }
         self.held_by_hover()?;
+        self.held_by_a_press()?;
         self.held_by_focus()?;
         self.held_by_the_window(true)?;
         self.held_by_the_window(false)?;
@@ -317,6 +318,27 @@ impl<S: 'static> Check<'_, S> {
         )
     }
 
+    /// A press gives the toast focus, which holds nothing on its own: only the pointer does,
+    /// while it stays. A toast its buttons cover has no place for such a press.
+    fn held_by_a_press(&mut self) -> Step {
+        let step = "a press on the toast";
+        self.show_alone(0)?;
+        let beside = self.beside_the_buttons(step, 0)?;
+        self.close_by_hand(0)?;
+        if beside.is_none() {
+            return Ok(());
+        }
+        let away = self.p.away_key.clone();
+        self.held(
+            "the pointer after a press",
+            |c| match c.beside_the_buttons(step, 0)? {
+                Some(at) => c.press_at(at),
+                None => c.check(&format!("{step}: a place beside its buttons"), true, false),
+            },
+            |c| c.hover("the pointer away after the press", &away),
+        )
+    }
+
     fn held_by_focus(&mut self) -> Step {
         let t = self.toast(0).clone();
         let lifetime = t.lifetime.expect("toast 0 closes on its own");
@@ -446,13 +468,48 @@ impl<S: 'static> Check<'_, S> {
     }
 
     fn press(&mut self, step: &str, key: &str) -> Step {
-        self.step = step.to_owned();
-        let (x, y) = self.point(step, key)?;
+        let at = self.point(step, key)?;
+        self.press_at(at)
+    }
+
+    fn press_at(&mut self, (x, y): (f32, f32)) -> Step {
         self.rt.pointer_move(x, y);
         self.frames(FRAME)?;
         self.rt.pointer_down(x, y);
         self.rt.pointer_up(x, y);
         self.frames(FRAME)
+    }
+
+    /// The middle of the largest part of the toast that no button reaches, between the lines
+    /// the buttons' edges draw across it. `None` when the buttons cover it.
+    fn beside_the_buttons(&mut self, step: &str, at: usize) -> Step<Option<(f32, f32)>> {
+        let t = self.toast(at).clone();
+        let [x, y, w, h] = self.rect(step, &t.key)?;
+        let (mut xs, mut ys) = (vec![x, x + w], vec![y, y + h]);
+        let mut buttons = Vec::new();
+        for button in [&t.action, &t.close].into_iter().flatten() {
+            let [bx, by, bw, bh] = self.rect(step, &button.key)?;
+            xs.extend([bx, bx + bw].map(|edge| edge.clamp(x, x + w)));
+            ys.extend([by, by + bh].map(|edge| edge.clamp(y, y + h)));
+            buttons.push([bx, by, bw, bh]);
+        }
+        xs.sort_by(f32::total_cmp);
+        ys.sort_by(f32::total_cmp);
+        let clear = |(px, py): (f32, f32)| {
+            let on = |[bx, by, bw, bh]: &[f32; 4]| {
+                (*bx..=bx + bw).contains(&px) && (*by..=by + bh).contains(&py)
+            };
+            !buttons.iter().any(on)
+        };
+        let largest = (xs.windows(2))
+            .flat_map(|x| ys.windows(2).map(move |y| (x, y)))
+            .map(|(x, y)| {
+                let middle = ((x[0] + x[1]) / 2.0, (y[0] + y[1]) / 2.0);
+                (middle, (x[1] - x[0]) * (y[1] - y[0]))
+            })
+            .filter(|&(middle, area)| area > 1.0 && clear(middle))
+            .max_by(|(_, a), (_, b)| a.total_cmp(b));
+        Ok(largest.map(|(middle, _)| middle))
     }
 
     fn activate(&mut self, step: &str, key: &str, how: Press) -> Step {
@@ -490,6 +547,11 @@ impl<S: 'static> Check<'_, S> {
     }
 
     fn point(&mut self, step: &str, key: &str) -> Step<(f32, f32)> {
+        let [x, y, w, h] = self.rect(step, key)?;
+        Ok((x + w / 2.0, y + h / 2.0))
+    }
+
+    fn rect(&mut self, step: &str, key: &str) -> Step<[f32; 4]> {
         self.step = step.to_owned();
         let rects: Vec<[f32; 4]> = self
             .rt
@@ -499,8 +561,7 @@ impl<S: 'static> Check<'_, S> {
             .map(|e| e.rect)
             .collect();
         self.check(&format!("{step}: one element keyed {key}"), 1, rects.len())?;
-        let [x, y, w, h] = rects[0];
-        Ok((x + w / 2.0, y + h / 2.0))
+        Ok(rects[0])
     }
 
     fn focus_now(&self) -> Option<String> {

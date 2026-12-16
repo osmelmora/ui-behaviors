@@ -725,6 +725,19 @@ fn down_on_a_trigger_whose_panel_has_no_stops_opens_it_and_leaves_focus_on_the_t
 }
 
 #[test]
+fn a_panel_whose_links_all_leave_stays_open_with_focus_on_its_trigger() {
+    let mut rt = runtime();
+    focus(&mut rt, "resources");
+    plain(&mut rt, Key::Down);
+    settle(&mut rt);
+    assert_eq!(focused(&rt), "resources/blog(ring)");
+    rt.update(|s, _| s.resources_empty = true);
+    settle(&mut rt);
+    assert_eq!(open_panel(&rt), Some("resources"));
+    assert_eq!(focused(&rt), "resources(ring)");
+}
+
+#[test]
 fn focus_moving_between_two_controls_outside_closes_a_panel_the_pointer_opened() {
     let mut rt = runtime();
     focus(&mut rt, "after");

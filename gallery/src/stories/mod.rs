@@ -5,6 +5,7 @@ mod area;
 mod async_combobox;
 mod calendar;
 mod carousel;
+mod color_picker;
 mod combobox;
 mod command;
 mod date_picker;
@@ -26,6 +27,7 @@ mod password_input;
 mod radio;
 mod reorder;
 mod resize;
+mod segments_input;
 mod select;
 mod slider;
 mod spans;
@@ -38,6 +40,7 @@ mod transfer;
 mod tree;
 mod tree_reorder;
 mod trigger_menu;
+mod waterfall;
 
 use crate::story::Entry;
 
@@ -51,6 +54,9 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &number_input::DEF,
         &otp_input::DEF,
         &password_input::DEF,
+        &segments_input::DATE,
+        &segments_input::DATE_TIME,
+        &segments_input::TIME,
         &field::DEF,
         &inline_edit::DEF,
         &combobox::DEF,
@@ -62,9 +68,11 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &radio::SEGMENTED_CONTROL,
         &calendar::DEF,
         &date_picker::DEF,
+        &color_picker::DEF,
         &listbox::NATIVE,
         &listbox::VIRTUAL,
         &tree::DEF,
+        &waterfall::DEF,
         &grid::DEF,
         &reorder::DEF,
         &tree_reorder::DEF,

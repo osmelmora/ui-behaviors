@@ -289,6 +289,56 @@ fn both_fields_emptied_clear_the_range() {
     assert_eq!(p.calendar().anchor(), None);
 }
 
+/// vercel's "a date it holds that people can't pick is invalid and blocks its form".
+#[test]
+fn a_date_the_value_holds_that_cant_be_picked_counts_until_the_value_leaves_it() {
+    let sold_out = |date: Date| date == d(2026, 10, 24);
+    let days = Days {
+        today: Some(d(2026, 10, 16)),
+        unavailable: &sold_out,
+    };
+    let mut p = single(Some(d(2026, 10, 24)));
+    assert!(p.holds_blocked(false, &days) && !p.holds_blocked(true, &days));
+    assert!(!p.any_invalid(), "no text was typed");
+    assert!(
+        !p.holds_blocked(false, &today()),
+        "the day can be picked again"
+    );
+    let _ = p.set_value(Value::Single(Some(d(2026, 10, 23))), &days);
+    assert!(!p.holds_blocked(false, &days));
+
+    for (min, max) in [(Some(d(2026, 10, 17)), None), (None, Some(d(2026, 10, 15)))] {
+        let bounds = Config {
+            min,
+            max,
+            ..single_config()
+        };
+        let p = picker(bounds, Value::Single(Some(d(2026, 10, 16))));
+        assert!(p.holds_blocked(false, &today()), "{min:?} to {max:?}");
+    }
+}
+
+#[test]
+fn each_end_of_a_range_counts_for_its_own_field_even_while_a_new_range_waits_for_its_end() {
+    let sold_out = |date: Date| [24, 28].contains(&date.day());
+    let days = Days {
+        today: None,
+        unavailable: &sold_out,
+    };
+    let mut p = range(Some((d(2026, 10, 20), d(2026, 10, 24))));
+    let counts = |p: &DatePicker| [p.holds_blocked(false, &days), p.holds_blocked(true, &days)];
+    assert_eq!(counts(&p), [false, true]);
+    let _ = p.calendar_mut().press(d(2026, 10, 5), &days);
+    assert_eq!(
+        p.date_at(false),
+        Some(d(2026, 10, 5)),
+        "the new start waits"
+    );
+    assert_eq!(counts(&p), [false, true]);
+    let _ = p.calendar_mut().press(d(2026, 10, 9), &days);
+    assert_eq!(counts(&p), [false, false]);
+}
+
 #[test]
 fn a_range_end_before_its_start_or_against_the_rules_is_invalid() {
     let rules = RangeRules {

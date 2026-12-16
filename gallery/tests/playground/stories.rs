@@ -48,6 +48,15 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Inputs/OTP input", "Right to left", Pass),
     ("Inputs/Password input", "Sign in", Pass),
     ("Inputs/Password input", "New password", Pass),
+    ("Inputs/Date input", "Month first", Pass),
+    ("Inputs/Date input", "Day first with bounds", Pass),
+    ("Inputs/Date input", "Right to left", Pass),
+    ("Inputs/Date and time input", "With seconds", Pass),
+    ("Inputs/Time input", "12-hour", Pass),
+    ("Inputs/Time input", "24-hour", Pass),
+    ("Inputs/Time input", "Korean", Pass),
+    ("Inputs/Time input", "Disabled", Pass),
+    ("Inputs/Time input", "Read-only", Pass),
     ("Inputs/Field", "Shipping", Pass),
     ("Inputs/Field", "Server error", Pass),
     ("Inputs/Inline edit", "Crew", Pass),
@@ -78,6 +87,9 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Pickers/DatePicker", "Single", Pass),
     ("Pickers/DatePicker", "Range", Pass),
     ("Pickers/DatePicker", "Day-first", Pass),
+    ("Pickers/DatePicker", "Booked out", Pass),
+    ("Pickers/Color picker", "Area and opacity", Pass),
+    ("Pickers/Color picker", "Red, green and blue", Pass),
     ("Lists/Native listbox", "Single", Pass),
     ("Lists/Native listbox", "Banana selected", Pass),
     ("Lists/Native listbox", "Grouped", Pass),
@@ -89,6 +101,8 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Lists/Tree", "Right to left", Pass),
     ("Lists/Tree", "Checkboxes", Pass),
     ("Lists/Tree", "Ten thousand rows", Pass),
+    ("Lists/Waterfall", "Page load", Pass),
+    ("Lists/Waterfall", "Right to left", Pass),
     ("Lists/Data grid", "Sheet", Pass),
     ("Lists/Data grid", "Seats", Pass),
     ("Lists/Data grid", "Right to left", Pass),
@@ -414,5 +428,84 @@ fn the_lasso_s_swap_is_a_tab_stop_after_the_items_that_space_and_enter_press() {
         assert_ne!(swapped, start, "{variant}: Space swaps");
         press(&mut rt, Key::Enter);
         assert_eq!(place(&rt), start, "{variant}: Enter swaps back");
+    }
+}
+
+#[test]
+fn a_waterfall_s_bars_line_up_with_its_axis_and_a_selected_row_shows_its_times() {
+    // The page loads from 0 to 1040 ms, on an axis 360 points wide.
+    let points = |milliseconds: f32| milliseconds / 1040.0 * 360.0;
+    // `Enter` is on user.json in the first script, and on app.js in the second.
+    let shown = [
+        (
+            "Page load",
+            [
+                "user.json",
+                "Starts at 610 ms",
+                "Lasts 240 ms",
+                "Ends at 850 ms",
+            ],
+        ),
+        (
+            "Right to left",
+            [
+                "app.js",
+                "Starts at 192 ms",
+                "Lasts 410 ms",
+                "Ends at 602 ms",
+            ],
+        ),
+    ];
+    for (variant, times) in shown {
+        let mut rt = App::new(gallery::spec())
+            .playground(gallery::playground())
+            .headless_runtime((1240.0, 780.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.open_playground("Lists/Waterfall", Some(variant));
+        rt.frame(FRAME);
+        let [axis_x, _, axis_width, _] = rt.playground_element("axis").unwrap().rect;
+        assert_eq!(axis_width, 360.0, "{variant}");
+        // From the edge the axis starts at, as the window is laid out.
+        let place = |key: &str| {
+            let [x, _, width, _] = rt.playground_element(key).unwrap().rect;
+            match variant {
+                "Right to left" => (axis_x + axis_width - x - width, width),
+                _ => (x - axis_x, width),
+            }
+        };
+        for (file, start, lasts) in [
+            ("index.html", 0.0, 180.0),
+            ("app.css", 190.0, 96.0),
+            ("app.js", 192.0, 410.0),
+        ] {
+            let (offset, width) = place(&format!("bar/{file}"));
+            let near = |a: f32, b: f32| (a - b).abs() <= 1.0;
+            assert!(
+                near(offset, points(start)) && near(width, points(lasts)),
+                "{variant}: {file} is {width} wide at {offset}"
+            );
+        }
+        // It takes 1 ms at the very end, a third of a point. It is wide enough to see, and it
+        // stays on the axis.
+        let (offset, width) = place("bar/favicon.ico");
+        assert_eq!(width, 2.0, "{variant}");
+        assert!((offset - 358.0).abs() <= 0.1, "{variant}: {offset}");
+        for (text, at) in [("0 sec", 0.0), ("0.4 sec", 400.0), ("0.8 sec", 800.0)] {
+            let (offset, _) = place(&format!("tick/{text}"));
+            assert!(
+                (offset - points(at)).abs() <= 1.0,
+                "{variant}: {text} at {offset}"
+            );
+        }
+        rt.playground_trigger('r');
+        for _ in 0..(6.0 / FRAME) as usize {
+            rt.frame(FRAME);
+        }
+        let inside = format!("{}/", rt.playground_element("times").unwrap().path);
+        let lines: Vec<String> = (rt.elements().into_iter())
+            .filter(|e| e.path.starts_with(&inside) && !e.exiting)
+            .filter_map(|e| e.text)
+            .collect();
+        assert_eq!(lines, times, "{variant}");
     }
 }

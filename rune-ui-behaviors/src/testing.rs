@@ -35,6 +35,7 @@ mod popup;
 mod radio;
 mod reorder;
 mod resize;
+mod segments_input;
 mod slider;
 mod spans;
 mod splitter;
@@ -83,6 +84,7 @@ pub use popup::{
 pub use radio::{AppCheck, RadioGroupPattern};
 pub use reorder::{ExpectedReorderItem, ReorderPattern};
 pub use resize::{ExpectedResizeBox, ExpectedResizeHandle, ResizePattern};
+pub use segments_input::{ExpectedSegment, ExpectedSegmentKind, SegmentsInputPattern};
 pub use slider::{ExpectedThumb, SliderPattern};
 pub use spans::{ExpectedSpan, ExpectedSpanTrack, SpansPattern};
 pub use splitter::{ExpectedHandle, ExpectedPane, SplitterPattern};
@@ -389,6 +391,18 @@ pub enum Pattern {
     /// the field and the button are no Tab stops and take no press. After every step it reads both
     /// parts, the warning, and how often the change callback ran and the field submitted.
     PasswordInput(Box<PasswordInputPattern>),
+    /// A date or a time typed in segments, by vercel's date input: a named group of text fields
+    /// with the `spinbutton` role and no other node, each a Tab stop, drawn in the layout's
+    /// direction. Left and Right move between them in that direction and stop at the ends. Up from
+    /// the largest number goes to the smallest and Down goes back, and Home and End go to the two.
+    /// The same digit typed twice gives both. Focus moves on once no other digit could follow, the
+    /// separator typed next skips nothing, and one more moves on. Backspace empties a segment, then
+    /// goes back. A paste of no date and no time changes nothing. Disabled, no segment takes focus;
+    /// read-only, they take focus and the arrows and nothing else. After every step it reads the
+    /// group's role and name, each segment's role, name, text, number, range, description while
+    /// empty, disabled and read-only states, and that there is a value exactly when every segment
+    /// is filled.
+    SegmentsInput(Box<SegmentsInputPattern>),
     /// Values edited where they're shown, by vercel's inline edit: each one a Tab stop with the
     /// role and name the app gives it, that says how to edit it and offers an action that does.
     /// Enter, F2, a double click and the action put a text field in its place with the text
@@ -419,10 +433,10 @@ pub enum Pattern {
     /// its description, with its buttons named. What a reader hears and how: each toast once
     /// as it shows, title then description with one sentence stop, assertive for an error, two
     /// shown together read once newest first, and one shown again after a newer closed not read
-    /// again. When each closes on its own, and its time held by the pointer, by focus, by a
-    /// hidden window and by an inactive window, going on with the time left. The action and
-    /// close buttons, Escape on a dismissible toast and on one that isn't, F6 into the toasts,
-    /// and where focus goes when a focused toast closes.
+    /// again. When each closes on its own, and its time held by the pointer, after a press on it
+    /// too, by focus F6 moves in, by a hidden window and by an inactive window, going on with the
+    /// time left. The action and close buttons, Escape on a dismissible toast and on one that
+    /// isn't, F6 into the toasts, and where focus goes when a focused toast closes.
     Toaster(Box<ToasterPattern>),
     /// A reorderable list, by vercel's reorder specs, horizontal or vertical, left to right or
     /// right to left: each handle a Tab stop, Space or Enter picking its item up, the arrow
@@ -572,18 +586,19 @@ pub enum Pattern {
     /// the longest and with a full-width trigger. The arrows, PageDown and PageUp wrap or stop, a
     /// disabled item among them, and the next edit takes the highlight from readers. End closes the
     /// list. Enter and Tab insert the highlighted item, its trigger and a space, and then ask for
-    /// its arguments or do what it does once chosen. Undo takes the insertion back in one step.
-    /// Nothing chooses a disabled item. The pointer highlights unheard and chooses with focus kept
-    /// in the field. Escape dismisses the match through typing and through text typed before it,
-    /// and the shortcut reopens it. The caret moving out closes the list, and moving back in opens
-    /// nothing. A press outside, focus leaving and the window's blur close it with their reasons.
-    /// A load lands after its pause with its status, and a newer query's replaced load lists
-    /// nothing. An item continues on the same trigger, and one submits on Enter and not on Tab. A
-    /// command asks for its arguments, Tab moves to the next, Backspace goes back past an
-    /// argument's start and past the first, Enter finishes once only optional ones are left, and a
-    /// required one takes no Enter. Enter takes text no suggestion matches only where the argument
-    /// takes custom values. The app refuses an opening, its own edit opens nothing, and an input
-    /// method's composition changes nothing until it commits.
+    /// its arguments or do what it does once chosen. ⌘Enter, or Ctrl+Enter off Apple platforms,
+    /// chooses and submits nothing while the list is open. Undo takes the insertion back in one
+    /// step. Nothing chooses a disabled item. The pointer highlights unheard, scrolls nothing and
+    /// chooses with focus kept in the field. Escape dismisses the match through typing and through
+    /// text typed before it, and the shortcut reopens it. The caret moving out closes the list, and
+    /// moving back in opens nothing. A press outside, focus leaving and the window's blur close it
+    /// with their reasons. A load lands after its pause with its status, and a newer query's
+    /// replaced load lists nothing. An item continues on the same trigger, and one submits on Enter
+    /// and not on Tab. A command asks for its arguments, Tab moves to the next, Backspace goes back
+    /// past an argument's start and past the first, Enter finishes once only optional ones are
+    /// left, and a required one takes no Enter. Enter takes text no suggestion matches only where
+    /// the argument takes custom values. The app refuses an opening, its own edit opens nothing,
+    /// and an input method's composition changes nothing until it commits.
     TriggerMenu(Box<TriggerMenuPattern>),
     /// A calendar's grids of days, by the APG date picker dialog's grid and vercel's calendar
     /// specs, in single, multiple or range selection, left to right or right to left. One Tab
@@ -626,9 +641,10 @@ pub enum Pattern {
     /// the field and returns to the trigger; a range's first pick fills the start field only. A
     /// date typed in the app's format commits on Enter and on blur; a lone start changes
     /// nothing; an end before its start, unreadable text and a date that can't be picked keep
-    /// their text and read invalid; a press on that date picks nothing. Clear empties the value
-    /// and focuses the field. After every step: each field's role, name, value, description and
-    /// invalid state, the trigger's name from the value's dates, and the change callbacks.
+    /// their text and read invalid, as a value holding that date does; a press on that date picks
+    /// nothing. Clear empties the value and focuses the field. After every step: each field's role,
+    /// name, value, description and invalid state, the trigger's name from the value's dates, and
+    /// the change callbacks.
     DatePicker(Box<DatePickerPattern>),
     /// A drag in a scroll area whose content overflows, by vercel's `createAutoScroll`: held
     /// still near the area's end it scrolls on toward the content's end and no further, near its
@@ -757,6 +773,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::NumberInput(p) => number_input::check(rt, &p),
         Pattern::OtpInput(p) => otp_input::check(rt, &p),
         Pattern::PasswordInput(p) => password_input::check(rt, &p),
+        Pattern::SegmentsInput(p) => segments_input::check(rt, &p),
         Pattern::InlineEdit(p) => inline_edit::check(rt, &p),
         Pattern::Grid(p) => grid::check(rt, &p),
         Pattern::Toaster(p) => toaster::check(rt, &p),

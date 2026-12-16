@@ -24,7 +24,7 @@ pub struct ExpectedCommand {
     /// `"action:<value>"`. Unused for a command that opens a page.
     pub ran: String,
     /// The keys that run it as vercel writes them, such as `"mod+p"`: `mod`, `shift` and `alt`
-    /// with one character. The option must read them as Rune's
+    /// with one character or `enter`. The option must read them as Rune's
     /// [`Keybind::label`](rune::Keybind::label) writes them for this platform.
     pub shortcut: Option<String>,
 }
@@ -179,7 +179,11 @@ fn chord(spec: &str) -> (Key, Mods) {
             other => key = other.to_owned(),
         }
     }
-    (Key::Text(key), mods)
+    let key = match key.as_str() {
+        "enter" => Key::Enter,
+        _ => Key::Text(key),
+    };
+    (key, mods)
 }
 
 impl<'a, S: 'static> CommandCheck<'a, S> {
@@ -333,18 +337,45 @@ impl<'a, S: 'static> CommandCheck<'a, S> {
         Ok(())
     }
 
+    fn hide_every_command(&mut self, text: &str) -> Step {
+        for c in text.chars() {
+            self.run
+                .key("hide every command", Key::Text(c.to_string()), PLAIN)?;
+        }
+        Ok(())
+    }
+
+    /// Runs another command from the cleared field. The last action then names that one, so it
+    /// tells whether `command` runs next.
+    fn run_another_than(&mut self, command: &ExpectedCommand) -> Step {
+        let p = self.p;
+        let opens_the_page = p.page.typed.listed.first();
+        let (downs, other) = (p.commands.iter().filter(|c| c.enabled).enumerate())
+            .find(|(_, c)| c.ran != command.ran && Some(&c.name) != opens_the_page)
+            .expect("three enabled commands, at most one of which opens the page");
+        let step = format!("Enter runs {} before {}", other.name, command.name);
+        for _ in 0..downs {
+            self.run.key(&step, Key::Down, PLAIN)?;
+        }
+        let tree = self.run.key(&step, Key::Enter, PLAIN)?;
+        self.ran(&step, &tree, &other.ran)
+    }
+
     fn shortcuts_run_while_hidden(&mut self, place: Place<'_>) -> Step {
         let p = self.p;
         let hiding = p.searches.iter().find(|case| case.listed.is_empty());
         let hiding = hiding.map(|case| case.text.clone()).unwrap_or_default();
-        for c in hiding.chars() {
-            self.run
-                .key("hide every command", Key::Text(c.to_string()), PLAIN)?;
-        }
+        self.hide_every_command(&hiding)?;
         for command in &p.commands {
             let Some(spec) = &command.shortcut else {
                 continue;
             };
+            if command.enabled && command.ran == self.last_action {
+                let step = "Escape clears the text to run another command";
+                self.run.key(step, Key::Escape, PLAIN)?;
+                self.run_another_than(command)?;
+                self.hide_every_command(&hiding)?;
+            }
             let (step, ran) = match command.enabled {
                 true => (
                     format!("{spec} runs {} while the text hides it", command.name),
@@ -380,6 +411,9 @@ impl<'a, S: 'static> CommandCheck<'a, S> {
         let listed: Vec<&ExpectedCommand> = p.commands.iter().collect();
         let target = step_to(&listed, first_enabled(&listed), 1);
         let target = self.command(target);
+        if target.ran == self.last_action {
+            self.run_another_than(target)?;
+        }
         let option = self.option_key(place, &target.name)?;
         let step = format!("the pointer on {} highlights it", target.name);
         self.run.hover(&step, &option)?;
