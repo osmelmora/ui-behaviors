@@ -11,6 +11,7 @@
 mod accordion;
 mod area;
 mod calendar;
+mod carousel;
 mod combobox;
 mod command;
 mod date_picker;
@@ -47,6 +48,7 @@ mod trigger_menu;
 pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
 pub use area::{AreaPattern, ExpectedAreaAxis};
 pub use calendar::{CalendarDate, CalendarPattern, ExpectedCalendarMode};
+pub use carousel::CarouselPattern;
 pub use combobox::{
     AsyncComboboxPattern, ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase,
     MultipleCombobox,
@@ -589,6 +591,18 @@ pub enum Pattern {
     /// focus, nothing inside a day that takes focus, Previous and Next and
     /// their disabled states, the heading, the change callbacks, and focus with its ring.
     Calendar(Box<CalendarPattern>),
+    /// A carousel, by the APG's carousel pattern with a tab list of indicators, horizontal or
+    /// vertical, left to right or right to left, wrapping or not, one slide to a page or several.
+    /// Assistive technology's Click on Next shows each page in turn and then wraps or stops, and
+    /// on Previous the same way back. The arrows along the carousel, Home and End turn the page
+    /// from one of its buttons and leave focus there. On an indicator they move focus with the
+    /// page, the indicators are one Tab stop on the selected one, and a press on one goes to its
+    /// page. After every step: the region's name and description, exactly the slides of the page
+    /// in the tree, each a group with its name and description, the page's first slide where the
+    /// first page's was, each button's name and, at an end a carousel stops at, that it reads
+    /// disabled and still takes focus, one tab per page with only the page's selected, and the
+    /// page said once, but for a step on an indicator, where focus says it.
+    Carousel(Box<CarouselPattern>),
     /// A date picker's fields, trigger, dialog and Clear, by the APG date picker dialog and
     /// vercel's date picker specs, for one date or a range. Tab through the fields, the trigger
     /// and Clear. A press or Enter on the trigger, and Alt+Down in a field, open a dialog named
@@ -732,6 +746,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Spans(p) => spans::check(rt, &p),
         Pattern::TriggerMenu(p) => trigger_menu::check(rt, &p),
         Pattern::Calendar(p) => calendar::check(rt, &p),
+        Pattern::Carousel(p) => carousel::check(rt, &p),
         Pattern::DatePicker(p) => date_picker::check(rt, &p),
         Pattern::Field(p) => field::check(rt, &p),
     }
