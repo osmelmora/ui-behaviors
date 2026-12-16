@@ -53,12 +53,20 @@
 //!   stop. `ui-behaviors` owns every key through a handler on each day, and the months turn
 //!   by keys, Previous and Next, and presses. One date, several, or a range. A page-level
 //!   widget, like [`Tabs`].
+//! - [`Carousel`]: slides a page at a time, scrolled and snapped by Rune. A swipe, a wheel,
+//!   Previous and Next, one indicator per page and the arrows turn the page, and a screen reader
+//!   finds only the slides of the page shown. A page-level widget.
 //! - [`DatePicker`]: a text field, or two for a range, where a user types a date, and a trigger
 //!   that opens a [`Calendar`] in a [`Popover`]. Enter and focus leaving a field commit its
 //!   text, Alt+Down opens the calendar, and focus opens on its selected day. A page-level widget.
 //! - [`OtpInput`]: a one-time code drawn as slots, over one invisible text field that a screen
 //!   reader hears as one field. `ui-behaviors` reads every edit and paste whole, and owns the
 //!   arrows, Home and End. A page-level widget.
+//! - [`Form`] and [`Field`]: a label, a hint and an error for any control, errors that wait for a
+//!   submit, and focus on the first field in error after a refused one.
+//! - [`InlineEdit`]: a value edited where it's shown, on any element of the app's. Enter, F2, a
+//!   typed character or a double click puts a text field in its place, and Enter, Tab or leaving
+//!   the field saves. A page-level widget.
 //! - [`Grid`]: a data grid of cells in rows, every cell mounted. One Tab stop with
 //!   `active_descendant`, as in [`Tree`]; `ui-behaviors` owns every key. A page-level widget,
 //!   like [`Tabs`].
@@ -321,6 +329,7 @@ pub use ui_behaviors;
 mod accordion;
 mod area;
 mod calendar;
+mod carousel;
 mod combobox;
 mod command;
 mod context_menu;
@@ -328,8 +337,10 @@ mod date_picker;
 mod dialog;
 mod disclosure;
 mod drawer;
+mod field;
 mod grid;
 mod hover_card;
+mod inline_edit;
 mod js;
 mod keys;
 mod lasso;
@@ -369,6 +380,9 @@ mod r#virtual;
 pub use accordion::{Accordion, SectionParts, SectionView};
 pub use area::{Area, AreaState, AreaThumbView};
 pub use calendar::{Calendar, CalendarParts, CalendarState, CalendarWords, StepButtonView};
+pub use carousel::{
+    Carousel, CarouselParts, CarouselState, CarouselWords, IndicatorView, SlideAlign, SlideView,
+};
 pub use combobox::{ChipView, Combobox, ComboboxParts, ComboboxState};
 pub use command::{Command, CommandPalette, CommandParts, CommandRow, CommandState, Ran};
 pub use context_menu::ContextMenu;
@@ -377,8 +391,10 @@ pub use date_picker::{
 };
 pub use dialog::{AppDialog, Dialog};
 pub use drawer::{Drawer, DrawerState};
+pub use field::{Field, Form};
 pub use grid::{CellView, Grid};
 pub use hover_card::HoverCard;
+pub use inline_edit::{InlineEdit, InlineEditState};
 pub use lasso::{Lasso, LassoItemView, LassoState};
 pub use layer::{Layer, LayerError, PartKey, Poll, Window};
 pub use lens::Lens;

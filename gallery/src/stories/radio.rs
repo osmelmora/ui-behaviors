@@ -119,7 +119,7 @@ fn configure(s: &mut RadioStory) {
     }
 }
 
-fn radio_look(p: Pal, radio: &RadioView<'_, &'static str>) -> El {
+pub(super) fn radio_look(p: Pal, radio: &RadioView<'_, &'static str>) -> El {
     let ink = if radio.disabled { p.faint } else { p.text };
     let dot = el()
         .size(14.0, 14.0)

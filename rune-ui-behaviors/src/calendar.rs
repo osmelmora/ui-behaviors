@@ -69,17 +69,17 @@ impl<S> Default for CalendarWords<S> {
     }
 }
 
-/// Previous or Next, for the kit's renderer. The kit returns the button's look; the adapter
-/// adds key, role, name, disabled state, focus and the press.
+/// Previous or Next of a calendar or a carousel, for the kit's renderer. The kit returns the
+/// button's look; the adapter adds key, role, name, disabled state, focus and the press.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct StepButtonView {
     /// Next, else Previous.
     pub forward: bool,
-    /// The button turns no month: the months that way are past min or max, or the calendar is
-    /// disabled. It still takes focus.
+    /// The button goes nowhere: a calendar's months that way are past min or max, or it is
+    /// disabled, or a carousel is on its last page that way. It still takes focus.
     pub disabled: bool,
-    /// The calendar's layout direction, which mirrors the arrows a kit draws.
+    /// The widget's layout direction, which mirrors the arrows a kit draws.
     pub dir: LayoutDirection,
 }
 
