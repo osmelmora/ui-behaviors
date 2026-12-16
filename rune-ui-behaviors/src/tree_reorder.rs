@@ -102,8 +102,9 @@ type OnMove<S, K> = Rc<dyn Fn(&mut S, &Commit<K>, &mut Tx) -> bool>;
 /// Up and Down move it among the rows that show, Home and End to either end, Right in a level
 /// and Left out one (swapped right to left), Space or Enter drops it, Escape puts it back, and
 /// Tab puts it back and moves on. Every other key is swallowed while an item is up. Focus stays
-/// on the moved item's handle, with its ring. Before a pickup, Space or Enter with Alt, ⌘ or
-/// Control picks nothing up and reaches the app. While an item is up, an arrow, Home or End
+/// on the moved item's handle, with its ring, and a scroll area that holds the row scrolls just
+/// far enough to show it, also when Escape puts it back. Before a pickup, Space or Enter with Alt,
+/// ⌘ or Control picks nothing up and reaches the app. While an item is up, an arrow, Home or End
 /// with one of them moves nothing, and Space, Enter, Escape and Tab with one do what they do
 /// without it, as in vercel.
 ///
@@ -150,7 +151,10 @@ type OnMove<S, K> = Rc<dyn Fn(&mut S, &Commit<K>, &mut Tx) -> bool>;
 ///   tree's clip clips it. Vercel's `preview` clones the element into the top layer. The copy is
 ///   raised, and Rune stacks raised elements in tree order, so it stacks under every popup the
 ///   window's [`Layer`](crate::Layer) mounts.
-/// - Vercel's drag always scrolls near a scroll area's edge. Here the app turns that on.
+/// - Vercel's drag with a `preview` scrolls near a scroll area's edge unless the app opts out.
+///   Here the app turns that on.
+/// - A key that moves the item scrolls it into view, and so does Escape. Vercel's code scrolls
+///   for a drag only.
 /// - A release away from the last move reaches the drag as a move to that point, then the
 ///   release, as in the [`Reorder`] adapter.
 ///
@@ -577,6 +581,7 @@ where
         }
         if let Some(key) = &out.focus {
             tx.focus(handle_key(self.keys, key), true);
+            tx.scroll_into_view(self.keys.row(key));
         }
         if let Some(message) = &out.said {
             self.say(s, message, tx);

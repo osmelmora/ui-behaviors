@@ -84,8 +84,9 @@ type OnReorder<S, K> = Rc<dyn Fn(&mut S, Vec<K>, Reason, &mut Tx) -> bool>;
 /// `ui-behaviors` owns its keys ([`ui_behaviors::reorder`]). Space or Enter picks the item up,
 /// the arrows along the list, Home and End move it, Space or Enter drops it, Escape puts it
 /// back, and Tab puts it back and moves on. Every other key is swallowed while an item is up.
-/// Focus stays on the moved item's handle, with its ring. A key with Alt, ⌘ or Control moves
-/// nothing, and before a pickup it reaches the app.
+/// Focus stays on the moved item's handle, with its ring, and a scroll area that holds the item
+/// scrolls just far enough to show it, also when Escape puts it back. A key with Alt, ⌘ or
+/// Control moves nothing, and before a pickup it reaches the app.
 ///
 /// A press on the handle, or anywhere on the item with [`Reorder::drag_whole_item`], drags the
 /// item once the pointer travels 3 points. A press on a handle focuses it, without the ring,
@@ -132,7 +133,10 @@ type OnReorder<S, K> = Rc<dyn Fn(&mut S, Vec<K>, Reason, &mut Tx) -> bool>;
 ///   Vercel clones the element into the top layer. The copy is raised, and Rune stacks raised
 ///   elements in tree order, so it stacks under every popup the window's
 ///   [`Layer`](crate::Layer) mounts and over one the app draws without it.
-/// - Vercel's drag always scrolls near a scroll area's edge. Here the app turns that on.
+/// - Vercel's drag with a `preview` scrolls near a scroll area's edge unless the app opts out.
+///   Here the app turns that on.
+/// - A key that moves the item scrolls it into view, and so does Escape. Vercel's code scrolls
+///   for a drag only.
 /// - Vercel's default drag moves the item itself with the pointer (`--drag-x`). The adapter
 ///   always floats a copy, as vercel's `preview` option does.
 /// - A release away from the last move reaches the drag as a move to that point, then the
@@ -613,6 +617,7 @@ where
         }
         if let Some(key) = &out.focus {
             tx.focus(handle_key(self.keys, key), true);
+            tx.scroll_into_view(self.keys.row(key));
         }
         if let Some(message) = &out.said {
             self.say(s, message, tx);

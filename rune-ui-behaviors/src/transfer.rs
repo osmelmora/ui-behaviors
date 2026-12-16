@@ -110,8 +110,9 @@ struct Rects<L, K> {
 /// list, Home and End to its ends, Left and Right to the next list that takes it, Space or Enter
 /// drops it, Escape puts it back, and Tab puts it back and moves on. Every other key is
 /// swallowed while an item is up. Focus stays on the moved item's handle, with its ring, in the
-/// list it moved to. Left or Right with Alt, ⌘ or Control moves nothing, and before a pickup a
-/// key with one of them reaches the app.
+/// list it moved to, and a scroll area that holds the item scrolls just far enough to show it,
+/// also when Escape puts it back. Left or Right with Alt, ⌘ or Control moves nothing, and before a
+/// pickup a key with one of them reaches the app.
 ///
 /// A press on the handle drags the item once the pointer travels 3 points, and focuses the
 /// handle, without the ring, as a browser's press focuses a button. The item goes to the list
@@ -167,7 +168,10 @@ struct Rects<L, K> {
 ///   the row's clip clips it. Vercel clones the element into the top layer. The copy is raised,
 ///   and Rune stacks raised elements in tree order, so it stacks under every popup the window's
 ///   [`Layer`](crate::Layer) mounts and over one the app draws without it.
-/// - Vercel's drag always scrolls near a scroll area's edge. Here the app turns that on.
+/// - Vercel's drag scrolls near a scroll area's edge unless the app opts out. Here the app turns
+///   that on.
+/// - A key that moves the item scrolls it into view, and so does Escape. Vercel's code scrolls
+///   for a drag only.
 /// - A release away from the last move reaches the drag as a move to that point, then the
 ///   release, as in the [`Reorder`](crate::Reorder) adapter. So the release drops where that
 ///   point lands.
@@ -635,6 +639,7 @@ where
         }
         if let Some(key) = &out.focus {
             tx.focus(handle_key(self.keys, key), true);
+            tx.scroll_into_view(self.keys.row(key));
         }
         if let Some(message) = &out.said {
             self.say(s, message, tx);

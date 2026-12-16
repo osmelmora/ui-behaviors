@@ -717,3 +717,71 @@ fn a_right_to_left_board_that_widens_keeps_the_drag_under_the_pointer() {
         assert_eq!(center(&rt, grip), (x + 20.0, y), "{widget:?}, dropped");
     }
 }
+
+fn in_view(rt: &Runtime<App>, key: &str) -> bool {
+    let [x, y, w, h] = rect(rt, key);
+    x >= -0.5 && x + w <= WIDTH + 0.5 && y >= TOP - 0.5 && y + h <= BOTTOM + 0.5
+}
+
+#[test]
+fn a_key_that_moves_an_item_scrolls_it_into_view_and_so_does_escape() {
+    let lists = [Widget::Reorder, Widget::TreeReorder, Widget::Transfer];
+    let across = (Widget::Reorder, Scroller::Across);
+    let cases = (CASES.into_iter().filter(|(w, _)| lists.contains(w))).chain([across]);
+    for (widget, scroller) in cases {
+        let case = format!("{widget:?}, {scroller:?}");
+        let mut rt = run(widget, scroller, Edges::WhileDragging);
+        let pick_up = |rt: &mut Runtime<App>| {
+            rt.update(|_, tx| tx.focus("w/handle/1", true));
+            frames(rt, 2);
+            key(rt, Key::Text(" ".into()));
+            frames(rt, 2);
+        };
+        pick_up(&mut rt);
+        assert!(in_view(&rt, "w/row/0"), "{case}: a pickup scrolls nothing");
+        let forward = match scroller {
+            Scroller::Across => Key::Left,
+            _ => Key::Down,
+        };
+        for step in 0..8 {
+            key(&mut rt, forward.clone());
+            frames(&mut rt, 2);
+            assert!(in_view(&rt, "w/row/1"), "{case}: step {step}");
+        }
+        key(&mut rt, Key::End);
+        frames(&mut rt, 2);
+        assert!(in_view(&rt, "w/row/1"), "{case}: End");
+        assert!(!in_view(&rt, "w/row/0"), "{case}: End");
+        escape(&mut rt);
+        frames(&mut rt, 2);
+        assert!(in_view(&rt, "w/row/1"), "{case}: Escape");
+        assert!(!in_view(&rt, "w/row/19"), "{case}: Escape");
+        assert_eq!(rt.state.drops, 0, "{case}");
+
+        pick_up(&mut rt);
+        key(&mut rt, Key::End);
+        key(&mut rt, Key::Text(" ".into()));
+        frames(&mut rt, 2);
+        assert_eq!(rt.state.drops, 1, "{case}");
+        assert!(in_view(&rt, "w/row/1"), "{case}: dropped at the end");
+    }
+}
+
+/// The last place in view is cut off here, so a drag over it would scroll if it revealed its item.
+#[test]
+fn a_pointer_drag_scrolls_no_item_into_view() {
+    for widget in [Widget::Reorder, Widget::TreeReorder, Widget::Transfer] {
+        let mut rt = run(widget, Scroller::Around, Edges::Never);
+        rt.update(|_, tx| tx.scroll_to_instant("area", 0.0, 38.0));
+        frames(&mut rt, 3);
+        let before = scrolled(&rt);
+        let from = press(&mut rt);
+        drag_to(&mut rt, from, BOTTOM - 5.0);
+        frames(&mut rt, 3);
+        assert!(dragging(&rt.state), "{widget:?}");
+        assert!(!in_view(&rt, "w/row/1"), "{widget:?}");
+        escape(&mut rt);
+        frames(&mut rt, 3);
+        assert_eq!((before, scrolled(&rt)), (38.0, 38.0), "{widget:?}");
+    }
+}
