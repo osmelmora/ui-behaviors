@@ -307,7 +307,7 @@ impl Slots {
         let depth = |&i: &usize| rows[i].depth;
         let above = slot.checked_sub(1).and_then(|i| self.others.get(i));
         let below = self.others.get(slot);
-        depth_range(above.map(depth), below.map(depth), self.deepest)
+        fitting_depths(above.map(depth), below.map(depth), self.deepest)
     }
 }
 
@@ -803,9 +803,20 @@ pub fn subtree_end<K>(rows: &[Row<K>], index: usize) -> usize {
 /// The depths a block can take between a row at depth `above` and one at depth `below`, `None`
 /// for no row there, without changing anyone else's parent: no deeper than the row above's
 /// child, and no shallower than the row below, which would adopt it. `max_depth` caps the
-/// deepest. The range is empty where the row below is deeper than that, since nothing fits
-/// there. Vercel's `depthRange`.
+/// deepest, and the shallowest is never deeper than the deepest. So where the row below is deeper
+/// than the cap, it gives the cap, though a block there would adopt that row, and [`TreeReorder`]
+/// puts none there. Vercel's `depthRange`.
 pub fn depth_range(
+    above: Option<usize>,
+    below: Option<usize>,
+    max_depth: Option<usize>,
+) -> RangeInclusive<usize> {
+    let (min, max) = fitting_depths(above, below, max_depth).into_inner();
+    min.min(max)..=max
+}
+
+/// [`depth_range`], but empty where nothing fits.
+fn fitting_depths(
     above: Option<usize>,
     below: Option<usize>,
     max_depth: Option<usize>,
@@ -863,7 +874,7 @@ fn placed_rows<K: Clone + Eq + Hash>(
     };
     let above = at.checked_sub(1).map(|i| rest[i].depth);
     let below = rest.get(at).map(|r| r.depth);
-    let range = depth_range(above, below, block_max_depth(rows, &block, max_depth));
+    let range = fitting_depths(above, below, block_max_depth(rows, &block, max_depth));
     moved_rows(rows, key, before, fit(depth, &range)?)
 }
 

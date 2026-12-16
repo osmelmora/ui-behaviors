@@ -217,10 +217,12 @@ fn depth_range_keeps_the_row_below_with_its_parent() {
     assert_eq!(depth_range(Some(1), Some(2), None), 2..=2);
     assert_eq!(depth_range(None, Some(0), None), 0..=0);
     assert_eq!(depth_range(Some(3), None, Some(1)), 0..=1);
-    assert!(
-        depth_range(Some(0), Some(1), Some(0)).is_empty(),
-        "no depth within the limit keeps the row below under its parent"
-    );
+}
+
+#[test]
+fn depth_range_is_never_empty_so_an_app_can_clamp_to_it() {
+    assert_eq!(depth_range(Some(0), Some(1), Some(0)), 0..=0);
+    assert_eq!(depth_range(Some(4), Some(5), Some(2)), 2..=2);
 }
 
 #[test]

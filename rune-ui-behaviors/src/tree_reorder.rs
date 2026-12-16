@@ -555,7 +555,7 @@ where
         let at = Point::from_f32(d.window_point());
         let (rows, state) = (self.lens.split)(s);
         match d.phase {
-            Phase::Down if state.left_at == Some(tx.clock()) => {}
+            Phase::Down if state.left_at.take() == Some(tx.clock()) => {}
             Phase::Down => {
                 let pressed = state.model.press(rows, on, at);
                 state.capture = pressed.id.map(|id| Capture {

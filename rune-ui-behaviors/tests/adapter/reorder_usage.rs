@@ -432,6 +432,24 @@ fn a_press_on_another_items_handle_puts_the_first_back_and_the_next_press_drags(
 }
 
 #[test]
+fn only_the_press_that_moved_focus_drags_nothing_however_soon_the_next_comes() {
+    let mut rt = holding_a_last(Setup::Takes);
+    let at = rt.clock();
+    for drags in [false, true] {
+        let (x, y) = center(&rt, "tasks/handle/b");
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(0.0);
+        assert_eq!(rt.state.reorder.model().drag_id().is_some(), drags);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        rt.settle_all();
+        rt.frame(0.0);
+    }
+    assert_eq!(rt.clock(), at);
+}
+
+#[test]
 fn an_assistive_click_on_another_handle_puts_the_first_item_back_and_picks_up_its_own() {
     let mut rt = holding_a_last(Setup::Takes);
     let mut link = listening(&mut rt);
