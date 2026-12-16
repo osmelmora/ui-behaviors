@@ -14,6 +14,8 @@ enum Wrong {
     Role,
     Name,
     NoTabStop,
+    /// The pane takes focus, and Tab passes it.
+    TabPasses,
     Words,
     /// A reader hears the zoom at once, over what it is saying.
     Loud,
@@ -29,6 +31,8 @@ enum Wrong {
     NoFocus,
     /// The far card starts in view.
     InView,
+    /// A clip between the plane and the far card hides it.
+    Clipped,
     /// Focus that brings the card into view says the zoom.
     Chatty,
 }
@@ -95,6 +99,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         }),
         _ => far,
     };
+    let far = match wrong {
+        Wrong::Clipped => el().size(12.0, 12.0).clip_soft(0.0).child(far),
+        _ => far,
+    };
     let near = viewport.item("near", card(20.0, 20.0).focusable(true));
     let plane = el().size(1200.0, 900.0).child(near).child(far);
     let pane = viewport.view(s, cx, "Board", plane).size(400.0, 300.0);
@@ -102,10 +110,12 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Wrong::Role => pane.role("region"),
         Wrong::Name => pane.label("Canvas"),
         Wrong::NoTabStop => pane.focusable(false),
+        Wrong::TabPasses => pane.tab_index(-1),
         Wrong::Loud | Wrong::OnlySays | Wrong::Corner | Wrong::Deaf => pane.on_key(zoom_key),
         _ => pane,
     };
-    col().child(pane)
+    let before = el().key("before").focusable(true).size(10.0, 10.0);
+    col().child(before).child(pane)
 }
 
 fn check(wrong: Wrong) -> Result<usize, PatternError> {
@@ -116,6 +126,7 @@ fn check(wrong: Wrong) -> Result<usize, PatternError> {
     let mut rt = Runtime::new(app, view, (600.0, 400.0), Env::default());
     rt.frame(FRAME);
     let pattern = ViewportPattern {
+        before_key: "before".into(),
         pane_key: "board".into(),
         name: "Board".into(),
         item_key: "far".into(),
@@ -142,12 +153,10 @@ fn a_board_with_a_card_out_of_sight_passes() {
 
 #[test]
 fn a_pane_with_another_role_name_or_no_tab_stop_fails() {
-    fails_at(Wrong::Role, "focus on the pane: the pane's role and name");
-    fails_at(Wrong::Name, "focus on the pane: the pane's role and name");
-    fails_at(
-        Wrong::NoTabStop,
-        "focus on the pane: the pane is a Tab stop",
-    );
+    fails_at(Wrong::Role, "Tab onto the pane: the pane's role and name");
+    fails_at(Wrong::Name, "Tab onto the pane: the pane's role and name");
+    fails_at(Wrong::NoTabStop, "Tab onto the pane: focus and its ring");
+    fails_at(Wrong::TabPasses, "Tab onto the pane: focus and its ring");
 }
 
 #[test]
@@ -166,6 +175,7 @@ fn a_zoom_that_draws_nothing_or_moves_the_center_fails() {
 #[test]
 fn focus_that_leaves_the_card_out_of_sight_or_never_reaches_it_fails() {
     fails_at(Wrong::Unwrapped, "is whole inside the pane");
+    fails_at(Wrong::Clipped, "no clip hides any of");
     fails_at(Wrong::NoFocus, "out of sight: focus and its ring");
     fails_at(Wrong::Chatty, "a reader hears no zoom");
     fails_at(Wrong::InView, "fixture: the item starts out of sight");

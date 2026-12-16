@@ -2,7 +2,7 @@ use rune::{Key, Runtime};
 use serde_json::Value;
 
 use super::overlay::{PLAIN, PatternRun};
-use super::{PatternError, PatternReport, actions, all, new_words, said, states};
+use super::{PatternError, PatternReport, all, new_words, said, states};
 
 const GROUP: &str = "group";
 /// How far off a drawn edge may be, in points: Rune draws in single precision.
@@ -14,10 +14,12 @@ type StepResult = Result<(), PatternError>;
 /// examples. The check zooms by `+`, `-` and `0`, reads where they draw an item, and moves focus
 /// to an item out of sight.
 ///
-/// The fixture starts at 100%. Expected values come from here and vercel's source, never from
-/// `ui-behaviors`.
+/// The fixture starts at 100%, and its limits let it zoom at least from 80% to 125%. Expected
+/// values come from here and vercel's source, never from `ui-behaviors`.
 #[derive(Clone, Debug)]
 pub struct ViewportPattern {
+    /// The Tab stop right before the pane.
+    pub before_key: String,
     /// The pane: a `group` named [`name`](Self::name), a Tab stop, drawn whole and unscaled.
     pub pane_key: String,
     /// The pane's accessible name, not empty.
@@ -64,8 +66,9 @@ impl<'a, 'p, S: 'static> ViewportCheck<'a, 'p, S> {
             false,
             within(item, pane),
         )?;
-        c.run.focus("focus on the pane", &p.pane_key)?;
-        c.expect("focus on the pane", &p.pane_key)?;
+        c.run.focus("focus before the pane", &p.before_key)?;
+        c.run.key("Tab onto the pane", Key::Tab, PLAIN)?;
+        c.expect("Tab onto the pane", &p.pane_key)?;
         Ok(c)
     }
 
@@ -91,11 +94,6 @@ impl<'a, 'p, S: 'static> ViewportCheck<'a, 'p, S> {
                 pane["role"].as_str().unwrap_or_default(),
                 pane["name"].as_str().unwrap_or_default(),
             ),
-        )?;
-        self.run.check(
-            &format!("{step}: the pane is a Tab stop"),
-            true,
-            actions(pane).contains(&"focus"),
         )?;
         self.run.focused(step, focus, true)
     }
@@ -157,6 +155,14 @@ impl<'a, 'p, S: 'static> ViewportCheck<'a, 'p, S> {
             &format!("{step}: {item:?} is whole inside the pane, {pane:?}"),
             true,
             within(item, pane),
+        )?;
+        let visible = (self.run.rt.elements().into_iter())
+            .find(|e| e.key.as_deref() == Some(&p.item_key) && !e.exiting)
+            .map(|e| e.visible);
+        self.run.check(
+            &format!("{step}: no clip hides any of {item:?}, {visible:?} shows"),
+            true,
+            visible.is_some_and(|visible| within(item, visible)),
         )?;
         self.run.check(
             &format!("{step}: a reader hears no zoom"),

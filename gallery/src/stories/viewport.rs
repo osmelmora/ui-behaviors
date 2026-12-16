@@ -177,6 +177,7 @@ fn view(s: &ViewportStory, cx: &mut Cx<ViewportStory>) -> El {
 
 fn pattern(_: &ViewportStory) -> Pattern {
     Pattern::Viewport(Box::new(ViewportPattern {
+        before_key: "before".into(),
         pane_key: "whiteboard".into(),
         name: NAME.into(),
         item_key: row_key("Ship"),
