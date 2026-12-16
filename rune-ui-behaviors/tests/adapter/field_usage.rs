@@ -17,7 +17,8 @@ use rune::{
 };
 use rune_ui_behaviors::{
     Combobox, ComboboxState, DatePicker, DatePickerState, Field, Form, Layer, NumberInput,
-    NumberInputState, OtpInput, OtpInputState, RadioGroup, Select, Window, lens, window,
+    NumberInputState, OtpInput, OtpInputState, PasswordInput, PasswordInputState, RadioGroup,
+    Select, Window, lens, window,
 };
 use ui_behaviors::calendar::{Calendar, Config, Mode, RangeRules, Value as Dates};
 use ui_behaviors::combobox::{self, Value};
@@ -30,7 +31,7 @@ use ui_behaviors::{LayoutDirection, Overlays};
 const WINDOW: Window<App> = window!(App => overlays);
 
 /// Each field in reading order: its control's key, its name, and the widget's own description.
-const FIELDS: [(&str, &str, &str); 8] = [
+const FIELDS: [(&str, &str, &str); 9] = [
     ("email", "Email", ""),
     ("quantity", "Quantity", ""),
     ("due/input", "Start date", "YYYY-MM-DD"),
@@ -38,6 +39,7 @@ const FIELDS: [(&str, &str, &str); 8] = [
     ("fruit", "Fruit", ""),
     ("size", "Size", ""),
     ("speed", "Delivery", ""),
+    ("password", "Password", ""),
     ("code", "Code", ""),
 ];
 
@@ -51,6 +53,7 @@ struct App {
     fruit: ComboboxState<&'static str>,
     size: ui_behaviors::Select<&'static str>,
     speed: ui_behaviors::RadioGroup<&'static str>,
+    password: PasswordInputState,
     code: OtpInputState,
     /// What is wrong with each field now, as the app's rules would say.
     problems: Vec<(&'static str, Problem)>,
@@ -111,6 +114,10 @@ fn speed() -> RadioGroup<App, Vec<Fruit>> {
         .radio(|_, radio| text(radio.label.to_string()).size(80.0, 20.0))
 }
 
+fn password() -> PasswordInput<App> {
+    PasswordInput::new("password", lens!(App => password)).field(|_, field| field.size(120.0, 24.0))
+}
+
 fn code() -> OtpInput<App> {
     OtpInput::new("code", lens!(App => code))
         .label(field("code").name())
@@ -167,6 +174,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let dir = LayoutDirection::LeftToRight;
     let speed = speed().view(s, cx, row(), field("speed").name(), dir);
     let speed = field("speed").control(s, speed);
+    let password = password().view(s, cx, field("password").name()).field;
+    let password = field("password").control(s, password);
     let save = el()
         .key("save")
         .role("button")
@@ -196,6 +205,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(laid_out(s, "fruit", fruit))
         .child(laid_out(s, "size", size))
         .children((!s.speed_away).then(|| laid_out(s, "speed", speed)))
+        .child(laid_out(s, "password", password))
         .child(laid_out(s, "code", code().view(s, cx, dir)))
         .child(confirmation)
         .child(save);
@@ -231,6 +241,7 @@ fn app() -> App {
         size: ui_behaviors::Select::new(None),
         speed: ui_behaviors::RadioGroup::new(),
         fruits,
+        password: PasswordInputState::new(),
         code: OtpInputState::new(Otp::new(NonZeroU8::new(4).unwrap(), Charset::Digits, "")),
         problems: Vec::new(),
         accepted: 0,
@@ -352,6 +363,11 @@ fn a_select_reads_its_field() {
 #[test]
 fn a_radio_group_reads_its_field_and_takes_focus_on_its_first_radio() {
     reads_its_field("speed", "speed/row/Apple");
+}
+
+#[test]
+fn a_password_input_reads_its_field() {
+    reads_its_field("password", "password");
 }
 
 #[test]
@@ -563,6 +579,7 @@ fn a_press_on_a_label_focuses_its_control_without_the_ring_and_opens_nothing() {
         ("due/end-input", "due/end-input"),
         ("size", "size"),
         ("speed", "speed/row/Apple"),
+        ("password", "password"),
         ("code", "code"),
     ] {
         click(&mut rt, &format!("{control}/field-label"));

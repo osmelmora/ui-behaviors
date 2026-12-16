@@ -79,6 +79,8 @@ mod otp_input_rune_facts;
 mod otp_input_usage;
 mod overlay_pattern;
 mod overlay_rune_facts;
+mod password_input_rune_facts;
+mod password_input_usage;
 mod popover_usage;
 mod popup_pattern;
 mod popup_rune_facts;

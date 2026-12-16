@@ -62,6 +62,9 @@
 //! - [`OtpInput`]: a one-time code drawn as slots, over one invisible text field that a screen
 //!   reader hears as one field. `ui-behaviors` reads every edit and paste whole, and owns the
 //!   arrows, Home and End. A page-level widget.
+//! - [`PasswordInput`]: a password field and a button that shows the password with the caret kept,
+//!   a warning while Caps Lock is on, and the hint that tells a password manager a current
+//!   password from a new one. A screen reader never reads a shown password. A page-level widget.
 //! - [`Form`] and [`Field`]: a label, a hint and an error for any control, errors that wait for a
 //!   submit, and focus on the first field in error after a refused one.
 //! - [`InlineEdit`]: a value edited where it's shown, on any element of the app's. Enter, F2, a
@@ -354,6 +357,7 @@ mod native;
 mod navigation_menu;
 mod number_input;
 mod otp_input;
+mod password_input;
 mod placed;
 mod popover;
 mod popup;
@@ -405,6 +409,7 @@ pub use native::{NativeListbox, NativeState};
 pub use navigation_menu::{NavItem, NavItemView, NavLink, NavPanel, NavTrigger, NavigationMenu};
 pub use number_input::{NumberInput, NumberInputParts, NumberInputState};
 pub use otp_input::{OtpInput, OtpInputState, OtpSlotView};
+pub use password_input::{PasswordInput, PasswordInputParts, PasswordInputState, PasswordKind};
 pub use popover::Popover;
 pub use popup::{Placement, TriggerView};
 pub use radio::{RadioGroup, RadioView};
