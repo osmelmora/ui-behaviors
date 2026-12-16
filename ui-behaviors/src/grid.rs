@@ -153,8 +153,8 @@ pub struct Outcome<K> {
     /// Scroll this cell into view: the active cell after a move or a press, or the far corner
     /// after a Shift move.
     pub reveal: Option<K>,
-    /// Say how many rows and columns are selected now: a key changed the range. It is the
-    /// active cell alone when nothing is selected.
+    /// Say how many rows and columns are selected now: a key or [`Grid::select`] changed the
+    /// range. It is the active cell alone when nothing is selected.
     pub announce: Option<Bounds>,
 }
 
@@ -400,6 +400,53 @@ impl<K: Clone + Eq + Hash + Debug> Grid<K> {
             focus: true,
             reveal,
             announce: None,
+        }
+    }
+
+    /// Makes `from` active and selects the range from it to `to`, or nothing when they are one
+    /// cell: what a drag over the cells selects, or the app's own row or column header.
+    /// [`Grid::none`] selects nothing and makes `from` active.
+    ///
+    /// A disabled `from` leaves the active cell where it was and still starts the range, and
+    /// `to` can be disabled too, as a Shift key's far corner can. A key no cell holds changes
+    /// nothing and is unhandled, and so is every call while no cell is enabled. It moves no
+    /// focus and reveals nothing.
+    ///
+    /// One [`Collection::index_of`] finds each cell. The range before and the size
+    /// [`Outcome::announce`] carries cost what they do in [`Grid::on_key`].
+    pub fn select<C: Collection<Key = K> + ?Sized>(
+        &mut self,
+        cells: &Rectangular<'_, C>,
+        from: &K,
+        to: &K,
+    ) -> Outcome<K> {
+        let (Some(anchor), Some(far_corner)) = (cells.index_of(from), cells.index_of(to)) else {
+            return Outcome::unhandled();
+        };
+        self.store_resolved_range(cells);
+        let Some(at) = self.store_resolved_active(cells) else {
+            return Outcome::unhandled();
+        };
+        let before = self.stamp();
+        let active = match nav::pickable(cells, anchor) {
+            true => anchor,
+            false => at,
+        };
+        self.active = Some(Cursor::from_trusted_index(cells, active));
+        let corners = (self.selects && anchor != far_corner).then_some((anchor, far_corner));
+        self.range = corners.map(|_| Corners {
+            anchor: from.clone(),
+            far_corner: to.clone(),
+        });
+        let changes = self.changes(&before);
+        Outcome {
+            handled: true,
+            changes,
+            focus: false,
+            reveal: None,
+            announce: changes
+                .selection
+                .then(|| selected_or_active(cells, corners, active)),
         }
     }
 
