@@ -896,6 +896,127 @@ mod layout_sentinel {
     }
 }
 
+/// What a flow popup's end edge stop is given as its content's controls leave, and which keys its
+/// surface hears first.
+mod last_control {
+    use super::*;
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    enum Control {
+        #[default]
+        Button,
+        Disabled,
+        Gone,
+        OneLine,
+        MultiLine,
+    }
+
+    #[derive(Default)]
+    struct S {
+        control: Control,
+        edit: TextEdit,
+        /// The focused element as each hook of the surface heard Tab.
+        previewed: Vec<String>,
+        heard: Vec<String>,
+    }
+
+    fn edge(key: &str) -> El {
+        el().key(key).focusable(true).size(1.0, 1.0).a11y_hidden()
+    }
+
+    fn on_tab(into: fn(&mut S) -> &mut Vec<String>) -> impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool {
+        move |s, ev, tx| {
+            if ev.key == Key::Tab {
+                into(s).push(tx.focused().unwrap_or_default().to_owned());
+            }
+            false
+        }
+    }
+
+    fn view(s: &S, _: &mut Cx<S>) -> El {
+        let field = || {
+            text_input(&s.edit, TextStyle::new(14.0, 400.0))
+                .on_edit(|s: &mut S| &mut s.edit)
+                .key("x")
+                .size(120.0, 40.0)
+        };
+        let control = match s.control {
+            Control::Button => button("x"),
+            Control::Disabled => button("x").disabled(true),
+            Control::Gone => text("Sent"),
+            Control::OneLine => field().single_line(),
+            Control::MultiLine => field(),
+        };
+        let pop = col()
+            .key("pop")
+            .role("dialog")
+            .label("Pop")
+            .focusable(true)
+            .tab_index(-1)
+            .focus_return("t")
+            .on_key_preview(on_tab(|s| &mut s.previewed))
+            .on_key(on_tab(|s| &mut s.heard))
+            .child(edge("pop/edge-start"))
+            .child(col().child(control))
+            .child(edge("pop/edge-end"));
+        (col().key("root").w_full().h_full())
+            .child(button("before"))
+            .child(button("t"))
+            .child(button("after"))
+            .child(pop)
+    }
+
+    fn on_control(control: Control) -> Runtime<S> {
+        let state = S {
+            control,
+            ..S::default()
+        };
+        let mut rt = Runtime::new(state, view, (400.0, 300.0), Env::default());
+        rt.set_full_keyboard_access(true);
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.focus("x", true));
+        frame(&mut rt);
+        assert_eq!(focused(&rt), "x(ring)");
+        rt
+    }
+
+    #[test]
+    fn focus_on_the_only_control_goes_to_the_end_edge_as_the_control_leaves_or_is_disabled() {
+        for becomes in [Control::Gone, Control::Disabled] {
+            let mut rt = on_control(Control::Button);
+            rt.update(move |s, _| s.control = becomes);
+            frame(&mut rt);
+            frame(&mut rt);
+            assert_eq!(focused(&rt), "pop/edge-end(ring)", "{becomes:?}");
+        }
+    }
+
+    #[test]
+    fn a_surfaces_on_key_hears_tab_from_a_button_and_never_from_a_text_field() {
+        for (control, heard) in [
+            (Control::Button, vec!["x"]),
+            (Control::OneLine, vec![]),
+            (Control::MultiLine, vec![]),
+        ] {
+            let mut rt = on_control(control);
+            key(&mut rt, Key::Tab);
+            assert_eq!(rt.state.heard, heard, "{control:?}");
+            assert_eq!(focused(&rt), "pop/edge-end(ring)", "{control:?}");
+        }
+    }
+
+    #[test]
+    fn a_surfaces_on_key_preview_hears_tab_from_every_control_before_focus_moves() {
+        for control in [Control::Button, Control::OneLine, Control::MultiLine] {
+            let mut rt = on_control(control);
+            key(&mut rt, Key::Tab);
+            assert_eq!(rt.state.previewed, ["x"], "{control:?}");
+            shift_key(&mut rt, Key::Tab);
+            assert_eq!(rt.state.previewed, ["x", "pop/edge-end"], "{control:?}");
+        }
+    }
+}
+
 mod edges {
     use super::*;
 

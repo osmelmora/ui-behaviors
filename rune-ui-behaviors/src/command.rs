@@ -147,7 +147,10 @@ pub struct CommandParts {
 /// for none unless the app gave an empty message, and "Loading" once a command has run for a
 /// second, vercel's default words. The app's `rt.on_key` runs [`Command::on_key`], which runs
 /// the command whose shortcut is pressed while the list is in the view and no modal is open
-/// above it, whatever page or text hides the command.
+/// above it, whatever page or text hides the command. A shortcut that is Enter with ⌘, Control or
+/// Alt, such as `mod+enter`, also runs from the list's own field, in place of the highlighted
+/// command. A modified Enter no enabled command has for its shortcut runs the highlighted one,
+/// as in vercel.
 ///
 /// Differences from vercel's command at `35162ea`, past the machine's:
 ///
@@ -155,7 +158,7 @@ pub struct CommandParts {
 ///   them.
 /// - Shortcuts run from the app's `rt.on_key`, the only handler Rune runs for keys no element
 ///   takes. A key an element takes first, such as Control with a letter that a focused field
-///   on macOS binds, never runs a command.
+///   on macOS binds, or any Enter in a field other than the list's own, never runs a command.
 /// - The pointer highlights what it moves onto, touch included. Vercel leaves touch out.
 /// - The empty message is a part of its own the kit lays out, as vercel's `CommandEmpty`, and
 ///   the list has no status part.
@@ -455,21 +458,10 @@ where
         if tx.key_repeat() || !no_modal_above(overlays, site.within) {
             return false;
         }
-        let (rows, _) = (wiring.lens.read)(s);
-        let runs = |index: usize| {
-            let shortcut = rows.shortcut(index);
-            let keybind = shortcut.and_then(|spec| spec.parse::<Keybind>().ok());
-            rows.row_kind(index) == RowKind::Choice
-                && !rows.disabled(index)
-                && keybind.is_some_and(|keybind| keybind.matches_tx(ev, tx))
-        };
-        let Some(index) = (0..rows.len()).find(|&index| runs(index)) else {
-            return false;
-        };
-        let key = rows.key(index);
-        wiring
-            .transact(s, tx, tx.clock(), Input::Shortcut(key))
-            .handled
+        match wiring.claimed(s, ev, tx) {
+            Some(key) => wiring.shortcut(s, key, tx),
+            None => false,
+        }
     }
 
     /// For a Rune handler of the app's: highlight, set the text, open or close a page, run a
@@ -575,7 +567,34 @@ where
         let _ = self.transact(s, tx, tx.clock(), Input::Edited(text));
     }
 
+    /// The enabled command whose shortcut the key is. Reads every row's shortcut: O(rows).
+    fn claimed(&self, s: &S, ev: &KeyEvent, tx: &Tx) -> Option<C::Key> {
+        let (rows, _) = (self.lens.read)(s);
+        let claims = |&index: &usize| {
+            let shortcut = rows.shortcut(index);
+            let keybind = shortcut.and_then(|spec| spec.parse::<Keybind>().ok());
+            rows.row_kind(index) == RowKind::Choice
+                && !rows.disabled(index)
+                && keybind.is_some_and(|keybind| keybind.matches_tx(ev, tx))
+        };
+        (0..rows.len()).find(claims).map(|index| rows.key(index))
+    }
+
+    fn shortcut(&self, s: &mut S, key: C::Key, tx: &mut Tx) -> bool {
+        let input = Input::Shortcut(key);
+        self.transact(s, tx, tx.clock(), input).handled
+    }
+
     fn field_key(&self, s: &mut S, ev: &KeyEvent, tx: &mut Tx, level_key: &OnKey<S>) -> bool {
+        // Rune's editor takes every Enter, so a shortcut made of one never reaches
+        // [`Command::on_key`] from the field.
+        let chord = ev.mods.alt || ev.mods.cmd || ev.mods.ctrl || ev.mods.logo;
+        if ev.key == Key::Enter
+            && chord
+            && let Some(key) = self.claimed(s, ev, tx)
+        {
+            return tx.key_repeat() || self.shortcut(s, key, tx);
+        }
         let composing = (self.lens.read)(s).1.editor.is_composing();
         let Some(press) = keys::press(ev, tx) else {
             return false;

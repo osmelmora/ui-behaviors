@@ -131,7 +131,8 @@ pub struct ExpectedLoader {
 pub struct ExpectedSubmit {
     /// A trigger and a query, whose first listed enabled item submits.
     pub typed: TypedCase,
-    /// An element whose accessible name is the field's text as the app last submitted it.
+    /// An element whose accessible name is the field's text as the app last submitted it, by an
+    /// item or by the field's own submit, which Rune makes of Enter and of ⌘Enter or Ctrl+Enter.
     pub submitted_key: String,
 }
 
@@ -442,6 +443,7 @@ impl<'a, S: 'static> TriggerMenuCheck<'a, S> {
             self.continuing(case)?;
         }
         if let Some(submit) = &p.submitting {
+            self.command_enter_waits(submit)?;
             self.tab_never_submits(submit)?;
             self.enter_submits(submit)?;
         }
@@ -540,10 +542,14 @@ impl<'a, S: 'static> TriggerMenuCheck<'a, S> {
         let target = &first.items[at];
         let option = self.option_key(&target.name)?;
         let step = format!("the pointer on {} highlights it, unheard", target.name);
+        let offset = self.run.rt.scroll_offset_f64(&p.list_key);
         self.run.hover(&step, &option)?;
         let tree = self.run.settle(&step)?;
         self.shown.highlighted = Some(at);
         self.expect(&step, &tree)?;
+        let now = self.run.rt.scroll_offset_f64(&p.list_key);
+        let stays = format!("{step}: the list doesn't scroll under the pointer");
+        self.run.check(&stays, offset, now)?;
         let step = format!("a press on {} chooses it, and focus stays", target.name);
         let tree = self.run.click(&step, &option)?;
         self.model_chose(target, false);
@@ -737,6 +743,19 @@ impl<'a, S: 'static> TriggerMenuCheck<'a, S> {
             self.pause(&format!("{step}, once it settles"))?;
         }
         Ok(())
+    }
+
+    /// An app that sends on ⌘Enter, or on Ctrl+Enter off Apple platforms, sends no half-typed
+    /// match.
+    fn command_enter_waits(&mut self, submit: &'a ExpectedSubmit) -> Step {
+        self.start_from_empty("empty the field to press a command Enter")?;
+        self.type_case(&submit.typed)?;
+        let step = "a command Enter while the list is open chooses and submits nothing";
+        let what = format!("{step}: the app has submitted other text, so a submission would show");
+        let unseen = self.shown.submitted != self.shown.text;
+        self.run.check(&what, true, unseen)?;
+        let tree = self.run.key(step, Key::Enter, PRIMARY)?;
+        self.expect(step, &tree)
     }
 
     fn tab_never_submits(&mut self, submit: &'a ExpectedSubmit) -> Step {

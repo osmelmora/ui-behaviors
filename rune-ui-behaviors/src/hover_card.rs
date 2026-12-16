@@ -33,6 +33,9 @@ use crate::popup::{self, Placement, ReturnTo, Spot};
 ///   element that holds the card: a page control keyed like its content is the page's. Escape
 ///   from inside the card gives focus back to the trigger.
 /// - A press on the trigger runs the trigger's own press handler, and the card stays as it is.
+/// - When the control with focus leaves or turns disabled and no other Tab stop is left in the
+///   card, the card closes as if Tab had left it, where vercel's stays open. Keep one Tab stop in
+///   it while its content changes, as in a [`Popover`](crate::Popover).
 ///
 /// One card serves every trigger whose [`HoverCard::view`] goes through descriptors of the same
 /// name, as a feed's author links share one profile card. The pointer or keyboard focus
