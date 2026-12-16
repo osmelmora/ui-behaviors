@@ -47,6 +47,7 @@ browser with WebGPU.
 | `Calendar` | A grid of days for each month shown, with one Tab stop and keys by day, week, month and year, that picks one date, several or a range between a min and a max, around unavailable days. |
 | `DatePicker` | A text field that reads a typed date, or two for a range's ends, beside a trigger that opens a calendar in a popover, with presets and Clear. |
 | `OtpInput` | A one-time code drawn as slots over one text field, which takes typing, an input method, autofill and a pasted code, and is read as one field. |
+| `DateInput`, `TimeInput` and `DateTimeInput` | A date, a time or both, typed in segments for the year, month, day, hour, minute, second and AM/PM, in any order, each a spin button, with a paste that fills them all. |
 | `Tree` | An outline of rows that expand and collapse, of any size, whose branches can load their children. |
 | `Accordion` | Sections whose headers expand and collapse their panels, one or several at a time. One section is a collapsible. |
 | `Grid` | A data grid of cells in rows, with one Tab stop, keys in two dimensions and a rectangle selection. |
