@@ -768,6 +768,7 @@ where
             machine, editor, ..
         } = (self.lens.split)(s).1;
         let highlighted = machine.highlighted().cloned();
+        let active = machine.active_descendant().cloned();
         let hovered = matches!(input, Input::Hover(_));
         let (start, end) = editor.range();
         let field = Field {
@@ -778,9 +779,14 @@ where
         let out = machine.apply(field, tx.clock(), input);
         let told = self.deliver(s, tx, within, out, focused);
         let machine = &(self.lens.read)(s).1.machine;
+        // The keyboard takes over a row the pointer highlighted, perhaps half in view, without
+        // moving the highlight, and only the active descendant changes.
+        let moved = highlighted.as_ref() != machine.highlighted();
+        let taken_over =
+            machine.active_descendant().is_some() && active.as_ref() != machine.active_descendant();
         if let Some(key) = machine
             .highlighted()
-            .filter(|&key| !hovered && highlighted.as_ref() != Some(key))
+            .filter(|_| !hovered && (moved || taken_over))
         {
             tx.scroll_into_view_in(self.keys.popup(), self.keys.row(key));
         }
