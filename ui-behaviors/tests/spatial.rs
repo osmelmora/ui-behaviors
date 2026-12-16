@@ -217,11 +217,11 @@ fn the_places_are_the_ones_at_the_step() {
     cards[1].at = Some(rect(0.0, 80.0));
     assert_eq!(go(&mut focus, &cards, "a", toward(Arrow::Down)), Some("b"));
     let asked = Cell::new(0);
-    let _ = focus.step(&cards, &"a", SpatialStep::First, |_| {
+    let _ = focus.step(&cards, &"a", toward(Arrow::Down), |_| {
         asked.set(asked.get() + 1);
-        None
+        Some(rect(0.0, 0.0))
     });
-    assert_eq!(asked.get(), 3, "each item's place, once");
+    assert_eq!(asked.get(), 4, "the focused item's place, then each item's");
 }
 
 #[test]
@@ -273,6 +273,35 @@ fn an_item_with_no_place_is_no_target_for_any_key() {
         None,
         "nor does an arrow leave it"
     );
+}
+
+#[test]
+fn a_rect_that_is_not_finite_is_no_place_for_any_key() {
+    let at = |key, at| Card {
+        at: Some(at),
+        ..card(key, 0.0, 0.0)
+    };
+    let mut cards = board();
+    cards.insert(0, at("no number", Rect::new(f64::NAN, 0.0, 10.0, 10.0)));
+    cards.push(at("endless", Rect::new(0.0, 0.0, 10.0, f64::INFINITY)));
+    let mut focus = SpatialFocus::new();
+    assert_eq!(go(&mut focus, &cards, "b", SpatialStep::First), Some("a"));
+    assert_eq!(go(&mut focus, &cards, "b", SpatialStep::Last), Some("c"));
+    assert_eq!(go(&mut focus, &cards, "a", toward(Arrow::Down)), Some("c"));
+    for step in [SpatialStep::First, SpatialStep::Last, toward(Arrow::Down)] {
+        assert_eq!(go(&mut focus, &cards, "endless", step), None, "{step:?}");
+    }
+    assert_eq!(stop(&focus, &cards), Some("c"));
+}
+
+#[test]
+fn no_key_goes_anywhere_from_an_item_with_no_place() {
+    let mut cards = board();
+    cards[1].at = None;
+    let mut focus = SpatialFocus::new();
+    for (_, step) in STEPS {
+        assert_eq!(go(&mut focus, &cards, "b", step), None, "{step:?}");
+    }
 }
 
 #[test]

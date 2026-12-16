@@ -190,7 +190,8 @@ impl<K: Clone + Eq + Hash + Debug> SpatialFocus<K> {
     ///
     /// `place` returns `None` for an item that isn't on screen at all, such as a row a virtual
     /// list hasn't built, and no key lands on that item. Give an item scrolled out of view its
-    /// rect: it counts. All rects are in one space, whatever its origin and scale.
+    /// rect: it counts. A rect that isn't finite is no place, for `on` as for any other item. All
+    /// rects are in one space, whatever its origin and scale.
     ///
     /// `None`, with nothing changed, when no item lies that way, when `on` has no place, or when
     /// the step lands on `on`. O(n) in the rows.
@@ -201,6 +202,8 @@ impl<K: Clone + Eq + Hash + Debug> SpatialFocus<K> {
         step: SpatialStep,
         place: impl Fn(&K) -> Option<Rect>,
     ) -> Option<Effect<K>> {
+        let place = |key: &K| place(key).filter(|rect| rect.is_finite());
+        let from = place(on)?;
         let mut placed = (0..rows.len())
             .filter(|&i| self.takes_focus(rows, i))
             .map(|i| rows.key(i))
@@ -208,7 +211,7 @@ impl<K: Clone + Eq + Hash + Debug> SpatialFocus<K> {
         let target = match step {
             SpatialStep::First => placed.next()?.0,
             SpatialStep::Last => placed.next_back()?.0,
-            SpatialStep::Toward(arrow) => nearest_in_direction(place(on)?, placed, arrow)?,
+            SpatialStep::Toward(arrow) => nearest_in_direction(from, placed, arrow)?,
         };
         if target == *on {
             return None;
