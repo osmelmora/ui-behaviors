@@ -17,7 +17,9 @@ const BUTTON: &str = "button";
 /// The check keeps its own copy of the rows and moves it by vercel's rules, read from its
 /// source: an item moves with the rows under it, among the rows that show, no deeper than a
 /// child of the row above it and no shallower than the row below it, at the depth it aims for,
-/// with no row of it deeper than [`max_depth`](Self::max_depth).
+/// with no row of it deeper than [`max_depth`](Self::max_depth). So no move changes the parent of
+/// a row outside the item's block: where the row below is too deep for the block to go as deep,
+/// the block doesn't go, and Up and Down step past the place.
 ///
 /// The fixture shows the app's rows in the tree as the name of an element
 /// ([`outline_key`](Self::outline_key)). Only a drop the app takes changes them. The app takes
@@ -46,7 +48,9 @@ pub struct TreeReorderPattern {
     pub rows: Vec<ExpectedTreeReorderRow>,
     /// The deepest any row of a moving item can go, from 0, as the app's
     /// `ui_behaviors::TreeReorder::with_max_depth` says. With a limit, Right on the last row
-    /// meets it before the rows around the row stop it.
+    /// meets it before the rows around the row stop it. Where the limit leaves an enabled row with
+    /// rows under it a place it can't go and one past that where it can, the check steps the row
+    /// past it.
     pub max_depth: Option<usize>,
     /// How far a drag goes sideways for a level, in points, as the app's
     /// `ui_behaviors::TreeReorder::with_indent` says.
@@ -100,6 +104,7 @@ pub(super) fn check<S: 'static>(
     c.tab_out()?;
     c.collapsed()?;
     c.max_depth()?;
+    c.past_a_closed_place()?;
     c.refused()?;
     c.assistive_click()?;
     c.disabled()?;
@@ -133,11 +138,10 @@ enum Motion {
     Out,
 }
 
+#[derive(Default)]
 struct Placed {
-    /// Vercel's `place` returned `true`, so an arrow in or out a level resets the depth the keys
-    /// aim for.
-    stepped: bool,
-    /// The rows changed once rebased, so a reader hears where the item went.
+    /// The rows changed, so a reader hears where the item went, and an arrow in or out a level
+    /// resets the depth the keys aim for.
     moved: bool,
     limited: bool,
 }
@@ -182,6 +186,8 @@ fn place_of(rows: &[Line], at: usize) -> Place {
     }
 }
 
+/// The depths that leave each row outside the item's block under its parent. There are none where
+/// the row below is deeper than the maximum depth lets the item go.
 struct DepthRange {
     min: usize,
     max: usize,
@@ -192,12 +198,13 @@ impl DepthRange {
     fn between(above: Option<usize>, below: Option<usize>, deepest: Option<usize>) -> Self {
         let free = above.map_or(0, |d| d + 1);
         let max = deepest.map_or(free, |d| d.min(free));
-        let min = below.unwrap_or(0).min(max);
+        let min = below.unwrap_or(0);
         DepthRange { min, max, free }
     }
 
-    fn fit(&self, depth: i64) -> usize {
-        depth.clamp(self.min as i64, self.max as i64) as usize
+    fn fit(&self, depth: i64) -> Option<usize> {
+        let (min, max) = (self.min as i64, self.max as i64);
+        (min <= max).then(|| depth.clamp(min, max) as usize)
     }
 
     fn max_depth_stops(&self, depth: i64) -> bool {
@@ -237,28 +244,6 @@ fn moved_rows(
     Some(rest)
 }
 
-/// Vercel rebases its draft on the app's rows each time the draft changes, so a step lands
-/// where this puts it.
-fn rebased(p: &TreeReorderPattern, app: &[Line], block: &[usize], moved: &[Line]) -> Vec<Line> {
-    let item = block[0];
-    let head = moved
-        .iter()
-        .position(|l| l.item == item)
-        .unwrap_or_default();
-    let before = moved[head..].iter().find(|l| !block.contains(&l.item));
-    let before = before.map(|l| l.item);
-    let rest: Vec<&Line> = app.iter().filter(|l| !block.contains(&l.item)).collect();
-    let at = before.and_then(|b| rest.iter().position(|l| l.item == b));
-    let at = at.unwrap_or(rest.len());
-    let range = DepthRange::between(
-        at.checked_sub(1).map(|i| rest[i].depth),
-        rest.get(at).map(|l| l.depth),
-        block_deepest(p, app, block),
-    );
-    let depth = range.fit(moved[head].depth as i64);
-    moved_rows(app, item, before, depth).unwrap_or_else(|| app.to_vec())
-}
-
 impl Draft {
     fn item(&self) -> usize {
         self.block[0]
@@ -283,30 +268,52 @@ impl Draft {
             .count()
     }
 
-    fn place(&mut self, p: &TreeReorderPattern, app: &[Line], slot: usize, depth: i64) -> Placed {
+    /// The depths open to the item at `slot`, and the row that would be below it.
+    fn open_at(&self, p: &TreeReorderPattern, slot: usize) -> (DepthRange, Option<usize>) {
         let others = self.shown_outside_block(p);
-        let to = slot.min(others.len());
-        let above = to.checked_sub(1).map(|i| self.rows[others[i]].depth);
-        let below = others.get(to).map(|&i| &self.rows[i]);
+        let above = slot.checked_sub(1).map(|i| self.rows[others[i]].depth);
+        let below = others.get(slot).map(|&i| &self.rows[i]);
         let deepest = block_deepest(p, &self.rows, &self.block);
         let range = DepthRange::between(above, below.map(|l| l.depth), deepest);
-        let limited = range.max_depth_stops(depth);
-        let before = below.map(|l| l.item);
-        let Some(moved) = moved_rows(&self.rows, self.item(), before, range.fit(depth)) else {
-            return Placed {
-                stepped: false,
-                moved: false,
-                limited,
-            };
+        (range, below.map(|l| l.item))
+    }
+
+    fn place(&mut self, p: &TreeReorderPattern, slot: usize, depth: i64) -> Placed {
+        let (range, before) = self.open_at(p, slot);
+        let fitted = range.fit(depth);
+        let rows = fitted.and_then(|depth| moved_rows(&self.rows, self.item(), before, depth));
+        let placed = Placed {
+            moved: rows.is_some(),
+            limited: range.max_depth_stops(depth),
         };
-        let rows = rebased(p, app, &self.block, &moved);
-        let changed = rows != self.rows;
-        self.rows = rows;
-        Placed {
-            stepped: true,
-            moved: changed,
-            limited,
+        if let Some(rows) = rows {
+            self.rows = rows;
         }
+        placed
+    }
+
+    fn shift(&mut self, p: &TreeReorderPattern, motion: Motion) -> Placed {
+        let slot = self.slot(p);
+        let last = self.shown_outside_block(p).len();
+        let open = |&to: &usize| self.open_at(p, to).0.fit(0).is_some();
+        let depth = self.rows[self.head()].depth as i64;
+        let aim = self.aimed_depth as i64;
+        let (to, depth, aims) = match motion {
+            Motion::Up => ((0..slot).rev().find(open), aim, false),
+            Motion::Down => ((slot + 1..=last).find(open), aim, false),
+            Motion::Home => (Some(0), aim, false),
+            Motion::End => (Some(last), aim, false),
+            Motion::In => (Some(slot), depth + 1, true),
+            Motion::Out => (Some(slot), depth - 1, true),
+        };
+        let Some(to) = to else {
+            return Placed::default();
+        };
+        let placed = self.place(p, to, depth);
+        if placed.moved && aims {
+            self.aimed_depth = self.rows[self.head()].depth;
+        }
+        placed
     }
 }
 
@@ -396,29 +403,7 @@ impl<'p> Model<'p> {
 
     fn shift(&mut self, motion: Motion) -> Placed {
         let p = self.p;
-        let Some(draft) = &mut self.draft else {
-            return Placed {
-                stepped: false,
-                moved: false,
-                limited: false,
-            };
-        };
-        let slot = draft.slot(p);
-        let depth = draft.rows[draft.head()].depth as i64;
-        let aim = draft.aimed_depth as i64;
-        let (to, depth, aims) = match motion {
-            Motion::Up => (slot.saturating_sub(1), aim, false),
-            Motion::Down => (slot + 1, aim, false),
-            Motion::Home => (0, aim, false),
-            Motion::End => (draft.shown_outside_block(p).len(), aim, false),
-            Motion::In => (slot, depth + 1, true),
-            Motion::Out => (slot, depth - 1, true),
-        };
-        let placed = draft.place(p, &self.app, to, depth);
-        if placed.stepped && aims {
-            draft.aimed_depth = draft.rows[draft.head()].depth;
-        }
-        placed
+        (self.draft.as_mut()).map_or_else(Placed::default, |draft| draft.shift(p, motion))
     }
 
     fn land(&mut self) -> Option<String> {
@@ -454,7 +439,7 @@ impl<'p> Model<'p> {
         let p = self.p;
         if let Some(draft) = &mut self.draft {
             let depth = draft.aimed_depth as i64 + levels;
-            draft.place(p, &self.app, slot, depth);
+            draft.place(p, slot, depth);
         }
     }
 
@@ -473,8 +458,8 @@ impl<'p> Model<'p> {
         (1..=others.len()).find(|&to| {
             let mut into = draft.clone();
             let mut beside = draft.clone();
-            into.place(self.p, &self.app, to, aim as i64 + 1);
-            beside.place(self.p, &self.app, to, aim as i64);
+            into.place(self.p, to, aim as i64 + 1);
+            beside.place(self.p, to, aim as i64);
             let depth = |d: &Draft| d.rows[d.head()].depth;
             depth(&into) == aim + 1 && depth(&beside) == aim && to != draft.slot(self.p)
         })
@@ -889,17 +874,42 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
         self.key("Escape puts it back", Key::Escape, heard)
     }
 
+    fn past_a_closed_place(&mut self) -> Result<(), PatternError> {
+        let app = &self.model.app;
+        let walks: Vec<(usize, Motion)> = (0..app.len())
+            .filter(|&at| self.row(app[at].item).enabled && shows(self.p, app, at, &[]))
+            .flat_map(|at| [(app[at].item, Motion::Up), (app[at].item, Motion::Down)])
+            .collect();
+        let found = walks.into_iter().find_map(|(item, motion)| {
+            self.model.lift(item);
+            let mut draft = self.model.draft.take()?;
+            let steps = (1..=self.p.rows.len()).find(|_| {
+                let from = draft.slot(self.p);
+                draft.shift(self.p, motion);
+                draft.slot(self.p).abs_diff(from) > 1
+            })?;
+            Some((item, motion, steps))
+        });
+        let Some((item, motion, steps)) = found else {
+            return Ok(());
+        };
+        self.focus_handle("focus a handle whose row the maximum depth keeps out", item)?;
+        self.pick("Space picks that row up", item, Key::Text(" ".into()))?;
+        for _ in 0..steps {
+            self.step("the arrow steps it past a place too deep for it", motion)?;
+        }
+        let heard = self.model.put_back();
+        self.key("Escape puts it back", Key::Escape, heard)
+    }
+
     fn refused(&mut self) -> Result<(), PatternError> {
         let refuse = self.p.refuse_key.clone();
         self.ax_click("turn the app's refusal on", &refuse, None)?;
         self.model.refusing = true;
         self.focus_handle("focus a handle to refuse its drop", 0)?;
         self.pick("Space picks it up", 0, Key::Text(" ".into()))?;
-        let (p, app) = (self.p, &self.model.app);
-        let down = self.model.draft.clone().map(|mut d| {
-            let below = d.slot(p) + 1;
-            d.place(p, app, below, d.aimed_depth as i64)
-        });
+        let mut down = self.model.draft.clone();
+        let down = down.as_mut().map(|d| d.shift(self.p, Motion::Down));
         let motion = match down.is_some_and(|placed| placed.moved) {
             true => Motion::Down,
             false => Motion::Up,

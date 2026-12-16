@@ -26,7 +26,9 @@
 //! A move never changes another row's parent ([`depth_range`]). The item goes no deeper than a
 //! child of the row above it, and no shallower than the row below it, which would adopt it.
 //! Where the row below is deeper, the item goes in as deep. With a maximum depth
-//! ([`TreeReorder::with_max_depth`]), no row of the block goes deeper than it.
+//! ([`TreeReorder::with_max_depth`]), no row of the block goes deeper than it, so a block can be
+//! too deep to go above a deeper row at all. Up and Down step past such a place, and a drag over
+//! one leaves the item where it last fit.
 //!
 //! Rows under a collapsed row ([`Nested::collapsed`]) don't show and take no part in a move. Up
 //! and Down pass over them, and an item moved into a collapsed row goes after its children.
@@ -36,13 +38,16 @@
 //! `treeReorderMessage` does in English, and says it assertively.
 //!
 //! The app owns the rows. The tree reorder keeps keys only and reads the rows on every call.
-//! Rows the app changes mid-move rebase the move: the item's block is the rows under it now,
-//! and a block the user moved stays before the row it was before, at the depth the user gave it
-//! as near as fits there. Each call that takes `&mut self` rebases first and keeps the result.
-//! [`TreeReorder::moving`], [`TreeReorder::rows`] and [`TreeReorder::shown`] rebase what they
-//! return and keep nothing, so a host that renders rows the app changed calls
-//! [`TreeReorder::rebase`] then. A picked-up item the app removes ends the move at the rebase
-//! that finds it gone, and the item put back starts no move.
+//! Rows the app changes mid-move rebase the move: the item's block is the rows under it now, and
+//! a block the user moved stays under the parent the user gave it, wherever the app moved that
+//! parent. There it goes after the nearest sibling that was before it, else before the next one
+//! that was after it, else first. With that parent gone, it stays before the row it was before,
+//! at the depth the user gave it as near as fits there. Where the maximum depth lets it go
+//! nowhere near, it shows where the app has it. Each call that takes `&mut self` rebases first
+//! and keeps the result. [`TreeReorder::moving`], [`TreeReorder::rows`] and
+//! [`TreeReorder::shown`] rebase what they return and keep nothing, so a host that renders rows
+//! the app changed calls [`TreeReorder::rebase`] then. A picked-up item the app removes ends the
+//! move at the rebase that finds it gone, and the item put back starts no move.
 //!
 //! # Differences from vercel
 //!
@@ -51,10 +56,6 @@
 //!   controlled value arrives, since its owner applies the value later.
 //! - A move rebases at the next call that keeps it. Two changes to the rows between such calls
 //!   rebase as one, where vercel rebases at each change.
-//! - A step rebases on the app's rows at once, as vercel's draft does at each change, and its
-//!   [`Message`] reads the rebased rows. A step the rebase undoes says nothing. Vercel's message
-//!   reads the rows before the rebase, so it names where the step put the item, which can be a
-//!   level or position the tree doesn't show.
 //! - The threshold is a distance ([`THRESHOLD`]). Vercel's waits for 3 points along either axis.
 //! - Which rows take part comes from the rows: a row under a collapsed row doesn't show
 //!   ([`TreeReorder::shown`]). Vercel counts the rows that have an element, which the app
@@ -83,7 +84,7 @@
 //! - [`TreeReorder::place`] and [`TreeReorder::move_item`] return what the call did, where
 //!   vercel's `place` and `move` return whether the rows changed.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::ops::RangeInclusive;
 
@@ -285,10 +286,26 @@ struct Draft<K> {
     aim: usize,
 }
 
+/// The places among the rows that show outside the moving block.
 struct Slots {
+    /// Those rows, by their index in the draft's rows.
     others: Vec<usize>,
+    /// The block's place among them.
     slot: usize,
+    /// The picked-up item's depth.
     depth: usize,
+    /// The deepest the item can go with the rows under it.
+    deepest: Option<usize>,
+}
+
+impl Slots {
+    /// The depths the block fits at `slot`, empty where nothing does.
+    fn range<K>(&self, rows: &[Row<K>], slot: usize) -> RangeInclusive<usize> {
+        let depth = |&i: &usize| rows[i].depth;
+        let above = slot.checked_sub(1).and_then(|i| self.others.get(i));
+        let below = self.others.get(slot);
+        depth_range(above.map(depth), below.map(depth), self.deepest)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -335,7 +352,8 @@ impl<K: Clone + Eq + Hash> TreeReorder<K> {
     }
 
     /// The deepest any row of a moving block can go, from 0. Vercel's `maxDepth`: 1 allows two
-    /// levels.
+    /// levels. A block goes nowhere it would have to pass this to keep the row below it under its
+    /// parent.
     pub fn with_max_depth(mut self, depth: usize) -> Self {
         self.max_depth = Some(depth);
         self
@@ -444,25 +462,24 @@ impl<K: Clone + Eq + Hash> TreeReorder<K> {
         let Some(draft) = &self.draft else {
             return Outcome::swallowed();
         };
-        let Slots {
-            others,
-            slot,
-            depth,
-        } = slots(&draft.shown, &collapsed);
+        let slots = slots(&draft.shown, &collapsed, self.max_depth);
+        let fits = |&to: &usize| !slots.range(&draft.shown.rows, to).is_empty();
+        let (slot, last) = (slots.slot, slots.others.len());
         let inward = match dir {
             LayoutDirection::LeftToRight => KeyName::Right,
             LayoutDirection::RightToLeft => KeyName::Left,
         };
+        let (aim, depth) = (aim as i64, slots.depth as i64);
         let (to, depth, aims) = match press.key {
-            KeyName::Up => (slot.saturating_sub(1), aim as i64, false),
-            KeyName::Down => (slot + 1, aim as i64, false),
-            KeyName::Home => (0, aim as i64, false),
-            KeyName::End => (others.len(), aim as i64, false),
-            KeyName::Left | KeyName::Right if press.key == inward => (slot, depth as i64 + 1, true),
-            KeyName::Left | KeyName::Right => (slot, depth as i64 - 1, true),
+            KeyName::Up => ((0..=slot.saturating_sub(1)).rev().find(fits), aim, false),
+            KeyName::Down => (((slot + 1).min(last)..=last).find(fits), aim, false),
+            KeyName::Home => (Some(0), aim, false),
+            KeyName::End => (Some(last), aim, false),
+            KeyName::Left | KeyName::Right if press.key == inward => (Some(slot), depth + 1, true),
+            KeyName::Left | KeyName::Right => (Some(slot), depth - 1, true),
             _ => return Outcome::swallowed(),
         };
-        let Some(out) = self.place_at(rows, &collapsed, to, depth) else {
+        let Some(out) = to.and_then(|to| self.place_at(&collapsed, to, depth)) else {
             return Outcome::swallowed();
         };
         if let Some(draft) = self.draft.as_mut().filter(|_| aims) {
@@ -571,8 +588,8 @@ impl<K: Clone + Eq + Hash> TreeReorder<K> {
     }
 
     /// Moves the picked-up block to `slot` among the other rows that show, from 0 and clamped
-    /// to them, at `depth` as near as fits there. The depth Up and Down aim for stays. O(n) in
-    /// the rows.
+    /// to them, at `depth` as near as fits there. It moves nothing where no depth fits. The depth
+    /// Up and Down aim for stays. O(n) in the rows.
     pub fn place<C: Nested<Key = K> + ?Sized>(
         &mut self,
         rows: &C,
@@ -581,7 +598,7 @@ impl<K: Clone + Eq + Hash> TreeReorder<K> {
     ) -> Outcome<K> {
         self.rebase(rows);
         let depth = i64::try_from(depth).unwrap_or(i64::MAX);
-        self.place_at(rows, &collapsed_of(rows), slot, depth)
+        self.place_at(&collapsed_of(rows), slot, depth)
             .unwrap_or_default()
     }
 
@@ -601,8 +618,8 @@ impl<K: Clone + Eq + Hash> TreeReorder<K> {
 
     /// Moves `key` and the rows under it before the row `before`, or to the end for `None`, at
     /// `depth` as near as fits there, like an "Indent" menu item. Vercel's `move`. `None` when
-    /// `key` or `before` isn't in the rows, `before` is under `key`, or the block is there
-    /// already. A disabled item moves too. O(n) in the rows.
+    /// `key` or `before` isn't in the rows, `before` is under `key`, the block is there already,
+    /// or no depth fits there. A disabled item moves too. O(n) in the rows.
     pub fn move_item<C: Nested<Key = K> + ?Sized>(
         &self,
         rows: &C,
@@ -686,7 +703,7 @@ impl<K: Clone + Eq + Hash> TreeReorder<K> {
             return Outcome::default();
         };
         let collapsed = collapsed_of(rows);
-        let Slots { others, slot, .. } = slots(&draft.shown, &collapsed);
+        let Slots { others, slot, .. } = slots(&draft.shown, &collapsed, self.max_depth);
         let (measured, middles): (Vec<usize>, Vec<f64>) = (others.iter().enumerate())
             .filter_map(|(place, &i)| Some((place, rect(&draft.shown.rows[i].key)?.center().y)))
             .unzip();
@@ -700,41 +717,23 @@ impl<K: Clone + Eq + Hash> TreeReorder<K> {
         };
         let levels = (sideways / self.indent + 0.5).floor() as i64;
         let depth = (draft.aim as i64).saturating_add(levels);
-        self.place_at(rows, &collapsed, to, depth)
-            .unwrap_or_default()
+        self.place_at(&collapsed, to, depth).unwrap_or_default()
     }
 
     /// `None` when the step moves nothing, where vercel's `place` returns `false`.
-    fn place_at<C: Nested<Key = K> + ?Sized>(
-        &mut self,
-        rows: &C,
-        collapsed: &HashSet<K>,
-        slot: usize,
-        depth: i64,
-    ) -> Option<Outcome<K>> {
-        let draft = self.draft.as_ref()?;
-        let shown = &draft.shown;
-        let Slots { others, .. } = slots(shown, collapsed);
-        let to = slot.min(others.len());
-        let block: HashSet<&K> = shown.keys.iter().collect();
-        let deepest = block_max_depth(&shown.rows, &block, self.max_depth);
-        let above = to.checked_sub(1).map(|i| shown.rows[others[i]].depth);
-        let below = others.get(to).map(|&i| &shown.rows[i]);
-        let range = depth_range(above, below.map(|r| r.depth), deepest);
-        let before = below.map(|r| &r.key);
-        let moved = moved_rows(&shown.rows, &shown.key, before, fit(depth, &range))?;
-        let mut placed = draft.clone();
-        placed.shown.rows = moved;
-        placed.placed_by_user = true;
-        let placed = rebased(placed, &rows_of(rows), self.max_depth)?;
-        let undone = placed.shown.rows == shown.rows;
-        let shown = &self.draft.insert(placed).shown;
+    fn place_at(&mut self, collapsed: &HashSet<K>, slot: usize, depth: i64) -> Option<Outcome<K>> {
+        let draft = self.draft.as_mut()?;
+        let shown = &mut draft.shown;
+        let slots = slots(shown, collapsed, self.max_depth);
+        let to = slot.min(slots.others.len());
+        let depth = fit(depth, &slots.range(&shown.rows, to))?;
+        let before = slots.others.get(to).map(|&i| &shown.rows[i].key);
+        let moved = moved_rows(&shown.rows, &shown.key, before, depth)?;
+        shown.rows = moved;
+        draft.placed_by_user = true;
         Some(Outcome {
             handled: false,
-            said: match undone {
-                true => None,
-                false => message(MessageKind::Move, &shown.key, &shown.rows),
-            },
+            said: message(MessageKind::Move, &shown.key, &shown.rows),
             commit: None,
             focus: (!shown.pointer).then(|| shown.key.clone()),
         })
@@ -789,7 +788,8 @@ pub fn subtree_end<K>(rows: &[Row<K>], index: usize) -> usize {
 /// The depths a block can take between a row at depth `above` and one at depth `below`, `None`
 /// for no row there, without changing anyone else's parent: no deeper than the row above's
 /// child, and no shallower than the row below, which would adopt it. `max_depth` caps the
-/// deepest, and the shallowest is never deeper than the deepest. Vercel's `depthRange`.
+/// deepest. The range is empty where the row below is deeper than that, since nothing fits
+/// there. Vercel's `depthRange`.
 pub fn depth_range(
     above: Option<usize>,
     below: Option<usize>,
@@ -797,8 +797,7 @@ pub fn depth_range(
 ) -> RangeInclusive<usize> {
     let max = above.map_or(0, |d| d.saturating_add(1));
     let max = max_depth.map_or(max, |cap| max.min(cap));
-    let min = below.unwrap_or(0).min(max);
-    min..=max
+    below.unwrap_or(0)..=max
 }
 
 /// The rows with `key` and the rows under it moved before the row `before`, or to the end for
@@ -850,12 +849,13 @@ fn placed_rows<K: Clone + Eq + Hash>(
     let above = at.checked_sub(1).map(|i| rest[i].depth);
     let below = rest.get(at).map(|r| r.depth);
     let range = depth_range(above, below, block_max_depth(rows, &block, max_depth));
-    moved_rows(rows, key, before, fit(depth, &range))
+    moved_rows(rows, key, before, fit(depth, &range)?)
 }
 
-fn fit(depth: i64, range: &RangeInclusive<usize>) -> usize {
+/// The depth in `range` nearest `depth`, `None` for an empty range.
+fn fit(depth: i64, range: &RangeInclusive<usize>) -> Option<usize> {
     let (min, max) = (*range.start() as i64, *range.end() as i64);
-    depth.min(max).max(min) as usize
+    (min <= max).then(|| depth.clamp(min, max) as usize)
 }
 
 fn block_max_depth<K: Eq + Hash>(
@@ -914,7 +914,11 @@ fn hidden<K: Eq + Hash>(rows: &[Row<K>], collapsed: &HashSet<K>, block: &HashSet
     out
 }
 
-fn slots<K: Eq + Hash>(shown: &Moving<K>, collapsed: &HashSet<K>) -> Slots {
+fn slots<K: Eq + Hash>(
+    shown: &Moving<K>,
+    collapsed: &HashSet<K>,
+    max_depth: Option<usize>,
+) -> Slots {
     let block: HashSet<&K> = shown.keys.iter().collect();
     let hidden = hidden(&shown.rows, collapsed, &block);
     let head = shown.rows.iter().position(|r| r.key == shown.key);
@@ -925,6 +929,7 @@ fn slots<K: Eq + Hash>(shown: &Moving<K>, collapsed: &HashSet<K>) -> Slots {
     Slots {
         slot: others.iter().filter(|&&i| i < head).count(),
         depth: shown.rows.get(head).map_or(0, |r| r.depth),
+        deepest: block_max_depth(&shown.rows, &block, max_depth),
         others,
     }
 }
@@ -984,6 +989,37 @@ fn commit<K: Clone + Eq>(
     })
 }
 
+/// Where the item at `was[at]` goes in `rest`, the app's rows now without its block, and at what
+/// depth: after the nearest sibling before it that is still under their parent, else before the
+/// next such sibling, else first under that parent. With that parent gone, it goes before the
+/// next row that is still there, at the depth it had. Vercel's `anchorIn`, with its fallback.
+fn anchor<K: Eq + Hash>(was: &[Row<K>], at: usize, rest: &[Row<K>]) -> (usize, usize) {
+    let index: HashMap<&K, usize> = rest.iter().enumerate().map(|(i, r)| (&r.key, i)).collect();
+    let (were, are) = (places(was), places(rest));
+    let parent = were[at].parent;
+    let parent_key = parent.map(|p| &was[p].key);
+    let sibling = |i: usize| {
+        let &now = index.get(&was[i].key)?;
+        let stayed = are[now].parent.map(|p| &rest[p].key) == parent_key;
+        (were[i].parent == parent && stayed).then_some(now)
+    };
+    if let Some(before) = (0..at).rev().find_map(sibling) {
+        return (subtree_end(rest, before), rest[before].depth);
+    }
+    if let Some(after) = (at + 1..was.len()).find_map(sibling) {
+        return (after, rest[after].depth);
+    }
+    let Some(parent_key) = parent_key else {
+        return (0, 0);
+    };
+    if let Some(&parent) = index.get(parent_key) {
+        return (parent + 1, rest[parent].depth + 1);
+    }
+    let mut later = was[subtree_end(was, at)..].iter();
+    let next = later.find_map(|r| index.get(&r.key).copied());
+    (next.unwrap_or(rest.len()), was[at].depth)
+}
+
 fn rebased<K: Clone + Eq + Hash>(
     draft: Draft<K>,
     now: &[Row<K>],
@@ -1002,15 +1038,12 @@ fn rebased<K: Clone + Eq + Hash>(
     let rows = match placed_by_user {
         false => now.to_vec(),
         true => {
-            let present: HashSet<&K> = now.iter().map(|r| &r.key).collect();
-            let was: HashSet<&K> = shown.keys.iter().chain(&keys).collect();
             let at = shown.rows.iter().position(|r| r.key == shown.key)?;
-            let before = shown.rows[at..]
-                .iter()
-                .find(|r| present.contains(&r.key) && !was.contains(&r.key))
-                .map(|r| &r.key);
-            let depth = shown.rows[at].depth as i64;
-            placed_rows(now, &shown.key, before, depth, max_depth).unwrap_or_else(|| now.to_vec())
+            let rest = [&now[..index], &now[index + keys.len()..]].concat();
+            let (to, depth) = anchor(&shown.rows, at, &rest);
+            let before = rest.get(to).map(|r| &r.key);
+            placed_rows(now, &shown.key, before, depth as i64, max_depth)
+                .unwrap_or_else(|| now.to_vec())
         }
     };
     Some(Draft {

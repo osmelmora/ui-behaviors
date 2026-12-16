@@ -751,14 +751,30 @@ fn what_a_reader_hears_names_the_level_the_tree_shows() {
     });
     tick(&mut rt);
     plain(&mut rt, Key::Up);
-    let up = "D, level 2 in A, position 2 of 2.";
-    assert_eq!(said(&rt), up);
+    assert_eq!(said(&rt), "D, level 2 in A, position 1 of 2.");
     rt.update(|s, _| s.pages[0].folded = true);
     tick(&mut rt);
     for key in [Key::Right, Key::Down] {
         plain(&mut rt, key.clone());
         let level = node(&rt, "pages/row/D")["level"].as_u64();
-        assert_eq!(level, Some(2), "{key:?}");
-        assert_eq!(said(&rt), up, "{key:?} says nothing new");
+        assert_eq!(level, Some(1), "{key:?}");
+        assert_eq!(said(&rt), "D, level 1, position 2 of 2.", "{key:?}");
     }
+}
+
+#[test]
+fn a_held_row_stays_under_the_parent_the_app_moves() {
+    let mut rt = run(pages("A\nB\n  C\nD"), Model::new());
+    focus(&mut rt, "pages/handle/A");
+    space(&mut rt);
+    for key in [Key::Down, Key::Down, Key::Right] {
+        plain(&mut rt, key);
+    }
+    assert_eq!(said(&rt), "A, level 2 in B, position 2 of 2.");
+    rt.update(|s, _| s.pages = pages("A\nD\nB\n  C"));
+    tick(&mut rt);
+    assert_eq!(names(&rt), ["D", "B", "C", "A"]);
+    space(&mut rt);
+    assert_eq!(outline(&rt), [("D", 0), ("B", 0), ("C", 1), ("A", 1)]);
+    assert_eq!(said(&rt), "Dropped A at level 2 in B, position 2 of 2.");
 }
