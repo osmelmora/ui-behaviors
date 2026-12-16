@@ -34,6 +34,7 @@ mod reorder;
 mod resize;
 mod slider;
 mod spans;
+mod spatial_focus;
 mod splitter;
 mod stick_to_bottom;
 mod tabs;
@@ -79,6 +80,7 @@ pub use reorder::{ExpectedReorderItem, ReorderPattern};
 pub use resize::{ExpectedResizeBox, ExpectedResizeHandle, ResizePattern};
 pub use slider::{ExpectedThumb, SliderPattern};
 pub use spans::{ExpectedSpan, ExpectedSpanTrack, SpansPattern};
+pub use spatial_focus::{ExpectedNeighbors, ExpectedSpatialItem, SpatialFocusPattern};
 pub use splitter::{ExpectedHandle, ExpectedPane, SplitterPattern};
 pub use stick_to_bottom::StickToBottomPattern;
 pub use tabs::{
@@ -278,6 +280,12 @@ pub enum Pattern {
     Tabs(Box<TabsPattern>),
     /// A toolbar of buttons: one Tab stop, the arrows, Home and End, disabled items and presses.
     Toolbar(Box<ToolbarPattern>),
+    /// A group of items placed anywhere: its role and name, each item with the role, name and
+    /// disabled state of the app's own control, one Tab stop, each arrow going to the neighbor the
+    /// fixture lists and scrolling it into view or else doing nothing, Home and End, Shift with an
+    /// arrow as the arrow alone, keys with Alt, ⌘ or Control and every other key left to the app,
+    /// presses by Enter, Space and the pointer, and disabled items focused or skipped.
+    SpatialFocus(Box<SpatialFocusPattern>),
     /// A slider of one or more thumbs, horizontal or vertical, left to right or right to left:
     /// every arrow stepping by one (right to left reversing Left and Right only when
     /// horizontal), Shift with an arrow and the Page keys taking the large step, Home and End
@@ -710,6 +718,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Command(p) => command::check(rt, &p),
         Pattern::Tabs(p) => tabs::check(rt, &p),
         Pattern::Toolbar(p) => toolbar::check(rt, &p),
+        Pattern::SpatialFocus(p) => spatial_focus::check(rt, &p),
         Pattern::Slider(p) => slider::check(rt, &p),
         Pattern::Splitter(p) => splitter::check(rt, &p),
         Pattern::Tree(p) => tree::check(rt, &p),

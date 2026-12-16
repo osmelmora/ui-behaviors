@@ -95,6 +95,7 @@ mod slider_usage;
 mod spans_pattern;
 mod spans_rune_facts;
 mod spans_usage;
+mod spatial_focus_pattern;
 mod spatial_focus_rune_facts;
 mod spatial_focus_usage;
 mod splitter_pattern;
