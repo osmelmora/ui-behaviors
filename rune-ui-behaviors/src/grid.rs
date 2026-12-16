@@ -3,14 +3,19 @@ use std::fmt::Display;
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 
-use rune::{Cx, El, KeyEvent, LiveRegion, Tx, col, row};
-use ui_behaviors::grid::{Bounds, Outcome};
+use rune::{Cx, Drag, El, KeyEvent, LiveRegion, Phase, Tx, col, row};
+use ui_behaviors::drag::THRESHOLD;
+use ui_behaviors::grid::{Bounds, Changes, Outcome};
 use ui_behaviors::{Collection, Grid as State, LayoutDirection, Rectangular, Selection};
 
 use crate::keys::{self, Keys, rune_dir};
 use crate::lens::Lens;
 
 const DEFAULT_PAGE_ROWS: NonZeroUsize = NonZeroUsize::new(10).unwrap();
+
+/// How far along either axis a press on a cell travels and is still a click. Rune runs the
+/// cell's press within it and the drag selects past it, so a press does one or the other.
+const CLICK_SLOP: f32 = THRESHOLD as f32;
 
 /// One cell, for the kit's cell renderer. The kit returns the cell's visuals. The adapter puts
 /// them inside the accessible cell, hidden from assistive technology and inert, and the cell
@@ -34,6 +39,11 @@ pub struct CellView<'a, K> {
     pub disabled: bool,
 }
 
+/// A cell's index, on its element: the pressed cell hears the whole drag, and finds the cell
+/// under the pointer by this.
+#[derive(Clone, Copy)]
+struct CellAt(usize);
+
 type CellRender<S, K> = Rc<dyn for<'a> Fn(&S, &CellView<'a, K>) -> El>;
 
 /// A data grid over the cells `C` in the app's root state `S`, its state a
@@ -53,9 +63,38 @@ type CellRender<S, K> = Rc<dyn for<'a> Fn(&S, &CellView<'a, K>) -> El>;
 /// disabled cell changes no cell state, and the grid takes focus, since Rune focuses the
 /// ancestor with a key handler on pointer down.
 ///
+/// In multiple selection a drag from an enabled cell selects to the cell under the pointer,
+/// once the pointer is more than 3 points from its press along either axis. Back on the
+/// pressed cell it selects nothing. Outside the grid the range stays as it was. With Shift held
+/// since the press it selects from the anchor to the pressed cell and follows the pointer no
+/// further. The range stays when the drag ends, by a release, by Escape, or because the pressed
+/// cell was disabled or left the view. A drag says nothing.
+///
+/// A drag near the grid's edge scrolls it once the app turns that on for `host`, while
+/// [`Grid::dragging`](ui_behaviors::Grid::dragging):
+/// `.scroll_drag_auto_scroll(DragAutoScroll::default().on_pointer_drag(s.cells.dragging()))`.
+/// See [Scrolling while dragging](crate#scrolling-while-dragging).
+///
+/// A finger on a cell selects when it first moves sideways, and scrolls when it first moves up
+/// or down. So in multiple selection a sideways swipe on an enabled cell scrolls nothing, and a
+/// finger held on one opens no [`ContextMenu`](crate::ContextMenu) around the grid, since Rune
+/// keeps that press for the drag. A right click still opens it.
+///
+/// The adapter sets `on_press` on each enabled cell. In multiple selection it also sets
+/// `on_drag`, `click_slop` and `touch_drag_axis` there, and `data` on every cell.
+///
 /// On macOS, Control works as ⌘ does with every key, as vercel reads `ctrlKey || metaKey`.
 /// Elsewhere Meta works as Ctrl does, except with A: Rune sends Meta+A as text, which the
 /// grid leaves to the app and the desktop.
+///
+/// Where it differs from vercel's `createCellRange`, besides what [`ui_behaviors::grid`] lists:
+///
+/// - Escape ends a drag and keeps its range, and the next Escape drops it. Vercel's Escape drops
+///   the range and the drag goes on.
+/// - A drag near the grid's edge scrolls nothing until the app turns that on. Vercel's always
+///   scrolls.
+/// - Vercel leaves touch to the app, whose `touch-action` says whether a finger selects or
+///   scrolls. Its examples set `none`, so a finger selects whichever way it moves.
 pub struct Grid<S, C: Collection + ?Sized> {
     wiring: Wiring<S, C>,
     render: CellRender<S, C::Key>,
@@ -192,13 +231,20 @@ where
             .column_index(view.column + 1)
             .child(look);
         if selection.selects() {
-            cell = cell.focus_selected(view.selected);
+            cell = cell.focus_selected(view.selected).data(CellAt(index));
         }
         if view.disabled {
             return cell.disabled(true);
         }
         let wiring = self.wiring;
-        cell.on_press(move |s: &mut S, tx: &mut Tx| wiring.press(s, &key, tx))
+        let pressed = key.clone();
+        let cell = cell.on_press(move |s: &mut S, tx: &mut Tx| wiring.press(s, &pressed, tx));
+        if !selection.selects() {
+            return cell;
+        }
+        cell.click_slop(CLICK_SLOP)
+            .touch_drag_axis(true)
+            .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| wiring.drag(s, &key, d, tx))
     }
 }
 
@@ -240,6 +286,42 @@ where
         if let Some(grid) = self.shape(cells) {
             let out = state.press(&grid, key, mods);
             self.carry_out(tx, out);
+        }
+    }
+
+    fn drag(&self, s: &mut S, pressed: &C::Key, d: &Drag, tx: &mut Tx) {
+        let (cells, state) = (self.lens.split)(s);
+        match d.phase {
+            Phase::Up if state.dragging() => return state.end_drag(),
+            Phase::Move if state.dragging() => tx.live_only(),
+            Phase::Move if d.dx.abs().max(d.dy.abs()) > CLICK_SLOP => {
+                let Some(grid) = self.shape(cells) else {
+                    return;
+                };
+                let out = state.start_drag(&grid, pressed, keys::mods(d.press_mods()));
+                self.carry_out(tx, out);
+            }
+            _ => tx.live_only(),
+        }
+        if state.dragging() {
+            let wiring = *self;
+            let pressed = pressed.clone();
+            let [x, y] = d.window_point();
+            tx.element_at_in(self.keys.owner(), x, y, move |s: &mut S, under, tx| {
+                let under = under.and_then(|under| under.data::<CellAt>().copied());
+                wiring.drag_reaches(s, &pressed, under, tx);
+            });
+        }
+    }
+
+    fn drag_reaches(&self, s: &mut S, pressed: &C::Key, under: Option<CellAt>, tx: &mut Tx) {
+        let (cells, state) = (self.lens.split)(s);
+        let selected = under
+            .filter(|at| at.0 < cells.len())
+            .zip(self.shape(cells))
+            .map(|(at, grid)| state.select(&grid, pressed, &grid.key(at.0)).changes);
+        if selected.unwrap_or_default() == Changes::default() {
+            tx.live_only();
         }
     }
 
