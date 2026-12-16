@@ -542,6 +542,35 @@ fn tab_puts_the_item_back_and_lets_focus_move_on() {
 }
 
 #[test]
+fn focus_that_leaves_puts_a_keyboard_item_back_and_asks_for_no_focus() {
+    let mut tree = Tree::new(NOTES);
+    assert_eq!(tree.reorder.focus_left(&tree.rows), Outcome::default());
+    tree.press("inbox", KeyName::Space);
+    tree.press("inbox", KeyName::Down);
+    let out = tree.reorder.focus_left(&tree.rows);
+    assert_eq!(out.said, Some(said(Cancel, "inbox", None, 1, (1, 3))));
+    assert_eq!((out.commit, out.focus), (None, None));
+    assert_eq!(tree.shown(), outline_of(&rows_from_outline(NOTES)));
+    let next = tree.press("app", KeyName::Space);
+    assert_eq!(
+        next.said,
+        Some(said(Grab, "app", Some("projects"), 2, (2, 2)))
+    );
+}
+
+#[test]
+fn focus_that_leaves_lets_a_pointer_keep_its_drag() {
+    let mut tree = Tree::new(NOTES);
+    let press = (tree.reorder).press(&tree.rows, &"inbox", Point::new(10.0, 10.0));
+    let (id, at, rect) = (press.id.unwrap(), Point::new(10.0, 30.0), tree.laid_out());
+    (tree.reorder).drag_to(&tree.rows, id, at, Ltr, rect);
+    let dragged = tree.shown();
+    assert_eq!(tree.reorder.focus_left(&tree.rows), Outcome::default());
+    assert!(tree.reorder.is_active());
+    assert_eq!(tree.shown(), dragged);
+}
+
+#[test]
 fn keys_are_the_trees_only_while_an_item_is_up() {
     let mut tree = Tree::new(NOTES);
     assert!(!tree.press("inbox", KeyName::Down).handled);

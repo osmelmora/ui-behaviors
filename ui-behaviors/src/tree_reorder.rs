@@ -13,7 +13,8 @@
 //! - While an item is up, Up and Down move it one row among the rows that show, and Home and
 //!   End move it to either end. Right moves it in a level and Left moves it out one, swapped
 //!   right to left. Space or Enter drops it, Escape puts it back, and Tab puts it back and lets
-//!   focus move on. Every other key is swallowed while an item is up.
+//!   focus move on, as does focus that goes anywhere else ([`TreeReorder::focus_left`]). Every
+//!   other key is swallowed while an item is up.
 //! - Up, Down, Home and End keep the item at the depth it aims for, which is the depth it had at
 //!   the pickup or where Left and Right last put it, as near as the rows around it allow. So an
 //!   item moved through a deeper branch comes back out at that depth.
@@ -77,6 +78,8 @@
 //! - The drag preview, vercel's `preview` option, and auto-scrolling are the host's.
 //! - [`Outcome::said`] is the last message of a call, as vercel's announcer keeps the latest of
 //!   one turn.
+//! - The host says when focus leaves the picked-up item ([`TreeReorder::focus_left`]). Vercel
+//!   listens for it, and only once a key picked an item up, not code.
 //! - [`Outcome::focus`] names the item a keyboard step leaves focus on. The host knows which of
 //!   its elements in the item had focus, such as its handle.
 //! - An item's name is its [`Collection::label`]. Vercel reads its `label` option, else the
@@ -614,6 +617,18 @@ impl<K: Clone + Eq + Hash> TreeReorder<K> {
         self.rebase(rows);
         self.end_pointer();
         self.put_back(rows, true)
+    }
+
+    /// Focus went to something outside the picked-up item, so a move the keys made is put back
+    /// and said, as Tab does, and asks for no focus. A pointer's move, or no move, is left
+    /// alone. The host calls it when focus reaches another element, not when the window blurs or
+    /// focus goes nowhere. O(n) in the rows.
+    pub fn focus_left<C: Nested<Key = K> + ?Sized>(&mut self, rows: &C) -> Outcome<K> {
+        self.rebase(rows);
+        match &self.draft {
+            Some(draft) if !draft.shown.pointer => self.put_back(rows, false),
+            _ => Outcome::default(),
+        }
     }
 
     /// Moves `key` and the rows under it before the row `before`, or to the end for `None`, at
