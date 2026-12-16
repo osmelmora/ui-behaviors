@@ -34,6 +34,7 @@ mod popup;
 mod radio;
 mod reorder;
 mod resize;
+mod segments_input;
 mod slider;
 mod spans;
 mod splitter;
@@ -45,6 +46,7 @@ mod transfer;
 mod tree;
 mod tree_reorder;
 mod trigger_menu;
+mod viewport;
 
 pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
 pub use area::{AreaPattern, ExpectedAreaAxis};
@@ -81,6 +83,7 @@ pub use popup::{
 pub use radio::{AppCheck, RadioGroupPattern};
 pub use reorder::{ExpectedReorderItem, ReorderPattern};
 pub use resize::{ExpectedResizeBox, ExpectedResizeHandle, ResizePattern};
+pub use segments_input::{ExpectedSegment, ExpectedSegmentKind, SegmentsInputPattern};
 pub use slider::{ExpectedThumb, SliderPattern};
 pub use spans::{ExpectedSpan, ExpectedSpanTrack, SpansPattern};
 pub use splitter::{ExpectedHandle, ExpectedPane, SplitterPattern};
@@ -100,6 +103,7 @@ pub use trigger_menu::{
     AppEdit, Composition, ExpectedAfter, ExpectedArgument, ExpectedArguments, ExpectedLoader,
     ExpectedSubmit, ExpectedSuggestion, ExpectedTrigger, LateLoads, TriggerMenuPattern, TypedCase,
 };
+pub use viewport::ViewportPattern;
 
 use rune::Runtime;
 use serde_json::Value;
@@ -376,6 +380,18 @@ pub enum Pattern {
     /// read-only states, its selection while it has focus, and how often the change and complete
     /// callbacks ran.
     OtpInput(Box<OtpInputPattern>),
+    /// A date or a time typed in segments, by vercel's date input: a named group of text fields
+    /// with the `spinbutton` role and no other node, each a Tab stop, drawn in the layout's
+    /// direction. Left and Right move between them in that direction and stop at the ends. Up from
+    /// the largest number goes to the smallest and Down goes back, and Home and End go to the two.
+    /// The same digit typed twice gives both. Focus moves on once no other digit could follow, the
+    /// separator typed next skips nothing, and one more moves on. Backspace empties a segment, then
+    /// goes back. A paste of no date and no time changes nothing. Disabled, no segment takes focus;
+    /// read-only, they take focus and the arrows and nothing else. After every step it reads the
+    /// group's role and name, each segment's role, name, text, number, range, description while
+    /// empty, disabled and read-only states, and that there is a value exactly when every segment
+    /// is filled.
+    SegmentsInput(Box<SegmentsInputPattern>),
     /// Values edited where they're shown, by vercel's inline edit: each one a Tab stop with the
     /// role and name the app gives it, that says how to edit it and offers an action that does.
     /// Enter, F2, a double click and the action put a text field in its place with the text
@@ -545,6 +561,12 @@ pub enum Pattern {
     /// and its edges' places, the spans the app holds, focus with its ring, and what a reader
     /// heard, said politely in vercel's words.
     Spans(Box<SpansPattern>),
+    /// A pane onto a canvas larger than itself, by vercel's `createViewport` and its viewport
+    /// examples: `+`, `-` and `0` on the pane zooming to 125%, 80% and back to 100% about its
+    /// center, each said politely in the app's words, and keyboard focus on an item out of sight
+    /// bringing the whole item into the pane, with nothing said. After every step: the pane a
+    /// `group` with its name and a Tab stop, and focus with its ring.
+    Viewport(Box<ViewportPattern>),
     /// A text field with suggestions after a trigger, by vercel's trigger menu specs and the APG's
     /// combobox. After every step it reads the field's role (`combobox` when single-line, else its
     /// own), name, expanded state, `hasPopup`, `autoComplete` `list`, what it controls while open,
@@ -745,6 +767,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::RadioGroup(p) => radio::check(rt, &p),
         Pattern::NumberInput(p) => number_input::check(rt, &p),
         Pattern::OtpInput(p) => otp_input::check(rt, &p),
+        Pattern::SegmentsInput(p) => segments_input::check(rt, &p),
         Pattern::InlineEdit(p) => inline_edit::check(rt, &p),
         Pattern::Grid(p) => grid::check(rt, &p),
         Pattern::Toaster(p) => toaster::check(rt, &p),
@@ -757,6 +780,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Area(p) => area::check(rt, &p),
         Pattern::Lasso(p) => lasso::check(rt, &p),
         Pattern::Spans(p) => spans::check(rt, &p),
+        Pattern::Viewport(p) => viewport::check(rt, &p),
         Pattern::TriggerMenu(p) => trigger_menu::check(rt, &p),
         Pattern::Calendar(p) => calendar::check(rt, &p),
         Pattern::Carousel(p) => carousel::check(rt, &p),
