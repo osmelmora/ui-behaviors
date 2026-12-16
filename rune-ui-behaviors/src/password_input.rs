@@ -98,8 +98,10 @@ type Callback<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 ///
 /// The field's focus, physical input and input change handlers are chained after those that
 /// [`PasswordInput::field`] sets. An app handler that takes a physical input hides it from the
-/// warning. The warning takes one input itself: the change of modifiers that turns Caps Lock
-/// on or off, which Rune draws only when taken. The toggle's `on_press` is the adapter's.
+/// warning. The warning takes two inputs itself, since Rune draws what they change only when
+/// taken: the change of modifiers that turns Caps Lock on or off, and
+/// [`PhysicalInput::FocusLost`] while the warning shows. The toggle's `on_press` is the
+/// adapter's.
 ///
 /// Where this differs from vercel:
 ///
@@ -113,8 +115,8 @@ type Callback<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 ///
 /// Limitations:
 ///
-/// - On macOS, the window system clears the modifiers of a window that goes inactive. The
-///   warning goes with them, and comes back at the next key, modifier or press in the window.
+/// - The warning goes as the window goes inactive, and comes back at the next key, modifier or
+///   press in it.
 /// - Enter in a read-only field submits nothing, where HTML submits the form: Rune drops it.
 /// - On macOS with Full Keyboard Access off, Tab skips the toggle as it does any button. Call
 ///   `.tab_always(true)` on its look to keep it a Tab stop.
@@ -251,6 +253,7 @@ impl<S: 'static> PasswordInput<S> {
     }
 
     /// Disables or enables the field and the toggle: disabled, neither takes focus or a press.
+    /// A shown password stays shown, so call [`PasswordInput::hide`] too to take it off screen.
     pub fn set_disabled(&self, s: &mut S, disabled: bool) {
         self.state(s).disabled = disabled;
     }
@@ -303,6 +306,7 @@ fn hear(state: &mut PasswordInputState, input: &PhysicalInput, tx: &Tx) -> bool 
             state.read_caps_lock(tx);
             false
         }
-        PhysicalInput::FocusLost => false,
+        // In a browser the modifiers are gone with the window's focus, and nothing else says so.
+        PhysicalInput::FocusLost => std::mem::take(&mut state.caps_lock),
     }
 }

@@ -188,6 +188,25 @@ fn the_warning_shows_only_while_the_field_has_focus() {
 }
 
 #[test]
+fn the_warning_goes_as_the_window_goes_inactive_and_comes_back_at_the_next_key() {
+    let mut rt = runtime(App::default());
+    rt.window_focus(true);
+    focus(&mut rt, FIELD);
+    caps_lock(&mut rt, true);
+    assert!(has(&rt, WARNING));
+    rt.window_focus(false);
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    assert!(!has(&rt, WARNING), "no modifiers input came");
+    rt.window_focus(true);
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    assert!(!has(&rt, WARNING));
+    caps_lock(&mut rt, true);
+    assert!(has(&rt, WARNING));
+}
+
+#[test]
 fn a_read_only_password_can_be_shown_and_not_changed() {
     let mut rt = filled();
     rt.update(|s, _| input().set_read_only(s, true));
