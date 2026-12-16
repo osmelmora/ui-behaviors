@@ -4,7 +4,7 @@ use common::command::{
     App, EMPTY, FIELD_NAME, Row, WINDOW, app, command_row, inline, palette, runtime,
 };
 use common::drive::{FRAME, click, focus, focused, hover, key, node, plain, typed};
-use rune::{Cx, Env, Key, KeyEvent, Keybind, Mods, Runtime, col};
+use rune::{Cx, Env, Key, KeyEvent, Keybind, Mods, PhysicalInput, PhysicalKeyCode, Runtime, col};
 use rune_ui_behaviors::{Command, CommandParts, Layer};
 use serde_json::Value;
 use ui_behaviors::command::{Action, Config, Filter};
@@ -289,6 +289,28 @@ fn an_enter_shortcut_pressed_in_the_field_runs_its_own_command_not_the_highlight
         plain(&mut rt, Key::Enter);
         assert_eq!(rt.state.last_action, "action:calendar", "plain Enter");
     }
+}
+
+#[test]
+fn an_enter_shortcut_held_down_in_the_field_runs_its_command_once() {
+    let mut rt = with_shortcut("billing", "mod+enter");
+    for repeat in [false, true] {
+        let physical = PhysicalInput::Key {
+            key: PhysicalKeyCode::Enter,
+            mods: PRIMARY,
+            pressed: true,
+            repeat,
+            text: None,
+            consumed_mods: Mods::default(),
+        };
+        let pressed = KeyEvent {
+            key: Key::Enter,
+            mods: PRIMARY,
+        };
+        rt.physical_key_input(physical, pressed, None);
+        rt.frame(FRAME);
+    }
+    assert_eq!(rt.state.log, ["action:billing"]);
 }
 
 #[test]

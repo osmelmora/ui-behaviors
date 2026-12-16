@@ -107,13 +107,43 @@ fn a_command_row_that_draws_a_hidden_groups_label_draws_no_heading() {
 
 #[test]
 fn a_page_that_keeps_a_modified_enter_from_the_field_fails() {
+    // Alone, it is the shortcut of the command that ran last before the check presses it.
+    for alone in [false, true] {
+        let (mut app, mut pattern) = (fixture(), pattern());
+        app.keeps_modified_enter = true;
+        if alone {
+            let enabled = app.rows.iter_mut().filter(|row| row.key != "calculator");
+            for row in enabled.filter(|row| row.key != "emoji") {
+                row.shortcut = None;
+            }
+            let enabled = pattern.commands.iter_mut().filter(|c| c.enabled);
+            for command in enabled.filter(|c| c.name != "Search Emoji") {
+                command.shortcut = None;
+            }
+        }
+        let mut rt = runtime(app);
+        let error = check_pattern(&mut rt, Pattern::Command(Box::new(pattern))).unwrap_err();
+        let failed = "mod+enter runs Search Emoji while the text hides it";
+        assert!(
+            matches!(&error, PatternError::Assertion { step, .. } if step.starts_with(failed)),
+            "alone: {alone}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_row_that_keeps_the_press_from_its_option_fails_after_enter_ran_the_same_command() {
     let mut app = fixture();
-    app.keeps_modified_enter = true;
+    app.labels_take_presses = true;
     let mut rt = runtime(app);
-    let error = check_pattern(&mut rt, Pattern::Command(Box::new(pattern()))).unwrap_err();
-    let failed = "mod+enter runs Search Emoji while the text hides it";
+    let pattern = CommandPattern {
+        shortcuts_run: false,
+        ..pattern()
+    };
+    let error = check_pattern(&mut rt, Pattern::Command(Box::new(pattern))).unwrap_err();
+    let failed = "a press on Search Emoji runs it, and focus stays in the field: the last action";
     assert!(
-        matches!(&error, PatternError::Assertion { step, .. } if step.starts_with(failed)),
+        matches!(&error, PatternError::Assertion { step, .. } if step == failed),
         "{error:?}"
     );
 }

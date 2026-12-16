@@ -145,6 +145,8 @@ pub struct App {
     pub subtitle: Option<(&'static str, &'static str)>,
     /// The page around the inline list takes Enter with a modifier first, and does nothing.
     pub keeps_modified_enter: bool,
+    /// Each row's label takes the press that should reach its option, and does nothing.
+    pub labels_take_presses: bool,
 }
 
 fn heard(s: &mut App, key: String, _: &mut Tx) -> Ran {
@@ -162,6 +164,11 @@ fn wired(command: Command<App, Vec<Row>>) -> Command<App, Vec<Row>> {
         .surface(|_| col().w(240.0))
         .row(|s, row| {
             let label = text(row.label.to_string());
+            if s.labels_take_presses {
+                // In an element of its own: the adapter's press handler goes on the row itself.
+                let label = label.h(24.0).w_full().preserve_focus_on_press(true);
+                return col().child(label.on_press(|_: &mut App| {}));
+            }
             match s.subtitle {
                 Some((key, words)) if row.key.as_str() == key => (col().h(24.0))
                     .child(label)
@@ -283,6 +290,7 @@ pub fn app(config: Config) -> App {
         rtl: false,
         subtitle: None,
         keeps_modified_enter: false,
+        labels_take_presses: false,
     }
 }
 
