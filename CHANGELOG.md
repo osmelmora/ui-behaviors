@@ -7,6 +7,108 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.2](https://github.com/osmelmora/ui-behaviors/compare/v0.5.1...v0.5.2) - 2026-12-16
+
+### Added
+
+- *(drag)* scroll an item that a key moves into view
+- *(testing)* check a date or a time typed in segments
+- *(segments-input)* add DateInput, TimeInput and DateTimeInput
+- *(testing)* check a pane that pans and zooms a canvas
+- *(viewport)* add a pane that pans and zooms a canvas
+- *(testing)* check carousels with Pattern::Carousel
+- *(carousel)* bind the carousel to Rune's scroll snapping
+- *(testing)* check a drag held near a scroll area's edge
+- *(drag)* follow the content an edge scroll moves under a held drag
+- *(testing)* check values edited in place
+- *(inline-edit)* add the InlineEdit adapter for Rune
+- *(testing)* check a form's fields with Pattern::Field
+- *(field)* put a label, a hint and an error on any control
+- *(otp)* let the app describe the OtpInput's text field
+- *(time-axis)* place spans of time on an axis with round ticks
+- *(carousel)* add the paging core
+- *(viewport)* add the math of a canvas that pans and zooms
+- *(inline-edit)* add an inline editing model
+- *(form)* decide when a form's errors show
+- *(checkbox)* work out a "select all" checkbox
+- *(color-picker)* keep one color that every part of a picker edits
+- *(color)* read, convert, fit and describe colors
+- *(segments)* add date and time fields typed in segments
+- *(time)* add a time of day and a date with a time
+
+### Fixed
+
+- *(drag)* keep the item under the pointer when a zoom and a move share a frame
+- *(drag)* keep a move or a resize under the pointer through a zoom
+- *(testing)* work out a day's largest number from its month and year
+- *(segments-input)* keep focus, drops and read-only segments in order
+- *(testing)* tell that a command ran when it also ran last
+- *(testing)* expect focus on a held date only in a month shown
+- *(testing)* press a toast where no button is
+- *(testing)* tell a scroll from a row that grows as it is highlighted
+- *(trigger-menu)* reveal a row the keyboard takes over
+- *(testing)* check that Tab reaches a viewport and no clip hides its item
+- *(viewport)* let a pan after a focus win over the second reveal
+- *(testing)* rest the edge scroll check away from its press
+- *(drag)* keep the drag origin in place right to left
+- *(carousel)* rest where the alignment says and take only its own wheels
+- *(testing)* look for a carousel's slides inside it, and by what they are
+- *(testing)* hear what Pattern::Field's form announces
+- *(field)* read a group's error, scroll to the field, and tell siblings apart
+- *(date-picker)* mark a value that can't be picked
+- *(command)* run a shortcut made of Enter from the field
+- *(toast)* let timers run after a click
+- *(testing)* check the selection across lines and allow a value's own actions
+- *(inline-edit)* keep a composition, a moved input and a listener's focus return
+- *(trigger-menu)* hold a modified Enter and the scroll
+- *(time-axis)* end the search for a tick in a very short range
+- *(overlay)* stop Escape at a modal that closes from inside
+- *(color)* give black and white no chroma, and keep a gesture through set_space
+- *(overlay)* pass Escape by a non-modal drawer
+- *(segments)* keep the date on a pasted time and read AM or PM in a commit
+
+### Other
+
+- Merge pull request #88 from osmelmora/feat/viewport
+- Merge pull request #87 from osmelmora/feat/segments-input
+- Merge remote-tracking branch 'origin/main' into feat/viewport
+- *(viewport)* drop the limit on a zoom during a drag
+- Merge remote-tracking branch 'origin/main' into feat/segments-input
+- *(field)* say how to put a date or a time input in a field
+- *(viewport)* say what a pan, a zoom and the pane's edge do to a drag
+- Merge remote-tracking branch 'origin/main' into fix/upstream-catchup
+- Merge remote-tracking branch 'origin/main' into fix/upstream-catchup
+- Merge remote-tracking branch 'origin/main' into feat/segments-input
+- Merge remote-tracking branch 'origin/main' into feat/color-picker
+- Merge remote-tracking branch 'origin/main' into feat/viewport
+- Merge remote-tracking branch 'origin/main' into feat/drag-auto-scroll
+- *(drag)* say what a wheel does and when vercel's drags scroll
+- *(segments-input)* pin what Rune does with a field that is a segment
+- Merge remote-tracking branch 'origin/main' into feat/color-picker
+- Merge remote-tracking branch 'origin/main' into feat/viewport
+- Merge remote-tracking branch 'origin/main' into feat/carousel
+- Merge remote-tracking branch 'origin/main' into fix/upstream-catchup
+- Merge remote-tracking branch 'origin/main' into feat/field
+- Merge remote-tracking branch 'origin/main' into feat/viewport
+- Merge remote-tracking branch 'origin/main' into feat/field
+- *(otp)* say what OtpInput::field's closure returns
+- *(color-picker)* say which widget makes each part of a picker
+- *(color-picker)* pin what Rune does under a picker's parts
+- Merge branch 'main' into feat/carousel
+- Merge remote-tracking branch 'origin/main' into feat/drag-auto-scroll
+- Merge remote-tracking branch 'origin/main' into feat/inline-edit
+- *(carousel)* pin the Rune scrolling facts a carousel rests on
+- say what a swipe row and a locked toggle need
+- *(field)* pin the Rune facts a field rests on
+- *(toolbar)* show a group of toggles
+- *(popover)* say to keep one Tab stop as the content changes
+- Merge pull request #85 from osmelmora/feat/time-axis
+- Merge remote-tracking branch 'origin/main' into feat/time-axis
+- *(gallery)* a screen reader's step takes the typed color first
+- *(carousel)* say that the slides to a page are fixed
+- Merge pull request #79 from osmelmora/feat/checkbox-group
+- Merge remote-tracking branch 'origin/main' into feat/field
+
 ## [0.5.1](https://github.com/osmelmora/ui-behaviors/compare/v0.5.0...v0.5.1) - 2026-12-14
 
 ### Added
