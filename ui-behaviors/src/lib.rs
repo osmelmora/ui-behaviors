@@ -100,6 +100,7 @@ pub mod select;
 mod selection;
 pub mod slider;
 pub mod spans;
+pub mod spatial;
 pub mod splitter;
 pub mod stick_to_bottom;
 pub mod tabs;
@@ -150,6 +151,7 @@ pub use selection::{ActivationSelection, Coverage, NavigationSelection, RangeMod
 pub use selection::{Ordered, OutlineOrder, RangeOrder, RectangleError, Rectangular, StoredKeys};
 pub use slider::Slider;
 pub use spans::Spans;
+pub use spatial::SpatialFocus;
 pub use splitter::Splitter;
 pub use stick_to_bottom::StickToBottom;
 pub use tabs::Tabs;
