@@ -22,6 +22,7 @@ mod navigation_menu;
 mod number_input;
 mod otp_input;
 mod overlays;
+mod password_input;
 mod radio;
 mod reorder;
 mod resize;
@@ -49,6 +50,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &slider::DEF,
         &number_input::DEF,
         &otp_input::DEF,
+        &password_input::DEF,
         &field::DEF,
         &inline_edit::DEF,
         &combobox::DEF,
