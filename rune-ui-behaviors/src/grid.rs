@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::fmt::Display;
+use std::iter;
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 
@@ -39,10 +40,14 @@ pub struct CellView<'a, K> {
     pub disabled: bool,
 }
 
-/// A cell's index, on its element: the pressed cell hears the whole drag, and finds the cell
-/// under the pointer by this.
-#[derive(Clone, Copy)]
-struct CellAt(usize);
+/// Where a cell was drawn, on its element: the pressed cell hears the whole drag, and finds the
+/// cell under the pointer by this. The app may have moved the cells since, so `key`, the
+/// element's, says which cell it was.
+#[derive(Clone)]
+struct CellAt {
+    index: usize,
+    key: String,
+}
 
 type CellRender<S, K> = Rc<dyn for<'a> Fn(&S, &CellView<'a, K>) -> El>;
 
@@ -78,7 +83,8 @@ type CellRender<S, K> = Rc<dyn for<'a> Fn(&S, &CellView<'a, K>) -> El>;
 /// A finger on a cell selects when it first moves sideways, and scrolls when it first moves up
 /// or down. So in multiple selection a sideways swipe on an enabled cell scrolls nothing, and a
 /// finger held on one opens no [`ContextMenu`](crate::ContextMenu) around the grid, since Rune
-/// keeps that press for the drag. A right click still opens it.
+/// keeps that press for the drag. A right click still opens it. A drag from an enabled cell
+/// also never turns a [`Carousel`](crate::Carousel) or another pager around the grid.
 ///
 /// The adapter sets `on_press` on each enabled cell. In multiple selection it also sets
 /// `on_drag`, `click_slop` and `touch_drag_axis` there, and `data` on every cell.
@@ -223,15 +229,19 @@ where
             disabled: grid.disabled(index),
         };
         let look = (self.render)(s, &view).a11y_hidden().inert();
+        let element = self.wiring.cell(&key);
         let mut cell = row()
-            .key(self.wiring.cell(&key))
+            .key(element.clone())
             .role("gridcell")
             .label(view.label.to_string())
             .row_index(view.row + 1)
             .column_index(view.column + 1)
             .child(look);
         if selection.selects() {
-            cell = cell.focus_selected(view.selected).data(CellAt(index));
+            cell = cell.focus_selected(view.selected).data(CellAt {
+                index,
+                key: element,
+            });
         }
         if view.disabled {
             return cell.disabled(true);
@@ -292,7 +302,8 @@ where
     fn drag(&self, s: &mut S, pressed: &C::Key, d: &Drag, tx: &mut Tx) {
         let (cells, state) = (self.lens.split)(s);
         match d.phase {
-            Phase::Up if state.dragging() => return state.end_drag(),
+            // At a press, the app put back a state it saved during an earlier drag.
+            Phase::Down | Phase::Up if state.dragging() => return state.end_drag(),
             Phase::Move if state.dragging() => tx.live_only(),
             Phase::Move if d.dx.abs().max(d.dy.abs()) > CLICK_SLOP => {
                 let Some(grid) = self.shape(cells) else {
@@ -308,7 +319,7 @@ where
             let pressed = pressed.clone();
             let [x, y] = d.window_point();
             tx.element_at_in(self.keys.owner(), x, y, move |s: &mut S, under, tx| {
-                let under = under.and_then(|under| under.data::<CellAt>().copied());
+                let under = under.and_then(|under| under.data::<CellAt>().cloned());
                 wiring.drag_reaches(s, &pressed, under, tx);
             });
         }
@@ -316,10 +327,12 @@ where
 
     fn drag_reaches(&self, s: &mut S, pressed: &C::Key, under: Option<CellAt>, tx: &mut Tx) {
         let (cells, state) = (self.lens.split)(s);
-        let selected = under
-            .filter(|at| at.0 < cells.len())
-            .zip(self.shape(cells))
-            .map(|(at, grid)| state.select(&grid, pressed, &grid.key(at.0)).changes);
+        let reached = under.and_then(|at| {
+            let holds = |&i: &usize| i < cells.len() && self.cell(&cells.key(i)) == at.key;
+            iter::once(at.index).chain(0..cells.len()).find(holds)
+        });
+        let selected = (reached.zip(self.shape(cells)))
+            .map(|(to, grid)| state.select(&grid, pressed, &grid.key(to)).changes);
         if selected.unwrap_or_default() == Changes::default() {
             tx.live_only();
         }

@@ -596,6 +596,33 @@ fn a_drag_over_a_cell_the_app_removes_in_the_same_frame_keeps_its_range() {
 }
 
 #[test]
+fn a_drag_over_cells_the_app_sorts_in_the_same_frame_selects_to_the_one_drawn_under_the_pointer() {
+    let mut rt = multiple();
+    press_down(&mut rt, "A1");
+    let (x, y) = center(&rt, &cell_key("A2"));
+    rt.update(|s, _| s.seats.seats.swap(1, 10));
+    rt.pointer_move(x, y);
+    rt.frame(FRAME);
+    let seats = &rt.state.seats.seats;
+    assert_eq!((seats[1].name, seats[10].name), ("C3", "A2"));
+    assert_eq!(range(&rt), Some([0, 0, 2, 2]));
+}
+
+#[test]
+fn a_press_on_a_grid_put_back_from_the_middle_of_a_drag_waits_for_its_own_drag() {
+    let mut rt = multiple();
+    press_down(&mut rt, "A1");
+    let at = drag_over(&mut rt, "A3");
+    let saved = rt.state.grid.clone();
+    release(&mut rt, at);
+    rt.update(|s, _| s.grid = saved);
+    press_down(&mut rt, "C1");
+    assert!(!rt.state.grid.dragging());
+    assert_eq!(active(&rt), "A1");
+    assert_eq!(selected(&rt), ["A1", "A2", "A3"]);
+}
+
+#[test]
 fn no_drag_starts_on_a_taken_seat_or_in_a_grid_without_selection() {
     let mut rt = multiple();
     press_down(&mut rt, "B2");
