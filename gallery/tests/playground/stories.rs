@@ -76,6 +76,8 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Pickers/DatePicker", "Single", Pass),
     ("Pickers/DatePicker", "Range", Pass),
     ("Pickers/DatePicker", "Day-first", Pass),
+    ("Pickers/Color picker", "Area and opacity", Pass),
+    ("Pickers/Color picker", "Red, green and blue", Pass),
     ("Lists/Native listbox", "Single", Pass),
     ("Lists/Native listbox", "Banana selected", Pass),
     ("Lists/Native listbox", "Grouped", Pass),

@@ -66,6 +66,22 @@ browser with WebGPU.
 Popups nest and close in the right order, focus returns where it should, and every popup's state
 lives in one `Overlays` per window.
 
+There is no color picker widget. An app builds one from the widgets above and
+`ui_behaviors::ColorPicker`, which holds the one color they edit, in HSV, HSL, sRGB or OKLCH. Its
+`Color` reads CSS text, and says in words what a screen reader hears, such as "dark vivid blue":
+
+| Part of the picker | Use |
+| --- | --- |
+| Saturation and brightness | `Area` |
+| A hue, opacity or other channel's slider | `Slider` with one thumb |
+| A channel's number | `NumberInput` |
+| The color as text | Rune's `text_input`, read with `Color::parse` |
+| Swatches | Rune's `radiogroup` with `no_focus_follows`, each named with `Color::describe` |
+
+The docs of `ui_behaviors::color_picker` say what each part takes and how to keep the parts on one
+color. The gallery's [color picker story](gallery/src/stories/color_picker.rs) is a whole one to
+start from.
+
 Group fields with `.role("group").label("Shipping address")` on the element around them, and
 disable each field inside to disable the group.
 
