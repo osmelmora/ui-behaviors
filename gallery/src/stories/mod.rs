@@ -34,6 +34,7 @@ mod transfer;
 mod tree;
 mod tree_reorder;
 mod trigger_menu;
+mod waterfall;
 
 use crate::story::Entry;
 
@@ -58,6 +59,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &listbox::NATIVE,
         &listbox::VIRTUAL,
         &tree::DEF,
+        &waterfall::DEF,
         &grid::DEF,
         &reorder::DEF,
         &tree_reorder::DEF,
