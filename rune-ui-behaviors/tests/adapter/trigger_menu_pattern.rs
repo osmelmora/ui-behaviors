@@ -33,6 +33,8 @@ struct App {
 /// A mistake of the app or its kit that the check must catch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Flaw {
+    /// No mistake, so the check must let it pass: a highlighted row grows.
+    HighlightedRowGrows,
     /// The app scrolls the highlighted row into view, whatever highlighted it.
     RevealsUnderThePointer,
     /// The app's own ⌘Enter or Ctrl+Enter sends before the field hears the key.
@@ -133,7 +135,11 @@ fn menu() -> TriggerMenu<App, String> {
             false => col().w(200.0),
         })
         .group_label(|_, label| text(label.to_owned()).h(16.0))
-        .row(|_, row| text(row.label.to_string()).h(20.0).w_full())
+        .row(|s: &App, row| {
+            let grows = s.flaw == Some(Flaw::HighlightedRowGrows) && row.active;
+            let height = if grows { 24.0 } else { 20.0 };
+            text(row.label.to_string()).h(height).w_full()
+        })
         .on_select(|s: &mut App, selection, _: &mut Tx| {
             let arguments: Vec<String> = (selection.arguments.iter())
                 .map(|(name, value)| format!("{name}={value}"))
@@ -459,6 +465,14 @@ fn a_single_line_menu_without_auto_highlight_or_loop_meets_them_too() {
     };
     let assertions = check(true, config);
     assert!(assertions > 5000, "{assertions} assertions");
+}
+
+#[test]
+fn a_highlighted_row_that_grows_is_no_scroll() {
+    let config = Config::default();
+    let mut rt = runtime(config, false, Some(Flaw::HighlightedRowGrows));
+    let pattern = Pattern::TriggerMenu(Box::new(pattern(false, config)));
+    check_pattern(&mut rt, pattern).unwrap_or_else(|error| panic!("{error:#?}"));
 }
 
 #[test]

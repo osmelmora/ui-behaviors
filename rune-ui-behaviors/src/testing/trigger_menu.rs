@@ -542,14 +542,14 @@ impl<'a, S: 'static> TriggerMenuCheck<'a, S> {
         let target = &first.items[at];
         let option = self.option_key(&target.name)?;
         let step = format!("the pointer on {} highlights it, unheard", target.name);
-        let point = self.run.point(&step, &option)?;
-        self.run.hover_at(point);
+        let offset = self.run.rt.scroll_offset_f64(&p.list_key);
+        self.run.hover(&step, &option)?;
         let tree = self.run.settle(&step)?;
         self.shown.highlighted = Some(at);
         self.expect(&step, &tree)?;
-        let now = self.run.point(&step, &option)?;
+        let now = self.run.rt.scroll_offset_f64(&p.list_key);
         let stays = format!("{step}: the list doesn't scroll under the pointer");
-        self.run.check(&stays, point, now)?;
+        self.run.check(&stays, offset, now)?;
         let step = format!("a press on {} chooses it, and focus stays", target.name);
         let tree = self.run.click(&step, &option)?;
         self.model_chose(target, false);
