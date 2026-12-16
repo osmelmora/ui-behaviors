@@ -319,13 +319,22 @@ impl<S: 'static> Check<'_, S> {
     }
 
     /// A press gives the toast focus, which holds nothing on its own: only the pointer does,
-    /// while it stays.
+    /// while it stays. A toast its buttons cover has no place for such a press.
     fn held_by_a_press(&mut self) -> Step {
-        let key = self.toast(0).key.clone();
+        let step = "a press on the toast";
+        self.show_alone(0)?;
+        let beside = self.beside_the_buttons(step, 0)?;
+        self.close_by_hand(0)?;
+        if beside.is_none() {
+            return Ok(());
+        }
         let away = self.p.away_key.clone();
         self.held(
             "the pointer after a press",
-            |c| c.press_beside_the_buttons("a press on the toast", &key),
+            |c| match c.beside_the_buttons(step, 0)? {
+                Some(at) => c.press_at(at),
+                None => c.check(&format!("{step}: a place beside its buttons"), true, false),
+            },
             |c| c.hover("the pointer away after the press", &away),
         )
     }
@@ -471,10 +480,36 @@ impl<S: 'static> Check<'_, S> {
         self.frames(FRAME)
     }
 
-    /// Just inside the toast's left edge, where no button reaches.
-    fn press_beside_the_buttons(&mut self, step: &str, key: &str) -> Step {
-        let [x, y, _, h] = self.rect(step, key)?;
-        self.press_at((x + 2.0, y + h / 2.0))
+    /// The middle of the largest part of the toast that no button reaches, between the lines
+    /// the buttons' edges draw across it. `None` when the buttons cover it.
+    fn beside_the_buttons(&mut self, step: &str, at: usize) -> Step<Option<(f32, f32)>> {
+        let t = self.toast(at).clone();
+        let [x, y, w, h] = self.rect(step, &t.key)?;
+        let (mut xs, mut ys) = (vec![x, x + w], vec![y, y + h]);
+        let mut buttons = Vec::new();
+        for button in [&t.action, &t.close].into_iter().flatten() {
+            let [bx, by, bw, bh] = self.rect(step, &button.key)?;
+            xs.extend([bx, bx + bw].map(|edge| edge.clamp(x, x + w)));
+            ys.extend([by, by + bh].map(|edge| edge.clamp(y, y + h)));
+            buttons.push([bx, by, bw, bh]);
+        }
+        xs.sort_by(f32::total_cmp);
+        ys.sort_by(f32::total_cmp);
+        let clear = |(px, py): (f32, f32)| {
+            let on = |[bx, by, bw, bh]: &[f32; 4]| {
+                (*bx..=bx + bw).contains(&px) && (*by..=by + bh).contains(&py)
+            };
+            !buttons.iter().any(on)
+        };
+        let largest = (xs.windows(2))
+            .flat_map(|x| ys.windows(2).map(move |y| (x, y)))
+            .map(|(x, y)| {
+                let middle = ((x[0] + x[1]) / 2.0, (y[0] + y[1]) / 2.0);
+                (middle, (x[1] - x[0]) * (y[1] - y[0]))
+            })
+            .filter(|&(middle, area)| area > 1.0 && clear(middle))
+            .max_by(|(_, a), (_, b)| a.total_cmp(b));
+        Ok(largest.map(|(middle, _)| middle))
     }
 
     fn activate(&mut self, step: &str, key: &str, how: Press) -> Step {
