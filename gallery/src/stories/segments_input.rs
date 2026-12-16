@@ -287,8 +287,8 @@ fn pattern<V: Value>(s: &SegmentsInputStory<V>) -> Pattern {
     let c = &s.config;
     let segment = |&(unit, min, max, text): &(Unit, u16, u16, &str)| {
         let (name, kind) = match unit {
-            Unit::Year => ("year", ExpectedSegmentKind::Number),
-            Unit::Month => ("month", ExpectedSegmentKind::Number),
+            Unit::Year => ("year", ExpectedSegmentKind::Year),
+            Unit::Month => ("month", ExpectedSegmentKind::Month),
             Unit::Day => ("day", ExpectedSegmentKind::Day),
             Unit::Hour => ("hour", ExpectedSegmentKind::Number),
             Unit::Minute => ("minute", ExpectedSegmentKind::Number),

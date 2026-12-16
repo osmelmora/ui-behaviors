@@ -35,6 +35,8 @@ enum NegativeControl {
     BackspaceStays,
     /// A read-only segment still steps.
     ReadOnlySteps,
+    /// A day says it goes to 31 in every month.
+    DayTakes31,
 }
 
 /// Which field a test checks.
@@ -149,6 +151,10 @@ fn segment_by_hand<V: Value>(s: &App<V>, segment: Segment) -> El {
         None if s.breaks(Control::NumberKept) => f64::from(segment.min),
         number => number.map_or(f64::NAN, f64::from),
     };
+    let max = match unit {
+        Unit::Day if s.breaks(Control::DayTakes31) => 31,
+        _ => segment.max,
+    };
     let name = key_of(unit);
     let field = text_input(&s.editors[at], TextStyle::new(14.0, 400.0))
         .single_line()
@@ -157,7 +163,7 @@ fn segment_by_hand<V: Value>(s: &App<V>, segment: Segment) -> El {
         .key(name.clone())
         .role("spinbutton")
         .label(words(unit))
-        .range_value(number, segment.min.into(), segment.max.into())
+        .range_value(number, segment.min.into(), max.into())
         .read_only(s.model.read_only() || s.breaks(Control::ReadOnlySteps))
         .on_edit(move |s: &mut App<V>| &mut s.editors[at])
         .on_input_change(move |s: &mut App<V>, tx: &mut Tx| {
@@ -324,6 +330,8 @@ fn pattern(d: &Described) -> Pattern {
         key: key_of(unit),
         name: words(unit).into(),
         kind: match unit {
+            Unit::Year => ExpectedSegmentKind::Year,
+            Unit::Month => ExpectedSegmentKind::Month,
             Unit::Day => ExpectedSegmentKind::Day,
             Unit::DayPeriod => ExpectedSegmentKind::DayPeriod {
                 am: d.names[0].into(),
@@ -433,7 +441,7 @@ fn a_date_month_first_and_empty() {
 fn a_date_day_first_in_a_month_of_30_days() {
     let d = Described {
         segments: &[
-            (Unit::Day, 1, 30, "30"),
+            (Unit::Day, 1, 31, "30"),
             (Unit::Month, 1, 12, "04"),
             (Unit::Year, 1, 9999, "2026"),
         ],
@@ -600,4 +608,39 @@ fn a_read_only_segment_that_steps_fails() {
     };
     let step = "Up in a read-only input: month's role, name and text";
     fails_at(&d, NegativeControl::ReadOnlySteps, step);
+}
+
+#[test]
+fn a_day_that_goes_to_31_in_november_fails() {
+    let step = "1 typed twice in month is 11: day's number, smallest and largest";
+    fails_at(&CHRISTMAS, NegativeControl::DayTakes31, step);
+}
+
+#[test]
+fn a_date_in_february_of_a_leap_year_and_of_another() {
+    let february = |segments, value: Option<Date>| {
+        let d = Described {
+            segments,
+            ..MONTH_FIRST
+        };
+        assert!(value.is_some());
+        let layout = Layout::date(FieldOrder::Mdy, "/");
+        passes(&d, layout, value, Built::Adapter);
+    };
+    february(
+        &[
+            (Unit::Month, 1, 12, "02"),
+            (Unit::Day, 1, 31, "29"),
+            (Unit::Year, 1, 9999, "2028"),
+        ],
+        Date::new(2028, 2, 29),
+    );
+    february(
+        &[
+            (Unit::Month, 1, 12, "02"),
+            (Unit::Day, 1, 31, "28"),
+            (Unit::Year, 1, 9999, "2026"),
+        ],
+        Date::new(2026, 2, 28),
+    );
 }

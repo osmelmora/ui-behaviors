@@ -12,7 +12,12 @@ const JUNK: &str = "neither a date nor a time";
 pub enum ExpectedSegmentKind {
     /// A number, shown with as many digits as the largest it takes.
     Number,
-    /// A day of the month, whose largest number follows the other segments.
+    /// A year. The checker reads it to know how many days February has.
+    Year,
+    /// A month, 1 to 12.
+    Month,
+    /// A day of the month, beside a month and a year. Its largest number is its month's last day:
+    /// 31 without a month, and 29 for February without a year.
     Day,
     /// AM and PM, by the names shown for them. The letters A and P type them in any language.
     DayPeriod {
@@ -34,7 +39,8 @@ pub struct ExpectedSegment {
     pub kind: ExpectedSegmentKind,
     /// The smallest number it takes.
     pub min: u16,
-    /// The largest number it takes, for a day at the start. At least 11 for a number.
+    /// The largest number it takes. At least 11 for a number, and 31 for a day, which the checker
+    /// cuts to its month.
     pub max: u16,
     /// What it shows at the start, "" when it's empty.
     pub text: String,
@@ -116,10 +122,6 @@ struct Check<'a, 'p, S: 'static> {
     p: &'p SegmentsInputPattern,
     /// What each segment shows.
     texts: Vec<String>,
-    /// The largest number each segment takes now.
-    last: Vec<u16>,
-    /// A segment changed, so a day may take another largest number than at the start.
-    changed: bool,
     /// A digit could follow the ones typed, so the value waits.
     typing: bool,
     /// What the segments showed and the value read when every segment was last filled.
@@ -134,21 +136,28 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
             true,
             p.segments.len() >= 2,
         )?;
-        let takes_eleven = |segment: &ExpectedSegment| match segment.kind {
+        let holds = |segment: &ExpectedSegment| match segment.kind {
             ExpectedSegmentKind::DayPeriod { .. } => (segment.min, segment.max) == (0, 1),
+            ExpectedSegmentKind::Month => (segment.min, segment.max) == (1, 12),
+            ExpectedSegmentKind::Day => (segment.min, segment.max) == (1, 31),
             _ => segment.min <= 1 && segment.max >= 11,
         };
         run.check(
-            "fixture: AM and PM are 0 and 1, and every number takes 11",
+            "fixture: AM and PM are 0 and 1, a month 1 to 12, a day 1 to 31, and a number takes 11",
             true,
-            p.segments.iter().all(takes_eleven),
+            p.segments.iter().all(holds),
+        )?;
+        let has = |kind| p.segments.iter().any(|s| s.kind == kind);
+        run.check(
+            "fixture: a day has a month and a year",
+            true,
+            !has(ExpectedSegmentKind::Day)
+                || has(ExpectedSegmentKind::Month) && has(ExpectedSegmentKind::Year),
         )?;
         Ok(Check {
             run,
             p,
             texts: p.segments.iter().map(|s| s.text.clone()).collect(),
-            last: p.segments.iter().map(|s| s.max).collect(),
-            changed: false,
             typing: false,
             stood: None,
         })
@@ -173,9 +182,25 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
         }
     }
 
-    fn becomes(&mut self, i: usize, text: String) {
-        self.changed |= text != self.texts[i];
-        self.texts[i] = text;
+    /// The largest number segment `i` takes now.
+    fn last(&self, i: usize) -> u16 {
+        if self.p.segments[i].kind != ExpectedSegmentKind::Day {
+            return self.p.segments[i].max;
+        }
+        let number = |kind| {
+            let at = self.p.segments.iter().position(|s| s.kind == kind)?;
+            self.number(at)
+        };
+        // A year still being typed isn't known.
+        let year = number(ExpectedSegmentKind::Year).filter(|_| !self.typing);
+        let leap =
+            |y: u16| y.is_multiple_of(4) && (!y.is_multiple_of(100) || y.is_multiple_of(400));
+        match number(ExpectedSegmentKind::Month) {
+            Some(4 | 6 | 9 | 11) => 30,
+            Some(2) if year.is_none_or(leap) => 29,
+            Some(2) => 28,
+            _ => 31,
+        }
     }
 
     fn expect(&mut self, step: &str) -> Result<(), PatternError> {
@@ -200,17 +225,10 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
         for (i, segment) in p.segments.iter().enumerate() {
             let node = nodes[i];
             let number = |at: usize| node["range"][at].as_f64().map(|n| n as u16);
-            if segment.kind == ExpectedSegmentKind::Day && self.changed {
-                self.last[i] = number(2).unwrap_or_default();
-                self.run.check(
-                    &format!("{step}: {}'s largest number ends a month", segment.name),
-                    true,
-                    (28..=31).contains(&self.last[i]),
-                )?;
-                // A day past the end of its new month is cut to it.
-                if self.number(i).is_some_and(|day| day > self.last[i]) {
-                    self.texts[i] = self.shown(i, self.last[i]);
-                }
+            let last = self.last(i);
+            // A day past the end of its new month is cut to it.
+            if segment.kind == ExpectedSegmentKind::Day && self.number(i) > Some(last) {
+                self.texts[i] = self.shown(i, last);
             }
             self.run.check(
                 &format!("{step}: {}'s role, name and text", segment.name),
@@ -223,7 +241,7 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
             )?;
             self.run.check(
                 &format!("{step}: {}'s number, smallest and largest", segment.name),
-                (self.number(i), Some(segment.min), Some(self.last[i])),
+                (self.number(i), Some(segment.min), Some(last)),
                 (number(0), number(1), number(2)),
             )?;
             self.run.check(
@@ -346,8 +364,8 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
                 ),
                 ("Home goes to the smallest number", Key::Home, false),
             ] {
-                let number = if to_last { self.last[i] } else { segment.min };
-                self.becomes(i, self.shown(i, number));
+                let number = if to_last { self.last(i) } else { segment.min };
+                self.texts[i] = self.shown(i, number);
                 self.press(&format!("{label} in {}", segment.name), key, i)?;
             }
         }
@@ -369,7 +387,7 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
             self.enter(i)?;
             let step = format!("1 typed twice in {name} is 11");
             self.run.key(&step, text('1'), PLAIN)?;
-            self.becomes(i, "11".to_owned());
+            self.texts[i] = "11".to_owned();
             // A year takes two digits more.
             self.typing = digits(self.p.segments[i].max) > 2;
             let to = if self.typing { i } else { end.min(i + 1) };
@@ -378,7 +396,7 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
             let step = format!("focus leaves {name} and 11 stands");
             self.run.focus(&step, &self.p.before_key)?;
             self.typing = false;
-            self.becomes(i, self.shown(i, 11));
+            self.texts[i] = self.shown(i, 11);
             self.expect(&step)?;
         }
         Ok(())
@@ -388,7 +406,8 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
         let end = self.p.segments.len() - 1;
         for (i, name) in self.numbers() {
             self.enter(i)?;
-            let number = self.last[i].to_string();
+            let last = self.last(i);
+            let number = last.to_string();
             let step = format!("typing {number} in {name}");
             let (done, first) = number.split_at(number.len() - 1);
             for digit in done.chars() {
@@ -396,7 +415,7 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
                 let key = &self.p.segments[i].key;
                 self.run.focused(&step, key, true)?;
             }
-            self.becomes(i, self.shown(i, self.last[i]));
+            self.texts[i] = self.shown(i, last);
             let next = end.min(i + 1);
             let digit = first.chars().next().unwrap_or_default();
             self.press(&format!("{step} moves on"), text(digit), next)?;
@@ -412,7 +431,7 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
             };
             for (letter, name) in [('p', pm), ('a', am)] {
                 self.enter(i)?;
-                self.becomes(i, name.clone());
+                self.texts[i] = name.clone();
                 let step = format!("typing {letter} in {} moves on", segment.name);
                 self.press(&step, text(letter), end.min(i + 1))?;
             }
@@ -422,12 +441,12 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
 
     fn emptying(&mut self) -> Result<(), PatternError> {
         self.enter(1)?;
-        self.becomes(1, String::new());
+        self.texts[1] = String::new();
         self.press("Backspace empties a segment", Key::Backspace, 1)?;
         let step = "Backspace in an empty segment goes back and empties nothing";
         self.press(step, Key::Backspace, 0)?;
         self.enter(1)?;
-        self.becomes(1, self.shown(1, self.last[1]));
+        self.texts[1] = self.shown(1, self.last(1));
         self.press("End fills an empty segment", Key::End, 1)
     }
 
