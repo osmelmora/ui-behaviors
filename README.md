@@ -45,8 +45,10 @@ browser with WebGPU.
 | `RadioGroup` | Radios of which one at most is checked, behind one Tab stop, drawn as radios or as a segmented control. |
 | `NumberInput` | A text field for one number, with step keys and two stepper buttons. |
 | `Calendar` | A grid of days for each month shown, with one Tab stop and keys by day, week, month and year, that picks one date, several or a range between a min and a max, around unavailable days. |
+| `Carousel` | Slides shown one page at a time, turned by a swipe, a wheel, Previous and Next, an indicator per page or the arrows, with only the page shown read to a screen reader. |
 | `DatePicker` | A text field that reads a typed date, or two for a range's ends, beside a trigger that opens a calendar in a popover, with presets and Clear. |
 | `OtpInput` | A one-time code drawn as slots over one text field, which takes typing, an input method, autofill and a pasted code, and is read as one field. |
+| `Form` and `Field` | A label, a hint and an error on any control, which reads them with its name, and a submit that shows the errors and goes to the first field in error. |
 | `InlineEdit` | A value edited where it's shown, such as a title or a name in a list: Enter, F2, a double click or typing puts a text field in its place, and the app can refuse what it saves. |
 | `Tree` | An outline of rows that expand and collapse, of any size, whose branches can load their children. |
 | `Accordion` | Sections whose headers expand and collapse their panels, one or several at a time. One section is a collapsible. |
@@ -63,6 +65,9 @@ browser with WebGPU.
 
 Popups nest and close in the right order, focus returns where it should, and every popup's state
 lives in one `Overlays` per window.
+
+Group fields with `.role("group").label("Shipping address")` on the element around them, and
+disable each field inside to disable the group.
 
 ## Controls Rune already has
 
