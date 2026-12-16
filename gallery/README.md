@@ -51,7 +51,7 @@ On the web the side column makes a variant's report when the variant is first sh
 | Lists | Virtual listbox | Single, Multiple |
 | Lists | Tree | Single, Multiple, Right to left, Checkboxes, Ten thousand rows |
 | Lists | Data grid | Sheet, Seats, Right to left |
-| Lists | Reorder | Playlist, Right to left |
+| Lists | Reorder | Playlist, Right to left, Long list |
 | Lists | Tree reorder | Pages, Right to left |
 | Lists | Stick to bottom | Build log, Wide threshold |
 | Lists | Transfer | Board, Right to left |
@@ -65,6 +65,7 @@ On the web the side column makes a variant's report when the variant is first sh
 | Overlays | Hover card | Profiles |
 | Overlays | Toast | Stack |
 | Layout | Splitter | Editor, Right to left, Stacked |
+| Layout | Carousel | One to a page, Three to a page, Vertical |
 | Direct manipulation | Move | Stickers, Notes on a grid |
 | Direct manipulation | Resize | Frames, Windows |
 | Direct manipulation | Area | XY pad, Color |

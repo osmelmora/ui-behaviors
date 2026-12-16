@@ -4,6 +4,7 @@ mod accordion;
 mod area;
 mod async_combobox;
 mod calendar;
+mod carousel;
 mod color_picker;
 mod combobox;
 mod command;
@@ -79,6 +80,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &hover_card::DEF,
         &toast::DEF,
         &splitter::DEF,
+        &carousel::DEF,
         &moving::DEF,
         &resize::DEF,
         &area::DEF,
