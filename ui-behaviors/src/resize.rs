@@ -51,6 +51,8 @@
 //! - A step that isn't finite and above 0 counts as 1, a large step that isn't counts as ten
 //!   steps, a scale that isn't counts as 1, and an aspect that isn't counts as none. Vercel uses
 //!   them as given, and keeps no ratio for an aspect of 0 even with Shift.
+//! - [`Resize::press_scaled`] keeps the handle under the pointer when the scale changes during a
+//!   drag. Vercel divides all of the travel by the scale now.
 //! - A box's name is its [`Collection::label`]. Vercel reads its `label` option, else the key.
 //!
 //! A key, a press, a drop, [`Resize::resize_by`] and [`Resize::resize_to`] each cost O(n) in the
@@ -59,7 +61,7 @@
 
 use std::hash::Hash;
 
-use crate::drag::{DragEnd, DragId, DragMove, DragOutcome, DragSession, THRESHOLD};
+use crate::drag::{DragEnd, DragId, DragMove, DragOutcome, DragSession, THRESHOLD, scale_or_1};
 use crate::geometry::{Point, Rect};
 use crate::moving::{arrow, snap_half_up};
 use crate::{Collection, Item, KeyPress};
@@ -383,6 +385,8 @@ impl<K> Default for Outcome<K> {
 #[derive(Clone, Debug, PartialEq)]
 struct Grip<K> {
     draft: Draft<K>,
+    /// The scale at the press, then at each move. `None` for a pointer in window points.
+    scale: Option<f64>,
     from: Rect,
     limits: Limits,
 }
@@ -481,6 +485,33 @@ impl<K: Clone + Eq + Hash> Resize<K> {
         handle: Handle,
         at: Point,
     ) -> Option<DragId> {
+        self.begin(boxes, on, handle, at, None)
+    }
+
+    /// [`Resize::press`] for a host that counts the pointer's points from the boxes' origin,
+    /// where it draws the boxes `scale` times their size. The handle then stays under the pointer
+    /// when the scale changes during the drag: it moves by `at / scale` at the move less
+    /// `at / scale` at the press. The threshold is [`THRESHOLD`] points at every scale. Give
+    /// [`Resize::drag_to`] points from the same origin.
+    pub fn press_scaled<B: Boxes<Key = K> + ?Sized>(
+        &mut self,
+        boxes: &B,
+        on: &K,
+        handle: Handle,
+        at: Point,
+        scale: f64,
+    ) -> Option<DragId> {
+        self.begin(boxes, on, handle, at, Some(scale_or_1(scale)))
+    }
+
+    fn begin<B: Boxes<Key = K> + ?Sized>(
+        &mut self,
+        boxes: &B,
+        on: &K,
+        handle: Handle,
+        at: Point,
+        scale: Option<f64>,
+    ) -> Option<DragId> {
         let _ = self.drags.cancel_active();
         let i = boxes.index_of(on)?;
         if boxes.disabled(i) {
@@ -493,6 +524,7 @@ impl<K: Clone + Eq + Hash> Resize<K> {
                 handle,
                 rect: from,
             },
+            scale,
             from,
             limits: boxes.limits(i),
         };
@@ -505,10 +537,8 @@ impl<K: Clone + Eq + Hash> Resize<K> {
     /// since the press divided by `scale`. With `keep_ratio` and no aspect of its own, the box
     /// keeps the ratio it had at the press. O(1).
     pub fn drag_to(&mut self, id: DragId, at: Point, scale: f64, keep_ratio: bool) {
-        let scale = match scale.is_finite() && scale > 0.0 {
-            true => scale,
-            false => 1.0,
-        };
+        let scale = scale_or_1(scale);
+        self.follow_scale(id, scale);
         let (origin, at, grip) = match self.drags.update(id, at) {
             DragMove::Ignored | DragMove::Pending => return,
             DragMove::Activated { origin, at, data } | DragMove::Moved { origin, at, data } => {
@@ -598,6 +628,21 @@ impl<K: Clone + Eq + Hash> Resize<K> {
         }
         let to = resize_box(boxes.rect(i), handle, by, &boxes.limits(i));
         commit(boxes, i, key.clone(), handle, to, reason)
+    }
+
+    /// A press made with [`Resize::press_scaled`] stays on its point of the content as the scale
+    /// changes.
+    fn follow_scale(&mut self, id: DragId, scale: f64) {
+        if self.drags.id() != Some(id) {
+            return;
+        }
+        let Some(pressed) = self.drags.data_mut().and_then(|grip| grip.scale.as_mut()) else {
+            return;
+        };
+        let was = std::mem::replace(pressed, scale);
+        if was != scale {
+            self.drags.scale_origin(id, scale / was);
+        }
     }
 
     fn step(&self) -> f64 {
@@ -1447,6 +1492,47 @@ mod tests {
         assert_eq!(r.end(&frame, first, DragEnd::Commit), None);
         assert_eq!(r.drag_id(), Some(second));
         assert_eq!(r.pressed(), Some((&"Frame", Handle::Move)));
+    }
+
+    #[test]
+    fn a_press_with_its_scale_stays_on_its_point_of_the_box_at_another_scale() {
+        let frame = one("Frame", FRAME, Limits::default());
+        let mut r = step(1.0);
+        let at = Point::new(280.0, 200.0);
+        let id = r.press_scaled(&frame, &"Frame", Handle::SouthEast, at, 2.0);
+        let id = id.unwrap();
+        let mut grown = |x, y, scale| {
+            r.drag_to(id, Point::new(x, y), scale, false);
+            let rect = r.draft().unwrap().rect;
+            (rect.w - FRAME.w, rect.h - FRAME.h)
+        };
+        assert_eq!(grown(320.0, 200.0, 2.0), (20.0, 0.0));
+        assert_eq!(grown(640.0, 400.0, 4.0), (20.0, 0.0));
+        assert_eq!(grown(644.0, 408.0, 4.0), (21.0, 2.0));
+        let commit = r.end(&frame, id, DragEnd::Commit).unwrap();
+        assert_eq!(commit.rect.w, FRAME.w + 21.0);
+
+        let id = r.press(&frame, &"Frame", Handle::East, at).unwrap();
+        for (scale, by) in [(2.0, 20.0), (4.0, 10.0)] {
+            r.drag_to(id, Point::new(320.0, 200.0), scale, false);
+            let w = r.draft().unwrap().rect.w;
+            assert_eq!(w, FRAME.w + by, "without it, the travel over the scale now");
+        }
+    }
+
+    #[test]
+    fn the_threshold_is_3_window_points_at_every_scale() {
+        let frame = one("Frame", FRAME, Limits::default());
+        for pressed_at in [4.0, 1.0] {
+            let mut r = step(1.0);
+            let at = Point::new(10.0 * pressed_at, 10.0 * pressed_at);
+            let id = r.press_scaled(&frame, &"Frame", Handle::East, at, pressed_at);
+            let id = id.unwrap();
+            r.drag_to(id, Point::new(42.9, 40.0), 4.0, false);
+            assert_eq!(r.draft(), None, "pressed at {pressed_at}");
+            r.drag_to(id, Point::new(43.0, 40.0), 4.0, false);
+            assert_eq!(r.draft().unwrap().rect.w, FRAME.w + 0.75);
+        }
     }
 
     #[test]

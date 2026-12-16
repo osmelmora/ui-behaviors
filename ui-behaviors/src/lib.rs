@@ -118,6 +118,7 @@ pub mod tree_reorder;
 pub mod trigger_menu;
 mod typeahead;
 pub mod undo;
+pub mod viewport;
 
 pub use accordion::Accordion;
 pub use area::Area;
@@ -167,3 +168,4 @@ pub use tree_reorder::TreeReorder;
 pub use trigger_menu::TriggerMenu;
 pub use typeahead::{TypeaheadPolicy, search};
 pub use undo::UndoStack;
+pub use viewport::Viewport;

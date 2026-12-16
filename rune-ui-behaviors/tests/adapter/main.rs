@@ -138,4 +138,7 @@ mod tree_usage;
 mod trigger_menu_pattern;
 mod trigger_menu_rune_facts;
 mod trigger_menu_usage;
+mod viewport_pattern;
+mod viewport_rune_facts;
+mod viewport_usage;
 mod virtual_10k;

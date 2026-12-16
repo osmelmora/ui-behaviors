@@ -272,9 +272,14 @@ where
         self
     }
 
-    /// How many window points one unit of a box takes, like a canvas's zoom, read at each
-    /// pointer move. A drag divides the pointer's travel by it, so the edge keeps up with the
-    /// pointer on an area the app draws scaled. Default: 1.
+    /// How many window points one unit of a box takes, like a canvas's zoom. A drag divides the
+    /// pointer's travel by it, so the edge keeps up with the pointer on an area the app draws
+    /// scaled. [`Resize::view`] reads it, so it is the one the area is drawn at. Default: 1.
+    ///
+    /// On the plane of a [`Viewport`](crate::Viewport), pass its zoom:
+    /// `.scale(|s| s.view.zoom())`. A wheel that pans the canvas during a drag leaves the edge
+    /// behind until the pointer's next move. A zoom leaves it under the pointer, where the area's
+    /// top left corner is the point the app scales about, as at the plane's corner.
     pub fn scale(mut self, scale: impl Fn(&S) -> f64 + 'static) -> Self {
         self.wiring.scale = Some(Rc::new(scale));
         self
@@ -349,7 +354,7 @@ where
             return item;
         }
         item = item.cursor(Cursor::Move);
-        self.draggable(item, view.key, Handle::Move, view.disabled, open)
+        self.draggable(s, item, view.key, Handle::Move, view.disabled, open)
     }
 
     fn handle_element(
@@ -387,17 +392,28 @@ where
         if on.disabled {
             grip = grip.aria_disabled(true);
         }
-        self.draggable(grip, on.key, handle, on.disabled, open)
+        self.draggable(s, grip, on.key, handle, on.disabled, open)
     }
 
-    fn draggable(&self, el: El, key: &B::Key, handle: Handle, disabled: bool, open: bool) -> El {
+    fn draggable(
+        &self,
+        s: &S,
+        el: El,
+        key: &B::Key,
+        handle: Handle,
+        disabled: bool,
+        open: bool,
+    ) -> El {
         let el = match (disabled, open) {
             (true, false) => return el,
             (true, true) => el,
             (false, _) => el.touch_drags_at_once(),
         };
         let (on_drag, key) = (self.wiring.clone(), key.clone());
-        el.on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| on_drag.drag(s, &key, handle, d, tx))
+        let drawn_at = self.wiring.scale.as_ref().map_or(1.0, |scale| scale(s));
+        el.on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
+            on_drag.drag(s, &key, handle, drawn_at, d, tx)
+        })
     }
 }
 
@@ -441,7 +457,9 @@ where
         };
     }
 
-    fn drag(&self, s: &mut S, on: &B::Key, handle: Handle, d: &Drag, tx: &mut Tx) {
+    /// `scale` is the one the area was drawn at, as the place [`read_over_content`] reads is: a
+    /// wheel may have zoomed since.
+    fn drag(&self, s: &mut S, on: &B::Key, handle: Handle, scale: f64, d: &Drag, tx: &mut Tx) {
         tx.instant();
         match d.phase {
             Phase::Down => {
@@ -449,7 +467,7 @@ where
                 let (lens, on) = (self.lens, on.clone());
                 read_over_content(tx, self.keys, d, move |s: &mut S, at| {
                     let (boxes, state) = (lens.split)(s);
-                    let _ = state.model.press(boxes, &on, handle, at);
+                    let _ = state.model.press_scaled(boxes, &on, handle, at, scale);
                     state.shift = heard;
                 });
             }
@@ -462,7 +480,6 @@ where
                     return;
                 }
                 let shift = state.shift.unwrap_or(tx.mods().shift);
-                let scale = self.scale.as_ref().map_or(1.0, |scale| scale(s));
                 let lens = self.lens;
                 read_over_content(tx, self.keys, d, move |s: &mut S, at| {
                     let (_, state) = (lens.split)(s);
