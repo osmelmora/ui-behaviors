@@ -48,6 +48,11 @@
 //! range stays then. Outside the grid the pointer reaches no cell, so the range stays as it
 //! was. A drag says nothing.
 //!
+//! Copy, cut, paste and Delete act on [`Grid::target`]. The app owns the cells' texts, so the host
+//! binds those keys, and reads and writes the clipboard's text with [`tsv`](crate::tsv).
+//! [`Landing::at`] says which cell takes which pasted text, and [`Grid::select`] then selects the
+//! cells the paste covers.
+//!
 //! Disabled cells take no focus. The keys pass over them, as vercel's do. With no enabled cell,
 //! every key passes.
 //!
@@ -78,7 +83,8 @@
 //!   cell active and drops the range on pointer down, and drags from the first move.
 //! - Every press focuses the grid, Shift+press included. Vercel's Shift+press leaves focus where
 //!   it was.
-//! - Copying or pasting a range as tab-separated text is not here.
+//! - [`Grid::target`] leaves out a range's outer rows and columns that hold no selected cell, and
+//!   [`Landing::at`] every disabled cell. Vercel copies and writes the whole rectangle.
 //!
 //! The APG pattern's cell editing (Enter and F2), sorting, column resizing and reordering, and
 //! merged cells are not here either.
@@ -295,6 +301,17 @@ impl<K: Clone + Eq + Hash + Debug> Grid<K> {
         cells: &Rectangular<'_, C>,
     ) -> Option<Bounds> {
         selected_bounds(cells, self.corners(cells)?)
+    }
+
+    /// What copy, cut, paste and Delete act on: [`Grid::range`], else the active cell alone. It can
+    /// hold disabled cells between enabled ones. `None` when no cell is enabled. Finds the active
+    /// cell as [`Grid::active`] does, and costs what [`Grid::range`] does.
+    pub fn target<C: Collection<Key = K> + ?Sized>(
+        &self,
+        cells: &Rectangular<'_, C>,
+    ) -> Option<Bounds> {
+        let active = self.active(cells)?;
+        Some(selected_or_active(cells, self.corners(cells), active))
     }
 
     /// One key press on the grid, which has focus, in a window laid out in `dir`. `page` is how
@@ -533,6 +550,60 @@ impl<K: Clone + Eq + Hash + Debug> Grid<K> {
             active: before.active != after.active,
             selection: before.range != after.range,
         }
+    }
+}
+
+/// Where a paste lands: the texts with the cells that take them, and the corners of the rectangle
+/// they cover, for [`Grid::select`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Landing<K> {
+    /// Each enabled cell a text lands on with that text, row by row. Empty when every text lands
+    /// on a disabled cell.
+    pub cells: Vec<(K, String)>,
+    /// The cell the first text lands on, which can be disabled.
+    pub from: K,
+    /// The rectangle's opposite corner, in the last row that fits and as many columns along as
+    /// the longest of `rows` reaches. It can be disabled too.
+    pub to: K,
+}
+
+impl<K: Clone + Eq + Hash + Debug> Landing<K> {
+    /// Lays `rows`, such as [`from_text`](crate::tsv::from_text) reads, over `cells` with the first
+    /// text on the cell holding `key`. It drops a text past the last row or column, and one on a
+    /// disabled cell, which shifts no other. A row shorter than the rest leaves the cells after
+    /// its end out.
+    ///
+    /// `None` when no cell holds `key` or `rows` hold no text. One [`Collection::index_of`], plus
+    /// O(texts).
+    pub fn at<C: Collection<Key = K> + ?Sized>(
+        cells: &Rectangular<'_, C>,
+        key: &K,
+        rows: Vec<Vec<String>>,
+    ) -> Option<Self> {
+        let widest = rows
+            .iter()
+            .map(Vec::len)
+            .max()
+            .filter(|&widest| widest > 0)?;
+        let from = cells.index_of(key)?;
+        let shape = Shape::of(cells);
+        let (top, left) = shape.place(from);
+        let bottom = (top + rows.len()).min(shape.rows) - 1;
+        let right = (left + widest).min(shape.columns) - 1;
+        let mut landed = Vec::new();
+        for (row, texts) in (top..=bottom).zip(rows) {
+            for (column, text) in (left..=right).zip(texts) {
+                let i = shape.at(row, column);
+                if i < cells.len() && nav::pickable(cells, i) {
+                    landed.push((cells.key(i), text));
+                }
+            }
+        }
+        Some(Landing {
+            cells: landed,
+            from: key.clone(),
+            to: cells.key(shape.at(bottom, right).min(cells.len() - 1)),
+        })
     }
 }
 
