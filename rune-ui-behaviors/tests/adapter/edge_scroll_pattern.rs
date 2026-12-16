@@ -243,6 +243,24 @@ fn a_board_passes_down_a_column_and_along_a_row_either_way() {
 }
 
 #[test]
+fn a_card_pressed_where_the_drag_would_rest_is_still_picked_up() {
+    for along in [Along::Down, Along::Right, Along::Left] {
+        for center in [107.0, 110.0, 112.0, 114.0, 117.0] {
+            let at = center - CARD / 2.0;
+            let app = App {
+                card: match along {
+                    Along::Left => 800.0 - at - CARD,
+                    _ => at,
+                },
+                ..board(along, None)
+            };
+            let report = check(&mut run(app), card(along));
+            assert!(report.is_ok(), "{along:?}, {center}: {report:?}");
+        }
+    }
+}
+
+#[test]
 fn every_drag_widget_passes_in_a_scroll_area_and_where_it_may_as_one() {
     let more = [
         (Widget::Reorder, Scroller::Across),

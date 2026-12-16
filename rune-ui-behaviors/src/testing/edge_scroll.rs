@@ -5,8 +5,10 @@ use super::{ExpectedOrientation, FRAME, PatternError, PatternReport};
 
 /// Inside the edge zone, 48 points in vercel and in Rune, or a third of a shorter area.
 const NEAR: f32 = 8.0;
-/// A press past the threshold of 3 points, and clear of both edge zones of an area this long.
-const PAST_THRESHOLD: f32 = 12.0;
+/// How far from the area's middle the drag rests, clear of both edge zones of the shortest area.
+const REST: f32 = 12.0;
+/// Past the threshold of 3 points.
+const PAST_THRESHOLD: f32 = 6.0;
 const SHORTEST_AREA: f32 = 100.0;
 const HELD_FRAMES: usize = 20;
 /// Rounds a span or a box to its step.
@@ -23,6 +25,9 @@ const FRAMES_TO_THE_END: usize = 1400;
 /// [`press_key`](Self::press_key) in view. The area turns scrolling on at least
 /// [`DragAutoScroll`](rune::DragAutoScroll)'s way: within 8 points of its edge and not in its
 /// middle third. Expected values come from here and vercel's source, never from `ui-behaviors`.
+///
+/// The area has 1,400 frames to scroll to its end, so it needs a speed near Rune's default and at
+/// most some 20,000 points to scroll.
 ///
 /// It leaves out a drag past the area's edge, where Rune stops and vercel scrolls on.
 #[derive(Clone, Debug)]
@@ -251,8 +256,13 @@ impl<'a, 'p, S: 'static> EdgeCheck<'a, 'p, S> {
 
     fn drag_to_the_end_and_back(&mut self) -> Result<(), PatternError> {
         let [start, end] = self.area;
-        let middle = (start + end) / 2.0 + PAST_THRESHOLD;
         let from = self.press("press")?;
+        let center = (start + end) / 2.0;
+        // Past the center, unless the press is there: a lasso's rectangle goes toward the end.
+        let middle = match (center + REST - from).abs() < PAST_THRESHOLD {
+            true => center - REST,
+            false => center + REST,
+        };
         let step = "drag to the middle";
         self.drag(from, middle);
         self.frames(2);
