@@ -1,6 +1,6 @@
-use rune::{Cx, Direction, El, Tx, col, el, row, text};
+use rune::{Cx, Direction, DragAutoScroll, El, ScrollSpec, Tx, col, el, row, text};
 use rune_ui_behaviors::testing::{
-    ExpectedOrientation, ExpectedReorderItem, Pattern, ReorderPattern,
+    EdgeScrollPattern, ExpectedOrientation, ExpectedReorderItem, Pattern, ReorderPattern,
 };
 use rune_ui_behaviors::{Reorder, ReorderItemView, ReorderState, lens};
 use ui_behaviors::reorder::Layout;
@@ -35,6 +35,8 @@ pub struct ReorderStory {
     state: ReorderState<&'static str>,
     dir: LayoutDirection,
     refuse: bool,
+    /// The list scrolls in an area shorter than it.
+    scrolls: bool,
     slot: Slot,
 }
 
@@ -65,12 +67,36 @@ const TRACKS: [Track; 5] = [
     },
 ];
 
+const LONG: [&str; 20] = [
+    "Intro",
+    "Ember",
+    "Tides",
+    "Lanterns",
+    "Harbor",
+    "Foxglove",
+    "Paper Moon",
+    "Northbound",
+    "Static",
+    "Juniper",
+    "Low Sun",
+    "Marble",
+    "Undertow",
+    "Sparrow",
+    "Glasshouse",
+    "Driftwood",
+    "Copper",
+    "Evening Bell",
+    "Homeward",
+    "Coda",
+];
+
 fn init() -> ReorderStory {
     ReorderStory {
         tracks: TRACKS.into(),
         state: ReorderState::new(ui_behaviors::Reorder::new(Layout::Vertical)),
         dir: LayoutDirection::LeftToRight,
         refuse: false,
+        scrolls: false,
         slot: Slot::default(),
     }
 }
@@ -127,9 +153,26 @@ fn playlist(p: Pal) -> Reorder<ReorderStory, Vec<Track>> {
         })
 }
 
+/// A drag near the area's edge scrolls it. A press that doesn't drag yet scrolls nothing.
+fn scroll_area(s: &ReorderStory, p: Pal, list: El) -> El {
+    let dragging = (s.state.model().moving(&s.tracks)).is_some_and(|m| m.pointer);
+    col()
+        .key("area")
+        .size(200.0, 200.0)
+        .radius(look::RADIUS)
+        .outline(1.0, 0.0, p.line)
+        .scroll(ScrollSpec::default())
+        .scroll_drag_auto_scroll(DragAutoScroll::default().on_pointer_drag(dragging))
+        .child(list.padding(6.0))
+}
+
 fn view(s: &ReorderStory, cx: &mut Cx<ReorderStory>) -> El {
     let p = look::pal(cx);
     let list = playlist(p).view(s, cx, NAME, s.dir).gap(4.0);
+    let list = match s.scrolls {
+        true => scroll_area(s, p, list),
+        false => list,
+    };
     let dir = match s.dir {
         LayoutDirection::LeftToRight => Direction::Ltr,
         LayoutDirection::RightToLeft => Direction::Rtl,
@@ -145,19 +188,24 @@ fn view(s: &ReorderStory, cx: &mut Cx<ReorderStory>) -> El {
         .role("button")
         .label(refuse)
         .on_press(|s: &mut ReorderStory| s.refuse = !s.refuse);
+    let pointer = match s.scrolls {
+        true => "Drag a handle near the list's edge and hold it there to scroll.",
+        false => "Drag a handle to move a track. Tides is pinned.",
+    };
     look::page(
         p,
         "Reorder",
-        "Each track's handle picks it up with Space or Enter. The arrows, Home and End move it, \
-         Space or Enter drops it, and Escape puts it back. Drag a handle to move a track. \
-         Tides is pinned.",
+        &format!(
+            "Each track's handle picks it up with Space or Enter. The arrows, Home and End move \
+             it, Space or Enter drops it, and Escape puts it back. {pointer}"
+        ),
     )
     .dir(dir)
     .child(row().child(look::stop::<ReorderStory>(p, "before", "Before")))
     .child(row().child(list))
     .child(row().child(look::stop::<ReorderStory>(p, "after", "After")))
     .child(row().child(refuse))
-    .child(
+    .children((!s.scrolls).then(|| {
         look::readouts().child(
             row()
                 .gap(4.0)
@@ -169,8 +217,8 @@ fn view(s: &ReorderStory, cx: &mut Cx<ReorderStory>) -> El {
                         .label(order.clone())
                         .child(text(order).font(look::SMALL_STRONG).color(p.text)),
                 ),
-        ),
-    )
+        )
+    }))
 }
 
 fn pattern(s: &ReorderStory) -> Pattern {
@@ -202,6 +250,17 @@ fn pattern(s: &ReorderStory) -> Pattern {
     }))
 }
 
+fn edge_scroll(_: &ReorderStory) -> Pattern {
+    Pattern::EdgeScroll(EdgeScrollPattern {
+        area_key: "area".into(),
+        press_key: "playlist/handle/Ember".into(),
+        follows_key: "playlist/preview".into(),
+        item_key: Some("playlist/row/Ember".into()),
+        orientation: ExpectedOrientation::Vertical,
+        rtl: false,
+    })
+}
+
 const PLAYLIST: &[Step] = &[
     Step::key(Press::Tab, "Tab onto Intro's handle"),
     Step::key(Press::Tab, "Tab onto Ember's handle"),
@@ -222,6 +281,14 @@ const RIGHT_TO_LEFT: &[Step] = &[
     Step::key(Press::Right, "Right moves it back"),
     Step::key(Press::End, "End moves it last"),
     Step::key(Press::Enter, "Enter drops it"),
+];
+
+const LONG_LIST: &[Step] = &[
+    Step::key(Press::Tab, "Tab onto Intro's handle"),
+    Step::key(Press::Space, "Space picks Intro up"),
+    Step::key(Press::Down, "Down moves it past Ember"),
+    Step::key(Press::Down, "Down again"),
+    Step::key(Press::Space, "Space drops it third"),
 ];
 
 pub static DEF: Def<ReorderStory> = Def {
@@ -248,6 +315,20 @@ pub static DEF: Def<ReorderStory> = Def {
             start: "before",
             script: RIGHT_TO_LEFT,
             pattern: Some(pattern),
+        },
+        Variant {
+            name: "Long list",
+            apply: |s| {
+                let track = |name| Track {
+                    name,
+                    pinned: false,
+                };
+                s.tracks = LONG.map(track).into();
+                s.scrolls = true;
+            },
+            start: "before",
+            script: LONG_LIST,
+            pattern: Some(edge_scroll),
         },
     ],
 };

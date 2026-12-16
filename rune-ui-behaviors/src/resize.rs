@@ -6,11 +6,12 @@ use std::rc::Rc;
 use rune::{Cursor, Cx, Drag, El, KeyEvent, LiveRegion, Phase, PhysicalInput, Tx, el};
 use ui_behaviors::drag::{DragEnd, DragId};
 use ui_behaviors::resize::{Boxes, Commit, Handle, Options, Reason};
-use ui_behaviors::{Point, Rect, Resize as Model};
+use ui_behaviors::{Rect, Resize as Model};
 
 use crate::js;
 use crate::keys::{self, Keys};
 use crate::lens::Lens;
+use crate::placed::{origin, read_over_content, within_threshold};
 
 /// Boxes' resize state for the app to store: the [`ui_behaviors::Resize`], and whether Shift is
 /// held as the pressed handle last heard it. Rune hands every handler in a frame the modifiers
@@ -106,7 +107,8 @@ const DEFAULT_GRIP_POINTS: f32 = 12.0;
 ///
 /// A press on a handle focuses it, without the ring, as a browser's press focuses a button. Once
 /// the pointer travels 3 points the press drags the handle, and the box is drawn at the box the
-/// handle makes from the pointer's travel divided by [`Resize::scale`], within the box's limits.
+/// handle makes from the pointer's travel over the area divided by [`Resize::scale`], within the
+/// box's limits. So content that scrolls under a still pointer leaves the handle under it.
 /// Shift held during the drag keeps the ratio the box had at the press, unless it has an aspect
 /// of its own. A handle the press focuses reads Shift at the press and hears each change after
 /// it while it holds focus, so the last move keeps the Shift it had even when Shift goes up in
@@ -118,7 +120,8 @@ const DEFAULT_GRIP_POINTS: f32 = 12.0;
 /// whole the same way, with vercel's `move` handle. That press takes focus away, as a browser's
 /// press on an element that takes no focus does. A press on any box or handle while a drag is
 /// still open cancels that drag first, as in vercel. A box that turns disabled during its drag
-/// keeps it to the release. Touch drags at once.
+/// keeps it to the release. Touch drags at once. A drag scrolls a scroll area around the boxes'
+/// area, or that area itself, once the app [turns that on](crate#scrolling-while-dragging).
 ///
 /// A drag's press costs O(n) in the boxes, each later pointer move O(1), and the release O(n),
 /// before the next view draws the boxes. A view costs O(n) in the boxes times their handles.
@@ -130,6 +133,8 @@ const DEFAULT_GRIP_POINTS: f32 = 12.0;
 /// Each box's element key is `scope/row/` followed by its key's `Display` text, as in every
 /// adapter in this crate, and each handle's is the box's followed by `/` and vercel's compass
 /// name for the handle: `nw`, `n`, `ne`, `e`, `se`, `s`, `sw` or `w`. Keys must display uniquely.
+/// After the boxes the area holds an empty, inert element keyed `scope/origin`, out of the
+/// accessibility tree, which a drag reads the area's place from.
 ///
 /// The box takes `role`, `label`, `aria_disabled`, its absolute place and size and
 /// `unmirrored`, and its handles as children after the kit's. A movable box also takes the move
@@ -155,6 +160,8 @@ const DEFAULT_GRIP_POINTS: f32 = 12.0;
 ///   within the threshold, which vercel's ignores until the drag starts.
 /// - A touch on a box cancels a mouse drag still open, as Rune hands the pointer to the touch.
 ///   Vercel's mouse drag goes on to its release.
+/// - The travel counts how far the area moved under the pointer, as in the
+///   [`Move`](crate::Move) adapter.
 /// - On a handle without focus, Shift pressed or released after a move in the move's frame counts
 ///   for that move, as Rune tells only the focused element of each change. Vercel reads Shift
 ///   from each pointer sample.
@@ -323,6 +330,7 @@ where
             .role("group")
             .label(name)
             .children(items)
+            .child(origin(self.wiring.keys))
     }
 
     fn box_element(&self, s: &S, view: &ResizeBoxView<'_, B::Key>, open: bool) -> El {
@@ -439,22 +447,31 @@ where
 
     fn drag(&self, s: &mut S, on: &B::Key, handle: Handle, d: &Drag, tx: &mut Tx) {
         tx.instant();
-        let at = Point::from_f32(d.window_point());
         match d.phase {
             Phase::Down => {
                 let heard = self.holds_focus(on, handle, tx).then(|| tx.mods().shift);
-                let (boxes, state) = (self.lens.split)(s);
-                let _ = state.model.press(boxes, on, handle, at);
-                state.shift = heard;
+                let (lens, on) = (self.lens, on.clone());
+                read_over_content(tx, self.keys, d, move |s: &mut S, at| {
+                    let (boxes, state) = (lens.split)(s);
+                    let _ = state.model.press(boxes, &on, handle, at);
+                    state.shift = heard;
+                });
             }
             Phase::Move => {
                 let Some(id) = self.pressed(s, on, handle) else {
                     return;
                 };
-                let scale = self.scale.as_ref().map_or(1.0, |scale| scale(s));
-                let (_, state) = (self.lens.split)(s);
+                let (_, state) = (self.lens.read)(s);
+                if within_threshold(d) && state.model.draft().is_none() {
+                    return;
+                }
                 let shift = state.shift.unwrap_or(tx.mods().shift);
-                state.model.drag_to(id, at, scale, shift);
+                let scale = self.scale.as_ref().map_or(1.0, |scale| scale(s));
+                let lens = self.lens;
+                read_over_content(tx, self.keys, d, move |s: &mut S, at| {
+                    let (_, state) = (lens.split)(s);
+                    state.model.drag_to(id, at, scale, shift);
+                });
             }
             Phase::Up => {
                 let Some(id) = self.pressed(s, on, handle) else {

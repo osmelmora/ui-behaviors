@@ -11,6 +11,7 @@ use ui_behaviors::{Move as Model, Point};
 use crate::js;
 use crate::keys::{self, Keys};
 use crate::lens::Lens;
+use crate::placed::{origin, read_over_content, within_threshold};
 
 /// One item, for the kit's renderer.
 #[non_exhaustive]
@@ -50,12 +51,15 @@ type OnMove<S, K> = Rc<dyn Fn(&mut S, Vec<(K, Point)>, Reason, &mut Tx) -> bool>
 ///
 /// A press on an item focuses it, without the ring, as a browser's press focuses an element
 /// with a tab index. Once the pointer travels 3 points the press drags the item and its group,
-/// drawn moved by the pointer's travel divided by [`Move::scale`]. A release moves them there,
+/// drawn moved by the pointer's travel over the board divided by [`Move::scale`], so content that
+/// scrolls under a still pointer leaves them under it. A release moves them there,
 /// landed on the step's grid and inside their bounds. Escape, a window blur, a modal opening or
 /// the item leaving the view cancel the drag and put them back, as Rune ends it with a
 /// cancelled release. A press on any item while a drag is still open cancels that drag first, as
 /// in vercel. An item that turns disabled during its drag keeps it, and the release moves the
-/// group read at the pickup, as in vercel. Touch drags at once.
+/// group read at the pickup, as in vercel. Touch drags at once. A drag scrolls a scroll area
+/// around the board, or the board itself, once the app [turns that
+/// on](crate#scrolling-while-dragging).
 ///
 /// A drag's pickup costs O(n) in the items plus O(m) in its group, and each later pointer move
 /// O(1) in both, before the next view draws the board.
@@ -65,7 +69,9 @@ type OnMove<S, K> = Rc<dyn Fn(&mut S, Vec<(K, Point)>, Reason, &mut Tx) -> bool>
 /// refused move and a cancelled drag say nothing, as in vercel.
 ///
 /// Each item's element key is `scope/row/` followed by its key's `Display` text, as in every
-/// adapter in this crate. Keys must display uniquely.
+/// adapter in this crate. Keys must display uniquely. After the items the board holds an empty,
+/// inert element keyed `scope/origin`, out of the accessibility tree, which a drag reads the
+/// board's place from.
 ///
 /// The item takes `role`, `label`, `focusable`, `on_key`, `on_drag`, `aria_disabled`, its
 /// absolute place, `unmirrored` and `offset`, and an enabled item touch drags at once and the grab
@@ -88,6 +94,9 @@ type OnMove<S, K> = Rc<dyn Fn(&mut S, Vec<(K, Point)>, Reason, &mut Tx) -> bool>
 ///   within the threshold, which vercel's ignores until the drag starts.
 /// - A touch on an item cancels a mouse drag still open, as Rune hands the pointer to the touch.
 ///   Vercel's mouse drag goes on to its release.
+/// - The travel counts how far the board moved under the pointer, by a scroll or by the app's
+///   layout. Vercel's counts only the pointer's own, so its item stays behind when the content
+///   scrolls. An app can have the drag scroll a scroll area, and vercel's scrolls none.
 /// - A release away from the last move reaches the drag as a move to that point, then the
 ///   release: Rune marks neither apart from a move the user made. A browser fires a
 ///   `pointermove` before such a `pointerup` too.
@@ -217,6 +226,7 @@ where
             .role("group")
             .label(name)
             .children(items)
+            .child(origin(self.wiring.keys))
     }
 
     fn item_element(
@@ -283,21 +293,29 @@ where
 
     fn drag(&self, s: &mut S, on: &B::Key, d: &Drag, tx: &mut Tx) {
         tx.instant();
-        let at = Point::from_f32(d.window_point());
         match d.phase {
             Phase::Down => {
-                let (board, model) = (self.lens.split)(s);
-                let _ = model.press(board, on, at);
+                let (lens, on) = (self.lens, on.clone());
+                read_over_content(tx, self.keys, d, move |s: &mut S, at| {
+                    let (board, model) = (lens.split)(s);
+                    let _ = model.press(board, &on, at);
+                });
             }
             Phase::Move => {
                 let Some(id) = self.pressed(s, on) else {
                     return;
                 };
-                let scale = self.scale.as_ref().map_or(1.0, |scale| scale(s));
-                let (board, model) = (self.lens.read)(s);
-                let mut model = model.clone();
-                model.drag_to(board, id, at, scale, |k| self.group_of(s, k));
-                *(self.lens.split)(s).1 = model;
+                if within_threshold(d) && (self.lens.read)(s).1.draft().is_none() {
+                    return;
+                }
+                let wiring = self.clone();
+                read_over_content(tx, self.keys, d, move |s: &mut S, at| {
+                    let scale = wiring.scale.as_ref().map_or(1.0, |scale| scale(s));
+                    let (board, model) = (wiring.lens.read)(s);
+                    let mut model = model.clone();
+                    model.drag_to(board, id, at, scale, |k| wiring.group_of(s, k));
+                    *(wiring.lens.split)(s).1 = model;
+                });
             }
             Phase::Up => {
                 let Some(id) = self.pressed(s, on) else {
