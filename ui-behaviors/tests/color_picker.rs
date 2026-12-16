@@ -247,6 +247,40 @@ fn in_oklch_the_value_stays_in_srgb_and_the_color_moves_there_when_the_gesture_e
 /// With CSS Color 4's mapping, which vercel uses, a press near red or blue returns the thumb to
 /// where it was.
 #[test]
+fn setting_the_space_it_has_leaves_a_gesture_alone() {
+    let mut picker = picker(Space::Oklch, "oklch(0.7 0.1 150)");
+    picker.set_channel(Channel::Chroma, 0.4);
+    let live = picker.color();
+    picker.set_space(Space::Oklch);
+    assert_eq!(picker.color(), live);
+    assert!(picker.settle().unwrap().fits_srgb());
+}
+
+#[test]
+fn black_in_oklch_has_no_chroma_and_keeps_its_hue() {
+    let mut picker = picker(Space::Oklch, "oklch(0.7 0.1 30)");
+    picker.set_channel(Channel::Lightness, 0.0);
+    let black = picker.settle().unwrap();
+    assert_eq!(black.describe().to_string(), "black");
+    assert_eq!(picker.channel(Channel::Chroma), Some(0.0));
+    assert_eq!(picker.channel(Channel::Hue), Some(30.0));
+}
+
+#[test]
+fn passing_the_hex_back_keeps_a_gesture_and_an_older_one_replaces_it() {
+    let mut picker = picker(Space::Hsv, "transparent");
+    let old = picker.value();
+    picker.set_channel(Channel::Hue, 211.0);
+    picker.set_channel(Channel::Saturation, 100.0);
+    picker.set_value(color(&hex(&picker)));
+    assert_eq!(picker.channel(Channel::Hue), Some(211.0));
+    picker.set_channel(Channel::Alpha, 100.0);
+    picker.set_value(old);
+    assert_eq!(hex(&picker), "#00000000");
+    assert_eq!(picker.settle(), None, "the app has it already");
+}
+
+#[test]
 fn each_hue_step_at_the_edge_of_srgb_moves_the_hue_by_one() {
     for start in ["red", "blue", "lime", "oklch(0.5 0.4 0)"] {
         for step in [1.0, -1.0] {

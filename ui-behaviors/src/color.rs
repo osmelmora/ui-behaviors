@@ -109,8 +109,9 @@ impl Color {
     /// number isn't finite.
     ///
     /// A hue outside 0 to 360 wraps into it, and 360 stays 360, so a slider can rest at its end.
-    /// An opacity outside 0 to 1 takes the nearer end. Other coordinates stay as given, even past
-    /// what a screen shows, up to a million either way.
+    /// An opacity outside 0 to 1 takes the nearer end, and an OKLCH chroma under 0 is 0, as in
+    /// CSS. Other coordinates stay as given, even past what a screen shows, up to a million
+    /// either way.
     pub fn new(space: Space, coords: [f64; 3], alpha: f64) -> Option<Color> {
         if !alpha.is_finite() || !coords.iter().all(|n| n.is_finite()) {
             return None;
@@ -120,6 +121,9 @@ impl Color {
             && !(0.0..=360.0).contains(hue)
         {
             *hue = hue.rem_euclid(360.0);
+        }
+        if space == Space::Oklch {
+            coords[1] = coords[1].max(0.0);
         }
         Some(Color {
             space,
@@ -135,6 +139,10 @@ impl Color {
     ///
     /// A number past what its place allows takes the nearest one, as CSS clamps it, and `none`
     /// reads as 0. The time grows with the text's length and no faster.
+    ///
+    /// It also takes some text that CSS refuses: numbers and percentages mixed between commas, as
+    /// in `rgb(255, 0%, 0)`, plain numbers for the percentages of an `hsl()` with commas, and a
+    /// number that ends in its point, as in `255.`.
     pub fn parse(text: &str) -> Option<Color> {
         let text = text.trim().to_ascii_lowercase();
         if let Some(digits) = text.strip_prefix('#') {
@@ -201,13 +209,19 @@ impl Color {
     }
 
     /// The color with its lightness and hue kept and its OKLCH chroma lowered until sRGB holds it,
-    /// in the color's own space. A color that fits stays as it is. One lighter than white or
-    /// darker than black becomes white or black.
+    /// in the color's own space. A color that fits stays as it is. One as light as white or
+    /// lighter becomes white, and one as dark as black or darker becomes black, with no chroma.
+    ///
+    /// Near pure blue, sRGB has a gap along the chroma: some chromas fit, higher ones don't, and
+    /// still higher ones do again. Fitting stops before the gap, so a color past the edge there
+    /// comes out less vivid than sRGB allows, with a chroma of 0.27 where `blue` has 0.31.
     pub fn fit_srgb(self) -> Color {
-        if self.fits_srgb() {
+        let [lightness, chroma, hue] = self.to(Space::Oklch).coords;
+        let black_or_white = lightness <= 0.0 || lightness >= 1.0;
+        if self.fits_srgb() && !(self.space == Space::Oklch && black_or_white) {
             return self;
         }
-        let [lightness, chroma, hue] = self.to(Space::Oklch).coords;
+        let chroma = if black_or_white { 0.0 } else { chroma };
         let at = |chroma: f64| Color {
             space: Space::Oklch,
             coords: [lightness.clamp(0.0, 1.0), chroma, hue],

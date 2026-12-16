@@ -205,6 +205,11 @@ fn a_color_holds_finite_numbers_a_hue_on_the_wheel_and_an_opacity_from_0_to_1() 
     );
     assert_eq!(made(Space::Oklch, [0.5, 0.1, 400.0]).coords()[2], 40.0);
     assert_eq!(
+        made(Space::Oklch, [0.5, -0.1, 330.0]).coords(),
+        [0.5, 0.0, 330.0],
+        "a chroma under 0 is none, as in CSS"
+    );
+    assert_eq!(
         made(Space::Srgb, [1.2, -0.5, 400.0]).coords(),
         [1.2, -0.5, 400.0]
     );
@@ -378,10 +383,26 @@ fn fitting_leaves_a_color_that_fits_as_it_is() {
 
 #[test]
 fn a_color_past_white_or_black_fits_as_white_or_black_with_its_hue() {
-    let white = made(Space::Oklch, [1.2, 0.2, 30.0]).fit_srgb();
-    assert_eq!((white.hex().as_str(), white.coords()[2]), ("#ffffff", 30.0));
-    let black = made(Space::Oklch, [0.0, 0.2, 30.0]).fit_srgb();
-    assert_eq!((black.hex().as_str(), black.coords()[2]), ("#000000", 30.0));
+    for (lightness, end, name) in [
+        (1.2, 1.0, Shade::White),
+        (1.0, 1.0, Shade::White),
+        (0.0, 0.0, Shade::Black),
+        (-0.2, 0.0, Shade::Black),
+    ] {
+        // The smaller chroma is inside sRGB's edge already.
+        for chroma in [0.2, 0.000_1] {
+            let color = Color::new(Space::Oklch, [lightness, chroma, 30.0], 0.5).unwrap();
+            let fitted = color.fit_srgb();
+            assert_eq!(fitted.coords(), [end, 0.0, 30.0], "{color:?}");
+            assert_eq!(
+                fitted.describe(),
+                Description::Translucent {
+                    shade: name,
+                    percent: 50
+                }
+            );
+        }
+    }
 }
 
 #[test]

@@ -25,8 +25,9 @@
 //! An `Area` reads the app's value each time it draws. A `Slider` and a `NumberInput` own theirs,
 //! so the app writes to them after each change, with one exception. Setting a slider's values
 //! ends its drag, and setting a number input's value drops half-typed text. So a change must not
-//! write back to the part that made it. One function that takes that part keeps every handler
-//! right:
+//! write back to the part that made it. It must not write to a part that has the color's value
+//! already either: a screen reader can step one part while another holds half-typed text. One
+//! function that takes the changed part keeps every handler right:
 //!
 //! ```
 //! use ui_behaviors::color::{Color, Space};
@@ -48,13 +49,14 @@
 //! }
 //!
 //! impl App {
-//!     /// Every part but the one that made the change shows the color.
+//!     /// Every part but the one that made the change shows the color. One that does already is
+//!     /// left alone.
 //!     fn show(&mut self, except: Option<Part>) {
 //!         let hue = self.picker.channel(Channel::Hue).unwrap();
-//!         if except != Some(Part::HueSlider) {
+//!         if except != Some(Part::HueSlider) && self.slider.values() != [hue] {
 //!             self.slider.replace_values([hue]).unwrap();
 //!         }
-//!         if except != Some(Part::HueField) {
+//!         if except != Some(Part::HueField) && self.field.value() != hue {
 //!             self.field.set_value(hue).unwrap();
 //!         }
 //!     }
@@ -327,7 +329,8 @@ impl ColorPicker {
 
     /// The app sets the value, fitted to sRGB, and [`ColorPicker::settle`] doesn't report it. A
     /// value that reads the same as the picker's own in 8 bits a channel changes nothing. So an
-    /// app can pass back the hex it saved, even during a gesture, and the hue stays.
+    /// app can pass back the hex the picker shows now, and a gesture goes on with its hue. An
+    /// older hex replaces the color, so don't pass back one that was saved before the gesture.
     pub fn set_value(&mut self, value: Color) {
         if self.pick(value) {
             self.committed = self.color;
@@ -335,8 +338,11 @@ impl ColorPicker {
     }
 
     /// The picker edits in `space` from now on, on the same color. A gray keeps its hue between
-    /// HSV and HSL only, as [`Color::to`] says.
+    /// HSV and HSL only, as [`Color::to`] says. Setting the space it has already does nothing.
     pub fn set_space(&mut self, space: Space) {
+        if space == self.color.space() {
+            return;
+        }
         self.color = held(self.color, space);
         self.committed = held(self.committed, space);
     }
