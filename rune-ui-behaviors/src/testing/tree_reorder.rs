@@ -102,6 +102,7 @@ pub(super) fn check<S: 'static>(
     c.escape()?;
     c.home_and_end()?;
     c.tab_out()?;
+    c.focus_elsewhere()?;
     c.collapsed()?;
     c.max_depth()?;
     c.past_a_closed_place()?;
@@ -804,6 +805,18 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
         let after = self.p.after_key.clone();
         self.focus_on(&after, true);
         self.key("Tab puts it back and moves on", Key::Tab, heard)
+    }
+
+    fn focus_elsewhere(&mut self) -> Result<(), PatternError> {
+        self.focus_handle("focus the first handle", 0)?;
+        self.pick("Space picks it up", 0, Key::Text(" ".into()))?;
+        self.step("End moves it last", Motion::End)?;
+        let heard = self.model.put_back();
+        let before = self.p.before_key.clone();
+        let step = "focus on another control puts it back and stays there";
+        self.run.focus_at_once(step, &before)?;
+        self.focus_on(&before, true);
+        self.expect(step, heard)
     }
 
     fn collapsed(&mut self) -> Result<(), PatternError> {
