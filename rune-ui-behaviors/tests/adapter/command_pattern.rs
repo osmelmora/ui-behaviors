@@ -1,9 +1,9 @@
 use crate::common;
 
-use common::command::{EMPTY, FIELD_NAME, PALETTE_TITLE, app, runtime};
+use common::command::{App, EMPTY, FIELD_NAME, PALETTE_TITLE, app, runtime};
 use rune_ui_behaviors::testing::{
     CommandPattern, ExpectedCommand, ExpectedPage, ExpectedPalette, FilterCase, Pattern,
-    check_pattern,
+    PatternError, check_pattern,
 };
 use ui_behaviors::command::Config;
 
@@ -43,7 +43,7 @@ fn pattern() -> CommandPattern {
         last_action_key: "last-action".into(),
         commands: vec![
             command("Calendar", suggestions, "calendar"),
-            command("Search Emoji", suggestions, "emoji"),
+            with_shortcut(command("Search Emoji", suggestions, "emoji"), "mod+enter"),
             ExpectedCommand {
                 enabled: false,
                 ..with_shortcut(command("Calculator", suggestions, "calculator"), "mod+g")
@@ -80,9 +80,17 @@ fn pattern() -> CommandPattern {
     }
 }
 
+/// The app whose Search Emoji runs on ⌘Enter, or Ctrl+Enter off Apple platforms.
+fn fixture() -> App {
+    let mut app = app(Config::default());
+    let emoji = app.rows.iter_mut().find(|row| row.key == "emoji");
+    emoji.expect("the command").shortcut = Some("mod+enter");
+    app
+}
+
 #[test]
 fn a_command_list_and_its_palette_meet_vercels_specs_and_the_apg() {
-    let mut rt = runtime(app(Config::default()));
+    let mut rt = runtime(fixture());
     let report = check_pattern(&mut rt, Pattern::Command(Box::new(pattern())));
     let report = report.unwrap_or_else(|error| panic!("{error:#?}"));
     assert!(report.assertions > 1000, "{} assertions", report.assertions);
@@ -90,9 +98,52 @@ fn a_command_list_and_its_palette_meet_vercels_specs_and_the_apg() {
 
 #[test]
 fn a_command_row_that_draws_a_hidden_groups_label_draws_no_heading() {
-    let mut app = app(Config::default());
+    let mut app = fixture();
     app.subtitle = Some(("emoji", "Settings"));
     let mut rt = runtime(app);
     let report = check_pattern(&mut rt, Pattern::Command(Box::new(pattern())));
     report.unwrap_or_else(|error| panic!("{error:#?}"));
+}
+
+#[test]
+fn a_page_that_keeps_a_modified_enter_from_the_field_fails() {
+    // Alone, it is the shortcut of the command that ran last before the check presses it.
+    for alone in [false, true] {
+        let (mut app, mut pattern) = (fixture(), pattern());
+        app.keeps_modified_enter = true;
+        if alone {
+            let enabled = app.rows.iter_mut().filter(|row| row.key != "calculator");
+            for row in enabled.filter(|row| row.key != "emoji") {
+                row.shortcut = None;
+            }
+            let enabled = pattern.commands.iter_mut().filter(|c| c.enabled);
+            for command in enabled.filter(|c| c.name != "Search Emoji") {
+                command.shortcut = None;
+            }
+        }
+        let mut rt = runtime(app);
+        let error = check_pattern(&mut rt, Pattern::Command(Box::new(pattern))).unwrap_err();
+        let failed = "mod+enter runs Search Emoji while the text hides it";
+        assert!(
+            matches!(&error, PatternError::Assertion { step, .. } if step.starts_with(failed)),
+            "alone: {alone}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_row_that_keeps_the_press_from_its_option_fails_after_enter_ran_the_same_command() {
+    let mut app = fixture();
+    app.labels_take_presses = true;
+    let mut rt = runtime(app);
+    let pattern = CommandPattern {
+        shortcuts_run: false,
+        ..pattern()
+    };
+    let error = check_pattern(&mut rt, Pattern::Command(Box::new(pattern))).unwrap_err();
+    let failed = "a press on Search Emoji runs it, and focus stays in the field: the last action";
+    assert!(
+        matches!(&error, PatternError::Assertion { step, .. } if step == failed),
+        "{error:?}"
+    );
 }

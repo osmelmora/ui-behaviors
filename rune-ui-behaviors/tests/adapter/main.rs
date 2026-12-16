@@ -20,6 +20,7 @@ mod calendar_usage;
 mod carousel_pattern;
 mod carousel_rune_facts;
 mod carousel_usage;
+mod color_picker_rune_facts;
 mod combobox_a11y;
 mod combobox_chips_rune_facts;
 mod combobox_multiple_usage;

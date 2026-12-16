@@ -29,6 +29,8 @@ struct App {
     /// Rune's web focus, where an element with a press takes focus unless it says otherwise.
     web: bool,
     clear: ClearSetup,
+    /// The one day that can't be picked.
+    unavailable: Date,
 }
 
 /// How the app words and draws Clear.
@@ -64,7 +66,7 @@ fn picker(s: &App) -> DatePicker<App> {
     let picker = DatePicker::new("due", WINDOW, lens!(App => picker))
         .transition(Transition::none())
         .today(|_| Some(d(2026, 10, 16)))
-        .unavailable(|_, date| date == d(2026, 10, 24))
+        .unavailable(|s: &App, date| date == s.unavailable)
         .day(|_, day| {
             el().size(32.0, 24.0)
                 .child(text(day.date.day().to_string()))
@@ -152,6 +154,7 @@ fn runtime(picker: DatePickerState, day_first: bool, web: bool) -> Runtime<App> 
         day_first,
         web,
         clear: ClearSetup::Default,
+        unavailable: d(2026, 10, 24),
     };
     let mut rt = Runtime::new(app, view, (900.0, 600.0), Env::default());
     rt.poll = Some(|s: &mut App, now, tx| WINDOW.poll(s, now, tx));
@@ -260,6 +263,38 @@ fn text_that_isnt_a_pickable_date_stays_as_typed_and_reads_invalid() {
     assert_eq!(value(&rt, "due/input"), "2026-10-24");
     assert_eq!(picked(&rt), &Value::Single(Some(d(2026, 10, 16))));
     assert!(rt.state.changes.is_empty());
+}
+
+#[test]
+fn a_value_that_cant_be_picked_reads_invalid_in_the_field_that_shows_it() {
+    let rt = single(Some(d(2026, 10, 24)));
+    assert!(invalid(&rt, "due/input"), "an unavailable day");
+
+    let mut rt = single(Some(d(2026, 10, 20)));
+    assert!(!invalid(&rt, "due/input"));
+    rt.update(|s, _| s.unavailable = d(2026, 10, 20));
+    rt.frame(FRAME);
+    assert!(invalid(&rt, "due/input"), "a chosen day the app closes");
+    focus(&mut rt, "due/input");
+    plain(&mut rt, Key::Backspace);
+    typed(&mut rt, "1");
+    plain(&mut rt, Key::Enter);
+    assert!(!invalid(&rt, "due/input"), "a day that can be picked");
+
+    let rt = range(Some((d(2026, 10, 20), d(2026, 10, 24))));
+    assert!(!invalid(&rt, "due/input"));
+    assert!(invalid(&rt, "due/end-input"), "the range's end alone");
+
+    let config = Config {
+        mode: SINGLE,
+        min: Some(d(2026, 10, 10)),
+        ..Config::default()
+    };
+    let value = Value::Single(Some(d(2026, 10, 3)));
+    let calendar = Calendar::new(config, value, Month::new(2026, 10).unwrap()).unwrap();
+    let model = ui_behaviors::DatePicker::new(calendar).unwrap();
+    let rt = runtime(DatePickerState::new(model), false, false);
+    assert!(invalid(&rt, "due/input"), "a day before the earliest one");
 }
 
 #[test]

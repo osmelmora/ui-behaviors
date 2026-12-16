@@ -309,6 +309,43 @@ fn a_range_set_at_the_start() {
     });
 }
 
+const HELD_AND_REFUSED: Setup = Setup {
+    value: &[(2026, 10, 24)],
+    ..SINGLE
+};
+
+#[test]
+fn a_single_date_that_cant_be_picked_set_at_the_start() {
+    passes(HELD_AND_REFUSED);
+}
+
+#[test]
+fn a_range_whose_end_cant_be_picked_set_at_the_start() {
+    passes(Setup {
+        range: true,
+        value: &[(2026, 10, 21), (2026, 10, 24)],
+        ..SINGLE
+    });
+}
+
+#[test]
+fn a_range_from_a_day_that_cant_be_picked_into_the_next_month_set_at_the_start() {
+    passes(Setup {
+        range: true,
+        value: &[(2026, 10, 24), (2026, 11, 5)],
+        ..SINGLE
+    });
+}
+
+#[test]
+fn a_held_date_that_cant_be_picked_and_reads_valid_fails() {
+    fails_at(
+        HELD_AND_REFUSED,
+        NegativeControl::UnavailableForgotten,
+        "start: due/input's role, name, value, description and invalid state",
+    );
+}
+
 #[test]
 fn a_single_date_day_first() {
     passes(Setup {
