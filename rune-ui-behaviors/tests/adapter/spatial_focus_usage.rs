@@ -358,7 +358,7 @@ fn focus_stays_on_a_card_the_app_moves_to_another_column_and_its_arrows_start_th
 }
 
 #[test]
-fn focus_in_a_card_the_app_removes_goes_to_the_next_tab_stop_and_tab_still_finds_the_group() {
+fn focus_in_a_card_the_app_removes_goes_to_the_group_s_new_tab_stop() {
     let mut rt = run(app(NOTES), board);
     focus(&mut rt, "notes/row/Lunch");
     rt.update(|s: &mut App, _| s.notes.retain(|n| n.name != "Lunch"));
