@@ -36,6 +36,9 @@ On the web the side column makes a variant's report when the variant is first sh
 | Navigation | Navigation menu | Site, Vertical |
 | Inputs | Slider | Volume, Price range, Right to left |
 | Inputs | Number input | Quantity, Amount, German amount |
+| Inputs | Date input | Month first, Day first with bounds, Right to left |
+| Inputs | Date and time input | With seconds |
+| Inputs | Time input | 12-hour, 24-hour, Korean, Disabled, Read-only |
 | Inputs | Inline edit | Crew |
 | Inputs | Combobox | Strict, Inline completion |
 | Inputs | Async combobox | Search, Without messages |

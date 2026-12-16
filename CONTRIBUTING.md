@@ -23,6 +23,8 @@ Where it works:
   On other systems `scripts/check.sh` lints and tests the gallery without its window.
 - On Linux, Rune loads the libraries its README lists under "Linux system packages" when it runs:
   `libxkbcommon0` and `libwayland-client0` on Debian and Ubuntu.
+- On Linux arm64 the adapter's tests need the LLD linker, as `.github/workflows/ci.yml` sets it.
+  GNU's fails on them with "relocation truncated to fit".
 
 ## Setup
 
