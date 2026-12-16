@@ -659,15 +659,18 @@ fn a_zoom_between_the_press_and_the_pickup_leaves_the_item_under_the_pointer() {
 }
 
 #[test]
-fn a_zoom_and_a_move_in_one_frame_leave_the_item_under_the_pointer_at_the_next_move() {
+fn a_zoom_and_a_move_in_one_frame_leave_the_item_under_the_pointer() {
     for plane in [Plane::Move, Plane::Resize] {
         let mut rt = run(plane);
         let (x, y) = pick_up(&mut rt);
         rt.wheel_event(WheelEvent::new(0.0, 20.0).mods(CMD).at(x, y));
-        for pointer in [(x + 1.0, y), (x + 2.0, y)] {
-            rt.pointer_move(pointer.0, pointer.1);
-            tick(&mut rt);
-        }
+        rt.pointer_move(x + 1.0, y);
+        tick(&mut rt);
+        // The zoom is about where the pointer was before its last point, drawn at the zoom after.
+        let [off_x, off_y] = off(&rt, (x + 1.0, y));
+        assert!(off_x.abs() < 1.0 && off_y.abs() < 0.1, "{off_x} {off_y}");
+        rt.pointer_move(x + 2.0, y);
+        tick(&mut rt);
         assert_off(&rt, (x + 2.0, y), [0.0, 0.0]);
     }
 }
