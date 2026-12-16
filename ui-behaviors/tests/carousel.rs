@@ -2,7 +2,8 @@ mod common;
 
 use common::*;
 use std::num::NonZeroUsize;
-use ui_behaviors::carousel::{Moved, Reason};
+use std::time::Duration;
+use ui_behaviors::carousel::{Moved, Pause, Reason};
 use ui_behaviors::{Carousel, Edge, Step};
 
 const FIVE: &str = "A, B, C, D, E";
@@ -242,4 +243,152 @@ fn a_disabled_slide_is_a_slide() {
     assert_eq!(carousel.page_count(&slides), 3);
     let _ = carousel.go(&slides, 1, Reason::Next, 0.0);
     assert_eq!(carousel.page(&slides), Some(1));
+}
+
+/// A carousel with one slide to a page that shows each for 5 seconds and came on screen at 0.
+fn rotating(edge: Edge) -> Carousel<&'static str> {
+    let mut carousel = carousel(1, edge).rotating(Duration::from_secs(5));
+    assert_eq!(carousel.next_wake(), None, "it isn't on screen yet");
+    carousel.resume(Pause::Offscreen, 0.0);
+    carousel
+}
+
+#[test]
+fn it_turns_once_per_interval_and_from_the_last_page_to_the_first() {
+    let slides = rows("A, B, C");
+    for edge in [Edge::Clamp, Edge::Wrap] {
+        let mut carousel = rotating(edge);
+        assert_eq!(carousel.interval(), Some(Duration::from_secs(5)));
+        for (due, page, to) in [(5.0, 1, "B"), (10.0, 2, "C"), (15.0, 0, "A")] {
+            assert_eq!(carousel.next_wake(), Some(due));
+            assert_eq!(carousel.tick(&slides, due - 0.1), None, "before {due}");
+            let turned = carousel.tick(&slides, due);
+            assert_eq!(turned, sent(page, to, Reason::Rotation), "at {due}");
+            assert!(carousel.playing());
+        }
+    }
+}
+
+#[test]
+fn a_late_tick_turns_one_page_and_gives_it_its_full_time() {
+    let slides = rows("A, B, C");
+    let mut carousel = rotating(Edge::Clamp);
+    let turned = carousel.tick(&slides, 17.0);
+    assert_eq!(turned, sent(1, "B", Reason::Rotation));
+    assert_eq!(carousel.next_wake(), Some(22.0));
+}
+
+#[test]
+fn a_pause_keeps_the_time_left_and_the_last_reason_to_clear_ends_it() {
+    let slides = rows("A, B, C");
+    let mut carousel = rotating(Edge::Clamp);
+    carousel.pause(Pause::Hover, 2.0);
+    carousel.pause(Pause::Hover, 3.0);
+    carousel.pause(Pause::Hidden, 4.0);
+    carousel.resume(Pause::Hover, 30.0);
+    assert_eq!(carousel.next_wake(), None, "the window is still hidden");
+    assert_eq!(carousel.tick(&slides, 30.0), None);
+    assert!(carousel.playing(), "it only waits");
+    carousel.resume(Pause::Hidden, 40.0);
+    assert_eq!(carousel.next_wake(), Some(43.0));
+    carousel.resume(Pause::Offscreen, 41.0);
+    assert_eq!(carousel.next_wake(), Some(43.0), "nothing held it");
+}
+
+#[test]
+fn a_page_whose_time_was_up_when_the_pause_came_turns_as_it_ends() {
+    let slides = rows("A, B, C");
+    let mut carousel = rotating(Edge::Clamp);
+    carousel.pause(Pause::Hover, 6.0);
+    carousel.resume(Pause::Hover, 20.0);
+    let turned = carousel.tick(&slides, 20.0);
+    assert_eq!(turned, sent(1, "B", Reason::Rotation));
+}
+
+#[test]
+fn the_user_changing_the_page_stops_it_and_the_app_gives_the_page_its_full_time() {
+    let slides = rows("A, B, C");
+    let by_user = [
+        Reason::Previous,
+        Reason::Next,
+        Reason::Indicator,
+        Reason::Keys,
+        Reason::Scroll,
+    ];
+    for reason in by_user {
+        for page in [0, 1] {
+            let mut carousel = rotating(Edge::Clamp);
+            let _ = carousel.go(&slides, page, reason, 2.0);
+            assert!(!carousel.playing(), "{reason:?} to {page}");
+            assert_eq!(carousel.next_wake(), None, "{reason:?} to {page}");
+        }
+    }
+    let mut carousel = rotating(Edge::Clamp);
+    let _ = carousel.go(&slides, 2, Reason::App, 2.0);
+    assert_eq!(carousel.next_wake(), Some(7.0));
+    let _ = carousel.go(&slides, 2, Reason::App, 3.0);
+    assert_eq!(carousel.next_wake(), Some(7.0), "it was there already");
+    let _ = carousel.go(&slides, 9, Reason::Next, 3.0);
+    assert!(carousel.playing(), "there is no page 9");
+}
+
+#[test]
+fn a_scroll_stops_it_when_the_page_changes_and_gives_the_page_its_full_time_when_not() {
+    let slides = rows("A, B, C");
+    let mut carousel = rotating(Edge::Clamp);
+    assert_eq!(carousel.grabbed(&slides, 4.0), None);
+    assert_eq!(carousel.next_wake(), Some(9.0));
+    assert_eq!(carousel.rested(&slides, &"A", 4.5), None);
+    assert_eq!(carousel.next_wake(), Some(9.0));
+    assert_eq!(carousel.rested(&slides, &"B", 5.0), scrolled(1));
+    assert!(!carousel.playing());
+}
+
+#[test]
+fn the_glide_it_asked_for_ends_and_it_goes_on_and_one_the_user_takes_over_stops_it() {
+    let slides = rows("A, B, C");
+    let mut carousel = rotating(Edge::Clamp);
+    let _ = carousel.tick(&slides, 5.0);
+    assert_eq!(carousel.rested(&slides, &"B", 5.5), None);
+    assert_eq!(carousel.next_wake(), Some(10.0));
+    let _ = carousel.tick(&slides, 10.0);
+    assert_eq!(carousel.grabbed(&slides, 10.1), scrolled(1));
+    assert!(!carousel.playing());
+}
+
+#[test]
+fn stopping_it_and_starting_it_again_gives_the_page_its_full_time() {
+    let mut carousel = rotating(Edge::Clamp);
+    carousel.set_playing(true, 2.0);
+    assert_eq!(carousel.next_wake(), Some(5.0), "it played already");
+    carousel.set_playing(false, 2.0);
+    assert!(!carousel.playing());
+    carousel.pause(Pause::Hover, 3.0);
+    carousel.set_playing(true, 4.0);
+    assert!(carousel.playing());
+    assert_eq!(carousel.next_wake(), None, "the pointer came over it");
+    carousel.resume(Pause::Hover, 8.0);
+    assert_eq!(carousel.next_wake(), Some(13.0));
+}
+
+#[test]
+fn with_no_other_page_it_waits_for_one() {
+    for spec in ["", "A"] {
+        let mut carousel = rotating(Edge::Clamp);
+        assert_eq!(carousel.tick(&rows(spec), 5.0), None, "{spec:?}");
+        assert_eq!(carousel.next_wake(), Some(10.0), "{spec:?}");
+        let turned = carousel.tick(&rows("A, B"), 10.0);
+        assert_eq!(turned, sent(1, "B", Reason::Rotation), "{spec:?}");
+    }
+}
+
+#[test]
+fn a_carousel_that_was_not_made_to_rotate_never_does() {
+    let slides = rows("A, B, C");
+    let mut carousel = carousel(1, Edge::Wrap);
+    carousel.resume(Pause::Offscreen, 0.0);
+    carousel.set_playing(true, 0.0);
+    assert!(!carousel.playing());
+    assert_eq!((carousel.interval(), carousel.next_wake()), (None, None));
+    assert_eq!(carousel.tick(&slides, 100.0), None);
 }

@@ -10,6 +10,49 @@
 //! names. It calls [`Carousel::grabbed`] when the user starts to scroll by themselves, and
 //! [`Carousel::rested`] when the renderer says which slide came to rest.
 //!
+//! # Rotation
+//!
+//! A carousel made with [`Carousel::rotating`] also turns by itself. Each page shows for an
+//! interval, and after the last page comes the first, whatever the [`Edge`]. While the pointer is
+//! over it, its window is hidden or it is off screen, the host pauses it with
+//! [`Carousel::pause`], and the page keeps the time it has left. It stops for good when the user
+//! changes the page, until [`Carousel::set_playing`] starts it again. The host also stops it when
+//! keyboard focus comes into the carousel, and starts it stopped for a user who asked for less
+//! motion.
+//!
+//! The host calls [`Carousel::tick`] at [`Carousel::next_wake`], and scrolls to the slide it
+//! names.
+//!
+//! ```
+//! # use std::num::NonZeroUsize;
+//! # use std::time::Duration;
+//! # use ui_behaviors::carousel::{Pause, Reason};
+//! # use ui_behaviors::{Carousel, Edge, Item};
+//! # struct Photo(&'static str);
+//! # impl Item for Photo {
+//! #     type Key = &'static str;
+//! #     fn key(&self) -> &'static str { self.0 }
+//! #     fn label(&self) -> &str { self.0 }
+//! # }
+//! let photos = Vec::from(["Lake", "Peak", "Shore"].map(Photo));
+//! let one = NonZeroUsize::MIN;
+//! let mut carousel = Carousel::new(one, Edge::Clamp).rotating(Duration::from_secs(5));
+//! carousel.resume(Pause::Offscreen, 10.0); // it came on screen
+//! assert_eq!(carousel.next_wake(), Some(15.0));
+//! let turned = carousel.tick(&photos, 15.0).unwrap();
+//! assert_eq!((turned.scroll_to, turned.reason), (Some("Peak"), Reason::Rotation));
+//!
+//! // The pointer rests on it for a minute, and the page keeps its last 3 seconds.
+//! carousel.pause(Pause::Hover, 17.0);
+//! assert_eq!(carousel.next_wake(), None);
+//! carousel.resume(Pause::Hover, 77.0);
+//! assert_eq!(carousel.next_wake(), Some(80.0));
+//!
+//! // A press on Next turns the page and stops the rotation.
+//! let _ = carousel.go(&photos, 2, Reason::Next, 78.0);
+//! assert!(!carousel.playing());
+//! ```
+//!
 //! # Example
 //!
 //! ```
@@ -59,13 +102,20 @@
 //! - Pages count from 0. vercel counts them from 1.
 //! - The app hears of a page change and can't cancel it.
 //! - A page that doesn't exist is refused. vercel takes the nearest one.
-//! - Left out: rotation, mouse dragging, `dragFree` and `skipSnaps`, which let the slides rest
+//! - Rotation pauses for the three reasons of [`Pause`]. vercel also pauses it while a finger or
+//!   a mouse holds the slides. Here [`Carousel::grabbed`] gives the page its full time again.
+//! - A rotating carousel plays from the start unless the host stops it. vercel takes
+//!   `defaultPlaying`.
+//! - The app reads [`Carousel::playing`]. vercel calls it back with the reason rotation stopped,
+//!   and tells a progress bar whether it is paused.
+//! - Left out: mouse dragging, `dragFree` and `skipSnaps`, which let the slides rest
 //!   between pages or pass several in one swipe, `disabled`, and the progress through the slides.
 
 use std::fmt::Debug;
 use std::hash::Hash;
 use std::num::NonZeroUsize;
 use std::ops::Range;
+use std::time::Duration;
 
 use crate::nav::Disabled;
 use crate::{Collection, Cursor, Edge, Step};
@@ -86,6 +136,36 @@ pub enum Reason {
     Scroll,
     /// The app.
     App,
+    /// The carousel turned by itself.
+    Rotation,
+}
+
+impl Reason {
+    fn by_user(self) -> bool {
+        !matches!(self, Reason::App | Reason::Rotation)
+    }
+}
+
+/// Why a rotating carousel waits. Each reason holds until it is cleared, whatever the others do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Pause {
+    /// The pointer is over the carousel.
+    Hover,
+    /// The window is hidden or minimized.
+    Hidden,
+    /// The carousel is scrolled out of view, or isn't drawn.
+    Offscreen,
+}
+
+impl Pause {
+    const fn bit(self) -> u8 {
+        match self {
+            Pause::Hover => 1,
+            Pause::Hidden => 2,
+            Pause::Offscreen => 4,
+        }
+    }
 }
 
 /// The page changed.
@@ -114,6 +194,54 @@ struct Place<K> {
     heading: Option<Cursor<K>>,
 }
 
+/// How long the page still shows.
+#[derive(Clone, Copy, Debug)]
+enum Timer {
+    /// Until something else turns it.
+    Stopped,
+    /// `left` seconds more, once nothing pauses it.
+    Held { left: f64 },
+    /// Until `due`, on the host's clock. Nothing pauses it.
+    Running { due: f64 },
+}
+
+#[derive(Clone, Debug)]
+struct Rotation {
+    interval: Duration,
+    /// The [`Pause::bit`]s that hold now.
+    pauses: u8,
+    timer: Timer,
+}
+
+impl Rotation {
+    fn give(&mut self, left: f64, now: f64) {
+        self.timer = if self.pauses == 0 {
+            Timer::Running { due: now + left }
+        } else {
+            Timer::Held { left }
+        };
+    }
+
+    /// Gives the page its full time, if the carousel plays.
+    fn restart(&mut self, now: f64) {
+        if !matches!(self.timer, Timer::Stopped) {
+            self.give(self.interval.as_secs_f64(), now);
+        }
+    }
+
+    fn hold(&mut self, pauses: u8, now: f64) {
+        if self.pauses == pauses {
+            return;
+        }
+        self.pauses = pauses;
+        match self.timer {
+            Timer::Stopped => {}
+            Timer::Held { left } => self.give(left, now),
+            Timer::Running { due } => self.give((due - now).max(0.0), now),
+        }
+    }
+}
+
 /// A carousel's behavior state: which page its slides are on. It stores keys, never rows: every
 /// method takes the slides as they are now.
 ///
@@ -124,6 +252,8 @@ pub struct Carousel<K> {
     place: Place<K>,
     per_page: NonZeroUsize,
     edge: Edge,
+    /// `None` in a carousel that only its user and the app turn.
+    rotation: Option<Rotation>,
 }
 
 impl<K: Clone + Eq + Hash + Debug> Carousel<K> {
@@ -141,6 +271,22 @@ impl<K: Clone + Eq + Hash + Debug> Carousel<K> {
             },
             per_page,
             edge,
+            rotation: None,
+        }
+    }
+
+    /// The carousel also turns by itself, and shows each page for `interval`. It plays, and waits
+    /// for [`Pause::Offscreen`] to be cleared: call [`Carousel::resume`] when the slides first
+    /// come on screen.
+    pub fn rotating(self, interval: Duration) -> Self {
+        let left = interval.as_secs_f64();
+        Carousel {
+            rotation: Some(Rotation {
+                interval,
+                pauses: Pause::Offscreen.bit(),
+                timer: Timer::Held { left },
+            }),
+            ..self
         }
     }
 
@@ -195,11 +341,80 @@ impl<K: Clone + Eq + Hash + Debug> Carousel<K> {
         (to != page).then_some(to)
     }
 
+    /// How long a rotating carousel shows each page. `None` when it doesn't turn by itself, even
+    /// after [`Carousel::set_playing`].
+    pub fn interval(&self) -> Option<Duration> {
+        self.rotation.as_ref().map(|rotation| rotation.interval)
+    }
+
+    /// Whether the carousel turns by itself: not whether it waits for a [`Pause`], but whether it
+    /// goes on once nothing pauses it. Draw the button that stops and starts it by this.
+    pub fn playing(&self) -> bool {
+        (self.rotation.as_ref()).is_some_and(|rotation| !matches!(rotation.timer, Timer::Stopped))
+    }
+
+    /// Starts or stops the rotation at `now`. Starting it gives the page its full time. Nothing
+    /// changes when it is so already, or when the carousel wasn't made with
+    /// [`Carousel::rotating`].
+    pub fn set_playing(&mut self, playing: bool, now: f64) {
+        if self.playing() == playing {
+            return;
+        }
+        if let Some(rotation) = &mut self.rotation {
+            if playing {
+                rotation.give(rotation.interval.as_secs_f64(), now);
+            } else {
+                rotation.timer = Timer::Stopped;
+            }
+        }
+    }
+
+    /// Holds the page for `reason` from `now` until [`Carousel::resume`] clears it. The page
+    /// keeps the time it has left.
+    pub fn pause(&mut self, reason: Pause, now: f64) {
+        if let Some(rotation) = &mut self.rotation {
+            rotation.hold(rotation.pauses | reason.bit(), now);
+        }
+    }
+
+    /// Clears `reason`. The page's time runs on from `now` once no reason holds it.
+    pub fn resume(&mut self, reason: Pause, now: f64) {
+        if let Some(rotation) = &mut self.rotation {
+            rotation.hold(rotation.pauses & !reason.bit(), now);
+        }
+    }
+
+    /// When the host must call [`Carousel::tick`]. `None` while the carousel doesn't turn by
+    /// itself or something pauses it.
+    pub fn next_wake(&self) -> Option<f64> {
+        match self.rotation.as_ref()?.timer {
+            Timer::Running { due } => Some(due),
+            Timer::Stopped | Timer::Held { .. } => None,
+        }
+    }
+
+    /// Turns to the next page if the page's time is up at `now`, and from the last page to the
+    /// first. One call turns at most one page, however late it comes, and the new page gets its
+    /// full time from `now`. `None` when it isn't time yet, and when there is no other page.
+    pub fn tick<C: Collection<Key = K> + ?Sized>(
+        &mut self,
+        slides: &C,
+        now: f64,
+    ) -> Option<Moved<K>> {
+        if self.next_wake()? > now {
+            return None;
+        }
+        self.restart(now);
+        let next = (self.page(slides)? + 1) % self.page_count(slides);
+        self.go(slides, next, Reason::Rotation, now)
+    }
+
     /// Goes to `page`, for `reason`, at `now` seconds on the renderer's clock. `None` when the
     /// carousel is on that page already or there is no such page.
     ///
-    /// `now` changes nothing yet. It is there for a rotating carousel, which gives each page its
-    /// full time.
+    /// In a rotating carousel the new page gets its full time. For a user's reason, which is any
+    /// but [`Reason::App`] and [`Reason::Rotation`], the rotation stops, also when the carousel
+    /// is on that page already.
     pub fn go<C: Collection<Key = K> + ?Sized>(
         &mut self,
         slides: &C,
@@ -207,10 +422,16 @@ impl<K: Clone + Eq + Hash + Debug> Carousel<K> {
         reason: Reason,
         now: f64,
     ) -> Option<Moved<K>> {
-        let _ = now;
-        if page >= self.page_count(slides) || self.page(slides) == Some(page) {
+        if page >= self.page_count(slides) {
             return None;
         }
+        if reason.by_user() {
+            self.set_playing(false, now);
+        }
+        if self.page(slides) == Some(page) {
+            return None;
+        }
+        self.restart(now);
         let first = Cursor::from_trusted_index(slides, page * self.per_page.get());
         let scroll_to = Some(first.key().clone());
         self.place.heading = Some(first);
@@ -224,42 +445,51 @@ impl<K: Clone + Eq + Hash + Debug> Carousel<K> {
     /// The user scrolls the slides themselves at `now`, with a finger or a wheel. If they were
     /// gliding to a page, they no longer are: the carousel is back on the page they last rested
     /// on, until [`Carousel::rested`] says otherwise. `None` when that changes nothing.
+    ///
+    /// A rotating carousel gives the page its full time again, and stops if the page changed.
     pub fn grabbed<C: Collection<Key = K> + ?Sized>(
         &mut self,
         slides: &C,
         now: f64,
     ) -> Option<Moved<K>> {
-        let _ = now;
+        self.restart(now);
         let before = self.page(slides);
         self.place.heading = None;
-        self.scrolled_from(slides, before)
+        self.scrolled_from(slides, before, now)
+    }
+
+    fn restart(&mut self, now: f64) {
+        if let Some(rotation) = &mut self.rotation {
+            rotation.restart(now);
+        }
     }
 
     /// The renderer says the slides came to rest at `slide` at `now`. `None` when the carousel
     /// was on that page already, as after a glide [`Carousel::go`] asked for, or when no row
-    /// holds `slide`.
+    /// holds `slide`. A rotating carousel stops when the page changed.
     pub fn rested<C: Collection<Key = K> + ?Sized>(
         &mut self,
         slides: &C,
         slide: &K,
         now: f64,
     ) -> Option<Moved<K>> {
-        let _ = now;
         let at = slides.index_of(slide)?;
         let before = self.page(slides);
         self.place = Place {
             rested: Some(Cursor::from_trusted_index(slides, at)),
             heading: None,
         };
-        self.scrolled_from(slides, before)
+        self.scrolled_from(slides, before, now)
     }
 
     fn scrolled_from<C: Collection<Key = K> + ?Sized>(
-        &self,
+        &mut self,
         slides: &C,
         before: Option<usize>,
+        now: f64,
     ) -> Option<Moved<K>> {
         let page = self.page(slides).filter(|&page| before != Some(page))?;
+        self.set_playing(false, now);
         Some(Moved {
             page,
             scroll_to: None,
