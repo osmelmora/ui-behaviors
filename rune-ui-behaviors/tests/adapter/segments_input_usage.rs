@@ -109,16 +109,19 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .unwrap_or_else(|error| label(error.to_string()).key("mount-error"))
 }
 
-fn rig(value: Option<Date>, setup: impl FnOnce(&mut App)) -> Runtime<App> {
-    let twelve = Clock::Twelve {
+fn twelve() -> Clock {
+    Clock::Twelve {
         am: "AM".into(),
         pm: "PM".into(),
-    };
+    }
+}
+
+fn rig(value: Option<Date>, setup: impl FnOnce(&mut App)) -> Runtime<App> {
     let mut app = App {
         overlays: Overlays::new(),
         due: SegmentsInputState::new(Segments::new(Layout::date(FieldOrder::Mdy, "/"), value)),
         at: SegmentsInputState::new(Segments::new(
-            Layout::time(twelve, Precision::Minute),
+            Layout::time(twelve(), Precision::Minute),
             Time::new(14, 30, 0),
         )),
         rtl: false,
@@ -305,6 +308,21 @@ fn a_paste_in_any_segment_fills_them_all_and_junk_changes_nothing() {
 }
 
 #[test]
+fn text_dropped_on_a_segment_changes_nothing_and_typing_goes_on_after_it() {
+    let mut rt = at_segment(christmas(), "due/year");
+    let [x, y, w, h] = rect(&rt, "due/month");
+    for at in [x + 1.0, x + w - 1.0] {
+        rt.drop_text("9", Some((at, y + h / 2.0)));
+        settle(&mut rt);
+        assert_eq!(shown(&rt), ["12", "25", "2026"]);
+        assert!(heard(&mut rt).is_empty());
+    }
+    assert_eq!(focused(&rt), "due/month");
+    type_all(&mut rt, "11");
+    assert_eq!(heard(&mut rt), ["due 2026-11-25"]);
+}
+
+#[test]
 fn assistive_technology_sets_a_segment_as_text_and_as_a_number_and_steps_it() {
     let mut rt = rig(None, |_| {});
     focus(&mut rt, "before");
@@ -381,6 +399,27 @@ fn the_apps_changes_show_in_the_segments_and_call_nothing_back() {
     assert!(heard(&mut rt).is_empty());
     typed(&mut rt, "4");
     assert_eq!(heard(&mut rt), ["due 2026-04-25"]);
+}
+
+#[test]
+fn a_segment_the_layout_shows_again_leaves_focus_where_it_went() {
+    let mut rt = at_segment(None, "at/day-period");
+    let show = |rt: &mut Runtime<App>, clock| {
+        rt.update(|s, _| {
+            at().update(s, |model| {
+                model.set_layout(Layout::time(clock, Precision::Minute))
+            });
+        });
+        settle(rt);
+    };
+    show(&mut rt, Clock::TwentyFour);
+    assert!(!has(&rt, "at/day-period"));
+    focus(&mut rt, "after");
+    show(&mut rt, twelve());
+    assert_eq!(value(&rt, "at/day-period"), "PM");
+    assert_eq!(focused(&rt), "after(ring)");
+    let period = rt.state.at.model().segment(Unit::DayPeriod).unwrap();
+    assert!(!period.focused, "nor does the kit paint it focused");
 }
 
 #[test]
@@ -486,6 +525,26 @@ fn a_read_only_input_takes_focus_and_the_arrows_and_no_change() {
     plain(&mut rt, Key::Right);
     assert_eq!(focused(&rt), "due/day(ring)");
     assert!(states(&node(&rt, "due/day")).contains(&"read-only"));
+}
+
+#[test]
+fn an_input_that_cant_change_offers_assistive_technology_no_change() {
+    let offered = |rt: &Runtime<App>| {
+        let node = node(rt, "due/month");
+        let actions = node["actions"].as_array().cloned().unwrap_or_default();
+        ["increment", "decrement", "set-value", "focus"]
+            .map(|action| actions.iter().any(|offered| offered == action))
+    };
+    let mut rt = rig(christmas(), |_| {});
+    assert_eq!(offered(&rt), [true; 4]);
+    rt.update(|s, _| due(s).update(s, |model| model.set_read_only(true)));
+    rt.frame(FRAME);
+    assert_eq!(offered(&rt), [false, false, false, true], "read-only");
+    let range = serde_json::json!([12.0, 1.0, 12.0, null]);
+    assert_eq!(node(&rt, "due/month")["range"], range);
+    rt.update(|s, _| due(s).update(s, |model| model.set_read_only(false)));
+    rt.frame(FRAME);
+    assert_eq!(offered(&rt), [true; 4]);
 }
 
 #[test]

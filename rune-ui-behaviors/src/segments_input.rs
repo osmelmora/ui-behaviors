@@ -52,9 +52,16 @@ impl<V: Value> SegmentsInputState<V> {
     }
 
     /// Writing an editor forgets its undo steps and ends its composition, so one that already
-    /// shows its segment is left alone.
+    /// shows its segment is left alone. One the layout doesn't show starts over: an editor
+    /// remembers its focus, and Rune would give it back as soon as the layout shows it again.
     fn write_editors(&mut self) {
-        for unit in units(self.model.layout()) {
+        let units = units(self.model.layout());
+        for (at, editor) in self.editors.iter_mut().enumerate() {
+            if !units.iter().any(|&unit| unit as usize == at) {
+                *editor = TextEdit::default();
+            }
+        }
+        for unit in units {
             let shown = self.shown(unit);
             let editor = &mut self.editors[unit as usize];
             if editor.text != shown {
@@ -177,7 +184,7 @@ type Change<S, V> = Rc<dyn Fn(&mut S, Option<V>, &mut Tx)>;
 /// `on_input_selection`, `on_input_key`, `on_input_paste`, `on_focus_change`, `on_step` and
 /// `on_set_value`, and the group's press. Free for the kit are a segment's `on_input_press`,
 /// `on_input_copy`, `on_submit` and `on_key_up`, and the group's `on_focus_within_change` and
-/// `description`, where an app's error text goes.
+/// `description`, where [`Field::control`](crate::Field::control) puts a hint and an error.
 ///
 /// Where this differs from vercel, beyond the model's differences ([`ui_behaviors::segments`]):
 ///
@@ -197,6 +204,12 @@ type Change<S, V> = Rc<dyn Fn(&mut S, Option<V>, &mut Tx)>;
 ///   focus on may be lost there.
 /// - A press or Tab while an input method composes types what it composed. When that fills the
 ///   segment, focus goes to the next one, not where the press or Tab sent it.
+/// - An input method that corrects part of a segment types it afresh: 27 over the 26 of 2026 is
+///   the year 27. The caret leaves the part it selected before it commits.
+/// - Text an assistive technology sets that starts with what the segment shows reads as typed
+///   after it. In a month that shows 12, 12262027 types 262027.
+/// - Text dropped on a segment is ignored, as in vercel, but takes focus there. Text dragged out
+///   of another text field with a move is gone from that field.
 pub struct SegmentsInput<S, V: Value> {
     wiring: Wiring<S, V>,
     name: Option<String>,
@@ -372,13 +385,7 @@ impl<S: 'static, V: Value> SegmentsInput<S, V> {
         };
         let number = segment.number.map_or(f64::NAN, f64::from);
         let (lens, dir) = (wiring.lens, layer.direction());
-        let (edit, paste, step, set) = (
-            wiring.clone(),
-            wiring.clone(),
-            wiring.clone(),
-            wiring.clone(),
-        );
-        let (key, focus) = (wiring.clone(), wiring.clone());
+        let (edit, key, focus) = (wiring.clone(), wiring.clone(), wiring.clone());
         let field = text_input(&state.editors[unit as usize], self.style)
             .single_line()
             .placeholder((words.placeholder)(s, unit), self.placeholder);
@@ -399,21 +406,12 @@ impl<S: 'static, V: Value> SegmentsInput<S, V> {
                 if !editor.is_composing() {
                     editor.set_caret(editor.text.len());
                 }
-            })
-            .on_input_paste(move |s: &mut S, content: &ClipboardContent, tx: &mut Tx| {
-                paste.apply(s, tx, |model, today| model.pasted(content.text(), today));
-                true
-            })
-            .on_step(move |s: &mut S, steps: i32, tx: &mut Tx| {
-                // Only assistive technology steps here. A key the model left, Rune's own step
-                // would take.
-                if !tx.by_keys() {
-                    step.apply(s, tx, |model, today| model.stepped(unit, steps, today));
-                }
-            })
-            .on_set_value(move |s: &mut S, number: f64, tx: &mut Tx| {
-                set.apply(s, tx, |model, _| model.set_number(unit, number));
             });
+        // Rune offers an assistive technology what it finds a handler for.
+        let field = match view.disabled || view.read_only {
+            true => field,
+            false => self.changeable(unit, field),
+        };
         let field = match view.empty {
             true => field.description((words.empty)(s)),
             false => field,
@@ -428,6 +426,30 @@ impl<S: 'static, V: Value> SegmentsInput<S, V> {
                 false => {
                     focus.apply(s, tx, |model, _| model.blurred(unit));
                 }
+            })
+    }
+
+    /// `field` with the handlers that only change the value.
+    fn changeable(&self, unit: Unit, field: El) -> El {
+        let (paste, step, set) = (
+            self.wiring.clone(),
+            self.wiring.clone(),
+            self.wiring.clone(),
+        );
+        field
+            .on_input_paste(move |s: &mut S, content: &ClipboardContent, tx: &mut Tx| {
+                paste.apply(s, tx, |model, today| model.pasted(content.text(), today));
+                true
+            })
+            .on_step(move |s: &mut S, steps: i32, tx: &mut Tx| {
+                // Only assistive technology steps here. A key the model left, Rune's own step
+                // would take.
+                if !tx.by_keys() {
+                    step.apply(s, tx, |model, today| model.stepped(unit, steps, today));
+                }
+            })
+            .on_set_value(move |s: &mut S, number: f64, tx: &mut Tx| {
+                set.apply(s, tx, |model, _| model.set_number(unit, number));
             })
     }
 }
@@ -465,8 +487,13 @@ impl<S: 'static, V: Value> Wiring<S, V> {
         if editor.text == shown {
             return;
         }
+        // Rune selects the text a drop put in, and no other edit leaves a selection.
+        let (start, end) = editor.range();
         let edited = editor.text.clone();
         editor.replace_text(shown.clone());
+        if start != end {
+            return;
+        }
         self.apply(s, tx, |model, _| match edited.strip_prefix(&shown) {
             Some(typed) => model.typed(unit, typed),
             None => model.replaced(unit, &edited),
