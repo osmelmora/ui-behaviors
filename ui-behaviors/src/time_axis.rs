@@ -5,6 +5,9 @@
 //! milliseconds on one clock of the app's, such as the time since a page started to load. It is a
 //! value with no keys, focus or drawing of its own.
 //!
+//! Count from the start of what you show, and not from 1970. An `f64` that large holds no time
+//! shorter than about a quarter of a microsecond, so such a span would have no length.
+//!
 //! # A waterfall
 //!
 //! vercel's Waterfall is a widget. Here an app makes one from a [`Tree`](crate::Tree) of its spans:
@@ -156,15 +159,20 @@ impl TimeRange {
     /// Draw a tick's text after it. Each tick has the space of a step after it before the next tick
     /// or the end of the axis. A range with room for a single round time gives that tick alone,
     /// with the space that is left. With `most` at 1 there can be no round time in the range, and
-    /// so no tick. A range with no length has one tick, at its start.
+    /// so no tick. A range with no length has one tick, at its start. So does one whose steps would
+    /// be too small for an `f64` to tell apart that far from 0.
     pub fn ticks(&self, most: usize) -> Vec<Tick> {
         if most == 0 {
             return Vec::new();
         }
-        let unit = Unit::of(self.start.abs().max(self.end.abs()));
+        let furthest = self.start.abs().max(self.end.abs());
+        let unit = Unit::of(furthest);
         let least = (self.end - self.start) / unit.milliseconds / (most as f64 + 1.0);
+        // Steps closer than two `f64`s could round to one time, and the search for the first tick
+        // below would never move.
+        let distinct = 2.0 * f64::EPSILON * furthest / unit.milliseconds;
         // Zero for a range with no length, which has no step.
-        if !least.is_normal() {
+        if !least.is_normal() || least < distinct {
             return vec![Tick {
                 at: self.start,
                 fraction: 0.0,
@@ -184,9 +192,10 @@ impl TimeRange {
         let at = |step: f64| time(step, unit.milliseconds);
         // A sum of times can miss a round one by its last digit: 0.1 + 0.2 starts just past 0.3.
         let noise = at(1.0) * 1e-9;
-        let (start, end) = (self.start - noise, self.end + noise);
+        let start = (self.start - noise).max(f64::MIN);
+        let end = (self.end + noise).min(f64::MAX);
         let first = (self.start / at(1.0)).floor();
-        let mut ticks: Vec<Tick> = (0u64..)
+        (0u64..)
             .map(|i| first + i as f64)
             .skip_while(|&step| at(step) < start)
             .take(most)
@@ -197,10 +206,7 @@ impl TimeRange {
                 fraction: self.fraction(at(step)),
                 text: unit.text(time(step, 1.0), decimals as usize),
             })
-            .collect();
-        // So far from 0 that an `f64` can't tell two steps apart, they can be one time or one text.
-        ticks.dedup_by(|next, tick| next.at == tick.at || next.text == tick.text);
-        ticks
+            .collect()
     }
 }
 

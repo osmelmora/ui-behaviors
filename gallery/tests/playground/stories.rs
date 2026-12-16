@@ -456,7 +456,6 @@ fn a_waterfall_s_bars_line_up_with_its_axis_and_a_selected_row_shows_its_times()
             ("index.html", 0.0, 180.0),
             ("app.css", 190.0, 96.0),
             ("app.js", 192.0, 410.0),
-            ("favicon.ico", 1000.0, 40.0),
         ] {
             let (offset, width) = place(&format!("bar/{file}"));
             let near = |a: f32, b: f32| (a - b).abs() <= 1.0;
@@ -465,6 +464,11 @@ fn a_waterfall_s_bars_line_up_with_its_axis_and_a_selected_row_shows_its_times()
                 "{variant}: {file} is {width} wide at {offset}"
             );
         }
+        // It takes 1 ms at the very end, a third of a point. It is wide enough to see, and it
+        // stays on the axis.
+        let (offset, width) = place("bar/favicon.ico");
+        assert_eq!(width, 2.0, "{variant}");
+        assert!((offset - 358.0).abs() <= 0.1, "{variant}: {offset}");
         for (text, at) in [("0 sec", 0.0), ("0.4 sec", 400.0), ("0.8 sec", 800.0)] {
             let (offset, _) = place(&format!("tick/{text}"));
             assert!(

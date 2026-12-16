@@ -47,7 +47,7 @@ const REQUESTS: &[Request] = &[
     request("widget.css", 410.0, 80.0, &["inter.woff2"]),
     request("inter.woff2", 500.0, 220.0, &[]),
     request("widget.js", 412.0, 300.0, &[]),
-    request("favicon.ico", 1000.0, 40.0, &[]),
+    request("favicon.ico", 1039.0, 1.0, &[]),
 ];
 const OPEN: [File; 2] = ["index.html", "app.js"];
 /// When the page was ready, which a line marks across every row.
@@ -58,6 +58,8 @@ const ROW: f32 = 24.0;
 const PADDING: f32 = 4.0;
 const NAMES: f32 = 170.0;
 const TRACK: f32 = 360.0;
+/// Wide enough to see, however short the request.
+const SHORTEST_BAR: f32 = 2.0;
 const MOST_TICKS: usize = 5;
 
 fn find(file: File) -> &'static Request {
@@ -168,11 +170,12 @@ fn row_look(p: Pal, range: TimeRange, rtl: bool, r: &TreeRowView<'_, File>) -> E
     let bar = match find(r.key).time {
         Some((start, duration)) => {
             let (offset, length) = range.place(start, duration);
+            // So that the shortest bar at the very end stays on the axis.
+            let offset = (offset as f32).min(1.0 - SHORTEST_BAR / TRACK);
             el().key(format!("bar/{}", r.key))
-                .absolute_frac(offset as f32, 0.25)
+                .absolute_frac(offset, 0.25)
                 .w_frac(length as f32)
-                // Wide enough to see, however short the request.
-                .min_w(2.0)
+                .min_w(SHORTEST_BAR)
                 .h_frac(0.5)
                 .radius(3.0)
                 .fill(p.accent)
@@ -336,7 +339,7 @@ fn heard() -> Vec<ExpectedTreeItem> {
     vec![
         Item::branch("index.html, starts at 0 ms, lasts 180 ms", true, index),
         Item::branch("widget.html, starts at 240 ms, lasts 160 ms", false, widget),
-        Item::leaf("favicon.ico, starts at 1 sec, lasts 40 ms"),
+        Item::leaf("favicon.ico, starts at 1.04 sec, lasts 1 ms"),
     ]
 }
 

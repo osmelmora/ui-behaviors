@@ -184,14 +184,24 @@ fn ticks_a_step_apart_read_differently_however_late_the_range() {
 }
 
 #[test]
-fn a_range_too_late_for_an_f64_to_tell_its_steps_apart_repeats_no_tick() {
-    // The next `f64` after this one is 0.125 later, and a step is 0.12.
-    let start = 1e15;
-    let ticks = range(start, start + 0.5).ticks(6);
-    assert!(!ticks.is_empty());
-    for pair in ticks.windows(2) {
-        assert!(pair[0].at < pair[1].at, "{ticks:?}");
-        assert_ne!(pair[0].text, pair[1].text);
+fn a_range_too_late_for_an_f64_to_tell_its_steps_apart_has_one_tick() {
+    // The next `f64` after this one is 0.125 later, and a step would be 0.12.
+    assert_eq!(times(1e15, 1e15 + 0.5, 6), [1e15]);
+    assert_eq!(times(1.0, 1f64.next_up(), 6), [1.0]);
+    // However many ticks an app allows, this ends.
+    assert_eq!(times(-10.0, (-10f64).next_up(), usize::MAX), [-10.0]);
+    assert_eq!(times(0.0, 1000.0, usize::MAX), [0.0]);
+}
+
+#[test]
+fn ticks_stay_in_the_longest_range_there_is() {
+    for (start, end) in [(0.0, f64::MAX), (f64::MIN, 0.0)] {
+        let times = times(start, end, 4);
+        assert!(times.len() > 1, "{times:?}");
+        assert!(
+            times.iter().all(|&at| start <= at && at <= end),
+            "{times:?}"
+        );
     }
 }
 
