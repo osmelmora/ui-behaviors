@@ -329,7 +329,7 @@ where
 
 /// Rune's focus doesn't scroll, and a browser's `focus()`, which the source calls, scrolls the
 /// item into view.
-fn focus_and_reveal(tx: &mut Tx, item: String, visible: bool) {
+pub(crate) fn focus_and_reveal(tx: &mut Tx, item: String, visible: bool) {
     tx.focus(item.clone(), visible);
     tx.scroll_into_view(item);
 }

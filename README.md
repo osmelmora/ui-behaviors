@@ -40,6 +40,7 @@ browser with WebGPU.
 | `Toaster` | Short messages that stack in a corner, are read to a screen reader, and close on their own. |
 | `Tabs` | A strip of tabs and the selected tab's panel, with automatic or manual activation. |
 | `Toolbar` | A group of controls with one Tab stop, and arrows that move focus between them. |
+| `SpatialFocus` | Controls placed anywhere, such as cards on a board or tiles on a dashboard, with one Tab stop, where an arrow goes to the nearest one on screen in its direction. |
 | `Slider` | A track with one or more thumbs. |
 | `Splitter` | Panels in a row or a column, resized by a handle between each two, which can collapse a panel and restore it. |
 | `RadioGroup` | Radios of which one at most is checked, behind one Tab stop, drawn as radios or as a segmented control. |
