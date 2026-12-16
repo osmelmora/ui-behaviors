@@ -52,10 +52,9 @@ type MessageWords<S> = Rc<dyn Fn(&S, f64) -> String>;
 /// This crate's pointer widgets work on the plane at any zoom:
 ///
 /// - [`Move`](crate::Move) and [`Resize`](crate::Resize) take the zoom:
-///   `.scale(|s| s.view.zoom())`. A wheel that pans during their drag leaves the item behind, and
-///   the pointer's next move brings it back under the pointer. A zoom during it doesn't end as
-///   well: the next move takes the item away from the pointer, the further the press was from the
-///   canvas's origin the more, and a release drops it there. Escape puts it back.
+///   `.scale(|s| s.view.zoom())`. Put them at the plane's top left corner, so a zoom during their
+///   drag leaves the item under the pointer. A wheel that pans during it leaves the item behind
+///   until the pointer's next move.
 /// - A drag held at the pane's edge pans nothing, since the pane isn't a scroll area. A scroll area
 ///   around the pane still [scrolls while dragging](crate#scrolling-while-dragging), with the item
 ///   under the pointer.
