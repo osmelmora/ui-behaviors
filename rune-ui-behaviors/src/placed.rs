@@ -133,7 +133,7 @@ impl<'a> Placed<'a> {
 }
 
 /// Rune joins an element's path to its parent's with `/`, and escapes a `/` in a key.
-fn holds(outer: &str, inner: &str) -> bool {
+pub(crate) fn holds(outer: &str, inner: &str) -> bool {
     inner
         .strip_prefix(outer)
         .is_some_and(|rest| rest.starts_with('/'))

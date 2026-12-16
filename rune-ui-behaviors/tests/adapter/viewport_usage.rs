@@ -7,8 +7,8 @@ use crate::common;
 use common::drive::{FRAME, center, focus, focused, key, plain, rect, states};
 use rune::accesskit::Action;
 use rune::{
-    Cx, El, Env, Key, KeyEvent, MagnifyEvent, Mods, PointerButton, Runtime, ScrollSpec, TouchPhase,
-    Tx, WheelEvent, col, el,
+    Cx, Direction, El, Env, Key, KeyEvent, MagnifyEvent, Mods, PointerButton, Runtime, ScrollSpec,
+    TouchPhase, Tx, WheelEvent, col, el,
 };
 use rune_ui_behaviors::{
     Area, AreaState, Lasso, LassoState, Move, Resize, ResizeState, Spans, Viewport, lens,
@@ -118,6 +118,7 @@ struct App {
     padding: Option<Padding>,
     own_words: bool,
     in_a_page: bool,
+    right_to_left: bool,
     cards: Vec<Card>,
     presses: Vec<&'static str>,
     keys_past: Vec<Key>,
@@ -156,6 +157,7 @@ fn card(s: &App, card: &Card) -> El {
         .size(w as f32, h as f32);
     let el = match name {
         "Plain" => el.focusable(false),
+        "Middle" => el.on_middle_press(move |s: &mut App| s.presses.push(name)),
         _ => el.on_press(move |s: &mut App| s.presses.push(name)),
     };
     let el = match name {
@@ -166,9 +168,17 @@ fn card(s: &App, card: &Card) -> El {
         "List" => {
             let row = el_button("row", 0.0, 400.0).key("row");
             let rows = col().size(60.0, 420.0).child(row);
-            el.focusable(false).child(rows).scroll(ScrollSpec {
-                stick_bottom: false,
-            })
+            el.focusable(false)
+                .child(rows)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .on_wheel(|_: &mut App, ev: WheelEvent, tx: &mut Tx| {
+                    if !(ev.mods.cmd || ev.mods.ctrl) {
+                        tx.forward_wheel_to("List");
+                    }
+                    false
+                })
         }
         _ => el,
     };
@@ -303,7 +313,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         })
         .child(page)
         .child(el().size(10.0, 2000.0));
-    col().child(scrolls)
+    match s.right_to_left {
+        true => col().dir(Direction::Rtl).child(scrolls),
+        false => col().child(scrolls),
+    }
 }
 
 const CARDS: [Card; 4] = [
@@ -355,6 +368,7 @@ fn app(plane: Plane) -> App {
         padding: None,
         own_words: false,
         in_a_page: false,
+        right_to_left: false,
         cards: CARDS.to_vec(),
         presses: Vec::new(),
         keys_past: Vec::new(),
@@ -690,6 +704,17 @@ fn the_middle_button_pans_over_a_card_and_presses_nothing() {
 }
 
 #[test]
+fn a_middle_drag_on_a_card_with_a_middle_press_is_the_card_s() {
+    let mut rt = run(Plane::Cards);
+    rt.update(|s, _| s.cards[0].name = "Middle");
+    tick(&mut rt);
+    let from = center(&rt, "Middle");
+    drag_with(&mut rt, PointerButton::Middle, from, (10.0, 0.0));
+    assert_eq!(rt.state.presses, ["Middle"]);
+    assert_eq!(origin(&rt), (100.0, 50.0));
+}
+
+#[test]
 fn a_wheel_during_a_pan_adds_to_it_and_escape_keeps_where_it_got() {
     let mut rt = run(Plane::Cards);
     let from = at(&rt, 10.0, 200.0);
@@ -743,6 +768,31 @@ fn a_pinch_zooms_at_its_center_and_says_nothing() {
     tick(&mut rt);
     assert_eq!(rt.state.view.zoom(), Limits::default().min);
     assert!(silent(&rt));
+}
+
+#[test]
+fn a_pinch_keeps_its_point_in_a_right_to_left_page_that_is_scrolled() {
+    let mut app = app(Plane::Cards);
+    (app.in_a_page, app.right_to_left) = (true, true);
+    let mut rt = run_app(app);
+    rt.update(|_, tx| tx.scroll_to_instant("page", 0.0, 440.0));
+    tick(&mut rt);
+    let [left, top, _, _] = rect(&rt, "canvas");
+    assert!(top < 0.0, "the page scrolled: {top}");
+    let (x, y) = (left + 150.0, top + 120.0);
+    let under = |rt: &Runtime<App>| rt.state.view.to_canvas(Point::new(150.0, 120.0));
+    let (before, [card_x, card_y, _, _]) = (under(&rt), rect(&rt, "Near"));
+    for _ in 0..10 {
+        rt.magnify_event(MagnifyEvent::new(0.02).at(x, y));
+        rt.frame(FRAME);
+    }
+    let after = under(&rt);
+    assert!(after.distance(before) < 1e-3, "{before:?} to {after:?}");
+    let grown = rt.state.view.zoom() as f32 / 2.0;
+    assert!(grown > 1.2);
+    let [now_x, now_y, _, _] = rect(&rt, "Near");
+    assert!((now_x - (x + (card_x - x) * grown)).abs() < 0.05, "{now_x}");
+    assert!((now_y - (y + (card_y - y) * grown)).abs() < 0.05, "{now_y}");
 }
 
 #[test]
@@ -921,6 +971,62 @@ fn a_card_moved_and_focused_in_one_commit_comes_into_view_where_it_went() {
     });
     tick(&mut rt);
     assert_in_pane(&rt, "Near", [276.0, 216.0, 100.0, 60.0]);
+}
+
+#[test]
+fn a_wheel_in_the_frame_after_a_focus_pans_from_where_the_reveal_left_the_canvas() {
+    let mut rt = run(Plane::Cards);
+    rt.update(|_, tx| tx.focus("Far", true));
+    rt.frame(FRAME);
+    let left = origin(&rt);
+    let over = at(&rt, 20.0, 20.0);
+    wheel(&mut rt, over, (80.0, 0.0), Mods::default());
+    assert_eq!(origin(&rt), (left.0 - 40.0, left.1));
+}
+
+#[test]
+fn a_card_that_lost_focus_before_its_first_frame_leaves_the_canvas_where_it_is() {
+    let mut rt = run(Plane::Cards);
+    rt.update(|s, tx| {
+        s.cards.push(Card {
+            name: "New",
+            rect: Rect::new(1500.0, 1200.0, 50.0, 30.0),
+        });
+        tx.focus("New", true);
+    });
+    rt.frame(FRAME);
+    assert_eq!(focused(&rt), "New(ring)");
+    rt.accessibility_action("Near", Action::Focus, None);
+    tick(&mut rt);
+    assert_eq!(focused(&rt), "Near(ring)");
+    assert_eq!(origin(&rt), (100.0, 50.0));
+}
+
+#[test]
+fn a_list_on_the_canvas_that_forwards_its_wheel_scrolls_and_with_command_the_canvas_zooms() {
+    let mut rt = run(Plane::Cards);
+    rt.update(|s, _| {
+        s.cards.push(Card {
+            name: "List",
+            rect: Rect::new(120.0, 130.0, 60.0, 60.0),
+        });
+    });
+    tick(&mut rt);
+    let row = |rt: &Runtime<App>| rect(rt, "row")[1] - rect(rt, "List")[1];
+    let (view, top, over) = (rt.state.view, row(&rt), center(&rt, "List"));
+    rt.pointer_move(over.0, over.1);
+    rt.wheel_event(WheelEvent::new(0.0, -40.0).precise(true).at(over.0, over.1));
+    tick(&mut rt);
+    let scrolled = row(&rt);
+    assert!(scrolled < top - 1.0, "{scrolled} from {top}");
+    assert_eq!(rt.state.view, view);
+    wheel(&mut rt, over, (0.0, 20.0), CMD);
+    assert!((rt.state.view.zoom() - 2.0 * 0.2_f64.exp()).abs() < 1e-9);
+    let drawn = row(&rt) / rt.state.view.zoom() as f32;
+    assert!(
+        (drawn - scrolled / 2.0).abs() < 0.02,
+        "the list kept its place"
+    );
 }
 
 #[test]

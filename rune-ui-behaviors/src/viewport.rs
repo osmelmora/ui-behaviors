@@ -10,6 +10,7 @@ use ui_behaviors::{Point, Rect, Viewport as Model};
 use crate::js;
 use crate::keys::{self, Keys};
 use crate::lens::Lens;
+use crate::placed::holds;
 
 type MessageWords<S> = Rc<dyn Fn(&S, f64) -> String>;
 
@@ -25,11 +26,15 @@ type MessageWords<S> = Rc<dyn Fn(&S, f64) -> String>;
 /// | Input | What it does |
 /// | --- | --- |
 /// | A drag on the pane or on what takes no press of its own | Pans |
-/// | A drag with the middle button, over anything on the plane | Pans, and presses nothing |
+/// | A drag with the middle button, over what doesn't handle it | Pans, and presses nothing |
 /// | A wheel or a trackpad scroll, and two fingers | Pans |
 /// | ⌘ or Control with the wheel, and a pinch | Zooms at the pointer |
 /// | `+` or `=`, `-` or `_`, `0` | Zooms in, out and to 100% about the pane's center |
 /// | Keyboard focus reaching a [`Viewport::item`] | Pans the least that shows it |
+///
+/// The middle button goes first to what handles it on the plane: a link, a control with a middle
+/// press, and on Linux a text field, which pastes. A wheel's step and a trackpad's pinch are
+/// Rune's on each platform, not vercel's 16 points a line.
 ///
 /// A reader hears the new zoom, "Zoom 150%", politely, when a key or [`Viewport::zoom_by`]
 /// changed it. [`Viewport::message`] replaces the words. A wheel and a pinch say nothing.
@@ -54,7 +59,22 @@ type MessageWords<S> = Rc<dyn Fn(&S, f64) -> String>;
 /// - To show an item the keyboard focuses, return `viewport.item(key, look)` from the widget's
 ///   look, with the key the widget gives the item, such as `board/row/` and its key's text.
 ///
-/// Draw the pane itself unscaled. Every pan rebuilds the view, as any change of state does.
+/// The pane takes every wheel over it, as vercel's does. Give a scroll area on the plane an
+/// `on_wheel` that forwards the wheel to its own key, and leaves it to the pane with ⌘ or Control:
+///
+/// ```ignore
+/// .on_wheel(|_: &mut App, ev: WheelEvent, tx: &mut Tx| {
+///     if !(ev.mods.cmd || ev.mods.ctrl) {
+///         tx.forward_wheel_to("list");
+///     }
+///     false
+/// })
+/// ```
+///
+/// Draw the pane itself unscaled, and give an item no scale of its own: the reveal measures it
+/// unscaled. Rune draws with `f32`, so a canvas millions of points from its origin loses
+/// precision. An app that large moves its origin. Every pan rebuilds the view, as any change of
+/// state does.
 ///
 /// # Slots
 ///
@@ -172,7 +192,7 @@ impl<S: 'static> Viewport<S> {
         el.key(key)
             .chain_on_focus_within_change(move |_: &mut S, focused, tx: &mut Tx| {
                 if focused && tx.focus_visible() {
-                    wiring.reveal(item.clone(), padding, true, tx);
+                    wiring.reveal(item.clone(), padding, None, tx);
                 }
             })
     }
@@ -260,35 +280,45 @@ impl<S: 'static> Wiring<S> {
         });
     }
 
-    /// A read gives the last frame's places. So with `again` this looks once more in the next
-    /// frame, for an item the focus's own commit mounted or moved, and for focus that Rune scrolls
-    /// to inside the item.
-    fn reveal(&self, item: String, padding: Padding, again: bool, tx: &mut Tx) {
+    /// A read gives the last frame's places. So the first look, without `left`, asks for one more
+    /// in the next frame, for an item the focus's own commit mounted or moved, and for focus that
+    /// Rune scrolls to inside the item. That one gives way to whatever changed the viewport since
+    /// the first left it.
+    fn reveal(&self, item: String, padding: Padding, left: Option<Model>, tx: &mut Tx) {
         let wiring = self.clone();
         tx.read_elements(move |s: &mut S, elements: &[ElementInfo], tx: &mut Tx| {
-            if again {
-                wiring.reveal(item.clone(), padding, false, tx);
-            }
-            let keyed =
-                |key: &str| (elements.iter()).find(|e| !e.exiting && e.key.as_deref() == Some(key));
-            let plane = wiring.keys.part(PLANE);
-            let found = (keyed(wiring.keys.owner()), keyed(&plane), keyed(&item));
-            let (Some(pane), Some(plane), Some(shown)) = found else {
-                return;
-            };
-            let [_, _, w, h] = pane.target;
-            let pane = Rect::from_xywh_f32([0.0, 0.0, w, h]);
             let (_, view) = (wiring.lens.split)(s);
-            let shown = on_canvas(shown, plane);
-            view.reveal(shown, pane, padding);
-            // Focus outside the item is in a scroll area there, which Rune scrolls next.
-            let focused = elements.iter().find(|e| e.focused);
-            if let Some(focused) = focused.map(|e| on_canvas(e, plane))
-                && focused.intersects(shown)
-            {
-                view.reveal(focused, pane, padding);
+            if left.is_some_and(|left| left != *view) {
+                return;
+            }
+            wiring.show(view, elements, &item, padding);
+            if left.is_none() {
+                wiring.reveal(item, padding, Some(*view), tx);
             }
         });
+    }
+
+    /// Brings the item into view, and then what has focus in it. Without focus in it, nothing.
+    fn show(&self, view: &mut Model, elements: &[ElementInfo], item: &str, padding: Padding) {
+        let keyed =
+            |key: &str| (elements.iter()).find(|e| !e.exiting && e.key.as_deref() == Some(key));
+        let plane = self.keys.part(PLANE);
+        let found = (keyed(self.keys.owner()), keyed(&plane), keyed(item));
+        let (Some(pane), Some(plane), Some(item)) = found else {
+            return;
+        };
+        let within = |e: &&ElementInfo| e.path == item.path || holds(&item.path, &e.path);
+        let Some(focused) = elements.iter().filter(within).find(|e| e.focused) else {
+            return;
+        };
+        let [_, _, w, h] = pane.target;
+        let pane = Rect::from_xywh_f32([0.0, 0.0, w, h]);
+        let (shown, focused) = (on_canvas(item, plane), on_canvas(focused, plane));
+        view.reveal(shown, pane, padding);
+        // Focus outside the item's box is in a scroll area there, which Rune scrolls next.
+        if focused.intersects(shown) {
+            view.reveal(focused, pane, padding);
+        }
     }
 }
 
