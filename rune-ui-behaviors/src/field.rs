@@ -187,6 +187,7 @@ fn announce_inside_a_group<S: 'static>(
 /// | [`DatePicker`](crate::DatePicker) | `parts.input`, and in a range `parts.end_input` from a field of its own or the same one |
 /// | [`Combobox`](crate::Combobox) | `parts.field`, inside the `layout` closure |
 /// | [`Select`](crate::Select), [`RadioGroup`](crate::RadioGroup) | What `view` returns |
+/// | [`SegmentsInput`](crate::SegmentsInput), as [`DateInput`](crate::DateInput) | What `view` returns, which is the group: focus goes to its first segment |
 /// | [`OtpInput`](crate::OtpInput) | The input that [`OtpInput::field`](crate::OtpInput::field) hands over |
 ///
 /// Don't call it from the `.field(..)` of the other three text widgets: they set their own
