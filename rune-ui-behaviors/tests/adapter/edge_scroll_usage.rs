@@ -7,8 +7,8 @@ use std::borrow::Cow;
 
 use common::drive::{FRAME, center, rect};
 use rune::{
-    Cx, Direction, DragAutoScroll, El, Env, Key, KeyEvent, Mods, Runtime, ScrollSpec, Tx, col, el,
-    row,
+    Cx, Direction, DragAutoScroll, El, Env, Key, KeyEvent, Mods, Runtime, ScrollSpec, TouchPhase,
+    Tx, col, el, row,
 };
 use rune_ui_behaviors::{
     Area, AreaState, Lasso, LassoState, Move, Reorder, ReorderState, Resize, ResizeState, Spans,
@@ -179,6 +179,8 @@ pub(crate) struct App {
     resize: ResizeState<usize>,
     spans: ui_behaviors::Spans<usize, &'static str>,
     drops: usize,
+    /// The board lays out right to left, this much wider than the area.
+    rtl_wider: Option<f32>,
 }
 
 fn things(inset: f64) -> Vec<Thing> {
@@ -308,7 +310,7 @@ fn widget(s: &App, cx: &mut Cx<App>) -> El {
             .view(s, cx, "Things")
             .size(WIDTH, CONTENT),
         Widget::Resize => Resize::new("w", lens!(App => things, resize))
-            .handles(&[Handle::South])
+            .handles(&[Handle::East, Handle::South])
             .on_resize(|s: &mut App, key, rect, _, _: &mut Tx| {
                 s.drops += 1;
                 s.things[key].at = rect;
@@ -333,7 +335,10 @@ fn widget(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
-    let widget = widget(s, cx);
+    let widget = match s.rtl_wider {
+        Some(wider) => (widget(s, cx).dir(Direction::Rtl)).size(WIDTH + wider, CONTENT),
+        None => widget(s, cx),
+    };
     let area = match s.scroller {
         Scroller::Around => scrolls(s, col().key("area").child(widget)),
         Scroller::AroundZoomed => {
@@ -379,6 +384,7 @@ pub(crate) fn run(widget: Widget, scroller: Scroller, edges: Edges) -> Runtime<A
             ..spans::Options::default()
         }),
         drops: 0,
+        rtl_wider: None,
     };
     let mut rt = Runtime::new(app, view, (WIDTH, 400.0), Env::default());
     frames(&mut rt, 3);
@@ -464,11 +470,13 @@ fn landed(rt: &Runtime<App>) -> f32 {
     }
 }
 
+fn key(rt: &mut Runtime<App>, key: Key) {
+    let mods = Mods::default();
+    rt.key(KeyEvent { key, mods });
+}
+
 fn escape(rt: &mut Runtime<App>) {
-    rt.key(KeyEvent {
-        key: Key::Escape,
-        mods: Mods::default(),
-    });
+    key(rt, Key::Escape);
 }
 
 #[test]
@@ -661,4 +669,51 @@ fn a_drag_picked_up_near_the_edge_scrolls_from_the_pointers_next_move() {
     rt.pointer_move(x, y + 5.0);
     frames(&mut rt, 10);
     assert!(scrolled(&rt) > 20.0, "scrolled {}", scrolled(&rt));
+}
+
+#[test]
+fn a_touch_held_near_the_edge_scrolls_and_drops_there() {
+    let mut rt = run(Widget::Reorder, Scroller::Around, Edges::WhileDragging);
+    let (x, y) = center(&rt, "w/handle/1");
+    rt.touch(1, TouchPhase::Started, x, y, 0.01);
+    frames(&mut rt, 2);
+    for (y, at) in [(MIDDLE, 0.04), (NEAR_BOTTOM, 0.07)] {
+        rt.touch(1, TouchPhase::Moved, x, y, at);
+        frames(&mut rt, 2);
+    }
+    frames(&mut rt, 20);
+    assert!(scrolled(&rt) > 100.0, "scrolled {}", scrolled(&rt));
+    rt.touch(1, TouchPhase::Ended, x, NEAR_BOTTOM, 0.45);
+    frames(&mut rt, 3);
+    assert_eq!(rt.state.drops, 1);
+    assert!((landed(&rt) - NEAR_BOTTOM).abs() <= ROW);
+}
+
+#[test]
+fn a_right_to_left_board_that_widens_keeps_the_drag_under_the_pointer() {
+    for (widget, grip) in [(Widget::Move, "w/row/1"), (Widget::Resize, "w/row/1/e")] {
+        let mut rt = run(widget, Scroller::Around, Edges::Never);
+        let widen = |rt: &mut Runtime<App>, by: f32| {
+            rt.update(|s, tx| {
+                s.rtl_wider = Some(by);
+                tx.instant();
+            });
+            frames(rt, 3);
+        };
+        widen(&mut rt, 0.0);
+        let (x, y) = center(&rt, grip);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        frames(&mut rt, 2);
+        rt.pointer_move(x + 12.0, y);
+        frames(&mut rt, 3);
+        widen(&mut rt, 40.0);
+        assert_eq!(rect(&rt, "w")[..3], [0.0, TOP, WIDTH + 40.0], "{widget:?}");
+        rt.pointer_move(x + 20.0, y);
+        frames(&mut rt, 3);
+        assert_eq!(center(&rt, grip), (x + 20.0, y), "{widget:?}");
+        rt.pointer_up(x + 20.0, y);
+        frames(&mut rt, 3);
+        assert_eq!(center(&rt, grip), (x + 20.0, y), "{widget:?}, dropped");
+    }
 }

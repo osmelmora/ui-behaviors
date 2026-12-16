@@ -58,10 +58,12 @@ pub(crate) fn at_places<'k, K: Eq + Hash>(
 
 /// An empty, inert child that marks the top left corner of what an adapter's element holds. Every
 /// scroll that moves the content moves it too, the scroll of the adapter's own element included,
-/// which that element's rect leaves out.
+/// which that element's rect leaves out. It is there right to left too, as what the adapters
+/// place from that corner is.
 pub(crate) fn origin(keys: Keys) -> El {
     el().key(origin_key(keys))
         .absolute(0.0, 0.0)
+        .unmirrored()
         .inert()
         .a11y_hidden()
 }
