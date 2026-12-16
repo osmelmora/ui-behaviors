@@ -7,8 +7,8 @@ use crate::common;
 use common::drive::{FRAME, center, focus, focused, key, plain, rect, states};
 use rune::accesskit::Action;
 use rune::{
-    Cx, Direction, El, Env, Key, KeyEvent, MagnifyEvent, Mods, PointerButton, Runtime, ScrollSpec,
-    TouchPhase, Tx, WheelEvent, col, el,
+    Cx, Direction, DragAutoScroll, El, Env, Key, KeyEvent, MagnifyEvent, Mods, PointerButton,
+    Runtime, ScrollSpec, TouchPhase, Tx, WheelEvent, col, el,
 };
 use rune_ui_behaviors::{
     Area, AreaState, Lasso, LassoState, Move, Resize, ResizeState, Spans, Viewport, lens,
@@ -311,6 +311,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
+        .scroll_drag_auto_scroll(
+            DragAutoScroll::default().on_pointer_drag(s.moving.draft().is_some()),
+        )
         .child(page)
         .child(el().size(10.0, 2000.0));
     match s.right_to_left {
@@ -538,17 +541,129 @@ fn nudges_past_the_pane_s_edge_pan_nothing() {
     assert_in_pane(&rt, "board/row/Edge", [346.0, 60.0, 80.0, 80.0]);
 }
 
+/// Where the pointer holds a move's item, its middle, or a resize's box, its corner, from the
+/// pane's top left.
+fn held(rt: &Runtime<App>) -> [f32; 2] {
+    match rt.state.plane {
+        Plane::Resize => {
+            let [x, y, w, h] = in_pane(rt, "boxes/row/Near");
+            [x + w, y + h]
+        }
+        _ => {
+            let [x, y, w, h] = in_pane(rt, "board/row/Near");
+            [x + w / 2.0, y + h / 2.0]
+        }
+    }
+}
+
+/// How far what is held is from the pointer, which is at `at` in the window.
+fn off(rt: &Runtime<App>, at: (f32, f32)) -> [f32; 2] {
+    let ([x, y], [left, top, _, _]) = (held(rt), rect(rt, "canvas"));
+    [x + left - at.0, y + top - at.1]
+}
+
+#[track_caller]
+fn assert_off(rt: &Runtime<App>, at: (f32, f32), expected: [f32; 2]) {
+    let off = off(rt, at);
+    let near = off.iter().zip(expected).all(|(a, b)| (a - b).abs() < 0.1);
+    assert!(near, "{off:?} from the pointer, not {expected:?}");
+}
+
+/// Drags what is held 40 points to the right, and gives where the pointer is.
+fn pick_up(rt: &mut Runtime<App>) -> (f32, f32) {
+    let [x, y] = held(rt);
+    let from = at(rt, x, y);
+    press_with(rt, PointerButton::Primary, from, (40.0, 0.0));
+    (from.0 + 40.0, from.1)
+}
+
 #[test]
-fn a_wheel_turned_during_an_item_s_drag_leaves_it_behind_by_what_it_panned() {
+fn a_wheel_during_a_move_or_a_resize_leaves_it_behind_until_the_pointer_s_next_move() {
+    for plane in [Plane::Move, Plane::Resize] {
+        let mut rt = run(plane);
+        let pointer = pick_up(&mut rt);
+        assert_off(&rt, pointer, [0.0, 0.0]);
+        wheel(&mut rt, pointer, (-30.0, 0.0), Mods::default());
+        assert_off(&rt, pointer, [-30.0, 0.0]);
+        let pointer = (pointer.0 + 10.0, pointer.1);
+        rt.pointer_move(pointer.0, pointer.1);
+        tick(&mut rt);
+        assert_off(&rt, pointer, [0.0, 0.0]);
+        rt.pointer_up(pointer.0, pointer.1);
+        tick(&mut rt);
+        assert_off(&rt, pointer, [0.0, 0.0]);
+    }
+}
+
+#[test]
+fn an_item_released_right_after_a_wheel_lands_where_the_wheel_left_it() {
+    let mut rt = run(Plane::Move);
+    let pointer = pick_up(&mut rt);
+    wheel(&mut rt, pointer, (-30.0, 0.0), Mods::default());
+    rt.pointer_up(pointer.0, pointer.1);
+    tick(&mut rt);
+    assert_off(&rt, pointer, [-30.0, 0.0]);
+    assert_eq!(rt.state.cards[0].rect.x, 140.0);
+}
+
+/// The doc's limit: the press is measured from the canvas's origin, which the zoom takes away.
+#[test]
+fn a_zoom_during_a_move_or_a_resize_takes_it_from_the_pointer_at_the_next_move() {
+    for (plane, pressed) in [
+        (Plane::Move, [280.0, 200.0]),
+        (Plane::Resize, [320.0, 240.0]),
+    ] {
+        let mut rt = run(plane);
+        let pointer = pick_up(&mut rt);
+        wheel(&mut rt, pointer, (0.0, 20.0), CMD);
+        assert_off(&rt, pointer, [0.0, 0.0]);
+        let pointer = (pointer.0 + 1.0, pointer.1);
+        rt.pointer_move(pointer.0, pointer.1);
+        tick(&mut rt);
+        let grown = 0.2_f32.exp() - 1.0;
+        assert_off(&rt, pointer, pressed.map(|from| from * grown));
+    }
+}
+
+#[test]
+fn an_item_held_at_the_pane_s_edge_stays_under_the_pointer_over_a_canvas_that_waits() {
     let mut rt = run(Plane::Move);
     let from = center(&rt, "board/row/Near");
-    press_with(&mut rt, PointerButton::Primary, from, (40.0, 0.0));
-    let under_the_pointer = (from.0 + 40.0, from.1);
-    wheel(&mut rt, under_the_pointer, (-30.0, 0.0), Mods::default());
-    assert_in_pane(&rt, "board/row/Near", [50.0, 60.0, 80.0, 80.0]);
-    rt.pointer_up(under_the_pointer.0, under_the_pointer.1);
+    press_with(&mut rt, PointerButton::Primary, from, (310.0, 0.0));
+    for _ in 0..60 {
+        rt.frame(FRAME);
+    }
+    assert_in_pane(&rt, "board/row/Near", [350.0, 60.0, 80.0, 80.0]);
+    assert_eq!(origin(&rt), (100.0, 50.0));
+    rt.pointer_up(from.0 + 310.0, from.1);
     tick(&mut rt);
-    assert_eq!(rt.state.cards[0].rect.x, 140.0, "the pointer's own travel");
+    assert_in_pane(&rt, "board/row/Near", [350.0, 60.0, 80.0, 80.0]);
+}
+
+#[test]
+fn an_item_held_at_the_edge_of_a_page_that_scrolls_stays_under_the_pointer_and_lands_there() {
+    let mut app = app(Plane::Move);
+    app.in_a_page = true;
+    let mut rt = run_app(app);
+    rt.update(|_, tx| tx.scroll_to_instant("page", 0.0, 400.0));
+    tick(&mut rt);
+    let top = rect(&rt, "canvas")[1];
+    let from = center(&rt, "board/row/Near");
+    let pointer = (from.0, 190.0);
+    let by = (0.0, pointer.1 - from.1);
+    press_with(&mut rt, PointerButton::Primary, from, by);
+    for _ in 0..5 {
+        rt.frame(FRAME);
+        assert_off(&rt, pointer, [0.0, 0.0]);
+    }
+    let scrolled = top - rect(&rt, "canvas")[1];
+    assert!(scrolled > 20.0, "the page scrolled {scrolled}");
+    assert_eq!(origin(&rt), (100.0, 50.0), "the canvas stayed");
+    rt.pointer_up(pointer.0, pointer.1);
+    tick(&mut rt);
+    let [x, y] = off(&rt, pointer);
+    let half_a_step = 2.5 * 2.0;
+    assert!(x.abs() < 0.1 && y.abs() <= half_a_step, "{x} {y}");
 }
 
 #[test]
