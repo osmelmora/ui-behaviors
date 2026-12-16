@@ -46,9 +46,11 @@ On the web the side column makes a variant's report when the variant is first sh
 | Inputs | Segmented control | Horizontal, Vertical |
 | Pickers | Calendar | Single, Range across two months, Right to left, Bookings |
 | Pickers | DatePicker | Single, Range, Day-first, Booked out |
+| Pickers | Color picker | Area and opacity, Red, green and blue |
 | Lists | Native listbox | Single, Banana selected |
 | Lists | Virtual listbox | Single, Multiple |
 | Lists | Tree | Single, Multiple, Right to left, Checkboxes, Ten thousand rows |
+| Lists | Waterfall | Page load, Right to left |
 | Lists | Data grid | Sheet, Seats, Right to left |
 | Lists | Reorder | Playlist, Right to left, Long list |
 | Lists | Tree reorder | Pages, Right to left |
