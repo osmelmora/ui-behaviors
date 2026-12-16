@@ -27,6 +27,7 @@ mod resize;
 mod select;
 mod slider;
 mod spans;
+mod spatial_focus;
 mod splitter;
 mod stick_to_bottom;
 mod tabs;
@@ -44,6 +45,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
     vec![
         &tabs::DEF,
         &toolbar::DEF,
+        &spatial_focus::DEF,
         &navigation_menu::DEF,
         &slider::DEF,
         &number_input::DEF,
