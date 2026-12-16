@@ -59,6 +59,10 @@
 //! - [`OtpInput`]: a one-time code drawn as slots, over one invisible text field that a screen
 //!   reader hears as one field. `ui-behaviors` reads every edit and paste whole, and owns the
 //!   arrows, Home and End. A page-level widget.
+//! - [`DateInput`], [`TimeInput`] and [`DateTimeInput`]: a date, a time or both, typed in segments
+//!   that a screen reader hears as spin buttons. Each segment is a text field and a Tab stop, and
+//!   `ui-behaviors` reads every edit and paste and owns the keys. They are one
+//!   [`SegmentsInput`]. A page-level widget.
 //! - [`Grid`]: a data grid of cells in rows, every cell mounted. One Tab stop with
 //!   `active_descendant`, as in [`Tree`]; `ui-behaviors` owns every key. A page-level widget,
 //!   like [`Tabs`].
@@ -235,6 +239,7 @@ mod radio;
 mod reorder;
 mod resize;
 mod row;
+mod segments_input;
 mod select;
 mod slider;
 mod spans;
@@ -280,6 +285,10 @@ pub use radio::{RadioGroup, RadioView};
 pub use reorder::{Reorder, ReorderItemView, ReorderState};
 pub use resize::{Resize, ResizeBoxView, ResizeHandleView, ResizeState};
 pub use row::RowView;
+pub use segments_input::{
+    DateInput, DateTimeInput, SegmentView, SegmentWords, SegmentsInput, SegmentsInputState,
+    TimeInput,
+};
 pub use select::Select;
 pub use slider::{InvalidThumbSize, Slider, SliderState, ThumbSize, ThumbView};
 pub use spans::{SpanEdgeView, SpanTrackView, SpanView, Spans};
