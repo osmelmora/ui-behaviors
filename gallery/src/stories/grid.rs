@@ -3,12 +3,13 @@ use std::cell::Cell;
 use std::num::NonZeroUsize;
 
 use rune::{
-    Cx, Direction, DragAutoScroll, El, KeyEvent, LiveRegion, ScrollSpec, Tx, col, row, text,
+    Align, Cx, Direction, DragAutoScroll, El, KeyEvent, LiveRegion, ScrollSpec, Tx, col, row, text,
 };
 use rune_ui_behaviors::testing::{
-    ExpectedCell, ExpectedGridSelection, ExpectedRefusal, ExpectedWrites, GridPattern, Pattern,
+    ExpectedCell, ExpectedCellEditing, ExpectedGridSelection, ExpectedRefusal, ExpectedWrites,
+    GridPattern, Pattern,
 };
-use rune_ui_behaviors::{CellView, CellWrite, Grid, lens};
+use rune_ui_behaviors::{CellView, CellWrite, Grid, InlineEdit, InlineEditState, lens};
 use ui_behaviors::{Collection, Grid as Pure, LayoutDirection, Rectangular};
 
 use crate::look::{self, Pal};
@@ -30,6 +31,7 @@ const SHEET: [&str; 8] = [
 const SHEET_COLUMNS: &str = "ABCDE";
 const LOCKED: [&str; 2] = ["C4", "E7"];
 const REFUSAL: &str = "Nothing pasted. Amounts are whole numbers.";
+const NOT_SAVED: &str = "Not saved. Amounts are whole numbers.";
 
 const SEAT_ROWS: &str = "ABCDEF";
 const SEATS_IN_A_ROW: usize = 8;
@@ -134,8 +136,9 @@ pub struct GridStory {
     grid: Pure<String>,
     name: &'static str,
     dir: LayoutDirection,
-    /// The last paste held a text that is no amount.
-    refused: bool,
+    /// Why the app took nothing from the last paste or edit, if it took nothing.
+    refused: Option<&'static str>,
+    edit: InlineEditState<String>,
     app_keys: usize,
     /// The count the view last showed. A key the app's handler counts and lets through
     /// commits no new view, so the poll asks for one when the two differ.
@@ -151,7 +154,8 @@ fn init() -> GridStory {
         grid: Pure::multiple(),
         name: "Budget",
         dir: LayoutDirection::LeftToRight,
-        refused: false,
+        refused: None,
+        edit: InlineEditState::new(),
         app_keys: 0,
         shown_keys: Cell::new(0),
         slot: Slot::default(),
@@ -169,7 +173,7 @@ impl GridStory {
     }
 }
 
-fn grid(s: &GridStory) -> Grid<GridStory, Cells> {
+fn grid(s: &GridStory, p: Pal) -> Grid<GridStory, Cells> {
     let grid = Grid::new("sheet", lens!(GridStory => cells, grid), |c: &Cells| {
         c.columns
     })
@@ -180,13 +184,18 @@ fn grid(s: &GridStory) -> Grid<GridStory, Cells> {
     grid.copy_text(|s, name| s.spot(name).text.clone().unwrap_or_default())
         .editable(|s, name| !s.spot(name).names_a_row())
         .on_write(write)
+        .editing(editor(p))
+}
+
+fn amount(text: &str) -> bool {
+    text.chars().all(|c| c.is_ascii_digit())
 }
 
 /// Takes every amount or none, and says why when it takes none.
 fn write(s: &mut GridStory, change: &CellWrite<'_, String>, tx: &mut Tx) -> bool {
-    let amount = |text: &str| text.chars().all(|c| c.is_ascii_digit());
-    s.refused = !change.cells.iter().all(|(_, text)| amount(text));
-    if s.refused {
+    let refused = !change.cells.iter().all(|(_, text)| amount(text));
+    s.refused = refused.then_some(REFUSAL);
+    if refused {
         tx.announce(REFUSAL, LiveRegion::Polite);
         return false;
     }
@@ -196,6 +205,35 @@ fn write(s: &mut GridStory, change: &CellWrite<'_, String>, tx: &mut Tx) -> bool
         }
     }
     true
+}
+
+/// Edits an amount in its cell, and takes only a whole number.
+fn editor(p: Pal) -> InlineEdit<GridStory, String> {
+    InlineEdit::new(
+        "amount",
+        lens!(GridStory => edit),
+        |s: &GridStory, name| s.spot(name).text.clone().unwrap_or_default(),
+        |s: &mut GridStory, name, text, _, tx| {
+            let saved = amount(text);
+            s.refused = (!saved).then_some(NOT_SAVED);
+            if !saved {
+                tx.announce(NOT_SAVED, LiveRegion::Polite);
+                return false;
+            }
+            let mut spots = s.cells.spots.iter_mut();
+            let spot = spots.find(|spot| spot.name == *name).expect("a cell");
+            spot.text = Some(text.to_owned());
+            true
+        },
+    )
+    .label(|_, name| format!("Edit {name}"))
+    .text_style(look::BODY)
+    .field(move |_, field| {
+        (field.size(CELL_W, CELL_H).px(6.0).align_y(Align::Center))
+            .fill(p.surface)
+            .color(p.text)
+            .outline(2.0, -2.0, p.accent)
+    })
 }
 
 fn cell_look(p: Pal, spot: &Spot, c: &CellView<'_, String>) -> El {
@@ -237,7 +275,7 @@ fn view(s: &GridStory, cx: &mut Cx<GridStory>) -> El {
         .fill(p.surface)
         .outline(1.0, 0.0, p.line)
         .focus_ring(2.0, 2.0, p.accent);
-    let table = grid(s)
+    let table = grid(s, p)
         .cell(move |s, c| {
             let columns = s.cells.columns.get();
             cell_look(p, &s.cells.spots[c.row * columns + c.column], c)
@@ -245,7 +283,7 @@ fn view(s: &GridStory, cx: &mut Cx<GridStory>) -> El {
         .view(s, cx, host, s.name, s.dir);
     let selected = Rectangular::new(&s.cells, s.cells.columns)
         .map_or(0, |cells| s.grid.selection(&cells).selected(&cells).len());
-    let note = "Arrows move by cell, Home and End by row, ⌘ with them to the corners. Shift grows a range while focus stays, Shift+Space takes rows, ⌘+Space columns, ⌘A every cell. A drag selects to the cell it reaches, and scrolls the grid near its edge. In the budget ⌘C, ⌘X and ⌘V take amounts to a spreadsheet and back, and Delete clears them.";
+    let note = "Arrows move by cell, Home and End by row, ⌘ with them to the corners. Shift grows a range while focus stays, Shift+Space takes rows, ⌘+Space columns, ⌘A every cell. A drag selects to the cell it reaches, and scrolls the grid near its edge. In the budget ⌘C, ⌘X and ⌘V take amounts to a spreadsheet and back, and Delete clears them. Enter, F2, a double click or typing edits an amount in its cell, Enter and Tab save it and move on, and Escape puts it back.";
     let page = look::page(p, "Data grid", note)
         .child(row().child(look::stop::<GridStory>(p, "before", "Before")))
         .child(
@@ -267,7 +305,7 @@ fn view(s: &GridStory, cx: &mut Cx<GridStory>) -> El {
                     s.app_keys,
                 )),
         )
-        .children(s.refused.then(|| look::caption(p, REFUSAL)));
+        .children(s.refused.map(|why| look::caption(p, why)));
     match s.dir {
         LayoutDirection::RightToLeft => page.dir(Direction::Rtl),
         LayoutDirection::LeftToRight => page.dir(Direction::Ltr),
@@ -300,6 +338,20 @@ fn expected_writes() -> ExpectedWrites {
     }
 }
 
+fn expected_editing(s: &GridStory) -> ExpectedCellEditing {
+    ExpectedCellEditing {
+        input_key: "amount/input".into(),
+        input_name: |row, column| format!("Edit {}", sheet_place(row, column)),
+        texts: expected_copies(s),
+        name: |row, column, text| amount_spoken(&sheet_place(row, column), text),
+        typed: ["500".into(), "750".into()],
+        refused: Some(ExpectedRefusal {
+            text: "soon".into(),
+            said: NOT_SAVED.into(),
+        }),
+    }
+}
+
 fn pattern(s: &GridStory) -> Pattern {
     let lines = s.cells.spots.chunks(s.cells.columns.get());
     let rows = lines
@@ -320,6 +372,7 @@ fn pattern(s: &GridStory) -> Pattern {
         app_keys_key: "app-keys".into(),
         copies: s.is_budget().then(|| expected_copies(s)),
         writes: s.is_budget().then(expected_writes),
+        editing: s.is_budget().then(|| expected_editing(s)),
     }))
 }
 
@@ -342,6 +395,14 @@ const BUDGET: &[Step] = &[
     Step::key(Press::Space, "Command Space takes column B").cmd(),
     Step::key(Press::End, "End goes to the row's last cell"),
     Step::key(Press::Home, "Command Home goes to A1").cmd(),
+    Step::key(Press::Right, "Right to B1"),
+    Step::key(Press::Enter, "Enter edits B1, its amount selected"),
+    Step::key(Press::Text("1300"), "Typing replaces it"),
+    Step::key(Press::Enter, "Enter saves it, and moves down to B2"),
+    Step::key(Press::Text("4"), "Typing starts B2 over"),
+    Step::key(Press::Escape, "Escape puts its amount back"),
+    Step::key(Press::Enter, "Enter edits B2"),
+    Step::key(Press::Tab, "Tab saves it, and moves on to C2"),
 ];
 
 const SEATS: &[Step] = &[

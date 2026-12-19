@@ -66,7 +66,10 @@ pub use date_picker::DatePickerPattern;
 pub use drawer::{DrawerEdge, DrawerPattern};
 pub use edge_scroll::EdgeScrollPattern;
 pub use field::{ExpectedField, ExpectedLaterMistake, ExpectedMistake, FieldPattern};
-pub use grid::{ExpectedCell, ExpectedGridSelection, ExpectedRefusal, ExpectedWrites, GridPattern};
+pub use grid::{
+    ExpectedCell, ExpectedCellEditing, ExpectedGridSelection, ExpectedRefusal, ExpectedWrites,
+    GridPattern,
+};
 pub use hover_card::HoverCardPattern;
 pub use inline_edit::{ExpectedInlineValue, InlineEditPattern};
 pub use lasso::{ExpectedLassoItem, LassoPattern};
@@ -445,7 +448,11 @@ pub enum Pattern {
     /// the cells on the clipboard as tab-separated text, ⌘V writing a block from the top left
     /// selected cell on, as far as the grid goes, and selecting it, Delete and Backspace clearing
     /// cells, ⌘X copying and clearing them, disabled and read-only cells staying as they are,
-    /// and a paste the app refuses changing nothing.
+    /// and a paste the app refuses changing nothing. In a grid that edits cells in place, Enter,
+    /// F2, a double click and a character opening a text field in the active cell, Escape
+    /// putting the text back, Enter and Tab with and without Shift saving and moving on, a press
+    /// on another cell saving, a text the app refuses keeping the field, and read-only cells
+    /// leaving those keys to the app.
     Grid(Box<GridPattern>),
     /// A toaster's region and its toasts, after every frame: the region a `region` landmark
     /// named and advertising F6 while it holds toasts, and nothing while empty, at most the

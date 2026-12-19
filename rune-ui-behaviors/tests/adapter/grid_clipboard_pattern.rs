@@ -333,6 +333,7 @@ fn pattern() -> GridPattern {
                 said: REFUSAL.into(),
             }),
         }),
+        editing: None,
     }
 }
 

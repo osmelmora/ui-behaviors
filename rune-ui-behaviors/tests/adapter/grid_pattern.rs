@@ -217,6 +217,7 @@ fn pattern(selection: ExpectedGridSelection, rtl: bool) -> Pattern {
         app_keys_key: "app-keys".into(),
         copies: None,
         writes: None,
+        editing: None,
     }))
 }
 
