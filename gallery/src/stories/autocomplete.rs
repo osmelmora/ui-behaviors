@@ -71,7 +71,7 @@ fn with(config: Config) -> AutocompleteStory {
     }
 }
 
-/// How the log reads a value, as the pattern expects it.
+/// How the logs read a value, as the pattern expects it.
 fn said(value: &Value<&'static str>) -> String {
     match value {
         Value::Empty => "empty".to_owned(),
@@ -97,12 +97,8 @@ fn search(p: Pal) -> Combobox<AutocompleteStory, Vec<Suggestion>> {
             look::field(p, field)
                 .w(220.0)
                 .on_submit(|s: &mut AutocompleteStory, _| {
-                    let searched = match s.search.value().to_value() {
-                        Value::Empty => String::new(),
-                        Value::Option(key) => key.to_owned(),
-                        Value::Custom(text) => text,
-                    };
-                    s.searches.push(format!("{searched:?}"));
+                    let searched = said(&s.search.value().to_value());
+                    s.searches.push(searched);
                 })
         })
         .surface(move |_| look::surface(p).w(260.0))
@@ -254,6 +250,7 @@ fn pattern(s: &AutocompleteStory) -> Pattern {
             text: "berry ".into(),
             listed: vec!["Blueberry muffin".into()],
             submits_key: "submits".into(),
+            submitted_key: "searches".into(),
         }),
     }))
 }

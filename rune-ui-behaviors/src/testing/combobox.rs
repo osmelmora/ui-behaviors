@@ -88,7 +88,7 @@ pub struct InlineCase {
     pub next_shown: String,
 }
 
-/// Words a free-text combobox takes as its value, and where its app counts what it submits.
+/// Words a free-text combobox takes as its value, and where its app shows what it submits.
 #[derive(Clone, Debug)]
 pub struct FreeTextCase {
     /// Typed into the emptied field, one character at a time. It ends with a space, so a trim
@@ -100,6 +100,10 @@ pub struct FreeTextCase {
     /// An element whose accessible name is the number of times the app has submitted, which
     /// the field's `on_submit`, or else the window's default button, does on Enter.
     pub submits_key: String,
+    /// An element whose accessible name is every value the field's Enter submitted, one line
+    /// each, written as [`ComboboxFixture::log_key`] writes a value: `custom:TEXT`, spaces and
+    /// all.
+    pub submitted_key: String,
 }
 
 /// An editable combobox, with vercel's choices where they differ from the APG: nothing is
@@ -138,7 +142,8 @@ pub struct ComboboxPattern {
     /// typed the value, spaces and all, so no close puts the text back and none trims it, and
     /// [`allow_custom_value`](Self::allow_custom_value) is ignored. A list reopened on the text
     /// lists what it matches. Enter with an option highlighted fills it in and submits nothing;
-    /// otherwise it closes the list and submits once. As every edit brings a value, the check
+    /// otherwise it closes the list and submits the text once, which the check reads in
+    /// [`FreeTextCase::submitted_key`]. As every edit brings a value, the check
     /// reads the last line of the fixture's log only. Its fixture takes one value (`multiple`
     /// `None`) and loads no options, and the check fails with a `fixture:` step otherwise.
     ///
@@ -252,7 +257,7 @@ fn check_with<S: 'static>(
         committed: String::new(),
         log: Vec::new(),
         expected_values: p.multiple.as_ref().map(|m| m.values.clone()),
-        submits: 0,
+        submitted: Vec::new(),
     };
     checker.a_fixture_for_multiple_values()?;
     checker.a_fixture_for_free_text()?;
@@ -304,8 +309,8 @@ struct Checker<'a, S: 'static> {
     committed: String,
     log: Vec<String>,
     expected_values: Option<Vec<String>>,
-    /// The submits a free-text fixture has made so far.
-    submits: u64,
+    /// Every value a free-text fixture has submitted so far, as its `submitted_key` writes them.
+    submitted: Vec<String>,
 }
 
 type Step<T = ()> = Result<T, PatternError>;
@@ -448,7 +453,15 @@ impl<S: 'static> Checker<'_, S> {
             let last = lines.last().map_or("empty", String::as_str).to_owned();
             self.check(&format!("{step}: the last value change"), expected, last)?;
             let submits = self.submits(step, tree)?;
-            return self.check(&format!("{step}: the submits"), self.submits, submits);
+            let expected = self.submitted.len() as u64;
+            self.check(&format!("{step}: the submits"), expected, submits)?;
+            let submitted = self.submitted_lines(step, tree)?;
+            let expected = self.submitted.clone();
+            return self.check(
+                &format!("{step}: the values submitted"),
+                expected,
+                submitted,
+            );
         }
         let expected = self.log.clone();
         self.check(
@@ -485,6 +498,21 @@ impl<S: 'static> Checker<'_, S> {
             count.is_some(),
         )?;
         Ok(count.unwrap_or_default())
+    }
+
+    fn submitted_lines(&mut self, step: &str, tree: &Value) -> Step<Vec<String>> {
+        let case = self.p.free_text.as_ref();
+        let key = case
+            .map(|case| case.submitted_key.clone())
+            .unwrap_or_default();
+        let node = self.run.keyed(step, tree, &key)?;
+        let lines = node["name"].as_str().unwrap_or_default().lines();
+        Ok(lines.map(str::to_owned).collect())
+    }
+
+    /// Enter submits `text`, which a free-text fixture shows as `custom:TEXT`.
+    fn submits_text(&mut self, text: &str) {
+        self.submitted.push(format!("custom:{text}"));
     }
 
     fn commits(&mut self, text: &str, line: String) {
@@ -1204,7 +1232,7 @@ impl<S: 'static> Checker<'_, S> {
         let tree = self.key(step, Key::Enter)?;
         match self.free() && !self.p.auto_highlight {
             true => {
-                self.submits += 1;
+                self.submits_text(&typed);
                 self.commits(&typed, format!("custom:{typed}"));
             }
             false => self.commits(&first, format!("option:{first}")),
@@ -1230,7 +1258,9 @@ impl<S: 'static> Checker<'_, S> {
         let step = "Enter on text no option contains";
         let tree = self.key(step, Key::Enter)?;
         if self.keeps_text() {
-            self.submits += u64::from(self.free());
+            if self.free() {
+                self.submits_text(&no_match);
+            }
             self.commits(&no_match, format!("custom:{no_match}"));
             self.open_state(step, &tree, false)?;
             return self.settled(step, &tree);
@@ -1252,7 +1282,9 @@ impl<S: 'static> Checker<'_, S> {
         self.retype(step, &typed)?;
         let tree = self.key(step, Key::Enter)?;
         if self.keeps_text() {
-            self.submits += u64::from(self.free());
+            if self.free() {
+                self.submits_text(&typed);
+            }
             self.commits(&typed, format!("custom:{typed}"));
             self.open_state(step, &tree, false)?;
             return self.settled(step, &tree);
@@ -1294,8 +1326,8 @@ impl<S: 'static> Checker<'_, S> {
         match auto {
             Some(name) => self.commits(name, format!("option:{name}")),
             None => {
-                self.submits += 1;
                 let whole = format!("{}{}", shown.typed, shown.selected);
+                self.submits_text(&whole);
                 self.commits(&whole, format!("custom:{whole}"));
             }
         }
@@ -1338,7 +1370,7 @@ impl<S: 'static> Checker<'_, S> {
         self.commits(text, format!("custom:{text}"));
         let step = "Enter on the closed field submits the words once";
         let tree = self.key(step, Key::Enter)?;
-        self.submits += 1;
+        self.submits_text(text);
         self.open_state(step, &tree, false)?;
         self.settled(step, &tree)?;
 
@@ -1349,7 +1381,7 @@ impl<S: 'static> Checker<'_, S> {
         self.highlight(step, &tree, None)?;
         let step = "Enter in the reopened list submits the words once";
         let tree = self.key(step, Key::Enter)?;
-        self.submits += 1;
+        self.submits_text(text);
         self.open_state(step, &tree, false)?;
         self.settled(step, &tree)?;
         self.run.focused(step, &self.p.fixture.field_key, true)

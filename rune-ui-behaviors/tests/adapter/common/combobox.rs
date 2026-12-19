@@ -100,6 +100,8 @@ pub struct App {
     pub place: Place,
     pub log: Vec<String>,
     pub town_log: Vec<String>,
+    /// The town combobox's value each time its field submitted.
+    pub town_submitted: Vec<String>,
     pub queries: Vec<String>,
     pub app_filters_by_prefix: bool,
     pub submits: usize,
@@ -113,6 +115,8 @@ pub struct App {
     /// Typed text the fruit combobox's `on_change` replaces by `set_value`, and its
     /// replacement.
     pub expands: Option<(&'static str, &'static str)>,
+    /// A broken app's fruit field submits "wrong payload" whatever it holds.
+    pub submits_fixed_text: bool,
     /// The fruit combobox's `on_query_change` sets the second text when the query is the first.
     pub query_change_sets: Option<(&'static str, &'static str)>,
     pub dialog_refuses_to_close: bool,
@@ -143,7 +147,11 @@ pub fn fruit() -> Combobox<App, Vec<Fruit>> {
         .field(|_, field| {
             field.size(160.0, 24.0).on_submit(|s: &mut App, _| {
                 s.submits += s.submits_per_enter;
-                s.submitted.push(said(&s.fruit.value().to_value()));
+                let value = match s.submits_fixed_text {
+                    true => "custom:wrong payload".to_owned(),
+                    false => said(&s.fruit.value().to_value()),
+                };
+                s.submitted.push(value);
             })
         })
         .surface(|_| col().w(200.0))
@@ -216,9 +224,14 @@ pub fn city() -> Combobox<App, Vec<Fruit>> {
 pub fn town() -> Combobox<App, Vec<Town>> {
     Combobox::new("town", WINDOW, lens!(App => towns, town))
         .field(|_, field| {
-            field
-                .size(160.0, 24.0)
-                .on_submit(|s: &mut App, _| s.submits += 1)
+            field.size(160.0, 24.0).on_submit(|s: &mut App, _| {
+                s.submits += 1;
+                let value = match s.town.value().to_value() {
+                    Value::Option(id) => format!("option:{}", town_name(id)),
+                    other => said(&other),
+                };
+                s.town_submitted.push(value);
+            })
         })
         .surface(|_| col().w(200.0).max_h(TOWN_ROW * TOWNS_IN_VIEW as f32))
         .row(|_, option| text(option.label.to_string()).h(TOWN_ROW))
@@ -324,7 +337,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(hint)
         .child(log("log".to_owned(), &s.log))
         .child(log("town-log".to_owned(), &s.town_log))
-        .child(log("submits".to_owned(), &[s.submits.to_string()]));
+        .child(log("submits".to_owned(), &[s.submits.to_string()]))
+        .child(log("submitted".to_owned(), &s.submitted))
+        .child(log("town-submitted".to_owned(), &s.town_submitted));
     layer
         .mount(page)
         .unwrap_or_else(|error| text(error.to_string()).key("mount-error"))
@@ -357,6 +372,7 @@ pub fn app(config: Config, value: Value<&'static str>) -> App {
         place: Place::Page,
         log: Vec::new(),
         town_log: Vec::new(),
+        town_submitted: Vec::new(),
         queries: Vec::new(),
         app_filters_by_prefix: false,
         submits: 0,
@@ -364,6 +380,7 @@ pub fn app(config: Config, value: Value<&'static str>) -> App {
         submits_on_choice: false,
         submitted: Vec::new(),
         expands: None,
+        submits_fixed_text: false,
         query_change_sets: None,
         dialog_refuses_to_close: false,
         outside: 0,

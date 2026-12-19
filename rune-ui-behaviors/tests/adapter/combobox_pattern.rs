@@ -280,17 +280,22 @@ fn the_checker_tells_a_combobox_from_what_its_fixture_claims() {
     }
 }
 
-fn free_text_case(text: &str, listed: Vec<String>) -> FreeTextCase {
+fn free_text_case(text: &str, listed: Vec<String>, submitted_key: &str) -> FreeTextCase {
     FreeTextCase {
         text: text.to_owned(),
         listed,
         submits_key: "submits".into(),
+        submitted_key: submitted_key.into(),
     }
 }
 
 fn free_text_pattern(config: Config) -> ComboboxPattern {
     ComboboxPattern {
-        free_text: Some(free_text_case("berry ", vec!["Blueberry".into()])),
+        free_text: Some(free_text_case(
+            "berry ",
+            vec!["Blueberry".into()],
+            "submitted",
+        )),
         ..fruit_pattern(config, false)
     }
 }
@@ -336,7 +341,11 @@ fn a_free_text_combobox_over_a_virtual_list_passes() {
     app.town = ComboboxState::new(Machine::free_text("", config));
     app.town_rows = Rows::Virtual;
     let pattern = ComboboxPattern {
-        free_text: Some(free_text_case("Town 59 ", towns_containing("Town 59"))),
+        free_text: Some(free_text_case(
+            "Town 59 ",
+            towns_containing("Town 59"),
+            "town-submitted",
+        )),
         ..town_pattern(config)
     };
     pinned(&passes(check_free_text(app, pattern)));
@@ -345,7 +354,7 @@ fn a_free_text_combobox_over_a_virtual_list_passes() {
 #[test]
 fn the_checker_tells_free_text_from_what_its_fixture_claims() {
     type Lie = fn(&mut App, &mut ComboboxPattern);
-    let lies: [(&str, &str, Lie); 6] = [
+    let lies: [(&str, &str, Lie); 7] = [
         (
             "a combobox that puts its text back",
             "empty the field to list every option: the field's text",
@@ -375,6 +384,11 @@ fn the_checker_tells_free_text_from_what_its_fixture_claims() {
             "an app whose Enter submits twice",
             "submits it as text: the submits",
             |app, _| app.submits_per_enter = 2,
+        ),
+        (
+            "an app that submits other text than the field's",
+            "submits it as text: the values submitted",
+            |app, _| app.submits_fixed_text = true,
         ),
         (
             "an app that submits a chosen option",
