@@ -24,6 +24,11 @@ const GLIDE_SECONDS: f64 = 1.0;
 /// technology's Click leave focus where it is. Enter in the field submits, hides a shown password
 /// and never shows a hidden one.
 ///
+/// To read the password is to hold it in a text a screen reader speaks or shows, or as a range's
+/// value. A key, a role or a layout number may hold its characters. The check reads the tree as
+/// Rune writes it, so it misses the value of a label, which Rune leaves out, a password split
+/// across two texts that a live region reads as one, and an announcement queued behind another.
+///
 /// The Caps Lock warning is in the tree, a polite status with its words, only while the field
 /// has focus and Caps Lock is on. Caps Lock pressed with no other key changes it.
 ///
@@ -140,7 +145,7 @@ impl<S: 'static> Check<'_, '_, S> {
             String::new(),
             text(field, "value"),
         )?;
-        let leaks = holds(tree, &p.password);
+        let leaks = !all(tree, |node| reads_password(node, &p.password)).is_empty();
         self.run
             .check(&format!("{step}: nothing reads the password"), false, leaks)?;
 
@@ -348,14 +353,29 @@ impl<S: 'static> Check<'_, '_, S> {
     }
 }
 
-/// Whether any text in `v` holds `password`. It reads each text as decoded, so a quote or
-/// backslash in the password is the character itself, and skips numbers, which no one reads as
-/// a password: a 32-point field doesn't read the password "32".
-fn holds(v: &Value, password: &str) -> bool {
-    match v {
-        Value::String(text) => text.contains(password),
-        Value::Array(items) => items.iter().any(|item| holds(item, password)),
-        Value::Object(fields) => fields.values().any(|field| holds(field, password)),
-        Value::Null | Value::Bool(_) | Value::Number(_) => false,
-    }
+/// The texts of a node that a screen reader speaks or shows. The rest of a node (its key, the
+/// keys it names, its role, states and actions, and its layout) is for programs, so a correct
+/// app may hold the password's characters there: a 32-point field doesn't read the password
+/// "32".
+const SPOKEN: [&str; 7] = [
+    "name",
+    "value",
+    "description",
+    "placeholder",
+    "url",
+    "roleDescription",
+    "shortcut",
+];
+
+/// Whether `node` reads `password` to a person, in a text it speaks or shows, read as decoded so
+/// a quote or backslash is the character itself, or as its range's current value.
+fn reads_password(node: &Value, password: &str) -> bool {
+    let holds = |text: &Value| text.as_str().is_some_and(|text| text.contains(password));
+    let list = |field: &str| node[field].as_array().into_iter().flatten();
+    SPOKEN.iter().any(|field| holds(&node[field]))
+        || list("spellingErrors").any(holds)
+        || list("customActions").any(|action| holds(&action["description"]))
+        || node["range"][0]
+            .as_f64()
+            .is_some_and(|value| value.to_string().contains(password))
 }

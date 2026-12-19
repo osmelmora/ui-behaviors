@@ -19,6 +19,8 @@ enum NegativeControl {
     ShownAtStart,
     /// A text on the page reads the password while it is shown.
     PasswordEchoed,
+    /// A slider reads the password, a number, as its value while it is shown.
+    PasswordAsValue,
     /// The button's name follows the state it already reads.
     ToggleRenamed,
     /// The button never reads pressed.
@@ -69,11 +71,15 @@ struct Config {
     read_only: bool,
     broken: Option<NegativeControl>,
     password: &'static str,
+    /// An element on the page is keyed by the password, which no one reads.
+    key_holds_password: bool,
 }
 
 struct App {
     password: PasswordInputState,
     broken: Option<NegativeControl>,
+    /// The key of an element beside the field.
+    decoy_key: Option<&'static str>,
     /// Caps Lock as the field last heard it.
     locked: bool,
     warned: bool,
@@ -207,6 +213,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let parts = input().view(s, cx, "Password");
     let secret = s.password.secret();
     let echoed = s.is(No::PasswordEchoed) && secret.is_revealed();
+    let valued = s.is(No::PasswordAsValue) && secret.is_revealed();
     col()
         .size(400.0, 300.0)
         .child(stop("before"))
@@ -217,12 +224,25 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(readout("changes", s.changes))
         .child(readout("submits", s.submits))
         .children(echoed.then(|| secret.expose_secret(|password| text(password))))
+        .children(valued.then(|| secret.expose_secret(slider_of)))
+        .children(s.decoy_key.map(|key| text("Notice").key(key)))
+}
+
+/// A slider whose value is `password`, read as a number.
+fn slider_of(password: &str) -> El {
+    let value = password.parse().expect("a password of digits");
+    el().key("level")
+        .role("slider")
+        .label("Level")
+        .size(80.0, 24.0)
+        .range_value(value, 0.0, 1000.0)
 }
 
 fn check(c: Config) -> Result<usize, PatternError> {
     let app = App {
         password: PasswordInputState::new(),
         broken: c.broken,
+        decoy_key: c.key_holds_password.then_some(c.password),
         locked: false,
         warned: false,
         changes: 0,
@@ -263,6 +283,7 @@ const ENABLED: Config = Config {
     read_only: false,
     broken: None,
     password: PASSWORD,
+    key_holds_password: false,
 };
 const READ_ONLY: Config = Config {
     read_only: true,
@@ -345,6 +366,31 @@ fn a_password_of_digits_in_the_layout_passes() {
     // The field is 32 points tall, so its bounds hold the number 32, which no one reads.
     let c = Config {
         password: "32",
+        ..ENABLED
+    };
+    let assertions = check(c).unwrap();
+    assert!(assertions > 400, "{assertions}");
+}
+
+#[test]
+fn a_password_read_as_a_value_fails() {
+    let c = Config {
+        password: "739",
+        ..ENABLED
+    };
+    fails_at(
+        c,
+        No::PasswordAsValue,
+        "a press on the button shows the password: nothing reads the password",
+    );
+}
+
+#[test]
+fn a_key_that_holds_the_password_passes() {
+    // Keys are for programs: Rune puts them in the tree, and no reader speaks them.
+    let c = Config {
+        password: r#"a"b\c"#,
+        key_holds_password: true,
         ..ENABLED
     };
     let assertions = check(c).unwrap();
