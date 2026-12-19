@@ -14,6 +14,7 @@ mod calendar;
 mod carousel;
 mod combobox;
 mod command;
+mod connect;
 mod date_picker;
 mod drawer;
 mod edge_scroll;
@@ -54,12 +55,13 @@ mod viewport;
 pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
 pub use area::{AreaPattern, ExpectedAreaAxis};
 pub use calendar::{CalendarDate, CalendarPattern, ExpectedCalendarMode};
-pub use carousel::CarouselPattern;
+pub use carousel::{CarouselPattern, RotatingCarouselPattern};
 pub use combobox::{
     AsyncComboboxPattern, ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase,
     MultipleCombobox,
 };
 pub use command::{CommandPattern, ExpectedCommand, ExpectedPage, ExpectedPalette};
+pub use connect::{ConnectPattern, ExpectedConnectWords, ExpectedConnection};
 pub use date_picker::DatePickerPattern;
 pub use drawer::{DrawerEdge, DrawerPattern};
 pub use edge_scroll::EdgeScrollPattern;
@@ -573,6 +575,15 @@ pub enum Pattern {
     /// never in the accessibility tree, the selection the app holds, focus and its ring, and what
     /// a reader heard, said politely in vercel's words.
     Lasso(Box<LassoPattern>),
+    /// Ports on a board joined by a line, by vercel's `createConnect` and its docs, with the press
+    /// that starts and ends a line this crate adds: each port a `button` with its name; Enter and
+    /// Space starting a line, the arrows pointing it at a port and Enter connecting once, with
+    /// focus on the port; Escape and focus leaving the board letting go; a port nothing takes a
+    /// line from starting nothing; a port the line can't end on connecting nothing; a press and
+    /// then a press connecting; and a pointer drag connecting on its release and nothing on
+    /// Escape. After every step it reads each port, the connections the app made, and what a
+    /// reader heard, said assertively in the app's words.
+    Connect(Box<ConnectPattern>),
     /// Spans on tracks, by vercel's `createSpans` and its spans examples. It drives the arrows
     /// along and across the tracks on either axis and in either direction, Shift with them,
     /// Delete and Backspace, keys with Alt, ⌘ or Control, a disabled span, a pointer drag that
@@ -651,6 +662,16 @@ pub enum Pattern {
     /// disabled and still takes focus, one tab per page with only the page's selected, and the
     /// page said once, but for a step on an indicator, where focus says it.
     Carousel(Box<CarouselPattern>),
+    /// A carousel that also turns by itself, by the APG's auto-rotating carousel and vercel's. Each
+    /// page shows for the interval, through every page and from the last to the first, and nothing
+    /// is said, the first page's time counted from the opening. The pointer over Next and over a
+    /// slide holds the page, which keeps the time it had left. Tab into the carousel lands on its
+    /// button with the ring and stops the rotation, as keyboard focus on Next does. Space and
+    /// assistive technology's Click on the button start and stop it, and Next or Previous stops
+    /// it. The button is named by what a press on it does. Then all that [`Pattern::Carousel`] checks, with the rotation stopped. What it
+    /// can't check: that a hidden window and scrolling out of view hold the page, and that it
+    /// opens stopped for a user who asked for less motion.
+    RotatingCarousel(Box<RotatingCarouselPattern>),
     /// A date picker's fields, trigger, dialog and Clear, by the APG date picker dialog and
     /// vercel's date picker specs, for one date or a range. Tab through the fields, the trigger
     /// and Clear. A press or Enter on the trigger, and Alt+Down in a field, open a dialog named
@@ -814,11 +835,13 @@ pub fn check_pattern<S: 'static>(
         Pattern::Resize(p) => resize::check(rt, &p),
         Pattern::Area(p) => area::check(rt, &p),
         Pattern::Lasso(p) => lasso::check(rt, &p),
+        Pattern::Connect(p) => connect::check(rt, &p),
         Pattern::Spans(p) => spans::check(rt, &p),
         Pattern::Viewport(p) => viewport::check(rt, &p),
         Pattern::TriggerMenu(p) => trigger_menu::check(rt, &p),
         Pattern::Calendar(p) => calendar::check(rt, &p),
         Pattern::Carousel(p) => carousel::check(rt, &p),
+        Pattern::RotatingCarousel(p) => carousel::check_rotation(rt, &p),
         Pattern::DatePicker(p) => date_picker::check(rt, &p),
         Pattern::Field(p) => field::check(rt, &p),
         Pattern::Pagination(p) => pagination::check(rt, &p),

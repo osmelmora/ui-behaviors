@@ -47,7 +47,7 @@ browser with WebGPU.
 | `RadioGroup` | Radios of which one at most is checked, behind one Tab stop, drawn as radios or as a segmented control. |
 | `NumberInput` | A text field for one number, with step keys and two stepper buttons. |
 | `Calendar` | A grid of days for each month shown, with one Tab stop and keys by day, week, month and year, that picks one date, several or a range between a min and a max, around unavailable days. |
-| `Carousel` | Slides shown one page at a time, turned by a swipe, a wheel, Previous and Next, an indicator per page or the arrows, with only the page shown read to a screen reader. |
+| `Carousel` | Slides shown one page at a time, turned by a swipe, a wheel, Previous and Next, an indicator per page or the arrows, with only the page shown read to a screen reader. It can also turn by itself, and pauses for whoever is reading it. |
 | `DatePicker` | A text field that reads a typed date, or two for a range's ends, beside a trigger that opens a calendar in a popover, with presets and Clear. |
 | `OtpInput` | A one-time code drawn as slots over one text field, which takes typing, an input method, autofill and a pasted code, and is read as one field. |
 | `PasswordInput` | A password field with a button that shows the password and keeps the caret, a warning while Caps Lock is on, and the hint that tells a password manager a current password from a new one. A shown password is shown to the eye only: a screen reader never reads it. |
@@ -65,6 +65,7 @@ browser with WebGPU.
 | `Resize` | Boxes whose edges and corners a pointer drag or the arrows on a handle resize, within limits and an aspect ratio, with what a reader hears. |
 | `Area` | A value in two dimensions that a press, a drag or the keys pick on a surface, such as a color's saturation and brightness, with a thumb that reads both. |
 | `Lasso` | A surface where a pointer draws a rectangle that selects the items it touches, with Shift adding to the selection and what a reader hears. |
+| `Connect` | Ports on a board, such as columns in a schema or nodes in a flow, that a pointer drag, a press on each or a press and the arrows join with a line, where the app says which joins it takes, with what a reader hears. |
 | `Spans` | Ranges on tracks, such as bookings in a day's rooms or events in a week, that a pointer drag draws, moves and resizes, and the arrows move, with what a reader hears. |
 | `Viewport` | A pane onto a canvas larger than itself, such as a whiteboard, that a drag, the wheel, two fingers and the keys pan and zoom, and that keyboard focus on an item brings into view. |
 
