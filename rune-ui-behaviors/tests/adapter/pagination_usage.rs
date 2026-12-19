@@ -19,6 +19,8 @@ struct App {
     steps: bool,
     /// After a press the app has this many pages, as when a press loads fewer results.
     shrinks_to: Option<usize>,
+    /// The end gap draws a focusable button.
+    focusable_gap: bool,
     heard: Vec<usize>,
 }
 
@@ -34,6 +36,7 @@ const APP: App = App {
     refuses: false,
     steps: true,
     shrinks_to: None,
+    focusable_gap: false,
     heard: Vec::new(),
 };
 
@@ -68,11 +71,15 @@ fn pagination(s: &App) -> Pagination<App> {
                 ))
             },
         )
-        .gap(|_, side| {
-            cell(match side {
+        .gap(|s: &App, side| {
+            let gap = cell(match side {
                 GapSide::Start => "start gap".to_owned(),
                 GapSide::End => "end gap".to_owned(),
-            })
+            });
+            match s.focusable_gap && side == GapSide::End {
+                true => gap.child(common::drive::button("gap-look").size(8.0, 24.0)),
+                false => gap,
+            }
         })
         .disabled(s.disabled)
         .on_change(|s: &mut App, page, _: &mut Tx| {
@@ -314,6 +321,18 @@ fn focus_on_a_page_the_app_takes_away_goes_to_the_current_page() {
     rt.frame(common::FRAME);
     assert_eq!(read(&rt), ["7 current"]);
     assert_eq!(focused(&rt), "results/page/7(ring)");
+}
+
+#[test]
+fn a_gap_takes_no_focus_whatever_it_draws() {
+    let mut rt = runtime(App {
+        focusable_gap: true,
+        ..APP
+    });
+    assert!(named(&rt.accessibility_json(), "gap-look").is_empty());
+    focus(&mut rt, "results/page/5");
+    plain(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), "results/page/10(ring)");
 }
 
 #[test]

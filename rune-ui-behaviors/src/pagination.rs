@@ -63,9 +63,10 @@ type OnChange<S> = Rc<dyn Fn(&mut S, usize, &mut Tx)>;
 /// Each control's key is `scope/page/` and its number, or `scope/first`, `scope/previous`,
 /// `scope/next` and `scope/last`. The adapter sets a control's key, role, name, `focusable`,
 /// `press_on_return`, `on_press`, `aria_disabled`, `current`, `focus_selected`, and with links
-/// `href` and `tab_index`. It sets `focus_return` on each control's list item. The kit's renderers
-/// set none of those. It sets no key handler, so Tab passes its buttons over while the user has
-/// Full Keyboard Access off, as it does any other button.
+/// `href` and `tab_index`. It sets `focus_return` on each control's list item, and makes a gap
+/// `inert`, so a control the gap's look draws takes no focus. The kit's renderers set none of
+/// those. It sets no key handler, so Tab passes its buttons over while the user has Full Keyboard
+/// Access off, as it does any other button.
 ///
 /// Where this differs from vercel, beyond the model's differences ([`ui_behaviors::pagination`]):
 ///
@@ -304,6 +305,7 @@ impl<S: 'static> Pagination<S> {
         };
         el().key(self.keys.part(part))
             .a11y_hidden()
+            .inert()
             .child((self.gap)(s, &side))
     }
 
