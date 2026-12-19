@@ -46,7 +46,8 @@ type OnChange<S> = Rc<dyn Fn(&mut S, usize, &mut Tx)>;
 /// [`Pagination::on_change`] with the page it leads to, and focus stays on it. On the current page
 /// it does nothing. A step at the end it goes to reads as disabled and does nothing, and it keeps
 /// its place in the Tab order and the focus it has, so Next pressed up to the last page doesn't
-/// lose it.
+/// lose it. Focus on a page that leaves the list, as when the app has fewer pages after a press,
+/// goes to the current page.
 ///
 /// **Width.** The list holds as many entries on every page ([`PageRange::items`]). Draw the pages
 /// and the gaps at one width, and nothing moves under the pointer while paging. A new page list
@@ -61,9 +62,10 @@ type OnChange<S> = Rc<dyn Fn(&mut S, usize, &mut Tx)>;
 ///
 /// Each control's key is `scope/page/` and its number, or `scope/first`, `scope/previous`,
 /// `scope/next` and `scope/last`. The adapter sets a control's key, role, name, `focusable`,
-/// `press_on_return`, `on_press`, `aria_disabled`, `current`, and with links `href` and
-/// `tab_index`. The kit's renderers set none of those. It sets no key handler, so Tab passes its
-/// buttons over while the user has Full Keyboard Access off, as it does any other button.
+/// `press_on_return`, `on_press`, `aria_disabled`, `current`, `focus_selected`, and with links
+/// `href` and `tab_index`. It sets `focus_return` on each control's list item. The kit's renderers
+/// set none of those. It sets no key handler, so Tab passes its buttons over while the user has
+/// Full Keyboard Access off, as it does any other button.
 ///
 /// Where this differs from vercel, beyond the model's differences ([`ui_behaviors::pagination`]):
 ///
@@ -259,8 +261,9 @@ impl<S: 'static> Pagination<S> {
         let control = self
             .control(s, (self.page)(s, &view), Some(to), page)
             .label((self.name)(s, to));
+        // Focus on a page that goes away comes back to the current page (`item`).
         let control = match view.current {
-            true => control.current(Current::Page),
+            true => control.current(Current::Page).focus_selected(true),
             false => control,
         };
         self.item(&format!("page/{to}"), control)
@@ -285,10 +288,12 @@ impl<S: 'static> Pagination<S> {
         self.item(part, control)
     }
 
-    /// Keyed, so that focus stays on a page whose neighbors change.
+    /// Keyed, so that focus stays on a page whose neighbors change. Focus on a page that leaves
+    /// the list, such as when the app has fewer pages, returns to the list's current page.
     fn item(&self, part: &str, control: El) -> El {
         el().key(self.keys.part(&format!("item/{part}")))
             .role("listitem")
+            .focus_return(self.keys.part("list"))
             .child(control.key(self.keys.part(part)))
     }
 

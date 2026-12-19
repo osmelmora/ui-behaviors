@@ -15,6 +15,10 @@ struct App {
     links: bool,
     /// The app keeps its page whatever the user presses.
     refuses: bool,
+    /// The app shows only First, Previous, Next and Last when this is set.
+    steps: bool,
+    /// After a press the app has this many pages, as when a press loads fewer results.
+    shrinks_to: Option<usize>,
     heard: Vec<usize>,
 }
 
@@ -28,7 +32,14 @@ const APP: App = App {
     disabled: false,
     links: false,
     refuses: false,
+    steps: true,
+    shrinks_to: None,
     heard: Vec::new(),
+};
+
+const SPARSE: PageRange = PageRange {
+    siblings: 0,
+    boundaries: 0,
 };
 
 const STEPS: [(PageStep, &str); 4] = [
@@ -69,8 +80,12 @@ fn pagination(s: &App) -> Pagination<App> {
             if !s.refuses {
                 s.page = page;
             }
+            if let Some(pages) = s.shrinks_to {
+                s.pages = pages;
+            }
         });
-    for (step, name) in STEPS {
+    let steps = STEPS.into_iter().filter(|_| s.steps);
+    for (step, name) in steps {
         pagination = pagination.step(step, name, |_, view| {
             let off = if view.disabled { " off" } else { "" };
             cell(format!("{:?} to {}{off}", view.step, view.page))
@@ -264,6 +279,41 @@ fn without_full_keyboard_access_tab_passes_it_over_as_any_button() {
         let reached = focused(&rt) == "results/first(ring)";
         assert_eq!(reached, full_keyboard_access, "{}", focused(&rt));
     }
+}
+
+#[test]
+fn focus_on_a_page_that_a_press_takes_away_goes_to_the_current_page() {
+    let mut rt = runtime(App {
+        page: 7,
+        range: PageRange {
+            siblings: 1,
+            boundaries: 0,
+        },
+        steps: false,
+        shrinks_to: Some(4),
+        ..APP
+    });
+    focus(&mut rt, "results/page/8");
+    plain(&mut rt, Key::Enter);
+    assert_eq!((rt.state.heard.as_slice(), rt.state.pages), (&[8][..], 4));
+    assert!(read(&rt).contains(&"4 current".to_owned()));
+    assert_eq!(focused(&rt), "results/page/4(ring)");
+}
+
+#[test]
+fn focus_on_a_page_the_app_takes_away_goes_to_the_current_page() {
+    let mut rt = runtime(App {
+        page: 4,
+        range: SPARSE,
+        steps: false,
+        ..APP
+    });
+    focus(&mut rt, "results/page/4");
+    rt.update(|s, _| s.page = 7);
+    rt.frame(common::FRAME);
+    rt.frame(common::FRAME);
+    assert_eq!(read(&rt), ["7 current"]);
+    assert_eq!(focused(&rt), "results/page/7(ring)");
 }
 
 #[test]
