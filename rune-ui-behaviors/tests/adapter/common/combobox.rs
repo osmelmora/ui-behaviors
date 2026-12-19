@@ -108,6 +108,11 @@ pub struct App {
     /// The fruit combobox's `on_change` submits on a chosen option, as vercel's
     /// `submitOnSelect`.
     pub submits_on_choice: bool,
+    /// The fruit combobox's value each time its field submitted.
+    pub submitted: Vec<String>,
+    /// Typed text the fruit combobox's `on_change` replaces by `set_value`, and its
+    /// replacement.
+    pub expands: Option<(&'static str, &'static str)>,
     pub dialog_refuses_to_close: bool,
     pub outside: usize,
     pub kept_focus: usize,
@@ -134,18 +139,27 @@ fn said<K: Display>(value: &Value<K>) -> String {
 pub fn fruit() -> Combobox<App, Vec<Fruit>> {
     Combobox::new("fruit", WINDOW, lens!(App => fruits, fruit))
         .field(|_, field| {
-            field
-                .size(160.0, 24.0)
-                .on_submit(|s: &mut App, _| s.submits += s.submits_per_enter)
+            field.size(160.0, 24.0).on_submit(|s: &mut App, _| {
+                s.submits += s.submits_per_enter;
+                s.submitted.push(said(&s.fruit.value().to_value()));
+            })
         })
         .surface(|_| col().w(200.0))
         .row(|_, option| text(option.label.to_string()).h(24.0))
         .trigger_button(|_, open| text(if open { "▴" } else { "▾" }).size(20.0, 24.0))
         .clear_button("Clear", |_| text("×").size(20.0, 24.0))
         .transition(Transition::none())
-        .on_change(|s: &mut App, value, _| {
+        .on_change(|s: &mut App, value, tx| {
             s.submits += usize::from(s.submits_on_choice && matches!(value, Value::Option(_)));
-            s.log.push(said(&value))
+            let expanded = match (&value, s.expands) {
+                (Value::Custom(text), Some((from, to))) if text == from => Some(to),
+                _ => None,
+            };
+            s.log.push(said(&value));
+            if let Some(to) = expanded {
+                let set = fruit().set_value(s, Value::Custom(to.to_owned()), tx);
+                set.expect("free text takes any text");
+            }
         })
         .on_values_change(|s: &mut App, values, _| {
             s.log.push(format!("values:{}", values.join(", ")))
@@ -340,6 +354,8 @@ pub fn app(config: Config, value: Value<&'static str>) -> App {
         submits: 0,
         submits_per_enter: 1,
         submits_on_choice: false,
+        submitted: Vec::new(),
+        expands: None,
         dialog_refuses_to_close: false,
         outside: 0,
         kept_focus: 0,

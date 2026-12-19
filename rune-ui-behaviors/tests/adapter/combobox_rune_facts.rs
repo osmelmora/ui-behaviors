@@ -1769,3 +1769,77 @@ fn a_busy_listbox_reads_busy_in_accesskit_and_in_the_json() {
     rt.frame(FRAME);
     assert_eq!(busy(&rt), [false]);
 }
+
+/// What Rune does with an Enter a field's key handler passes: a free-text combobox submits
+/// through it.
+mod submit {
+    use super::*;
+    use rune::{Cx, El, Env, Ime, TextEdit, TextStyle, col, el, text_input};
+
+    #[derive(Default)]
+    struct S {
+        q: TextEdit,
+        on_submit: bool,
+        log: Vec<String>,
+    }
+
+    fn view(s: &S, _: &mut Cx<S>) -> El {
+        let field = text_input(&s.q, TextStyle::new(14.0, 400.0))
+            .single_line()
+            .key("cb")
+            .label("Search")
+            .size(200.0, 24.0)
+            .on_edit(|s: &mut S| &mut s.q)
+            .on_input_key(|_: &mut S, _: &KeyEvent, _| false);
+        let field = match s.on_submit {
+            true => field.on_submit(|s: &mut S, _| s.log.push(format!("submit {:?}", s.q.text))),
+            false => field,
+        };
+        let go = el()
+            .key("go")
+            .role("button")
+            .label("Go")
+            .size(80.0, 20.0)
+            .default_button()
+            .on_press(|s: &mut S| s.log.push("default".to_owned()));
+        col().w_full().h_full().child(field).child(go)
+    }
+
+    fn runtime(on_submit: bool) -> Runtime<S> {
+        let s = S {
+            on_submit,
+            ..S::default()
+        };
+        let mut rt = Runtime::new(s, view, (400.0, 300.0), Env::default());
+        rt.frame(0.0);
+        focus(&mut rt, "cb");
+        rt
+    }
+
+    #[test]
+    fn a_passed_enter_runs_on_submit_with_the_text_as_typed_and_presses_no_default_button() {
+        let mut rt = runtime(true);
+        typed(&mut rt, "ripe berry ");
+        key(&mut rt, Key::Enter);
+        assert_eq!(rt.state.log, ["submit \"ripe berry \""]);
+    }
+
+    #[test]
+    fn a_passed_enter_with_no_on_submit_presses_the_default_button() {
+        let mut rt = runtime(false);
+        typed(&mut rt, "berry");
+        key(&mut rt, Key::Enter);
+        assert_eq!(rt.state.log, ["default"]);
+    }
+
+    #[test]
+    fn a_passed_enter_while_composing_submits_nothing() {
+        for on_submit in [true, false] {
+            let mut rt = runtime(on_submit);
+            rt.ime(Ime::Preedit("か".into(), None, Vec::new()));
+            rt.frame(FRAME);
+            key(&mut rt, Key::Enter);
+            assert!(rt.state.log.is_empty(), "{on_submit}: {:?}", rt.state.log);
+        }
+    }
+}

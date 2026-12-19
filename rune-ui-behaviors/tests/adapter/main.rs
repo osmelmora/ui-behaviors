@@ -25,6 +25,7 @@ mod carousel_usage;
 mod color_picker_rune_facts;
 mod combobox_a11y;
 mod combobox_chips_rune_facts;
+mod combobox_free_text_usage;
 mod combobox_multiple_usage;
 mod combobox_pattern;
 mod combobox_rune_facts;
