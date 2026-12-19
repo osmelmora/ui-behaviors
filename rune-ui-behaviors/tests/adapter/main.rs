@@ -31,6 +31,7 @@ mod combobox_virtual;
 mod command_pattern;
 mod command_rune_facts;
 mod command_usage;
+mod connect_pattern;
 mod connect_rune_facts;
 mod connect_usage;
 mod context_menu_usage;

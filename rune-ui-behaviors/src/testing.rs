@@ -14,6 +14,7 @@ mod calendar;
 mod carousel;
 mod combobox;
 mod command;
+mod connect;
 mod date_picker;
 mod drawer;
 mod edge_scroll;
@@ -58,6 +59,7 @@ pub use combobox::{
     MultipleCombobox,
 };
 pub use command::{CommandPattern, ExpectedCommand, ExpectedPage, ExpectedPalette};
+pub use connect::{ConnectPattern, ExpectedConnectWords, ExpectedConnection};
 pub use date_picker::DatePickerPattern;
 pub use drawer::{DrawerEdge, DrawerPattern};
 pub use edge_scroll::EdgeScrollPattern;
@@ -558,6 +560,15 @@ pub enum Pattern {
     /// never in the accessibility tree, the selection the app holds, focus and its ring, and what
     /// a reader heard, said politely in vercel's words.
     Lasso(Box<LassoPattern>),
+    /// Ports on a board joined by a line, by vercel's `createConnect` and its docs, with the press
+    /// that starts and ends a line this crate adds: each port a `button` with its name; Enter and
+    /// Space starting a line, the arrows pointing it at a port and Enter connecting once, with
+    /// focus on the port; Escape and focus leaving the board letting go; a port nothing takes a
+    /// line from starting nothing; a port the line can't end on connecting nothing; a press and
+    /// then a press connecting; and a pointer drag connecting on its release and nothing on
+    /// Escape. After every step it reads each port, the connections the app made, and what a
+    /// reader heard, said assertively in the app's words.
+    Connect(Box<ConnectPattern>),
     /// Spans on tracks, by vercel's `createSpans` and its spans examples. It drives the arrows
     /// along and across the tracks on either axis and in either direction, Shift with them,
     /// Delete and Backspace, keys with Alt, ⌘ or Control, a disabled span, a pointer drag that
@@ -788,6 +799,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Resize(p) => resize::check(rt, &p),
         Pattern::Area(p) => area::check(rt, &p),
         Pattern::Lasso(p) => lasso::check(rt, &p),
+        Pattern::Connect(p) => connect::check(rt, &p),
         Pattern::Spans(p) => spans::check(rt, &p),
         Pattern::Viewport(p) => viewport::check(rt, &p),
         Pattern::TriggerMenu(p) => trigger_menu::check(rt, &p),
