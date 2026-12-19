@@ -568,7 +568,7 @@ where
     }
 
     fn press(&self, s: &mut S, key: &C::Key, tx: &mut Tx) {
-        let mods = keys::mods(tx.mods());
+        let mods = keys::mods(tx.mods(), tx);
         let (cells, state) = (self.lens.split)(s);
         if let Some(grid) = self.shape(cells) {
             let out = state.press(&grid, key, mods);
@@ -586,7 +586,7 @@ where
                 let Some(grid) = self.shape(cells) else {
                     return;
                 };
-                let out = state.start_drag(&grid, pressed, keys::mods(d.press_mods()));
+                let out = state.start_drag(&grid, pressed, keys::mods(d.press_mods(), tx));
                 self.carry_out(tx, out);
             }
             _ => tx.live_only(),

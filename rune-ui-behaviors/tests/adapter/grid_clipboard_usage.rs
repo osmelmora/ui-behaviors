@@ -7,8 +7,8 @@ use common::combobox::announced;
 use common::drive::{FRAME, SHIFT, center, key, node, plain, states};
 use rune::clipboard::MemoryClipboard;
 use rune::{
-    Cx, El, Env, Key, KeyEvent, LiveRegion, Mods, PhysicalInput, PhysicalKeyCode, Runtime, Tx, col,
-    el, text,
+    Cx, El, Env, Key, KeyEvent, KeyPlatform, LiveRegion, Mods, PhysicalInput, PhysicalKeyCode,
+    Runtime, Tx, col, el, text,
 };
 use rune_ui_behaviors::{Grid, WriteReason, lens};
 use ui_behaviors::{Collection, Grid as Pure, LayoutDirection, Rectangular};
@@ -464,6 +464,45 @@ fn a_paste_lands_on_the_cell_of_its_key_press_whatever_the_user_or_the_app_does_
         rt.update(|s, _| drop(s.sheet.cells.drain(..3)));
     };
     assert_eq!(paste_then(removes).0, Vec::<String>::new());
+}
+
+/// A browser sets `cmd` for ⌘ and for Ctrl alike, so the runtime's key platform, not the build's,
+/// says which of the two is the primary modifier.
+#[test]
+fn the_primary_modifier_follows_the_runtimes_key_platform() {
+    let command_key = Mods {
+        cmd: true,
+        logo: true,
+        ..Mods::default()
+    };
+    let control = Mods {
+        cmd: true,
+        ctrl: true,
+        ..Mods::default()
+    };
+    for (platform, primary, other) in [
+        (KeyPlatform::Mac, command_key, control),
+        (KeyPlatform::Linux, control, command_key),
+        (KeyPlatform::Windows, control, command_key),
+    ] {
+        let (mut rt, clipboard) = sheet();
+        rt.set_key_platform(platform);
+        clipboard.set_text("before");
+        for c in ['c', 'x', 'v'] {
+            key(&mut rt, Key::Command(c), other);
+            rt.frame(FRAME);
+        }
+        assert_eq!(copied(&clipboard), "before", "{platform:?}");
+        assert!(writes(&mut rt).is_empty(), "{platform:?}");
+        assert_eq!(rt.state.passed.len(), 3, "{platform:?}");
+        key(&mut rt, Key::Command('c'), primary);
+        rt.frame(FRAME);
+        assert_eq!(copied(&clipboard), "Item", "{platform:?}");
+        key(&mut rt, Key::Command('x'), primary);
+        rt.frame(FRAME);
+        assert_eq!(writes(&mut rt), ["Cut A1="], "{platform:?}");
+        assert_eq!(rt.state.passed.len(), 3, "{platform:?}");
+    }
 }
 
 #[test]
