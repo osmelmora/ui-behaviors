@@ -22,14 +22,15 @@ Most of these breaks are new fields on the checkers' pattern structs. An app tha
 Other code changes:
 
 - `Transfer::on_key` and `Transfer::drag_to` take one more argument, the group of a picked-up item: pass `|_| Vec::new()` for none. `Transfer::grab` takes the group as a slice: pass `&[]`.
-- A popover host of the app's own, on the core, calls `Overlays::heard_tab_inside` when Tab moves focus out of a popup. Apps on `rune-ui-behaviors` change nothing.
+- A popover host of the app's own, on the core, calls `Overlays::heard_tab_inside` when a popup's surface hears Tab or Shift-Tab that the host goes on to move focus for, before the next `poll`. Apps on `rune-ui-behaviors` change nothing.
+- The core's `transfer::Message`, `transfer::Change` and `transfer::Moving` gain `count`, `moved` and `keys`. Code that builds one, or matches one without `..`, adds the field.
 - `SubmenuPattern` or `MenubarPattern` with `rest: 0.3` changes it to `rest: 0.1`.
 
 Behavior an app may notice:
 
 - A popover or hover card stays open, with focus on itself, when its last control goes away.
 - Submenus, the menubar and the navigation menu switch after 100 ms of rest instead of 300 ms, as vercel's do.
-- In a grid with multiple selection, a finger moving sideways on a cell selects, and one moving up or down scrolls. `Pattern::Grid` now drags every rectangle grid.
+- In a grid with multiple selection, a finger moving sideways on a cell selects, and one moving up or down scrolls. A finger held on an enabled cell no longer opens a context menu around the grid, though a right click still does, and a drag from one no longer turns a carousel or other pager around it. `Pattern::Grid` now drags every rectangle grid.
 - In a browser on a Mac, ⌘ is the main shortcut key for the grid, tree, virtual list, context menu, slider and splitter. Before, a web build took Control.
 
 ### Added
