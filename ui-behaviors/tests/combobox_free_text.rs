@@ -1,6 +1,10 @@
 mod common;
 
+use std::time::Duration;
+
 use common::{FRUIT, PAGE, PLAIN, Row, press, rows};
+use ui_behaviors::Collection;
+use ui_behaviors::async_options::{AsyncOptions, Config as LoadConfig, Page};
 use ui_behaviors::combobox::{
     Action, Combobox, Config, EditKind, EditorWrite, Field, Filter, Input, ObservedEdit, Outcome,
     Value, ValueChange,
@@ -556,4 +560,126 @@ fn a_close_the_combobox_never_saw_keeps_the_text() {
     );
     assert_eq!(out.editor, None);
     assert_eq!(bench.value(), custom("pie crust "));
+}
+
+type Loaded = AsyncOptions<Row, ()>;
+
+/// Rows the app loads for its text, `first` loaded for `first_text`, and a combobox over them
+/// that leaves filtering to the app.
+fn loaded_for(
+    first_text: &str,
+    first: &'static str,
+    combobox: &mut Combobox<Key>,
+) -> (Loaded, Popup) {
+    let config = LoadConfig {
+        debounce: Duration::ZERO,
+        min_length: 1,
+    };
+    let mut loaded = Loaded::new("", config);
+    let mut popup = Popup::new(Combobox::<Key>::policy());
+    type_into(combobox, &mut loaded, &mut popup, first_text);
+    land(combobox, &mut loaded, &mut popup, first);
+    (loaded, popup)
+}
+
+/// The user leaves `text` in the field, and the app asks for its rows.
+fn type_into(combobox: &mut Combobox<Key>, loaded: &mut Loaded, popup: &mut Popup, text: &str) {
+    let session = popup.session();
+    let _ = combobox.apply(
+        loaded,
+        popup,
+        Input::Edited(ObservedEdit {
+            session,
+            text: text.to_owned(),
+            kind: EditKind::Insertion,
+        }),
+    );
+    let _ = loaded.set_query(combobox.filter_query(), false, 0.0);
+    let _ = combobox.apply(loaded, popup, synchronized(text));
+}
+
+/// The rows asked for land, and the next poll reads them.
+fn land(combobox: &mut Combobox<Key>, loaded: &mut Loaded, popup: &mut Popup, spec: &'static str) {
+    let request = loaded.tick(0.0).start.expect("a load starts");
+    let page = Page {
+        items: rows(spec),
+        has_more: false,
+    };
+    assert!(loaded.finish(request.id, Ok(page)));
+    let text = combobox.query().to_owned();
+    let _ = combobox.apply(loaded, popup, synchronized(&text));
+}
+
+fn synchronized(text: &str) -> Input<'static, Key> {
+    Input::Synchronize(Field {
+        active: true,
+        caret: Some(text.len()),
+        composing: false,
+    })
+}
+
+fn highlighted_in(combobox: &Combobox<Key>, loaded: &Loaded, popup: &Popup) -> Option<Key> {
+    let view = combobox.presentation(loaded, popup);
+    view.highlighted().map(|i| *view.key(i))
+}
+
+#[test]
+fn rows_left_from_earlier_text_are_not_highlighted_on_their_own() {
+    let config = Config {
+        filter: Filter::Off,
+        ..AUTO
+    };
+    let mut combobox = Combobox::free_text("", config);
+    let (mut loaded, mut popup) = loaded_for("app", "Apple", &mut combobox);
+    assert_eq!(highlighted_in(&combobox, &loaded, &popup), Some("Apple"));
+
+    type_into(&mut combobox, &mut loaded, &mut popup, "blue ");
+    assert!(loaded.is_stale(), "Apple answers app, and blue loads");
+    assert_eq!(loaded.key(0), "Apple", "and stays listed meanwhile");
+    assert_eq!(highlighted_in(&combobox, &loaded, &popup), None);
+
+    land(&mut combobox, &mut loaded, &mut popup, "Blueberry");
+    assert!(!loaded.is_stale());
+    assert_eq!(
+        highlighted_in(&combobox, &loaded, &popup),
+        Some("Blueberry"),
+        "blue's own rows are highlighted on their own"
+    );
+
+    type_into(&mut combobox, &mut loaded, &mut popup, "cherry pie");
+    assert_eq!(highlighted_in(&combobox, &loaded, &popup), None);
+    let enter = Input::Key {
+        press: press(KeyName::Enter, PLAIN, 0.0),
+        composing: false,
+        page: PAGE,
+    };
+    let out = combobox.apply(&loaded, &mut popup, enter);
+    assert!(!out.handled, "Enter submits the text, and not Blueberry");
+    assert_eq!(combobox.value().to_value(), custom("cherry pie"));
+    assert!(!popup.is_open());
+}
+
+#[test]
+fn a_row_the_user_highlighted_stays_highlighted_while_new_text_loads() {
+    let config = Config {
+        filter: Filter::Off,
+        ..PLAIN_CONFIG
+    };
+    let mut combobox = Combobox::free_text("", config);
+    let (mut loaded, mut popup) = loaded_for("b", "Banana, Blueberry", &mut combobox);
+    let down = Input::Key {
+        press: press(KeyName::Down, PLAIN, 0.0),
+        composing: false,
+        page: PAGE,
+    };
+    let _ = combobox.apply(&loaded, &mut popup, down);
+    assert_eq!(highlighted_in(&combobox, &loaded, &popup), Some("Banana"));
+    let _ = loaded.set_query("bl", false, 0.0);
+    assert!(loaded.is_stale());
+    let _ = combobox.apply(&loaded, &mut popup, synchronized("b"));
+    assert_eq!(
+        highlighted_in(&combobox, &loaded, &popup),
+        Some("Banana"),
+        "the user's own highlight is no automatic one"
+    );
 }

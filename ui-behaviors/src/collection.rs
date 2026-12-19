@@ -46,6 +46,14 @@ pub trait Collection {
         RowKind::Choice
     }
 
+    /// Whether the rows answer an earlier text than the one asked for now, as loaded options
+    /// do while the new text's first page loads. A [free-text](crate::combobox::Combobox::free_text)
+    /// combobox highlights none of them on its own, so Enter submits the text and not a
+    /// suggestion for older text. The default is false.
+    fn is_stale(&self) -> bool {
+        false
+    }
+
     /// The row holding `key` now. The default scans; override it when the collection keeps an
     /// index.
     fn index_of(&self, key: &Self::Key) -> Option<usize> {

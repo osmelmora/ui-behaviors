@@ -67,7 +67,8 @@
 //! label and closes the list. The value is then that option ([`Value::Option`]) until the next
 //! edit. Text that spells an option's label stays text. Enter with nothing highlighted closes the
 //! list and is no input of the combobox's ([`Outcome::handled`] is false), so the host submits
-//! the text. A reopened list lists what the text matches ([`Combobox::filter_query`]), and a
+//! the text. While loaded rows answer earlier text ([`Collection::is_stale`]), none is
+//! highlighted on its own, so Enter then submits the text too. A reopened list lists what the text matches ([`Combobox::filter_query`]), and a
 //! chosen option reads selected in it. An inline completion is no part of the value until Right
 //! or End accepts it, or a close other than Escape does. Escape drops it. A value the app sets
 //! replaces the text, what the user typed too ([`Combobox::set_value`]).
@@ -755,6 +756,8 @@ pub struct Presentation<K> {
     open: bool,
     highlighted: Option<usize>,
     selected: Option<usize>,
+    /// A free-text combobox's rows answer earlier text ([`Collection::is_stale`]).
+    highlights_nothing_on_its_own: bool,
 }
 
 impl<K: Clone + Eq + Hash + Debug> Presentation<K> {
@@ -877,6 +880,7 @@ impl<K: Clone + Eq + Hash + Debug> Presentation<K> {
     fn resolve(&self, highlight: &Highlight<K>) -> Option<usize> {
         match highlight {
             Highlight::None => None,
+            Highlight::FirstEnabled if self.highlights_nothing_on_its_own => None,
             Highlight::FirstEnabled => (0..self.len()).find(|&index| self.takes(index)),
             Highlight::User(key) => self.enabled(key),
         }
@@ -1111,6 +1115,7 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
                 open: false,
                 highlighted: None,
                 selected: None,
+                highlights_nothing_on_its_own: false,
             };
         }
         let mut view = self.scan(rows);
@@ -1915,7 +1920,9 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         let (filter, query) = (self.filter, self.filter_query());
         let folded = fold(query.trim());
         let score = |source| filter.score(&rows.label(source), query, &folded);
-        listing(rows, 0..rows.len(), filter, query, score)
+        let mut view = listing(rows, 0..rows.len(), filter, query, score);
+        view.highlights_nothing_on_its_own = self.takes_free_text() && rows.is_stale();
+        view
     }
 }
 
@@ -1967,6 +1974,7 @@ pub(crate) fn listing<C: Collection + ?Sized>(
         open: false,
         highlighted: None,
         selected: None,
+        highlights_nothing_on_its_own: false,
     }
 }
 
