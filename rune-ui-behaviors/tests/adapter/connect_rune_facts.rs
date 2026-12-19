@@ -11,23 +11,39 @@ use serde_json::Value;
 struct Rig {
     /// Each port's drag phases, presses and focus-within changes, in the order they ran.
     log: Vec<String>,
-    /// Where a drag on `a` was, in its own points, at each phase.
-    points: Vec<(Phase, [f32; 2])>,
+    /// Where a drag on `a` was, in window points, at each phase, and how far it had come.
+    points: Vec<(Phase, [f32; 2], [f32; 2])>,
     /// Each port's place in the board's points, read as `Connect` reads it.
     places: Vec<[f32; 4]>,
     scale: f32,
     /// Announce from a `read_elements` callback on a press.
     say_later: bool,
+    /// Each port's `click_slop`.
+    slop: Option<f32>,
+    /// Draw `b` inert.
+    b_inert: bool,
+    /// Take `b` out of the Tab order, as `SpatialFocus` does each item but one.
+    b_off_tab: bool,
 }
 
-fn port(name: &'static str, x: f32, y: f32) -> El {
-    el().key(name)
+fn port(s: &Rig, name: &'static str, x: f32, y: f32) -> El {
+    // A port big enough that a move past a wide slop still releases on it.
+    let (el, size) = match s.slop {
+        Some(slop) => (el().click_slop(slop), 40.0),
+        None => (el(), 10.0),
+    };
+    let el = match (name, s.b_inert, s.b_off_tab) {
+        ("b", true, _) => el.inert(),
+        ("b", _, true) => el.tab_index(-1),
+        _ => el,
+    };
+    el.key(name)
         .role("button")
         .label(name)
         .focusable(true)
         .press_on_return()
         .absolute(x, y)
-        .size(10.0, 10.0)
+        .size(size, size)
         .touch_drags_at_once()
         .on_press(move |s: &mut Rig, tx: &mut Tx| {
             s.log.push(format!("press {name}"));
@@ -44,7 +60,7 @@ fn port(name: &'static str, x: f32, y: f32) -> El {
             };
             s.log.push(format!("drag {name} {phase}"));
             if name == "a" {
-                s.points.push((d.phase, [d.x, d.y]));
+                s.points.push((d.phase, d.window_point(), [d.dx, d.dy]));
             }
         })
         .on_key(move |s: &mut Rig, ev: &KeyEvent, _: &mut Tx| {
@@ -62,8 +78,8 @@ fn view(s: &Rig, _: &mut Cx<Rig>) -> El {
             .chain_on_focus_within_change(|s: &mut Rig, now: bool, _: &mut Tx| {
                 s.log.push(format!("within {now}"));
             })
-            .child(port("a", 40.0, 20.0))
-            .child(port("b", 120.0, 60.0)),
+            .child(port(s, "a", 40.0, 20.0))
+            .child(port(s, "b", 120.0, 60.0)),
     )
     .child(
         el().key("outside")
@@ -164,7 +180,7 @@ fn a_finger_on_a_port_that_drags_at_once_taps_to_press_and_drags_past_8_points_w
 }
 
 #[test]
-fn a_port_s_rect_less_the_board_s_over_the_board_s_scale_is_its_place_and_a_drag_is_in_its_points()
+fn a_port_s_rect_less_the_board_s_over_the_board_s_scale_is_its_place_and_a_drag_is_in_the_window()
 {
     for scale in [1.0, 2.0, 0.5] {
         let mut rt = run(Rig { scale, ..plain() });
@@ -188,7 +204,8 @@ fn a_port_s_rect_less_the_board_s_over_the_board_s_scale_is_its_place_and_a_drag
             &[[40.0, 20.0, 10.0, 10.0], [120.0, 60.0, 10.0, 10.0]],
             "{scale}"
         );
-        // 2 points right of the middle of a, and 5 window points on.
+        // 2 points right of the middle of a, and 5 of the board's points on: the window point
+        // less the board's, over its scale, is the board's point at every scale.
         let [x, y, w, h] = rect(&rt, "a");
         let at = (x + w / 2.0 + 2.0 * scale, y + h / 2.0);
         rt.pointer_move(at.0, at.1);
@@ -196,8 +213,18 @@ fn a_port_s_rect_less_the_board_s_over_the_board_s_scale_is_its_place_and_a_drag
         rt.frame(FRAME);
         rt.pointer_move(at.0 + 5.0 * scale, at.1);
         rt.frame(FRAME);
-        let points: Vec<_> = rt.state.points.iter().map(|p| p.1).collect();
-        assert_eq!(points, [[7.0, 5.0], [12.0, 5.0]], "{scale}");
+        let [ox, oy, _, _] = rect(&rt, "board");
+        let on_board: Vec<_> = (rt.state.points.iter())
+            .map(|(_, [x, y], travel)| ([(x - ox) / scale, (y - oy) / scale], *travel))
+            .collect();
+        assert_eq!(
+            on_board,
+            [
+                ([47.0, 25.0], [0.0, 0.0]),
+                ([52.0, 25.0], [5.0 * scale, 0.0])
+            ],
+            "{scale}"
+        );
     }
 }
 
@@ -268,4 +295,49 @@ fn an_announcement_made_in_a_read_of_the_elements_is_heard() {
     let said = status(&tree).expect("a status node");
     assert_eq!(said["name"], "Connecting from a.");
     assert_eq!(said["states"], serde_json::json!(["live-assertive"]));
+}
+
+#[test]
+fn an_element_s_click_slop_is_where_its_press_gives_way_to_a_drag() {
+    for (by, pressed) in [
+        ((12.0, 12.0), true),
+        ((-12.0, 5.0), true),
+        ((12.5, 0.0), false),
+        ((0.0, 13.0), false),
+    ] {
+        let mut rt = run(Rig {
+            slop: Some(12.0),
+            ..plain()
+        });
+        mouse_drag(&mut rt, by);
+        assert_eq!(presses(&rt).contains(&"press a"), pressed, "{by:?}");
+        assert!(presses(&rt).contains(&"drag a Move"), "{by:?}");
+    }
+}
+
+#[test]
+fn the_last_frame_marks_an_inert_port_unfocusable_and_one_off_the_tab_order_focusable() {
+    let read = |rig: Rig| {
+        let rt = run(rig);
+        let b = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("b"));
+        b.map(|b| (b.inert, b.focusable, b.disabled))
+    };
+    assert_eq!(read(plain()), Some((false, true, false)));
+    assert_eq!(
+        read(Rig {
+            b_inert: true,
+            ..plain()
+        }),
+        Some((true, false, false))
+    );
+    assert_eq!(
+        read(Rig {
+            b_off_tab: true,
+            ..plain()
+        }),
+        Some((false, true, false))
+    );
 }

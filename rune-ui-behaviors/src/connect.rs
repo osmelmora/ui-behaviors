@@ -15,9 +15,11 @@ type MessageWords<S, K> = Rc<dyn Fn(&S, &Message<K>) -> String>;
 
 /// How near, in window points, a drag must come to a port's center to snap to it, as vercel's.
 const RADIUS: f64 = 28.0;
-/// How far a mouse travels on either axis, and a finger in any direction, before Rune takes a
-/// press for a drag and runs no `on_press`: its `CLICK_SLOP` and `TOUCH_SLOP`.
+/// How far a mouse travels on either axis before Rune takes a press for a drag and runs no
+/// `on_press`, unless the element sets its own: Rune's `CLICK_SLOP`.
 const MOUSE_SLOP: f32 = 4.0;
+/// How far a finger travels in any direction before Rune takes a press for a drag: its
+/// `TOUCH_SLOP`, which no element changes.
 const TOUCH_SLOP: f32 = 8.0;
 
 /// Lines the user draws from one port to another, over the ports `C` in the app's root state
@@ -33,11 +35,11 @@ const TOUCH_SLOP: f32 = 8.0;
 /// no input, and each port's look from [`ui_behaviors::Connect::role`]. Both are in the board's
 /// own points, at any scale it is drawn at.
 ///
-/// - **Drag.** A pointer that travels past Rune's click slop from a port drags a line out of it.
-///   The line snaps to the nearest port that can take it, by its center, within 28 window points
-///   ([`Connect::radius`]). A release there connects, and a release elsewhere lets go. Escape, a
-///   window blur and a modal opening let go, as Rune ends the drag with a cancelled release. A
-///   finger drags at once, and never pans a scroll area under the port.
+/// - **Drag.** A pointer that travels past the port's click slop ([`Connect::click_slop`]) drags
+///   a line out of it. The line snaps to the nearest port that can take it, by its center, within
+///   28 window points ([`Connect::radius`]). A release there connects, and a release elsewhere
+///   lets go. Escape, a window blur and a modal opening let go, as Rune ends the drag with a
+///   cancelled release. A finger drags at once, and never pans a scroll area under the port.
 /// - **Press, then press.** A press on a port, by Enter, Space, a click, a tap or a reader's press
 ///   action, starts a line from it. A press on a port that can take the line connects there.
 /// - **Keys.** While a line a press started is open, an arrow on the focused port points it at the
@@ -52,9 +54,17 @@ const TOUCH_SLOP: f32 = 8.0;
 ///   nothing. No port takes a line from itself.
 ///
 /// Arrows with nothing open, Tab, Home, End and every key with Alt, Control or Command are the
-/// app's. Pass a port through `port` before any other adapter that chains onto its keys, such as
-/// [`SpatialFocus::item`](crate::SpatialFocus::item), so the arrows of an open line reach this one
-/// first.
+/// app's.
+///
+/// # With `SpatialFocus`
+///
+/// For one Tab stop on the board, with the arrows moving focus between ports while no line is
+/// open, make the board a [`SpatialFocus`](crate::SpatialFocus) group over the same rows, with the
+/// same scope, so both adapters give each port and the board the same key. Pass each port through
+/// `port` first and then through [`SpatialFocus::item`](crate::SpatialFocus::item), so the arrows
+/// of an open line reach this one first, and pass the board through `board` and then
+/// [`SpatialFocus::group`](crate::SpatialFocus::group). Under another scope, either one's key
+/// replaces the other's, and the ports of this one can't be found.
 ///
 /// # What a reader hears
 ///
@@ -63,7 +73,8 @@ const TOUCH_SLOP: f32 = 8.0;
 /// Enter connects, Escape cancels." when a press starts a line, "To Answer." when the arrows point
 /// it at a port, "Connected Prompt to Answer." once the app takes a connection, and "Canceled."
 /// when a line a press started ends with none. A drag's targets and a drag let go say nothing, as
-/// in vercel. A refused connection says nothing.
+/// in vercel. A refused connection says nothing. The words are taken before the app's
+/// `on_connect` runs, so a port it removes is still named.
 ///
 /// Lines are for the eyes, so say the same in words: describe what each port or node connects to,
 /// such as `El::description("Connected to Answer.")`, and explain the keys beside the board.
@@ -72,20 +83,31 @@ const TOUCH_SLOP: f32 = 8.0;
 ///
 /// A line reads every port's place once, when it starts, from the last frame Rune presented
 /// (`Tx::read_elements`), in the board's points: each port's rect less the board's, over the
-/// board's scale. So a pointer move measures nothing, and a board drawn scaled, as on a
-/// [`Viewport`](crate::Viewport)'s plane, snaps within 28 points of the screen at any zoom. A
-/// drag's pointer is the source's place plus Rune's `Drag::x` and `Drag::y`, which are in the
-/// port's own points. A port that isn't drawn takes no line. A port the app removes while a line
-/// is open leaves it, at the next key, press or release.
+/// board's scale. So a board drawn scaled, as on a [`Viewport`](crate::Viewport)'s plane, snaps
+/// within 28 points of the screen at any zoom. A port that isn't drawn, is inert or disabled, or
+/// can't take focus takes no line. A drag's pointer is Rune's `Drag::window_point`, less the
+/// board's place, over its scale, read at each move, in O(n) in the elements drawn. A press and a
+/// release check the ports again first, so a port the app removes or stops drawing while a line is
+/// open leaves it then, and a port the app removes from its rows leaves it at the next key too.
 ///
-/// The rule is read for every port when a line starts, in the handler of the press or the drag.
+/// The rule is read for every port when a line starts.
+///
+/// The app's `on_connect` runs once Rune has read the last frame, on a `Tx` whose clock reads 0
+/// and that names no focus, as Rune runs `read_elements`.
+///
+/// # Removing the board
+///
+/// A line stays open while the board is drawn and focus is elsewhere, as when a reader's press
+/// action starts one. An app that stops drawing the board while a line is open lets go of it
+/// itself, with [`ui_behaviors::Connect::let_go`]: no handler of the board runs once it is gone.
 ///
 /// # What it sets
 ///
 /// On a port: its `key`, `role` `button`, `label`, `focusable`, `press_on_return`, `on_press`,
-/// `on_drag` and touch drags at once, all of which it takes, and it chains onto `on_key`. Every
-/// port is a Tab stop. [`Collection::disabled`] isn't read: the rule says which ports take a line.
-/// On the board: its `key`, and it chains onto `on_focus_within_change`.
+/// `on_drag`, `click_slop` and touch drags at once, all of which it takes, and it chains onto
+/// `on_key`. Every port is a Tab stop unless a `SpatialFocus` gives the board one.
+/// [`Collection::disabled`] isn't read: the rule says which ports take a line. On the board: its
+/// `key`, and it chains onto `on_focus_within_change`.
 ///
 /// Each port's element key is `scope/row/` followed by its key's `Display` text, and the board's
 /// is `scope`, as in every adapter in this crate. Keys must display uniquely.
@@ -97,8 +119,8 @@ const TOUCH_SLOP: f32 = 8.0;
 ///   the app's own keys, as Enter on a node.
 /// - Tab moves on and the line stays, so a press on a second port works from the keyboard. Focus
 ///   leaving the board lets go. Vercel's Tab lets go.
-/// - A drag starts only past Rune's click slop, so a click stays a press. Vercel's starts at the
-///   press, and a click near another port connects to it.
+/// - A drag starts only past the port's click slop, so a click stays a press. Vercel's starts at
+///   the press, and a click near another port connects to it.
 /// - The ports are read once per line, and the rule too. Vercel reads them again at each arrow.
 /// - There is no `point` option: the board's own layout is the canvas, at any scale.
 /// - The arrows, Enter and Space take a line only while one a press started is open, and a key
@@ -112,6 +134,7 @@ pub struct Connect<S, C: Collection + ?Sized> {
     rule: Option<Rule<S, C::Key>>,
     on_connect: Option<OnConnect<S, C::Key>>,
     radius: f64,
+    click_slop: f32,
     message: Option<MessageWords<S, C::Key>>,
 }
 
@@ -123,6 +146,7 @@ impl<S, C: Collection + ?Sized> Clone for Connect<S, C> {
             rule: self.rule.clone(),
             on_connect: self.on_connect.clone(),
             radius: self.radius,
+            click_slop: self.click_slop,
             message: self.message.clone(),
         }
     }
@@ -142,6 +166,7 @@ where
             rule: None,
             on_connect: None,
             radius: RADIUS,
+            click_slop: MOUSE_SLOP,
             message: None,
         }
     }
@@ -168,6 +193,17 @@ where
     /// their size.
     pub fn radius(mut self, points: f64) -> Self {
         self.radius = points;
+        self
+    }
+
+    /// How far, in window points on either axis, a mouse or pen travels from a port before a press
+    /// becomes a drag, set on each port as its `El::click_slop`, so Rune runs no press for a drag
+    /// and draws no line for a click. Default: Rune's 4. A finger drags past Rune's 8 in any
+    /// direction.
+    pub fn click_slop(mut self, points: f32) -> Self {
+        if points.is_finite() && points > 0.0 {
+            self.click_slop = points;
+        }
         self
     }
 
@@ -208,7 +244,8 @@ where
             .label(rows.label(index).into_owned())
             .focusable(true)
             .press_on_return()
-            .on_press(move |s: &mut S, tx: &mut Tx| on_press.press(s, &pressed, tx))
+            .click_slop(self.click_slop)
+            .on_press(move |_: &mut S, tx: &mut Tx| on_press.press(&pressed, tx))
             .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| on_drag.drag(s, &dragged, d, tx))
             .touch_drags_at_once()
             .chain_on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
@@ -223,7 +260,7 @@ where
         let Some(press) = keys::press(ev, tx) else {
             return false;
         };
-        self.prune(s, tx);
+        self.prune(s, None, tx);
         let out = (self.lens.split)(s).1.on_key(&press);
         let took = out != Outcome::Ignored;
         self.carry(s, out, tx);
@@ -231,106 +268,125 @@ where
     }
 
     /// Ends a line a press started on a port that can take it, and otherwise starts one from
-    /// `on`, which replaces the line open, as vercel's `start` does, saying only the start.
-    fn press(&self, s: &mut S, on: &C::Key, tx: &mut Tx) {
-        self.prune(s, tx);
-        let (_, model) = (self.lens.split)(s);
-        match model.draft().map(|line| line.by()) {
-            Some(By::Press) if model.role(on).is_some() => {
-                let out = model.press(on);
-                self.carry(s, out, tx);
+    /// `on`, which replaces the line open, as vercel's `start` does, saying only the start. Both
+    /// read the last frame first, so a port no longer drawn takes no line.
+    fn press(&self, on: &C::Key, tx: &mut Tx) {
+        let (wiring, on) = (self.clone(), on.clone());
+        tx.read_elements(move |s: &mut S, elements: &[ElementInfo], tx: &mut Tx| {
+            wiring.prune(s, Some(elements), tx);
+            let (_, model) = (wiring.lens.split)(s);
+            match model.draft().map(|line| line.by()) {
+                Some(By::Press) if model.role(&on).is_some() => {
+                    let out = model.press(&on);
+                    wiring.carry(s, out, tx);
+                }
+                Some(By::Drag) => {}
+                _ => wiring.begin(s, &on, None, elements, tx),
             }
-            Some(By::Drag) => {}
-            _ => self.begin(s, on, None, tx),
-        }
+        });
     }
 
     fn drag(&self, s: &mut S, on: &C::Key, d: &Drag, tx: &mut Tx) {
         tx.instant();
         let (_, model) = (self.lens.split)(s);
-        let dragging = model
-            .draft()
-            .filter(|x| x.by() == By::Drag && x.from() == on);
-        let source = dragging.map(|x| x.line().0);
-        match (d.phase, source) {
-            (Phase::Move, Some(center)) => {
-                let x = center.x + f64::from(d.x - d.w / 2.0);
-                let y = center.y + f64::from(d.y - d.h / 2.0);
-                let _ = model.drag_to(Point::new(x, y));
+        let dragging = (model.draft()).is_some_and(|x| x.by() == By::Drag && x.from() == on);
+        let window = d.window_point();
+        let (wiring, on) = (self.clone(), on.clone());
+        match (d.phase, dragging) {
+            (Phase::Move, true) => {
+                tx.read_elements(move |s: &mut S, elements: &[ElementInfo], _: &mut Tx| {
+                    let Some(at) = wiring.on_board(elements, window) else {
+                        return;
+                    };
+                    let (_, model) = (wiring.lens.split)(s);
+                    if model
+                        .draft()
+                        .is_some_and(|x| x.by() == By::Drag && *x.from() == on)
+                    {
+                        let _ = model.drag_to(at);
+                    }
+                });
             }
-            (Phase::Move, None) if !within_click_slop(d) => {
-                self.begin(s, on, Some([d.x, d.y]), tx);
+            (Phase::Move, false) if !self.within_click_slop(d) => {
+                tx.read_elements(move |s: &mut S, elements: &[ElementInfo], tx: &mut Tx| {
+                    wiring.begin(s, &on, Some(window), elements, tx);
+                });
             }
-            (Phase::Up, Some(_)) => {
-                self.prune(s, tx);
-                let (_, model) = (self.lens.split)(s);
-                let out = match d.cancelled() {
-                    true => model.let_go(),
-                    false => model.release(),
-                };
-                self.carry(s, out, tx);
+            (Phase::Up, true) if d.cancelled() => self.let_go(s, tx),
+            (Phase::Up, true) => {
+                tx.read_elements(move |s: &mut S, elements: &[ElementInfo], tx: &mut Tx| {
+                    wiring.prune(s, Some(elements), tx);
+                    let out = (wiring.lens.split)(s).1.release();
+                    wiring.carry(s, out, tx);
+                });
             }
             _ => {}
         }
     }
 
-    /// Starts a line from `on`: a press's, or a drag's with the pointer at `grab` in the port's
-    /// own points. It replaces the line open, and when `on` starts none, that line lets go. Runs
-    /// the rule here, in the handler: Rune runs a pick's callback, such as `read_elements`'s, on a
-    /// `Tx` with clock 0 and no focus.
-    fn begin(&self, s: &mut S, on: &C::Key, grab: Option<[f32; 2]>, tx: &mut Tx) {
+    /// The window point `window` in the board's points, by the board as last drawn.
+    fn on_board(&self, elements: &[ElementInfo], [x, y]: [f32; 2]) -> Option<Point> {
+        let board = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(self.keys.owner()))?;
+        let ([ox, oy, _, _], k) = (board.rect, board.scale);
+        Some(Point::new(f64::from((x - ox) / k), f64::from((y - oy) / k)))
+    }
+
+    /// Starts a line from `on`: a press's, or a drag's with the pointer at the window point
+    /// `grab`. It replaces the line open, and when `on` starts none, that line lets go.
+    fn begin(
+        &self,
+        s: &mut S,
+        on: &C::Key,
+        grab: Option<[f32; 2]>,
+        elements: &[ElementInfo],
+        tx: &mut Tx,
+    ) {
         let (rows, _) = (self.lens.read)(s);
         let can_take: Vec<C::Key> = (0..rows.len())
             .filter(|&i| rows.row_kind(i) == RowKind::Choice)
             .map(|i| rows.key(i))
             .filter(|to| to != on && self.rule.as_ref().is_none_or(|rule| rule(s, on, to)))
             .collect();
-        if can_take.is_empty() {
+        let drawn = drawn(elements);
+        let Some(board) = drawn.get(self.keys.owner()) else {
             return self.let_go(s, tx);
-        }
-        let (wiring, on) = (self.clone(), on.clone());
-        tx.read_elements(move |s: &mut S, elements: &[ElementInfo], tx: &mut Tx| {
-            let keys = wiring.keys;
-            let drawn: HashMap<&str, &ElementInfo> = (elements.iter())
-                .filter(|e| !e.exiting)
-                .filter_map(|e| Some((e.key.as_deref()?, e)))
-                .collect();
-            let Some(board) = drawn.get(keys.owner()) else {
-                return wiring.let_go(s, tx);
-            };
-            let ([ox, oy, _, _], k) = (board.rect, board.scale);
-            let place = |key: &C::Key| {
-                let [x, y, w, h] = drawn.get(keys.row(key).as_str())?.rect;
-                Some(Rect::from_xywh_f32([
-                    (x - ox) / k,
-                    (y - oy) / k,
-                    w / k,
-                    h / k,
-                ]))
-            };
-            let Some(from) = place(&on) else {
-                return wiring.let_go(s, tx);
-            };
-            let ports: Vec<(C::Key, Rect)> = (can_take.into_iter())
-                .filter_map(|key| {
-                    let rect = place(&key)?;
-                    Some((key, rect))
-                })
-                .collect();
-            let (_, model) = (wiring.lens.split)(s);
-            let out = match grab {
-                None => model.start((on, from), ports),
-                Some([x, y]) => {
-                    let at = Point::new(from.x + f64::from(x), from.y + f64::from(y));
-                    let radius = wiring.radius / f64::from(k);
-                    model.start_drag((on, from), ports, at, radius)
-                }
-            };
-            match out {
-                Outcome::Ignored => wiring.let_go(s, tx),
-                out => wiring.carry(s, out, tx),
+        };
+        let ([ox, oy, _, _], k) = (board.rect, board.scale);
+        let place = |key: &C::Key| {
+            let port = drawn.get(self.keys.row(key).as_str())?;
+            let [x, y, w, h] = takes_a_line(port).then_some(port.rect)?;
+            Some(Rect::from_xywh_f32([
+                (x - ox) / k,
+                (y - oy) / k,
+                w / k,
+                h / k,
+            ]))
+        };
+        let Some(from) = place(on) else {
+            return self.let_go(s, tx);
+        };
+        let ports: Vec<(C::Key, Rect)> = (can_take.into_iter())
+            .filter_map(|key| {
+                let rect = place(&key)?;
+                Some((key, rect))
+            })
+            .collect();
+        let on = on.clone();
+        let (_, model) = (self.lens.split)(s);
+        let out = match grab {
+            None => model.start((on, from), ports),
+            Some([x, y]) => {
+                let at = Point::new(f64::from((x - ox) / k), f64::from((y - oy) / k));
+                let radius = self.radius / f64::from(k);
+                model.start_drag((on, from), ports, at, radius)
             }
-        });
+        };
+        match out {
+            Outcome::Ignored => self.let_go(s, tx),
+            out => self.carry(s, out, tx),
+        }
     }
 
     /// Lets go of the line open, if any.
@@ -339,45 +395,66 @@ where
         self.carry(s, out, tx);
     }
 
-    /// Drops the ports the app no longer holds from the line.
-    fn prune(&self, s: &mut S, tx: &mut Tx) {
+    /// Drops from the line the ports the app no longer holds, and with `elements`, those the last
+    /// frame didn't draw to take it.
+    fn prune(&self, s: &mut S, elements: Option<&[ElementInfo]>, tx: &mut Tx) {
+        let drawn = elements.map(drawn);
+        let keys = self.keys;
         let (rows, model) = (self.lens.split)(s);
-        let out = model.retain(|key| rows.index_of(key).is_some());
+        let out = model.retain(|key| {
+            let shown = (drawn.as_ref()).is_none_or(|d| {
+                d.get(keys.row(key).as_str())
+                    .is_some_and(|e| takes_a_line(e))
+            });
+            shown && rows.index_of(key).is_some()
+        });
         self.carry(s, out, tx);
     }
 
     fn carry(&self, s: &mut S, out: Outcome<C::Key>, tx: &mut Tx) {
-        if let Outcome::Connect { from, to, .. } = &out {
+        let words = out.said().map(|message| self.words(s, &message));
+        if let Outcome::Connect { from, to, .. } = out {
             let on_connect = self.on_connect.as_ref();
-            if !on_connect.is_some_and(|f| f(s, from.clone(), to.clone(), tx)) {
+            if !on_connect.is_some_and(|f| f(s, from, to, tx)) {
                 return;
             }
         }
-        let Some(message) = out.said() else {
-            return;
-        };
-        let words = match &self.message {
-            Some(words) => words(s, &message),
-            None => {
-                let (rows, _) = (self.lens.read)(s);
-                words(&message, |key| match rows.index_of(key) {
-                    Some(i) => rows.label(i).into_owned(),
-                    None => key.to_string(),
-                })
-            }
-        };
-        if !words.is_empty() {
+        if let Some(words) = words.filter(|words| !words.is_empty()) {
             tx.announce(words, LiveRegion::Assertive);
+        }
+    }
+
+    fn words(&self, s: &S, message: &Message<C::Key>) -> String {
+        if let Some(words) = &self.message {
+            return words(s, message);
+        }
+        let (rows, _) = (self.lens.read)(s);
+        words(message, |key| match rows.index_of(key) {
+            Some(i) => rows.label(i).into_owned(),
+            None => key.to_string(),
+        })
+    }
+
+    /// Whether Rune still takes the press for a click, which runs `on_press` on its release.
+    fn within_click_slop(&self, d: &Drag) -> bool {
+        match d.touch() {
+            true => d.dx.hypot(d.dy) <= TOUCH_SLOP,
+            false => d.dx.abs() <= self.click_slop && d.dy.abs() <= self.click_slop,
         }
     }
 }
 
-/// Whether Rune still takes the press for a click, which runs `on_press` on its release.
-fn within_click_slop(d: &Drag) -> bool {
-    match d.touch() {
-        true => d.dx.hypot(d.dy) <= TOUCH_SLOP,
-        false => d.dx.abs() <= MOUSE_SLOP && d.dy.abs() <= MOUSE_SLOP,
-    }
+/// The elements drawn in the last frame, and not leaving it, by key.
+fn drawn(elements: &[ElementInfo]) -> HashMap<&str, &ElementInfo> {
+    (elements.iter())
+        .filter(|e| !e.exiting)
+        .filter_map(|e| Some((e.key.as_deref()?, e)))
+        .collect()
+}
+
+/// Whether a port drawn can take a line: it isn't inert or disabled, and it takes focus.
+fn takes_a_line(port: &ElementInfo) -> bool {
+    !port.inert && !port.disabled && port.focusable
 }
 
 fn words<K>(message: &Message<K>, label: impl Fn(&K) -> String) -> String {
