@@ -75,6 +75,10 @@ enum Mistake {
     BoxesOffTabs,
     /// The app moves only the item picked up when the block drops.
     OnlyThePickedUpOneMoves,
+    /// A drag moves the item alone, the selection ignored.
+    PointerMovesOne,
+    /// Any pickup moves the selection, the item picked up outside it too.
+    SelectionOnAnyPickup,
 }
 
 fn thing(name: Name, enabled: bool) -> Thing {
@@ -180,6 +184,14 @@ fn packing(s: &App) -> Transfer<App, Packing> {
         });
     let transfer = match s.mistake {
         Some(Mistake::NoGroup) => transfer,
+        Some(Mistake::PointerMovesOne) => transfer.group(|s: &App, key| {
+            let dragged = s.transfer.model().drag_id().is_some();
+            match !dragged && s.selected.contains(key) {
+                true => s.selected.clone(),
+                false => Vec::new(),
+            }
+        }),
+        Some(Mistake::SelectionOnAnyPickup) => transfer.group(|s: &App, _| s.selected.clone()),
         _ => transfer.group(|s: &App, key| match s.selected.contains(key) {
             true => s.selected.clone(),
             false => Vec::new(),
@@ -322,6 +334,8 @@ fn each_mistake_with_the_selection_fails_where_a_user_would_meet_it() {
         Mistake::NeverChecked,
         Mistake::BoxesOffTabs,
         Mistake::OnlyThePickedUpOneMoves,
+        Mistake::PointerMovesOne,
+        Mistake::SelectionOnAnyPickup,
     ];
     let failed: Vec<(Mistake, String)> = (mistakes.into_iter())
         .map(|mistake| match check_boxes(false, Some(mistake)) {
@@ -330,26 +344,59 @@ fn each_mistake_with_the_selection_fails_where_a_user_would_meet_it() {
         })
         .collect();
     let gather = "Space gathers the selection from every list into one block";
-    let expected = vec![
-        (
-            Mistake::NoGroup,
-            format!("{gather}: Closet's items in the order shown, with their places"),
-        ),
-        (Mistake::CountLeftOut, format!("{gather}: what a reader hears")),
+    let shown = "Closet's items in the order shown, with their places";
+    // Where each fails: how its step starts, and how what it asserted ends.
+    let expected = [
+        (Mistake::NoGroup, gather, shown),
+        (Mistake::CountLeftOut, gather, "what a reader hears"),
         (
             Mistake::NeverChecked,
-            "Space selects Jacket: Jacket's checkbox inside it, checked".to_owned(),
+            "Space selects ",
+            "'s checkbox inside it, checked",
         ),
         (
             Mistake::BoxesOffTabs,
-            "Tab onto Jacket's checkbox: focus and its ring".to_owned(),
+            "Tab onto Jacket's checkbox",
+            "focus and its ring",
         ),
         (
             Mistake::OnlyThePickedUpOneMoves,
-            "Space drops the block in the last list: Closet's items in the order shown, with their \
-             places"
-                .to_owned(),
+            "Space drops the block in the last list",
+            shown,
+        ),
+        (
+            Mistake::PointerMovesOne,
+            "drag the selection into the first list, below its last item's middle",
+            "",
+        ),
+        (
+            Mistake::SelectionOnAnyPickup,
+            "Space picks up an unselected item alone, while two others are selected",
+            "",
         ),
     ];
-    assert_eq!(failed, expected);
+    let matched = failed.len() == expected.len()
+        && (failed.iter().zip(&expected)).all(|((m, step), (e, starts, ends))| {
+            m == e && step.starts_with(starts) && step.ends_with(ends)
+        });
+    assert!(matched, "{failed:#?}");
+}
+
+#[test]
+fn a_board_with_a_card_checked_at_the_start_fails_the_fixture_check() {
+    let mut rt = run_with(LayoutDirection::LeftToRight, true, None);
+    rt.state.selected = vec!["Boots"];
+    rt.frame(FRAME);
+    let failed = check_pattern(
+        &mut rt,
+        Pattern::Transfer(Box::new(pattern_with(false, true))),
+    );
+    let Err(PatternError::Assertion { step, observed, .. }) = failed else {
+        panic!("{failed:?}");
+    };
+    assert_eq!(
+        step,
+        "fixture: every checkbox unchecked at the start, as the check starts with no selection"
+    );
+    assert_eq!(observed, "1");
 }

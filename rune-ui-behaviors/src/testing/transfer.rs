@@ -22,7 +22,8 @@ const CHECKBOX: &str = "check-box";
 /// ([`refuse_key`](Self::refuse_key)).
 ///
 /// When the items have checkboxes ([`ExpectedTransferItem::select_key`]), the check last selects
-/// every item and moves the selection as a group, by vercel's rules: picking up a selected item
+/// two items and picks up a third, which moves alone. Then it selects every item and moves the
+/// selection as a group, by the keys and by a drag, by vercel's rules: picking up a selected item
 /// picks up every selected item that is enabled and that its list takes, from every list,
 /// gathered into one block where the picked-up item is, in the app's order. The block moves as
 /// one, a list takes it only when it takes every item of it that it doesn't hold, and a reader
@@ -90,7 +91,7 @@ pub struct ExpectedTransferItem {
     /// a click, puts the item in the app's selection or takes it out, and which reads as checked
     /// while the item is in it. The app moves the selection with an item picked up when it holds
     /// that item, else the item alone, as vercel's `group` example does. Every item has one, or
-    /// none does.
+    /// none does, and every checkbox starts unchecked.
     pub select_key: Option<String>,
 }
 
@@ -181,6 +182,16 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
             selectable == 0 || selectable == items().count(),
         )?;
         let tree = run.settle("start")?;
+        let checked = (items().filter_map(|i| i.select_key.as_deref()))
+            .filter(|&key| {
+                !all(&tree, |n| n["key"] == key && states(n).contains(&"checked")).is_empty()
+            })
+            .count();
+        run.check(
+            "fixture: every checkbox unchecked at the start, as the check starts with no selection",
+            0,
+            checked,
+        )?;
         let heard = said(&tree);
         let board: Board = (p.lists.iter().enumerate())
             .map(|(l, list)| (0..list.items.len()).map(|i| (l, i)).collect())
@@ -1067,22 +1078,42 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
         })
     }
 
+    /// Focuses `id`'s checkbox and selects it with Space.
+    fn select(&mut self, id: Id) -> Result<(), PatternError> {
+        let (key, name) = (
+            self.select_box(id).unwrap_or_default(),
+            self.item(id).name.clone(),
+        );
+        let step = format!("focus {name}'s checkbox");
+        self.run.focus(&step, &key)?;
+        self.focus_on(&key, true);
+        self.expect(&step, None)?;
+        self.selected.push(id);
+        self.key(&format!("Space selects {name}"), space(), None)
+    }
+
     fn group(&mut self) -> Result<(), PatternError> {
         let every: Vec<Id> = self.app.iter().flatten().copied().collect();
         if every.iter().any(|&id| self.select_box(id).is_none()) {
             return Ok(());
         }
+        let enabled: Vec<Id> = (every.iter().copied())
+            .filter(|&id| self.item(id).enabled)
+            .collect();
+        if let [lone, a, b, ..] = enabled[..] {
+            self.select(a)?;
+            self.select(b)?;
+            self.focus_handle("focus an unselected item's handle", lone)?;
+            let step = "Space picks up an unselected item alone, while two others are selected";
+            self.pick_up(step, lone, space())?;
+            self.put_back();
+            let heard = self.words(Words::Back, lone, &self.app);
+            self.key("Escape puts it back", Key::Escape, heard)?;
+        }
         for id in every {
-            let (key, name) = (
-                self.select_box(id).unwrap_or_default(),
-                self.item(id).name.clone(),
-            );
-            let step = format!("focus {name}'s checkbox");
-            self.run.focus(&step, &key)?;
-            self.focus_on(&key, true);
-            self.expect(&step, None)?;
-            self.selected.push(id);
-            self.key(&format!("Space selects {name}"), space(), None)?;
+            if !self.selected.contains(&id) {
+                self.select(id)?;
+            }
         }
         let id = self.selected_in(0)?;
         let refuse = self.p.refuse_key.clone();
@@ -1111,6 +1142,18 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
         self.focus_handle("focus the first list's handle again", id)?;
         self.pick_up("Space gathers the block again", id, space())?;
         self.on_to_the_last_list(id)?;
-        self.drop_it("Space drops the block in the last list", id)
+        self.drop_it("Space drops the block in the last list", id)?;
+        let step = "press a selected item's handle in the last list";
+        let grip = self.grip(step, id)?;
+        self.press(step, grip, id)?;
+        let end = self.shown[0].len();
+        let step = "drag the selection into the first list, below its last item's middle";
+        let to = self.point_in(step, id, 0, end)?;
+        self.drag_into(step, id, 0, end, to, true)?;
+        self.release(to);
+        self.drop_shown();
+        let heard = self.words(Words::Drop, id, &self.app);
+        self.expect("release the selection there", heard)?;
+        self.no_copy("release the selection there")
     }
 }
