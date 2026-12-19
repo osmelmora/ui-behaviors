@@ -650,6 +650,49 @@ fn a_popover_whose_one_control_leaves_or_is_disabled_stays_open_with_focus_on_it
     }
 }
 
+/// The popover with focus on its surface: opened with no Tab stop, or its one control gone.
+fn resting_on_itself(content: Content) -> Runtime<App> {
+    let rt = match content {
+        Content::Resend(left) => resent(left),
+        content => opened(content),
+    };
+    assert_eq!(focused(&rt), "filters-popup(ring)");
+    rt
+}
+
+#[test]
+fn tab_from_a_popover_resting_on_itself_closes_it_and_moves_past_the_trigger() {
+    for content in [Content::Empty, Content::Resend(Resent::Replaced)] {
+        let mut rt = resting_on_itself(content);
+        plain(&mut rt, Key::Tab);
+        settle(&mut rt);
+        assert!(!open(&rt));
+        assert_eq!(focused(&rt), "after(ring)");
+    }
+}
+
+#[test]
+fn shift_tab_from_a_popover_resting_on_itself_goes_back_to_the_trigger_and_keeps_it_open() {
+    for content in [Content::Empty, Content::Resend(Resent::Replaced)] {
+        let mut rt = resting_on_itself(content);
+        key(&mut rt, Key::Tab, SHIFT);
+        settle(&mut rt);
+        assert!(open(&rt));
+        assert_eq!(focused(&rt), "filters(ring)");
+    }
+}
+
+#[test]
+fn tab_from_the_surface_of_a_popover_with_tab_stops_goes_to_its_first() {
+    let mut rt = opened(Content::Full);
+    focus(&mut rt, "filters-popup");
+    assert_eq!(focused(&rt), "filters-popup(ring)");
+    plain(&mut rt, Key::Tab);
+    settle(&mut rt);
+    assert!(open(&rt));
+    assert_eq!(focused(&rt), "filters/ripe(ring)");
+}
+
 #[test]
 fn a_tab_the_apps_surface_preview_takes_to_remove_the_one_control_keeps_it_open() {
     let mut rt = opened(Content::Resend(Resent::Replaced));

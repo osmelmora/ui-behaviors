@@ -574,6 +574,10 @@ fn a_card_whose_one_control_leaves_stays_open_with_focus_on_itself() {
     settle(&mut rt);
     assert!(shows(&rt, "Following"));
     assert_eq!(focused(&rt), "ada-popup(ring)");
+    plain(&mut rt, Key::Tab);
+    settle(&mut rt);
+    assert!(!shows(&rt, "Ada Lovelace"), "Tab from the card closes it");
+    assert_eq!(focused(&rt), "after(ring)", "and goes on past its trigger");
 }
 
 #[test]
