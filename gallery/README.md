@@ -72,6 +72,7 @@ On the web the side column makes a variant's report when the variant is first sh
 | Layout | Carousel | One to a page, Three to a page, Vertical |
 | Direct manipulation | Move | Stickers, Notes on a grid |
 | Direct manipulation | Resize | Frames, Windows |
+| Direct manipulation | Image cropper | Free, 16:9 with a least size |
 | Direct manipulation | Area | XY pad, Color |
 | Direct manipulation | Lasso | Shapes, Photos |
 | Direct manipulation | Spans | Day, Week |

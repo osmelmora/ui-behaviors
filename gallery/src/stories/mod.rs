@@ -13,6 +13,7 @@ mod drawer;
 mod field;
 mod grid;
 mod hover_card;
+mod image_cropper;
 mod inline_edit;
 mod lasso;
 mod listbox;
@@ -90,6 +91,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &carousel::DEF,
         &moving::DEF,
         &resize::DEF,
+        &image_cropper::DEF,
         &area::DEF,
         &lasso::DEF,
         &spans::DEF,
