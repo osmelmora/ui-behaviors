@@ -153,7 +153,9 @@ type CellRender<S, K> = Rc<dyn for<'a> Fn(&S, &CellView<'a, K>) -> El>;
 ///
 /// A cut clears the cells once the clipboard holds their text, a frame later, and leaves them as
 /// they are when the clipboard refuses it. The clipboard answers a paste later too. The texts go to the cell that was the top left one at the
-/// key press, or nowhere once the app has removed it. On the web the browser may ask the user
+/// key press, or nowhere once the app has removed it. When `on_write` moves any cell the paste
+/// covers, as a sort does, the paste selects nothing and makes its first cell active, wherever
+/// that went. The app selects what it likes then. On the web the browser may ask the user
 /// first, or refuse.
 ///
 /// Where this differs from vercel's spreadsheet example:
@@ -494,10 +496,19 @@ where
             let rows = tsv::from_text(content.text());
             let (cells, _) = (wiring.lens.read)(s);
             let landing = (wiring.shape(cells)).and_then(|grid| Landing::at(&grid, &first, rows));
-            if let Some(Landing { cells, from, to }) = landing
-                && texts.write(wiring, s, WriteReason::Paste, cells, tx)
-            {
-                wiring.select_pasted(s, &from, &to, tx);
+            let Some(Landing { cells, from, to }) = landing else {
+                return;
+            };
+            let keys: Vec<K> = (cells.iter().map(|(key, _)| key.clone()))
+                .chain([from.clone(), to.clone()])
+                .collect();
+            let places = wiring.places(s, &keys);
+            if !texts.write(wiring, s, WriteReason::Paste, cells, tx) {
+                return;
+            }
+            match wiring.places(s, &keys) == places {
+                true => wiring.select_pasted(s, &from, &to, tx),
+                false => wiring.select_pasted_and_moved(s, &from, tx),
             }
         });
     }
@@ -576,6 +587,29 @@ where
             first: grid.key(at(bounds.top, bounds.left)),
             rows: (bounds.top..=bounds.bottom).map(row).collect(),
         })
+    }
+
+    /// Where each of `keys` is in the cells, `None` for one no cell holds.
+    fn places(&self, s: &S, keys: &[C::Key]) -> Vec<Option<usize>> {
+        let (cells, _) = (self.lens.read)(s);
+        keys.iter().map(|key| cells.index_of(key)).collect()
+    }
+
+    /// After a write that moved the pasted cells, which cover no rectangle then: selects nothing,
+    /// makes `from` active, and says nothing.
+    fn select_pasted_and_moved(&self, s: &mut S, from: &C::Key, tx: &mut Tx) {
+        let (cells, state) = (self.lens.split)(s);
+        let Some(grid) = self.shape(cells) else {
+            return;
+        };
+        let out = state.select(&grid, from, from);
+        self.carry_out(
+            tx,
+            Outcome {
+                announce: None,
+                ..out
+            },
+        );
     }
 
     /// Says the size even when those cells were selected already.

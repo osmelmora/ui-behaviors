@@ -56,6 +56,8 @@ struct App {
     dir: LayoutDirection,
     on: TurnsOn,
     locked: &'static [&'static str],
+    /// A paste swaps B1 and C3, as a sort would.
+    sorts: bool,
     /// One line for each write the app heard.
     writes: Vec<String>,
     passed: Vec<Key>,
@@ -92,6 +94,9 @@ fn write(s: &mut App, reason: WriteReason, cells: &[(&'static str, String)], tx:
     for (key, text) in cells {
         let cell = s.sheet.cells.iter_mut().find(|cell| cell.name == *key);
         cell.expect("a cell of the sheet").text.clone_from(text);
+    }
+    if s.sorts && reason == WriteReason::Paste {
+        s.sheet.cells.swap(1, 8);
     }
     true
 }
@@ -138,6 +143,7 @@ fn app(change: impl FnOnce(&mut App)) -> (Runtime<App>, MemoryClipboard) {
             write: true,
         },
         locked: &[],
+        sorts: false,
         writes: Vec::new(),
         passed: Vec::new(),
     };
@@ -655,4 +661,16 @@ fn a_cut_leaves_out_a_cell_that_stopped_taking_part_before_the_clipboard_answere
     }
     assert_eq!(copied(&clipboard), "Jan\tFeb");
     assert_eq!(writes(&mut rt), ["Cut B1="]);
+}
+
+#[test]
+fn a_paste_whose_write_moves_the_cells_selects_nothing() {
+    let (mut rt, clipboard) = app(|s| s.sorts = true);
+    select(&mut rt, "B1", "B1");
+    let silence = announced(&rt);
+    clipboard.set_text("7\t8");
+    command(&mut rt, 'v');
+    assert_eq!(writes(&mut rt), ["Paste B1=7 C1=8"]);
+    assert_eq!(at(&rt), ("B1".into(), None));
+    assert_eq!(announced(&rt), silence);
 }
