@@ -312,6 +312,10 @@ pub struct Trigger<K> {
     /// How the query narrows data items, and an argument's data items. Loaded items are listed
     /// as loaded. Defaults to [`Filter::Contains`].
     pub filter: Filter,
+    /// How many items it lists at most, vercel's `maxVisible`: the first ones `filter` keeps or
+    /// the loader brings, with the group labels and separators before the last. It caps the
+    /// suggestions of its items' arguments too. `None`, the default, lists them all.
+    pub max_visible: Option<usize>,
     /// The text that replaces the match once an item is chosen. `None` is the trigger, the
     /// label and each argument's value, joined by spaces, and a space after.
     pub insert: Option<InsertText<K>>,
@@ -319,7 +323,7 @@ pub struct Trigger<K> {
 
 impl<K> Trigger<K> {
     /// A trigger with a word boundary, no spaces, the default query `char`s,
-    /// 50 code units, the contains filter and the default text.
+    /// 50 code units, the contains filter, every item listed and the default text.
     pub fn new(text: impl Into<String>, items: Items<K>) -> Self {
         Trigger {
             text: text.into(),
@@ -329,6 +333,7 @@ impl<K> Trigger<K> {
             max_length: 50,
             items,
             filter: Filter::Contains,
+            max_visible: None,
             insert: None,
         }
     }
@@ -2115,7 +2120,11 @@ impl<K: Clone + Eq + Hash + Debug + Display> TriggerMenu<K> {
                 .chain(words.map(|score| score * weight))
                 .reduce(f64::max)
         };
-        let rows = combobox::listing(&flat, 0..flat.len(), filter, query, score);
+        let mut rows = combobox::listing(&flat, 0..flat.len(), filter, query, score);
+        let rule = (self.level.as_ref()).and_then(|level| self.triggers.get(level.rule));
+        if let Some(max_visible) = rule.and_then(|rule| rule.max_visible) {
+            rows.list_at_most(max_visible);
+        }
         let paths = flat.rows.iter().map(|(_, path)| *path).collect();
         self.listing = Listing { rows, paths };
     }
@@ -2544,6 +2553,95 @@ mod tests {
         ed.type_("hi");
         ed.send(Input::SetOpen(true));
         assert!(!ed.menu.is_open());
+    }
+
+    fn capped(trigger: &str, items: Items<Key>, max_visible: Option<usize>) -> Ed {
+        let trigger = Trigger {
+            max_visible,
+            ..Trigger::new(trigger, items)
+        };
+        Ed::with(vec![trigger], Config::default())
+    }
+
+    #[test]
+    fn max_visible_lists_the_first_items_the_query_keeps_and_the_status_counts_those() {
+        let mut ed = capped("@", people(), Some(2));
+        ed.type_("@");
+        assert_eq!(ed.labels(), ["Alice", "Alan"]);
+        ed.wait(STATUS_DELAY);
+        assert!(ed.said().starts_with("2 suggestions."), "{}", ed.said());
+        ed.press(KeyName::Down);
+        ed.press(KeyName::Down);
+        assert_eq!(ed.menu.highlighted(), Some(&"alice"), "Down wraps");
+        ed.send(Input::Hover("carol"));
+        assert_eq!(
+            ed.menu.highlighted(),
+            Some(&"alice"),
+            "Carol is past the cap"
+        );
+        ed.type_("b");
+        assert_eq!(ed.labels(), ["Bob"], "the query narrows every item");
+        ed.press(KeyName::Enter);
+        assert_eq!(ed.text, "@Bob ");
+    }
+
+    #[test]
+    fn max_visible_keeps_the_groups_and_separators_before_the_last_item() {
+        let group = |label: &str, items: &[(Key, &str)]| Entry::Group {
+            label: label.into(),
+            items: items.iter().map(|&(key, label)| item(key, label)).collect(),
+        };
+        let cases: [(Option<usize>, &[&str]); 6] = [
+            (Some(0), &[]),
+            (Some(1), &["[Team]", "Alice"]),
+            (Some(2), &["[Team]", "Alice", "Alan"]),
+            (Some(3), &["[Team]", "Alice", "Alan", "---", "Bob"]),
+            (
+                Some(4),
+                &["[Team]", "Alice", "Alan", "---", "Bob", "[Guests]", "Carol"],
+            ),
+            (
+                None,
+                &[
+                    "[Team]", "Alice", "Alan", "---", "Bob", "[Guests]", "Carol", "---",
+                ],
+            ),
+        ];
+        for (max_visible, listed) in cases {
+            let entries = vec![
+                group("Team", &[("alice", "Alice"), ("alan", "Alan")]),
+                Entry::Separator,
+                item("bob", "Bob").into(),
+                group("Guests", &[("carol", "Carol")]),
+                Entry::Separator,
+            ];
+            let mut ed = capped("@", Items::Data(entries), max_visible);
+            ed.type_("@");
+            assert_eq!(ed.labels(), listed, "{max_visible:?}");
+            assert_eq!(ed.menu.is_open(), !listed.is_empty(), "{max_visible:?}");
+        }
+    }
+
+    #[test]
+    fn max_visible_caps_loaded_items_and_an_arguments_suggestions_too() {
+        let mut ed = capped("#", Items::Loader, Some(1));
+        ed.type_("#");
+        ed.wait(0.2);
+        let id = ed.loads[0].request.id;
+        let found = ["alpha", "beta"].map(|key| item(key, key).into());
+        ed.send(Input::Loaded {
+            id,
+            result: Ok(found.into()),
+        });
+        assert_eq!(ed.labels(), ["alpha"]);
+
+        let mut ed = capped("/", commands(), Some(2));
+        ed.type_("/mo");
+        ed.press(KeyName::Enter);
+        assert_eq!(ed.menu.argument(), Some("model"));
+        assert_eq!(ed.labels(), ["opus", "sonnet"]);
+        ed.type_("h");
+        assert_eq!(ed.labels(), ["haiku"]);
     }
 
     #[test]

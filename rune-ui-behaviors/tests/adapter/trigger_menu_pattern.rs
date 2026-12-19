@@ -16,6 +16,7 @@ const NAME: &str = "Message";
 const EMPTY: &str = "No matches";
 const ANSWER: f64 = 0.5;
 const CHANNELS: [&str; 4] = ["design", "devops", "general", "random"];
+const MAX_PEOPLE: usize = 4;
 /// The trigger whose choices go in as tokens, its text in their labels.
 const PAGES: &str = "[[";
 
@@ -41,6 +42,8 @@ enum Flaw {
     RevealsUnderThePointer,
     /// The app's own ⌘Enter or Ctrl+Enter sends before the field hears the key.
     SendsOverTheList,
+    /// A trigger lists every item, past the most the app describes.
+    ListsEveryItem,
     /// A page goes in as text.
     WritesText,
     /// A page's token and the space after it are an undo step each.
@@ -57,7 +60,7 @@ fn item(key: &str, label: &str) -> Item<String> {
     Item::new(key.to_owned(), label)
 }
 
-fn triggers() -> Vec<Trigger<String>> {
+fn triggers(max_people: Option<usize>) -> Vec<Trigger<String>> {
     let team = vec![
         item("alice", "Alice Smith"),
         item("alan", "Alan Turing"),
@@ -103,6 +106,7 @@ fn triggers() -> Vec<Trigger<String>> {
     vec![
         Trigger {
             spaces: Spaces::Words(2),
+            max_visible: max_people,
             ..Trigger::new("@", Items::Data(people))
         },
         Trigger {
@@ -143,7 +147,7 @@ fn menu() -> TriggerMenu<App, String> {
     TriggerMenu::new("composer", WINDOW, lens!(App => composer))
         // A single-line fixture's short list cuts its last row, whose middle still shows.
         .surface(|s: &App| match s.single_line {
-            true => col().w(200.0).h(112.0),
+            true => col().w(200.0).h(92.0),
             false => col().w(200.0),
         })
         .group_label(|_, label| text(label.to_owned()).h(16.0))
@@ -280,9 +284,11 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 
 fn runtime(config: Config, single_line: bool, flaw: Option<Flaw>) -> Runtime<App> {
     let editor = TextEdit::new("").rich().allow_marks([]).allow_blocks([]);
+    let max_people = (flaw != Some(Flaw::ListsEveryItem)).then_some(MAX_PEOPLE);
+    let machine = Machine::new(triggers(max_people), config);
     let app = App {
         overlays: Overlays::new(),
-        composer: TriggerMenuState::with_editor(Machine::new(triggers(), config), editor),
+        composer: TriggerMenuState::with_editor(machine, editor),
         single_line,
         empty_part: config.empty_part,
         opened: String::new(),
@@ -332,13 +338,8 @@ fn case(text: &str, listed: Option<&[&str]>) -> TypedCase {
     }
 }
 
-const PEOPLE: &[&str] = &[
-    "Alice Smith",
-    "Alan Turing",
-    "Dan Brown",
-    "Bob Jones",
-    "山田太郎",
-];
+/// The first [`MAX_PEOPLE`], past which a query finds 山田太郎.
+const PEOPLE: &[&str] = &["Alice Smith", "Alan Turing", "Dan Brown", "Bob Jones"];
 const TAGS: &[&str] = &["urgent", "later"];
 
 fn pattern(single_line: bool, config: Config) -> TriggerMenuPattern {
@@ -391,6 +392,7 @@ fn pattern(single_line: bool, config: Config) -> TriggerMenuPattern {
     let trigger = |text: &str, items| ExpectedTrigger {
         text: text.to_owned(),
         items,
+        max_visible: None,
     };
     let mut typed = vec![
         case("@", Some(PEOPLE)),
@@ -433,7 +435,10 @@ fn pattern(single_line: bool, config: Config) -> TriggerMenuPattern {
         opened_key: "opened".into(),
         action_key: "action".into(),
         triggers: vec![
-            trigger("@", people),
+            ExpectedTrigger {
+                max_visible: Some(MAX_PEOPLE),
+                ..trigger("@", people)
+            },
             trigger("/", commands),
             trigger("+", tags),
             trigger("[[", pages),
@@ -538,6 +543,7 @@ fn the_pattern_fails_an_app_with_a_flaw() {
             "a command Enter while the list is open chooses and submits nothing: what the app \
              submitted",
         ),
+        (Flaw::ListsEveryItem, "type \"@\": the listed items"),
         (
             Flaw::WritesText,
             "Enter puts Home in as a token and a space: what is announced",

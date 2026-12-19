@@ -772,6 +772,21 @@ impl<K: Clone + Eq + Hash + Debug> Presentation<K> {
         &self.listed[index].matched
     }
 
+    /// Lists at most `options` options, with the group headers and separators before the last.
+    pub(crate) fn list_at_most(&mut self, options: usize) {
+        let choices = self.listed.iter().enumerate();
+        let mut choices = choices.filter(|(_, row)| row.kind == RowKind::Choice);
+        let end = match options.checked_sub(1) {
+            None => 0,
+            Some(last) => match choices.nth(last) {
+                Some((at, _)) => at + 1,
+                None => return,
+            },
+        };
+        self.listed.truncate(end);
+        self.by_key.retain(|_, index| *index < end);
+    }
+
     /// Where the row holding `key` is listed.
     pub fn index_of(&self, key: &K) -> Option<usize> {
         self.by_key.get(key).copied()

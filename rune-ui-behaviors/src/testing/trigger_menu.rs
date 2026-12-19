@@ -61,9 +61,18 @@ pub struct ExpectedSuggestion {
 pub struct ExpectedTrigger {
     /// Its text, such as `@`.
     pub text: String,
-    /// Its items in order with no query typed. A loader's are those its load for no query
-    /// brings.
+    /// Its items in order with no query typed, those past `max_visible` too. A loader's are
+    /// those its load for no query brings.
     pub items: Vec<ExpectedSuggestion>,
+    /// How many items or argument suggestions it lists at most, vercel's `maxVisible`. `None`
+    /// for all of them.
+    pub max_visible: Option<usize>,
+}
+
+impl ExpectedTrigger {
+    fn listed(&self) -> usize {
+        self.max_visible.unwrap_or(usize::MAX)
+    }
 }
 
 /// Text typed into the empty field, one `char` at a time, and what it then lists. A `'\n'`
@@ -296,7 +305,8 @@ pub(super) fn check<S: 'static>(
 
 fn fixture_rules(p: &TriggerMenuPattern) {
     let first = p.triggers.first().expect("the fixture has a trigger");
-    let enabled = first.items.iter().filter(|item| item.enabled).count();
+    let listed = first.items.iter().take(first.listed());
+    let enabled = listed.filter(|item| item.enabled).count();
     assert!(enabled >= 2, "the first trigger lists two enabled items");
     assert!(
         p.narrowing.text.starts_with(&first.text),
@@ -512,7 +522,7 @@ impl<'a, S: 'static> TriggerMenuCheck<'a, S> {
         let first = &p.triggers[0];
         self.start_from_empty("empty the field for the arrows")?;
         self.type_trigger(first)?;
-        let count = first.items.len();
+        let count = self.shown.listed.len();
         for n in 1..=count + 1 {
             self.arrow(&format!("Down #{n}"), Key::Down, 1)?;
         }
@@ -571,9 +581,9 @@ impl<'a, S: 'static> TriggerMenuCheck<'a, S> {
         let first = &p.triggers[0];
         self.start_from_empty("empty the field for the pointer")?;
         self.type_trigger(first)?;
-        let at = first.items.iter().rposition(|item| item.enabled);
+        let at = self.shown.listed.iter().rposition(|item| item.enabled);
         let at = at.expect("an enabled item");
-        let target = &first.items[at];
+        let target = self.shown.listed[at];
         let option = self.option_key(&target.name)?;
         let step = format!("the pointer on {} highlights it, unheard", target.name);
         let offset = self.run.rt.scroll_offset_f64(&p.list_key);
@@ -1281,7 +1291,8 @@ impl<'a, S: 'static> TriggerMenuCheck<'a, S> {
         let was_open = s.open;
         let (open, listed) = match listed {
             None => (false, Vec::new()),
-            Some(listed) => {
+            Some(mut listed) => {
+                listed.truncate(s.level.map_or(usize::MAX, ExpectedTrigger::listed));
                 let open = !listed.is_empty() || s.busy || p.empty_message.is_some();
                 (open, listed)
             }

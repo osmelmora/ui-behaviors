@@ -383,6 +383,7 @@ fn expected_people() -> ExpectedTrigger {
     ExpectedTrigger {
         text: "@".into(),
         items: people.into(),
+        max_visible: None,
     }
 }
 
@@ -462,6 +463,7 @@ fn message_pattern(_: &TriggerMenuStory) -> Pattern {
     let channels = ExpectedTrigger {
         text: "#".into(),
         items: suggestions(&CHANNELS),
+        max_visible: None,
     };
     let mut p = base(Kind::Message, "Message", vec![expected_people(), channels]);
     p.loader = Some(ExpectedLoader {
@@ -518,6 +520,7 @@ fn commands_pattern(_: &TriggerMenuStory) -> Pattern {
     let commands = ExpectedTrigger {
         text: "/".into(),
         items: vec![status, search, away, suggestion("clear", "clear")],
+        max_visible: None,
     };
     let mut p = base(Kind::Commands, "Message", vec![commands]);
     p.submitting = Some(ExpectedSubmit {
@@ -537,6 +540,7 @@ fn tokens_pattern(_: &TriggerMenuStory) -> Pattern {
     let files = ExpectedTrigger {
         text: "#".into(),
         items: suggestions(&FILES),
+        max_visible: None,
     };
     let mut p = base(Kind::Tokens, "Message", vec![expected_people(), files]);
     p.tokens = Some(ExpectedTokens {

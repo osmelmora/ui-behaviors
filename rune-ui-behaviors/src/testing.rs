@@ -557,25 +557,25 @@ pub enum Pattern {
     /// vercel's words, the open change and the selection the app heard, what it submitted, and
     /// focus with its ring. The steps type text that opens its trigger's list or nothing, at each
     /// boundary, with a query that narrows, with spaces, with a `char` outside the pattern, past
-    /// the longest and with a full-width trigger. The arrows, PageDown and PageUp wrap or stop, a
-    /// disabled item among them, and the next edit takes the highlight from readers. End closes the
-    /// list. Enter and Tab insert the highlighted item, its trigger and a space, and then ask for
-    /// its arguments or do what it does once chosen. ⌘Enter, or Ctrl+Enter off Apple platforms,
-    /// chooses and submits nothing while the list is open. Undo takes the insertion back in one
-    /// step. Nothing chooses a disabled item. The pointer highlights unheard, scrolls nothing and
-    /// chooses with focus kept in the field. Escape dismisses the match through typing and through
-    /// text typed before it, and the shortcut reopens it. The caret moving out closes the list, and
-    /// moving back in opens nothing. A press outside, focus leaving and the window's blur close it
-    /// with their reasons. A load lands after its pause with its status, and a newer query's
-    /// replaced load lists nothing. An item continues on the same trigger, and one submits on Enter
-    /// and not on Tab. A command asks for its arguments, Tab moves to the next, Backspace goes back
-    /// past an argument's start and past the first, Enter finishes once only optional ones are
-    /// left, and a required one takes no Enter. Enter takes text no suggestion matches only where
-    /// the argument takes custom values. A choice goes in as one token that a reader hears, one
-    /// Undo takes it and its space back, an arrow crosses it and Backspace takes it out whole. Its
-    /// label opens nothing, and a trigger typed right after it opens the list. The app refuses an
-    /// opening, its own edit opens nothing, and an input method's composition changes nothing until
-    /// it commits.
+    /// the longest and with a full-width trigger, and list at most as many items as it shows. The
+    /// arrows, PageDown and PageUp wrap or stop, a disabled item among them, and the next edit
+    /// takes the highlight from readers. End closes the list. Enter and Tab insert the highlighted
+    /// item, its trigger and a space, and then ask for its arguments or do what it does once
+    /// chosen. ⌘Enter, or Ctrl+Enter off Apple platforms, chooses and submits nothing while the
+    /// list is open. Undo takes the insertion back in one step. Nothing chooses a disabled item.
+    /// The pointer highlights unheard, scrolls nothing and chooses with focus kept in the field.
+    /// Escape dismisses the match through typing and through text typed before it, and the shortcut
+    /// reopens it. The caret moving out closes the list, and moving back in opens nothing. A press
+    /// outside, focus leaving and the window's blur close it with their reasons. A load lands after
+    /// its pause with its status, and a newer query's replaced load lists nothing. An item
+    /// continues on the same trigger, and one submits on Enter and not on Tab. A command asks for
+    /// its arguments, Tab moves to the next, Backspace goes back past an argument's start and past
+    /// the first, Enter finishes once only optional ones are left, and a required one takes no
+    /// Enter. Enter takes text no suggestion matches only where the argument takes custom values. A
+    /// choice goes in as one token that a reader hears, one Undo takes it and its space back, an
+    /// arrow crosses it and Backspace takes it out whole. Its label opens nothing, and a trigger
+    /// typed right after it opens the list. The app refuses an opening, its own edit opens nothing,
+    /// and an input method's composition changes nothing until it commits.
     TriggerMenu(Box<TriggerMenuPattern>),
     /// A calendar's grids of days, by the APG date picker dialog's grid and vercel's calendar
     /// specs, in single, multiple or range selection, left to right or right to left. One Tab
