@@ -175,7 +175,7 @@ impl Default for MenuTiming {
     fn default() -> Self {
         MenuTiming {
             open_delay: 0.1,
-            rest: 0.3,
+            rest: 0.1,
         }
     }
 }

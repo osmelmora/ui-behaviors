@@ -295,7 +295,7 @@ fn pattern(s: &MenubarStory) -> Pattern {
         },
         rtl: s.rtl,
         edge: ExpectedEdge::Wrap,
-        rest: 0.3,
+        rest: 0.1,
     }))
 }
 

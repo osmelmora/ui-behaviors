@@ -216,7 +216,7 @@ fn menu_pattern(s: &MenuStory) -> Pattern {
         items: expected(&s.entries),
         rtl: s.rtl,
         open_delay: 0.1,
-        rest: 0.3,
+        rest: 0.1,
     })
 }
 

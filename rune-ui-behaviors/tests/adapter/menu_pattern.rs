@@ -64,7 +64,7 @@ fn submenus(rtl: bool) -> SubmenuPattern {
         items: items(),
         rtl,
         open_delay: 0.1,
-        rest: 0.3,
+        rest: 0.1,
     }
 }
 

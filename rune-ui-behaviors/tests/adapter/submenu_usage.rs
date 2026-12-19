@@ -516,14 +516,14 @@ fn a_crossing_that_slips_off_the_menus_still_holds_when_the_pointer_comes_back_c
 }
 
 #[test]
-fn a_crossing_that_rests_300_ms_gives_up_to_the_sibling_under_the_pointer() {
+fn a_crossing_that_rests_100_ms_gives_up_to_the_sibling_under_the_pointer() {
     let mut rt = opened_by_press(App::default());
     hover_open(&mut rt, "Share");
     let path = crossing(&rt);
     move_to(&mut rt, path.leaves);
     move_to(&mut rt, path.heads_there);
 
-    rt.frame(0.2995);
+    rt.frame(0.0995);
     share_holds(&rt);
     rt.frame(0.001);
     rt.frame(FRAME);
