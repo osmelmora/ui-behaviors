@@ -150,10 +150,11 @@ pub struct ComboboxPattern {
     /// otherwise.
     ///
     /// Where vercel's autocomplete at `21c25165` differs, the check expects this combobox's
-    /// rules: an inline completion only shown is no part of the value, and one accepted is; a
-    /// choice is `option:NAME`, not the label as text; the option chosen reads selected in the
-    /// reopened list. It checks none of what isn't ported: arrows that fill in the text,
-    /// `openOnFocus`, `emptyItems` and the sheet.
+    /// rules: an inline completion only shown is no part of the value, and one accepted is;
+    /// inline completion highlights only with `auto_highlight`, where vercel's always
+    /// highlights and prefers the completion's option; a choice is `option:NAME`, not the label as text;
+    /// the option chosen reads selected in the reopened list. It checks none of what isn't
+    /// ported: arrows that fill in the text, `openOnFocus`, `emptyItems` and the sheet.
     pub free_text: Option<FreeTextCase>,
 }
 

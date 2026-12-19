@@ -77,6 +77,9 @@
 //!
 //! - While an inline completion shows, the value is what was typed. Vercel's value holds the
 //!   completion too.
+//! - Inline completion highlights nothing on its own: [`Config::auto_highlight`] does, and it
+//!   highlights the first enabled option listed. Vercel's inline completion also turns on
+//!   automatic highlighting, and prefers the option the completion came from.
 //! - A chosen option's value is [`Value::Option`], so the app knows which one. Vercel's value is
 //!   the label, and its `onValueChange` names the item. For vercel's `submitOnSelect`, the app
 //!   submits when it hears [`Value::Option`], which it hears only when the value changes:
