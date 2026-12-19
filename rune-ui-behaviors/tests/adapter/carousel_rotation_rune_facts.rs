@@ -98,10 +98,11 @@ fn scroll(rt: &mut Runtime<App>, to: f32) {
     frames(rt, 3);
 }
 
-/// The 0.5 threshold of `on_intersection` counts the element's own area, so a box taller than the
-/// page it scrolls in never reaches it. `on_visible` counts half of what fits in the window.
+/// The 0.5 threshold of `on_intersection` counts the element's own area, so a box more than twice
+/// as tall as the page it scrolls in never reaches it. `on_visible` counts half of what fits in the
+/// window.
 #[test]
-fn a_box_taller_than_its_page_never_shows_half_of_itself() {
+fn a_box_more_than_twice_as_tall_as_its_page_never_shows_half_of_itself() {
     let mut rt = run(App {
         above: 0.0,
         tall: 400.0,

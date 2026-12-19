@@ -224,8 +224,8 @@ type OnPage<S, K> = Rc<dyn Fn(&mut S, &Moved<K>, &mut Tx)>;
 /// and nothing turns without it. The app also draws [`CarouselParts::play`], the button that
 /// stops and starts it. A page keeps the time it has left while the mouse is over the root, the
 /// window is hidden, or less than half of the viewport's own area is on screen. So a viewport that
-/// never shows half of itself never turns, such as one taller than the window. The rotation stops
-/// until the button or [`Carousel::set_playing`] starts it again when:
+/// never shows half of itself never turns, such as one more than twice as tall as the window. The
+/// rotation stops until the button or [`Carousel::set_playing`] starts it again when:
 ///
 /// - the user turns the page, or presses Next, a key or an indicator that has nowhere to go
 /// - keyboard focus comes into the root
