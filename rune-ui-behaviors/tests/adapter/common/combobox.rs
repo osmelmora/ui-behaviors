@@ -117,6 +117,8 @@ pub struct App {
     pub expands: Option<(&'static str, &'static str)>,
     /// A broken app's fruit field submits "wrong payload" whatever it holds.
     pub submits_fixed_text: bool,
+    /// A broken app's fruit `on_change` logs each typed value twice.
+    pub reports_each_change_twice: bool,
     /// The fruit combobox's `on_query_change` sets the second text when the query is the first.
     pub query_change_sets: Option<(&'static str, &'static str)>,
     pub dialog_refuses_to_close: bool,
@@ -165,6 +167,9 @@ pub fn fruit() -> Combobox<App, Vec<Fruit>> {
                 (Value::Custom(text), Some((from, to))) if text == from => Some(to),
                 _ => None,
             };
+            if s.reports_each_change_twice && matches!(&value, Value::Custom(_)) {
+                s.log.push(said(&value));
+            }
             s.log.push(said(&value));
             if let Some(to) = expanded {
                 let set = fruit().set_value(s, Value::Custom(to.to_owned()), tx);
@@ -381,6 +386,7 @@ pub fn app(config: Config, value: Value<&'static str>) -> App {
         submitted: Vec::new(),
         expands: None,
         submits_fixed_text: false,
+        reports_each_change_twice: false,
         query_change_sets: None,
         dialog_refuses_to_close: false,
         outside: 0,

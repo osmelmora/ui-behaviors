@@ -370,7 +370,7 @@ fn a_free_text_combobox_over_a_virtual_list_passes() {
 #[test]
 fn the_checker_tells_free_text_from_what_its_fixture_claims() {
     type Lie = fn(&mut App, &mut ComboboxPattern);
-    let lies: [(&str, &str, Lie); 7] = [
+    let lies: [(&str, &str, Lie); 8] = [
         (
             "a combobox that puts its text back",
             "empty the field to list every option: the field's text",
@@ -405,6 +405,11 @@ fn the_checker_tells_free_text_from_what_its_fixture_claims() {
             "an app that submits other text than the field's",
             "submits it as text: the values submitted",
             |app, _| app.submits_fixed_text = true,
+        ),
+        (
+            "an app that hears each edit twice",
+            "empty the field and close: every value heard since the last step, each once",
+            |app, _| app.reports_each_change_twice = true,
         ),
         (
             "an app that submits a chosen option",

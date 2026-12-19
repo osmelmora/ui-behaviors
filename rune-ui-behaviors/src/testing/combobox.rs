@@ -143,9 +143,11 @@ pub struct ComboboxPattern {
     /// [`allow_custom_value`](Self::allow_custom_value) is ignored. A list reopened on the text
     /// lists what it matches. Enter with an option highlighted fills it in and submits nothing;
     /// otherwise it closes the list and submits the text once, which the check reads in
-    /// [`FreeTextCase::submitted_key`]. As every edit brings a value, the check
-    /// reads the last line of the fixture's log only. Its fixture takes one value (`multiple`
-    /// `None`) and loads no options, and the check fails with a `fixture:` step otherwise.
+    /// [`FreeTextCase::submitted_key`]. As every edit brings a value, the check reads every
+    /// line the fixture's log gained in a step: each is heard once, a change from the line
+    /// before it, and the last is the value the step leaves. Its fixture takes one value
+    /// (`multiple` `None`) and loads no options, and the check fails with a `fixture:` step
+    /// otherwise.
     ///
     /// Where vercel's autocomplete at `21c25165` differs, the check expects this combobox's
     /// rules: an inline completion only shown is no part of the value, and one accepted is; a
@@ -258,6 +260,7 @@ fn check_with<S: 'static>(
         log: Vec::new(),
         expected_values: p.multiple.as_ref().map(|m| m.values.clone()),
         submitted: Vec::new(),
+        heard: 0,
     };
     checker.a_fixture_for_multiple_values()?;
     checker.a_fixture_for_free_text()?;
@@ -311,6 +314,8 @@ struct Checker<'a, S: 'static> {
     expected_values: Option<Vec<String>>,
     /// Every value a free-text fixture has submitted so far, as its `submitted_key` writes them.
     submitted: Vec<String>,
+    /// The lines of a free-text fixture's log read by the last settled step.
+    heard: usize,
 }
 
 type Step<T = ()> = Result<T, PatternError>;
@@ -449,6 +454,7 @@ impl<S: 'static> Checker<'_, S> {
         self.check(&format!("{step}: the field's text"), committed, text)?;
         let lines = self.log_lines(step, tree)?;
         if self.free() {
+            self.each_heard_once(step, &lines)?;
             let expected = self.log.last().map_or("empty", String::as_str).to_owned();
             let last = lines.last().map_or("empty", String::as_str).to_owned();
             self.check(&format!("{step}: the last value change"), expected, last)?;
@@ -469,6 +475,24 @@ impl<S: 'static> Checker<'_, S> {
             expected,
             lines,
         )
+    }
+
+    /// Every line a free-text fixture's log gained since the last settled step is a change:
+    /// none repeats the line before it, as a value heard twice would.
+    fn each_heard_once(&mut self, step: &str, lines: &[String]) -> Step {
+        let from = self.heard.min(lines.len());
+        let new = lines[from..].to_vec();
+        let mut changes = Vec::new();
+        let mut before = from.checked_sub(1).map(|at| &lines[at]);
+        for line in &new {
+            if before != Some(line) {
+                changes.push(line.clone());
+            }
+            before = Some(line);
+        }
+        self.heard = lines.len();
+        let what = format!("{step}: every value heard since the last step, each once");
+        self.check(&what, changes, new)
     }
 
     fn log_lines(&mut self, step: &str, tree: &Value) -> Step<Vec<String>> {
