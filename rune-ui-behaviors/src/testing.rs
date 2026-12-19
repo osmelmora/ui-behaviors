@@ -47,6 +47,7 @@ mod transfer;
 mod tree;
 mod tree_reorder;
 mod trigger_menu;
+mod viewport;
 
 pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
 pub use area::{AreaPattern, ExpectedAreaAxis};
@@ -104,6 +105,7 @@ pub use trigger_menu::{
     AppEdit, Composition, ExpectedAfter, ExpectedArgument, ExpectedArguments, ExpectedLoader,
     ExpectedSubmit, ExpectedSuggestion, ExpectedTrigger, LateLoads, TriggerMenuPattern, TypedCase,
 };
+pub use viewport::ViewportPattern;
 
 use rune::Runtime;
 use serde_json::Value;
@@ -572,6 +574,12 @@ pub enum Pattern {
     /// and its edges' places, the spans the app holds, focus with its ring, and what a reader
     /// heard, said politely in vercel's words.
     Spans(Box<SpansPattern>),
+    /// A pane onto a canvas larger than itself, by vercel's `createViewport` and its viewport
+    /// examples: `+`, `-` and `0` on the pane zooming to 125%, 80% and back to 100% about its
+    /// center, each said politely in the app's words, and keyboard focus on an item out of sight
+    /// bringing the whole item into the pane, with nothing said. After every step: the pane a
+    /// `group` with its name and a Tab stop, and focus with its ring.
+    Viewport(Box<ViewportPattern>),
     /// A text field with suggestions after a trigger, by vercel's trigger menu specs and the APG's
     /// combobox. After every step it reads the field's role (`combobox` when single-line, else its
     /// own), name, expanded state, `hasPopup`, `autoComplete` `list`, what it controls while open,
@@ -786,6 +794,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Area(p) => area::check(rt, &p),
         Pattern::Lasso(p) => lasso::check(rt, &p),
         Pattern::Spans(p) => spans::check(rt, &p),
+        Pattern::Viewport(p) => viewport::check(rt, &p),
         Pattern::TriggerMenu(p) => trigger_menu::check(rt, &p),
         Pattern::Calendar(p) => calendar::check(rt, &p),
         Pattern::Carousel(p) => carousel::check(rt, &p),

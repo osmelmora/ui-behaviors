@@ -87,6 +87,8 @@
 //! - [`Area`]: a value in two dimensions that a press, a drag or the keys pick on a surface.
 //! - [`Lasso`]: a surface where a pointer draws a rectangle that selects the items it touches.
 //! - [`Spans`]: ranges on tracks that a pointer drag draws, moves and resizes, and the arrows move.
+//! - [`Viewport`]: a pane onto a larger canvas that the user pans and zooms, and that brings an
+//!   item into view when keyboard focus reaches it.
 //!
 //! # A color picker
 //!
@@ -390,6 +392,7 @@ mod transfer;
 mod tree;
 mod tree_reorder;
 mod trigger_menu;
+mod viewport;
 mod r#virtual;
 
 pub use accordion::{Accordion, SectionParts, SectionView};
@@ -444,4 +447,5 @@ pub use transfer::{Transfer, TransferItemView, TransferListView, TransferState};
 pub use tree::{Tree, TreeRowView, TreeState};
 pub use tree_reorder::{TreeReorder, TreeReorderRowView, TreeReorderState};
 pub use trigger_menu::{TriggerMenu, TriggerMenuParts, TriggerMenuState};
+pub use viewport::Viewport;
 pub use r#virtual::{InvalidRowHeight, RowHeight, VirtualListbox, VirtualState};
