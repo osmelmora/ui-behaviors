@@ -1,9 +1,9 @@
 use rune::accesskit::Action as Ak;
-use rune::{Key, Runtime};
+use rune::{Key, KeyEvent, Runtime};
 use serde_json::Value;
 use ui_behaviors::LayoutDirection;
 
-use super::overlay::{PLAIN, PatternRun, SHIFT};
+use super::overlay::{PLAIN, PatternRun, SHIFT, center};
 use super::tabs::ExpectedOrientation;
 use super::{
     ExpectedEdge, GROUP, PatternError, PatternReport, actions, all, bounds, new_words, said, states,
@@ -15,6 +15,11 @@ const TABLIST: &str = "tab-list";
 const TAB: &str = "tab";
 /// Longer than a glide across every slide, whose last part alone Rune animates.
 const GLIDE_SECONDS: f64 = 1.5;
+/// The check looks at a rotating carousel every few frames.
+const LOOK_FRAMES: usize = 6;
+/// How far a page may turn from when its time is up: what [`LOOK_FRAMES`] can miss twice, and the
+/// frames an input takes.
+const TURN_SLACK: f64 = 0.25;
 
 /// A carousel of two pages or more, by the APG's carousel pattern with a tab list of indicators,
 /// and vercel's carousel. The check reads which slides assistive technology finds, and where
@@ -59,6 +64,29 @@ pub struct CarouselPattern {
     pub said: Vec<String>,
 }
 
+/// A carousel that also turns by itself, by the APG's auto-rotating carousel and vercel's: each
+/// page shows for an interval, and after the last comes the first whatever the carousel's edge.
+///
+/// The fixture has just been drawn, on screen, with the pointer away from the carousel and
+/// nothing focused. It plays from the start, so no one asks for less motion. The system's
+/// keyboard navigation is on, so Tab visits buttons.
+#[derive(Clone, Debug)]
+pub struct RotatingCarouselPattern {
+    /// The carousel.
+    pub carousel: CarouselPattern,
+    /// How long each page shows, in seconds. 3 or more, and finite: the check waits half of that
+    /// for a page to come to rest, and reads it before the next turn.
+    pub interval: f64,
+    /// A Tab stop outside the region, just before it. Tab from it lands on the button.
+    pub before_key: String,
+    /// The button that stops and starts the rotation, inside the region.
+    pub play_key: String,
+    /// The button's accessible name while the carousel turns by itself.
+    pub stop_name: String,
+    /// The button's accessible name while it doesn't.
+    pub start_name: String,
+}
+
 impl CarouselPattern {
     fn pages(&self) -> usize {
         self.slides.len().div_ceil(self.per_page.max(1))
@@ -86,16 +114,31 @@ pub(super) fn check<S: 'static>(
     rt: &mut Runtime<S>,
     p: &CarouselPattern,
 ) -> Result<PatternReport, PatternError> {
-    let mut c = CarouselCheck::new(rt, p)?;
-    c.the_buttons_turn_each_page()?;
-    c.the_keys_turn_the_page()?;
-    c.the_indicators_are_tabs()?;
-    c.run.report.result()
+    let c = CarouselCheck::new(rt, p, None)?;
+    c.the_user_turns_it()
+}
+
+pub(super) fn check_rotation<S: 'static>(
+    rt: &mut Runtime<S>,
+    p: &RotatingCarouselPattern,
+) -> Result<PatternReport, PatternError> {
+    let opened = rt.clock();
+    let mut c = CarouselCheck::new(rt, &p.carousel, Some(p))?;
+    c.it_turns_by_itself(p, opened)?;
+    c.the_pointer_holds_the_page(p)?;
+    c.focus_stops_it_and_the_button_starts_it(p)?;
+    c.a_step_stops_it(p)?;
+    c.the_user_turns_it()
 }
 
 struct CarouselCheck<'a, 'p, S: 'static> {
     run: PatternRun<'a, S>,
     p: &'p CarouselPattern,
+    rotation: Option<&'p RotatingCarouselPattern>,
+    /// It turns by itself, or waits to.
+    playing: bool,
+    /// When the page last turned by itself.
+    turned_at: f64,
     page: usize,
     /// Where the first slide shown starts on every page, along the carousel.
     rests_at: f32,
@@ -103,9 +146,22 @@ struct CarouselCheck<'a, 'p, S: 'static> {
 }
 
 impl<'a, 'p, S: 'static> CarouselCheck<'a, 'p, S> {
-    fn new(rt: &'a mut Runtime<S>, p: &'p CarouselPattern) -> Result<Self, PatternError> {
+    fn new(
+        rt: &'a mut Runtime<S>,
+        p: &'p CarouselPattern,
+        rotation: Option<&'p RotatingCarouselPattern>,
+    ) -> Result<Self, PatternError> {
         let mut run = PatternRun::new(rt);
         run.settle_waits_first = GLIDE_SECONDS;
+        if let Some(rotation) = rotation {
+            let interval = rotation.interval;
+            let fits = interval.is_finite() && interval >= 2.0 * GLIDE_SECONDS;
+            run.check(
+                "fixture: a finite interval of 3 seconds or more",
+                true,
+                fits,
+            )?;
+        }
         run.check("fixture: slides to a page", true, p.per_page > 0)?;
         run.check("fixture: two pages or more", true, p.pages() > 1)?;
         let mut names = p.slides.clone();
@@ -118,6 +174,9 @@ impl<'a, 'p, S: 'static> CarouselCheck<'a, 'p, S> {
         let mut c = CarouselCheck {
             run,
             p,
+            rotation,
+            playing: rotation.is_some(),
+            turned_at: 0.0,
             page: 0,
             rests_at: 0.0,
             heard,
@@ -178,6 +237,7 @@ impl<'a, 'p, S: 'static> CarouselCheck<'a, 'p, S> {
         self.button(step, tree, &p.previous_key, &p.previous_name, 0)?;
         self.button(step, tree, &p.next_key, &p.next_name, p.pages() - 1)?;
         self.indicators(step, root)?;
+        self.play_button(step, root)?;
         let now = said(tree);
         self.run.check(
             &format!("{step}: what a reader hears"),
@@ -206,6 +266,28 @@ impl<'a, 'p, S: 'static> CarouselCheck<'a, 'p, S> {
                 text(node, "role"),
                 text(node, "name"),
                 states(node).contains(&"disabled"),
+                actions(node).contains(&"focus"),
+            ),
+        )
+    }
+
+    /// The button that stops and starts a rotation, named by what a press on it does.
+    fn play_button(&mut self, step: &str, root: &Value) -> Result<(), PatternError> {
+        let Some(rotation) = self.rotation else {
+            return Ok(());
+        };
+        let key = &rotation.play_key;
+        let node = self.run.keyed(step, root, key)?;
+        let name = match self.playing {
+            true => &rotation.stop_name,
+            false => &rotation.start_name,
+        };
+        self.run.check(
+            &format!("{step}: {key}'s role and name, and whether it takes focus"),
+            (BUTTON.to_owned(), name.clone(), true),
+            (
+                text(node, "role"),
+                text(node, "name"),
                 actions(node).contains(&"focus"),
             ),
         )
@@ -267,6 +349,183 @@ impl<'a, 'p, S: 'static> CarouselCheck<'a, 'p, S> {
         self.run.rt.frame(super::FRAME);
         let tree = self.run.settle(step)?;
         self.turned(step, &tree, to)
+    }
+
+    /// Every way the user turns the page.
+    fn the_user_turns_it(mut self) -> Result<PatternReport, PatternError> {
+        self.the_buttons_turn_each_page()?;
+        self.the_keys_turn_the_page()?;
+        self.the_indicators_are_tabs()?;
+        self.run.report.result()
+    }
+
+    /// When the page turns by itself, unless it hasn't by `until`.
+    fn turn_by(&mut self, step: &str, until: f64) -> Result<Option<f64>, PatternError> {
+        while self.run.rt.clock() < until {
+            for _ in 0..LOOK_FRAMES {
+                self.run.rt.frame(super::FRAME);
+            }
+            let tree = self.run.rt.accessibility_json();
+            let list = self.run.keyed(step, &tree, &self.p.indicators_key)?;
+            let tabs = all(list, |n| n["role"] == TAB);
+            let on = (tabs.iter()).position(|tab| states(tab).contains(&"selected"));
+            if on != Some(self.page) {
+                return Ok(Some(self.run.rt.clock()));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The page turns by itself between `from` and `due`, give or take, to the next one, or from
+    /// the last to the first. Nothing is said.
+    fn turns(&mut self, step: &str, from: f64, due: f64) -> Result<(), PatternError> {
+        let turned_at = self.turn_by(step, due + TURN_SLACK)?;
+        let came = match turned_at {
+            None => "not yet",
+            Some(at) if at < from - TURN_SLACK => "too soon",
+            Some(_) => "on time",
+        };
+        self.run.check(
+            &format!("{step}: the page turns by itself when its time is up"),
+            "on time",
+            came,
+        )?;
+        self.turned_at = turned_at.unwrap_or(due);
+        self.page = (self.page + 1) % self.p.pages();
+        let tree = self.run.settle(step)?;
+        self.expect(step, &tree, None)
+    }
+
+    /// The page doesn't turn for two intervals.
+    fn stays(
+        &mut self,
+        step: &str,
+        rotation: &RotatingCarouselPattern,
+    ) -> Result<(), PatternError> {
+        let until = self.run.rt.clock() + 2.0 * rotation.interval;
+        let turned = self.turn_by(step, until)?.is_some();
+        let what = format!("{step}: whether the page turns by itself");
+        self.run.check(&what, false, turned)?;
+        let tree = self.run.settle(step)?;
+        self.expect(step, &tree, None)
+    }
+
+    /// Through every page and back to the first. The first page's time ran from the opening,
+    /// before the check did.
+    fn it_turns_by_itself(
+        &mut self,
+        rotation: &RotatingCarouselPattern,
+        opened: f64,
+    ) -> Result<(), PatternError> {
+        let due = opened + rotation.interval;
+        self.turns("page 1", due, due)?;
+        for page in 2..=self.p.pages() {
+            let due = self.turned_at + rotation.interval;
+            self.turns(&format!("page {page}"), due, due)?;
+        }
+        Ok(())
+    }
+
+    /// The page keeps the time it had left, with the pointer over a button or over the slides.
+    fn the_pointer_holds_the_page(
+        &mut self,
+        rotation: &RotatingCarouselPattern,
+    ) -> Result<(), PatternError> {
+        let step = "the pointer over the carousel";
+        let due = self.turned_at + rotation.interval;
+        self.run.hover(step, &self.p.next_key)?;
+        let left = due - self.run.rt.clock();
+        self.stays(step, rotation)?;
+        self.run.rt.pointer_leave();
+        let due = self.run.rt.clock() + left;
+        self.turns("the pointer gone again", due, due)?;
+        let step = "the pointer over a slide";
+        let due = self.turned_at + rotation.interval;
+        let tree = self.run.rt.accessibility_json();
+        let root = self.run.keyed(step, &tree, &self.p.root_key)?;
+        let name = self.p.shown(self.page)[0];
+        let found = all(root, |n| n["role"] == GROUP && n["name"] == name);
+        self.run
+            .check(&format!("{step}: a slide named {name}"), 1, found.len())?;
+        let point = center(found[0]);
+        self.run.hover_at(point);
+        let left = due - self.run.rt.clock();
+        self.stays(step, rotation)?;
+        self.run.rt.pointer_leave();
+        let due = self.run.rt.clock() + left;
+        self.turns("the pointer off the slide", due, due)
+    }
+
+    fn focus_stops_it_and_the_button_starts_it(
+        &mut self,
+        rotation: &RotatingCarouselPattern,
+    ) -> Result<(), PatternError> {
+        let key = &rotation.play_key;
+        let step = "Tab into the carousel";
+        // Not settled first: a page that turns as it settles would hide what went wrong.
+        self.focus_now(&rotation.before_key);
+        self.run.rt.key(KeyEvent {
+            key: Key::Tab,
+            mods: PLAIN,
+        });
+        self.run.rt.frame(super::FRAME);
+        self.run.focused(step, key, true)?;
+        self.playing = false;
+        self.stays(step, rotation)?;
+        let step = format!("Space on {key}");
+        let due = self.run.rt.clock() + rotation.interval;
+        let tree = self.run.space(&step)?;
+        self.playing = true;
+        self.expect(&step, &tree, None)?;
+        self.run.focused(&step, key, true)?;
+        self.turns(&format!("{step}, an interval later"), due, due)?;
+        for playing in [false, true] {
+            self.run.rt.accessibility_action(key, Ak::Click, None);
+            self.run.rt.frame(super::FRAME);
+            let step = format!(
+                "a reader's press on {key}, to {}",
+                match playing {
+                    true => "start",
+                    false => "stop",
+                }
+            );
+            self.playing = playing;
+            let tree = self.run.settle(&step)?;
+            self.expect(&step, &tree, None)?;
+        }
+        let step = "keyboard focus on Next";
+        self.focus_now(&rotation.before_key);
+        self.focus_now(&self.p.next_key);
+        self.playing = false;
+        self.stays(step, rotation)?;
+        self.run.rt.accessibility_action(key, Ak::Click, None);
+        self.run.rt.frame(super::FRAME);
+        self.playing = true;
+        let step = format!("a reader's press on {key}, to start, with focus on Next");
+        let tree = self.run.settle(&step)?;
+        self.expect(&step, &tree, None)
+    }
+
+    /// Focus with its ring on `key`, one frame later and not settled.
+    fn focus_now(&mut self, key: &str) {
+        let key = key.to_owned();
+        self.run.rt.update(move |_, tx| tx.focus(key, true));
+        self.run.rt.frame(super::FRAME);
+    }
+
+    /// Next, or Previous where the carousel stops at its last page.
+    fn a_step_stops_it(&mut self, rotation: &RotatingCarouselPattern) -> Result<(), PatternError> {
+        self.playing = false;
+        let (step, forward) = match self.next(true) {
+            Some(_) => ("Next while it turns by itself", true),
+            None => ("Previous while it turns by itself", false),
+        };
+        self.press(step, forward)?;
+        self.stays(step, rotation)?;
+        while self.page != 0 {
+            self.press("Previous back to the first page", false)?;
+        }
+        Ok(())
     }
 
     /// Next to the last page and past it, then Previous to the first and past it.

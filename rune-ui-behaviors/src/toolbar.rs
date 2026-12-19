@@ -57,6 +57,10 @@ type OnPress<S, K> = Rc<dyn Fn(&mut S, K, &mut Tx)>;
 /// presses, as a page's keydown listener sees a key before a button's click. A handler that
 /// consumes one stops the press.
 ///
+/// An item can't be the trigger of a [`Tooltip`](crate::Tooltip): the tooltip finds its trigger by
+/// the trigger's own key, and the toolbar gives each item its key. Say what every user needs in
+/// the item's label.
+///
 /// # A group of toggles
 ///
 /// Toggles are items like any other. The app keeps the pressed ones in a
@@ -329,7 +333,7 @@ where
 
 /// Rune's focus doesn't scroll, and a browser's `focus()`, which the source calls, scrolls the
 /// item into view.
-fn focus_and_reveal(tx: &mut Tx, item: String, visible: bool) {
+pub(crate) fn focus_and_reveal(tx: &mut Tx, item: String, visible: bool) {
     tx.focus(item.clone(), visible);
     tx.scroll_into_view(item);
 }

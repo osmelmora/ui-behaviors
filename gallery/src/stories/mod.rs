@@ -8,6 +8,7 @@ mod carousel;
 mod color_picker;
 mod combobox;
 mod command;
+mod connect;
 mod date_picker;
 mod drawer;
 mod field;
@@ -24,6 +25,8 @@ mod navigation_menu;
 mod number_input;
 mod otp_input;
 mod overlays;
+mod pagination;
+mod password_input;
 mod radio;
 mod reorder;
 mod resize;
@@ -31,6 +34,7 @@ mod segments_input;
 mod select;
 mod slider;
 mod spans;
+mod spatial_focus;
 mod splitter;
 mod stick_to_bottom;
 mod tabs;
@@ -50,10 +54,13 @@ pub fn all() -> Vec<&'static dyn Entry> {
     vec![
         &tabs::DEF,
         &toolbar::DEF,
+        &spatial_focus::DEF,
         &navigation_menu::DEF,
+        &pagination::DEF,
         &slider::DEF,
         &number_input::DEF,
         &otp_input::DEF,
+        &password_input::DEF,
         &segments_input::DATE,
         &segments_input::DATE_TIME,
         &segments_input::TIME,
@@ -94,6 +101,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &image_cropper::DEF,
         &area::DEF,
         &lasso::DEF,
+        &connect::DEF,
         &spans::DEF,
         &viewport::DEF,
         &accordion::ACCORDION,
