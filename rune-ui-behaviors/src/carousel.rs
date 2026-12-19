@@ -610,8 +610,8 @@ where
             .scroll_snap_stop(ScrollSnapStop::Always)
     }
 
-    /// Previous or Next. A disabled one still takes focus, and its press goes nowhere: Rune blurs
-    /// on a press of an element with no press handler.
+    /// Previous or Next. A disabled one still takes focus, and its press goes nowhere. It keeps a
+    /// press handler, since without one Return would press the window's default button.
     fn step_button(&self, s: &S, step: Step, dir: LayoutDirection) -> El {
         let (slides, state) = (self.wiring.lens.read)(s);
         let words = &self.wiring.words;
