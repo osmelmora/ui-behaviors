@@ -31,6 +31,8 @@ mod navigation_menu;
 mod number_input;
 mod otp_input;
 mod overlay;
+mod pagination;
+mod password_input;
 mod popup;
 mod radio;
 mod reorder;
@@ -53,7 +55,7 @@ mod viewport;
 pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
 pub use area::{AreaPattern, ExpectedAreaAxis};
 pub use calendar::{CalendarDate, CalendarPattern, ExpectedCalendarMode};
-pub use carousel::CarouselPattern;
+pub use carousel::{CarouselPattern, RotatingCarouselPattern};
 pub use combobox::{
     AsyncComboboxPattern, ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase,
     MultipleCombobox,
@@ -80,6 +82,8 @@ pub use otp_input::OtpInputPattern;
 pub use overlay::{
     DialogPattern, OverlayFixture, PopoverPattern, SelectInDialogPattern, TooltipPattern,
 };
+pub use pagination::{ExpectedPageList, PaginationPattern};
+pub use password_input::PasswordInputPattern;
 pub use popup::{
     ExpectedMenuItem, ExpectedMenuKind, MenuButtonPattern, PopupFixture, SelectPattern,
 };
@@ -390,6 +394,17 @@ pub enum Pattern {
     /// read-only states, its selection while it has focus, and how often the change and complete
     /// callbacks ran.
     OtpInput(Box<OtpInputPattern>),
+    /// A password field and the button that shows its password, by vercel's password input: the
+    /// field stays a password field without a value and nothing in the tree reads the password,
+    /// hidden or shown, where vercel's turns into a text box. The button keeps its name, controls
+    /// the field and reads pressed while the password is shown. A pointer's press on it leaves the
+    /// field's focus and selection, or brings focus back to the field's caret; Space, Enter and
+    /// assistive technology's Click leave focus where it is. Enter in the field submits and hides
+    /// the password. A polite status warns of Caps Lock only while the field has focus, also when
+    /// Caps Lock is pressed alone. Read-only, the password can be shown and not changed; disabled,
+    /// the field and the button are no Tab stops and take no press. After every step it reads both
+    /// parts, the warning, and how often the change callback ran and the field submitted.
+    PasswordInput(Box<PasswordInputPattern>),
     /// A date or a time typed in segments, by vercel's date input: a named group of text fields
     /// with the `spinbutton` role and no other node, each a Tab stop, drawn in the layout's
     /// direction. Left and Right move between them in that direction and stop at the ends. Up from
@@ -647,6 +662,16 @@ pub enum Pattern {
     /// disabled and still takes focus, one tab per page with only the page's selected, and the
     /// page said once, but for a step on an indicator, where focus says it.
     Carousel(Box<CarouselPattern>),
+    /// A carousel that also turns by itself, by the APG's auto-rotating carousel and vercel's. Each
+    /// page shows for the interval, through every page and from the last to the first, and nothing
+    /// is said, the first page's time counted from the opening. The pointer over Next and over a
+    /// slide holds the page, which keeps the time it had left. Tab into the carousel lands on its
+    /// button with the ring and stops the rotation, as keyboard focus on Next does. Space and
+    /// assistive technology's Click on the button start and stop it, and Next or Previous stops
+    /// it. The button is named by what a press on it does. Then all that [`Pattern::Carousel`] checks, with the rotation stopped. What it
+    /// can't check: that a hidden window and scrolling out of view hold the page, and that it
+    /// opens stopped for a user who asked for less motion.
+    RotatingCarousel(Box<RotatingCarouselPattern>),
     /// A date picker's fields, trigger, dialog and Clear, by the APG date picker dialog and
     /// vercel's date picker specs, for one date or a range. Tab through the fields, the trigger
     /// and Clear. A press or Enter on the trigger, and Alt+Down in a field, open a dialog named
@@ -678,6 +703,16 @@ pub enum Pattern {
     /// ring. After every step it reads every control, every error and the count of submits the
     /// form took.
     Field(Box<FieldPattern>),
+    /// A list of pages with steps around it, by vercel's pagination: a named `navigation` landmark
+    /// with one list, each item one button, one of them and nothing else the current page, and
+    /// nothing read for a gap. A list of other pages never moves the steps. Every button is a Tab
+    /// stop, a step at the end it goes to too, which reads disabled. On each page the fixture
+    /// describes, Enter, Space, a pointer press and assistive technology's Click on the focused
+    /// button go to its page, tell the app once and leave focus on it, and on the current page and
+    /// a disabled step do nothing. After every step it reads every button, where the list and the
+    /// steps lie, how often the app was told of a page, and that the default button was never
+    /// pressed.
+    Pagination(Box<PaginationPattern>),
 }
 
 /// Semantics a pattern requires that the adapters don't expose.
@@ -787,6 +822,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::RadioGroup(p) => radio::check(rt, &p),
         Pattern::NumberInput(p) => number_input::check(rt, &p),
         Pattern::OtpInput(p) => otp_input::check(rt, &p),
+        Pattern::PasswordInput(p) => password_input::check(rt, &p),
         Pattern::SegmentsInput(p) => segments_input::check(rt, &p),
         Pattern::InlineEdit(p) => inline_edit::check(rt, &p),
         Pattern::Grid(p) => grid::check(rt, &p),
@@ -805,8 +841,10 @@ pub fn check_pattern<S: 'static>(
         Pattern::TriggerMenu(p) => trigger_menu::check(rt, &p),
         Pattern::Calendar(p) => calendar::check(rt, &p),
         Pattern::Carousel(p) => carousel::check(rt, &p),
+        Pattern::RotatingCarousel(p) => carousel::check_rotation(rt, &p),
         Pattern::DatePicker(p) => date_picker::check(rt, &p),
         Pattern::Field(p) => field::check(rt, &p),
+        Pattern::Pagination(p) => pagination::check(rt, &p),
     }
 }
 

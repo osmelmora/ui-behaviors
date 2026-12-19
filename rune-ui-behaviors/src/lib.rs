@@ -34,6 +34,8 @@
 //! - [`Tabs`]: a strip of tabs and the selected tab's panel. Every tab is mounted and takes
 //!   real focus; `ui-behaviors` owns every key, through a handler on each tab, in both activation
 //!   modes. A page-level widget: it needs no [`Layer`], only the window's layout direction.
+//! - [`Pagination`]: a list of page numbers with gaps, and First, Previous, Next and Last, as
+//!   buttons or links. It keeps no state: the app holds its page number. A page-level widget.
 //! - [`Slider`]: a track and one or more thumbs, each thumb a Tab stop with real focus.
 //!   `ui-behaviors` owns every key through a handler on each thumb; Rune's step handler carries
 //!   only assistive technology's adjustments. A press on the track or a thumb drags. A
@@ -57,13 +59,17 @@
 //!   widget, like [`Tabs`].
 //! - [`Carousel`]: slides a page at a time, scrolled and snapped by Rune. A swipe, a wheel,
 //!   Previous and Next, one indicator per page and the arrows turn the page, and a screen reader
-//!   finds only the slides of the page shown. A page-level widget.
+//!   finds only the slides of the page shown. It can also turn by itself, and pauses for whoever
+//!   is reading it. A page-level widget.
 //! - [`DatePicker`]: a text field, or two for a range, where a user types a date, and a trigger
 //!   that opens a [`Calendar`] in a [`Popover`]. Enter and focus leaving a field commit its
 //!   text, Alt+Down opens the calendar, and focus opens on its selected day. A page-level widget.
 //! - [`OtpInput`]: a one-time code drawn as slots, over one invisible text field that a screen
 //!   reader hears as one field. `ui-behaviors` reads every edit and paste whole, and owns the
 //!   arrows, Home and End. A page-level widget.
+//! - [`PasswordInput`]: a password field and a button that shows the password with the caret kept,
+//!   a warning while Caps Lock is on, and the hint that tells a password manager a current
+//!   password from a new one. A screen reader never reads a shown password. A page-level widget.
 //! - [`DateInput`], [`TimeInput`] and [`DateTimeInput`]: a date, a time or both, typed in segments
 //!   that a screen reader hears as spin buttons. Each segment is a text field and a Tab stop, and
 //!   `ui-behaviors` reads every edit and paste and owns the keys. They are one
@@ -371,6 +377,8 @@ mod native;
 mod navigation_menu;
 mod number_input;
 mod otp_input;
+mod pagination;
+mod password_input;
 mod placed;
 mod popover;
 mod popup;
@@ -401,7 +409,8 @@ pub use accordion::{Accordion, SectionParts, SectionView};
 pub use area::{Area, AreaState, AreaThumbView};
 pub use calendar::{Calendar, CalendarParts, CalendarState, CalendarWords, StepButtonView};
 pub use carousel::{
-    Carousel, CarouselParts, CarouselState, CarouselWords, IndicatorView, SlideAlign, SlideView,
+    Carousel, CarouselParts, CarouselState, CarouselWords, IndicatorView, PlayButtonView,
+    RotationWords, SlideAlign, SlideView,
 };
 pub use combobox::{ChipView, Combobox, ComboboxParts, ComboboxState};
 pub use command::{Command, CommandPalette, CommandParts, CommandRow, CommandState, Ran};
@@ -426,6 +435,8 @@ pub use native::{NativeListbox, NativeState};
 pub use navigation_menu::{NavItem, NavItemView, NavLink, NavPanel, NavTrigger, NavigationMenu};
 pub use number_input::{NumberInput, NumberInputParts, NumberInputState};
 pub use otp_input::{OtpInput, OtpInputState, OtpSlotView};
+pub use pagination::{PageStepView, PageView, Pagination};
+pub use password_input::{PasswordInput, PasswordInputParts, PasswordInputState, PasswordKind};
 pub use popover::Popover;
 pub use popup::{Placement, TriggerView};
 pub use radio::{RadioGroup, RadioView};

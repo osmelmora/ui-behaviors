@@ -37,6 +37,7 @@ browser with WebGPU.
 | `Tooltip` | A hint beside a trigger, on hover and keyboard focus. |
 | `HoverCard` | A preview beside a link, on hover and keyboard focus, whose content Tab reaches. Several links can share one card. |
 | `NavigationMenu` | A site's navigation: a bar of links and triggers, each trigger showing a panel of links, one at a time. |
+| `Pagination` | A list of page numbers that holds as many entries on every page, with First, Previous, Next and Last, that reads which page is current. |
 | `Toaster` | Short messages that stack in a corner, are read to a screen reader, and close on their own. |
 | `Tabs` | A strip of tabs and the selected tab's panel, with automatic or manual activation. |
 | `Toolbar` | A group of controls with one Tab stop, and arrows that move focus between them. |
@@ -46,9 +47,10 @@ browser with WebGPU.
 | `RadioGroup` | Radios of which one at most is checked, behind one Tab stop, drawn as radios or as a segmented control. |
 | `NumberInput` | A text field for one number, with step keys and two stepper buttons. |
 | `Calendar` | A grid of days for each month shown, with one Tab stop and keys by day, week, month and year, that picks one date, several or a range between a min and a max, around unavailable days. |
-| `Carousel` | Slides shown one page at a time, turned by a swipe, a wheel, Previous and Next, an indicator per page or the arrows, with only the page shown read to a screen reader. |
+| `Carousel` | Slides shown one page at a time, turned by a swipe, a wheel, Previous and Next, an indicator per page or the arrows, with only the page shown read to a screen reader. It can also turn by itself, and pauses for whoever is reading it. |
 | `DatePicker` | A text field that reads a typed date, or two for a range's ends, beside a trigger that opens a calendar in a popover, with presets and Clear. |
 | `OtpInput` | A one-time code drawn as slots over one text field, which takes typing, an input method, autofill and a pasted code, and is read as one field. |
+| `PasswordInput` | A password field with a button that shows the password and keeps the caret, a warning while Caps Lock is on, and the hint that tells a password manager a current password from a new one. A shown password is shown to the eye only: a screen reader never reads it. |
 | `DateInput`, `TimeInput` and `DateTimeInput` | A date, a time or both, typed in segments for the year, month, day, hour, minute, second and AM/PM, in any order, each a spin button, with a paste that fills them all. |
 | `Form` and `Field` | A label, a hint and an error on any control, which reads them with its name, and a submit that shows the errors and goes to the first field in error. |
 | `InlineEdit` | A value edited where it's shown, such as a title or a name in a list: Enter, F2, a double click or typing puts a text field in its place, and the app can refuse what it saves. |
