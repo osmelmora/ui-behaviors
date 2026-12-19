@@ -45,6 +45,7 @@ mod edge_scroll_usage;
 mod field_pattern;
 mod field_rune_facts;
 mod field_usage;
+mod grid_clipboard_pattern;
 mod grid_clipboard_usage;
 mod grid_pattern;
 mod grid_rune_facts;

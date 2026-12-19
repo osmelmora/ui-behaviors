@@ -208,6 +208,7 @@ fn pattern(s: &GridStory) -> Pattern {
         rtl: s.dir == LayoutDirection::RightToLeft,
         page_rows: PAGE_ROWS,
         app_keys_key: "app-keys".into(),
+        clipboard: None,
     }))
 }
 
