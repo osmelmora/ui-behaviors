@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::drive::{FRAME, center, focus, focused, key, node, plain, rect, states};
+use common::drive::{FRAME, center, focus, focused, key, node, plain, rect, states, typed};
 use rune::accesskit::Action;
 use rune::{
     Cursor, Cx, El, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime, ScrollSpec, TouchPhase, Tx,
@@ -57,6 +57,7 @@ enum Setup {
     Refuses,
     Scrolls,
     Thin,
+    Moves,
 }
 
 struct App {
@@ -110,6 +111,7 @@ fn area(setup: Setup) -> Resize<App, Vec<Frame>> {
                 })
         }
         Setup::Thin => area.handles(&[Handle::East]),
+        Setup::Moves => area.move_handle(),
         Setup::Frame | Setup::Refuses | Setup::Scrolls => area,
     }
 }
@@ -151,7 +153,7 @@ fn frame(name: &'static str, rect: Rect, limits: Limits) -> Frame {
 fn run(setup: Setup) -> Runtime<App> {
     let stage = Some(Rect::new(0.0, 0.0, 272.0, 176.0));
     let (boxes, options) = match setup {
-        Setup::Frame | Setup::Refuses | Setup::Scrolls | Setup::Thin => {
+        Setup::Frame | Setup::Refuses | Setup::Scrolls | Setup::Thin | Setup::Moves => {
             let limits = Limits {
                 bounds: stage,
                 min: Size::new(60.0, 40.0),
@@ -369,6 +371,121 @@ fn arrows_on_a_handle_move_its_edges_and_an_edge_passes_the_arrows_across_it_on(
     plain(&mut rt, Key::Up);
     assert_eq!(held(&rt, "Frame"), Rect::new(68.0, 36.0, 140.0, 140.0));
     assert_eq!(focused(&rt), "area/row/Frame/n(ring)");
+}
+
+#[test]
+fn home_end_and_the_page_keys_size_the_frame_from_an_edge_and_a_corner_leaves_them_to_the_app() {
+    let mut rt = run(Setup::Frame);
+    focus(&mut rt, "area/row/Frame/e");
+    plain(&mut rt, Key::End);
+    assert_eq!(held(&rt, "Frame"), Rect::new(68.0, 40.0, 204.0, 96.0));
+    assert_eq!(said(&rt), "Frame resized to 204 by 96.");
+    assert_eq!(rt.state.heard[0].2, Reason::Key);
+    plain(&mut rt, Key::PageDown);
+    assert_eq!(
+        held(&rt, "Frame"),
+        Rect::new(68.0, 40.0, 164.0, 96.0),
+        "ten steps of 4"
+    );
+    plain(&mut rt, Key::Home);
+    assert_eq!(held(&rt, "Frame"), Rect::new(68.0, 40.0, 60.0, 96.0));
+    focus(&mut rt, "area/row/Frame/n");
+    plain(&mut rt, Key::PageUp);
+    assert_eq!(held(&rt, "Frame"), Rect::new(68.0, 0.0, 60.0, 136.0));
+    assert_eq!(rt.state.keys_past_the_area, 0);
+    focus(&mut rt, "area/row/Frame/se");
+    plain(&mut rt, Key::Home);
+    assert_eq!(
+        rt.state.keys_past_the_area, 1,
+        "a corner leaves Home to the app"
+    );
+    rt.update(|s, _| s.boxes[0].limits.bounds = None);
+    tick(&mut rt);
+    focus(&mut rt, "area/row/Frame/e");
+    plain(&mut rt, Key::End);
+    assert_eq!(
+        rt.state.keys_past_the_area, 2,
+        "with no bounds and no greatest size, End reaches the app"
+    );
+    assert_eq!(rt.state.heard.len(), 4);
+    plain(&mut rt, Key::PageUp);
+    assert_eq!(held(&rt, "Frame"), Rect::new(68.0, 0.0, 100.0, 136.0));
+}
+
+#[test]
+fn a_disabled_box_with_no_bounds_and_no_greatest_size_keeps_end_and_the_size_keys() {
+    let mut rt = run(Setup::Frame);
+    rt.update(|s, _| {
+        s.boxes[0].locked = true;
+        s.boxes[0].limits.bounds = None;
+    });
+    tick(&mut rt);
+    focus(&mut rt, "area/row/Frame/e");
+    for k in [Key::Home, Key::PageUp, Key::PageDown, Key::End] {
+        plain(&mut rt, k);
+    }
+    assert_eq!(held(&rt, "Frame"), Rect::new(68.0, 40.0, 136.0, 96.0));
+    assert_eq!(rt.state.keys_past_the_area, 0, "the handle takes them all");
+    assert!(rt.state.heard.is_empty());
+}
+
+#[test]
+fn a_move_handle_comes_first_fills_the_frame_and_its_arrows_and_drag_move_it() {
+    let mut rt = run(Setup::Moves);
+    let mover = "area/row/Frame/move";
+    let handle = node(&rt, mover);
+    assert_eq!(
+        (handle["role"].as_str(), handle["name"].as_str()),
+        (Some("button"), Some("Move"))
+    );
+    assert_eq!(
+        rect(&rt, mover),
+        rect(&rt, "area/row/Frame"),
+        "it fills the box"
+    );
+    focus(&mut rt, "before");
+    plain(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), "area/row/Frame/move(ring)");
+    plain(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), "area/row/Frame/nw(ring)");
+    focus(&mut rt, mover);
+    plain(&mut rt, Key::Right);
+    assert_eq!(held(&rt, "Frame"), Rect::new(72.0, 40.0, 136.0, 96.0));
+    assert_eq!(rt.state.heard[0].2, Reason::Key);
+    assert_eq!(said(&rt), "Frame moved to 72, 40.");
+    key(&mut rt, Key::Up, SHIFT);
+    for _ in 0..2 {
+        key(&mut rt, Key::Right, SHIFT);
+    }
+    assert_eq!(
+        held(&rt, "Frame"),
+        Rect::new(136.0, 0.0, 136.0, 96.0),
+        "it stops at the bounds' top and right"
+    );
+    let past = rt.state.keys_past_the_area;
+    plain(&mut rt, Key::Home);
+    typed(&mut rt, "+");
+    assert_eq!(
+        rt.state.keys_past_the_area - past,
+        2,
+        "Home and + reach the app"
+    );
+    assert_eq!(rt.state.heard.len(), 4);
+    let (x, y) = center(&rt, mover);
+    rt.pointer_move(x, y);
+    tick(&mut rt);
+    assert_eq!(rt.cursor(), Cursor::Move);
+    drop(&mut rt, mover, (-41.0, 21.0));
+    assert_eq!(held(&rt, "Frame"), Rect::new(96.0, 20.0, 136.0, 96.0));
+    assert_eq!(rt.state.heard[4].2, Reason::Drag);
+    assert_eq!(said(&rt), "Frame moved to 96, 20.");
+    assert_eq!(focused(&rt), mover, "the press focused it");
+    drop(&mut rt, "area/row/Frame/se", (8.0, 4.0));
+    assert_eq!(
+        held(&rt, "Frame"),
+        Rect::new(96.0, 20.0, 144.0, 100.0),
+        "a corner over the Move handle takes its press"
+    );
 }
 
 #[test]

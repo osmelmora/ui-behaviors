@@ -448,7 +448,7 @@ pub use segments_input::{
     TimeInput,
 };
 pub use select::Select;
-pub use slider::{InvalidThumbSize, Slider, SliderState, ThumbSize, ThumbView};
+pub use slider::{InvalidThumbSize, Slider, SliderState, ThumbAlignment, ThumbSize, ThumbView};
 pub use spans::{SpanEdgeView, SpanTrackView, SpanView, Spans};
 pub use spatial_focus::SpatialFocus;
 pub use splitter::{HandleView, Splitter, SplitterState};

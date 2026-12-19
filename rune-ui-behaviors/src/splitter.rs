@@ -82,9 +82,11 @@ type Callback<S> = Rc<dyn Fn(&mut S, &[f64], &mut Tx)>;
 /// would. That handler also takes the arrows across the group and Page Up and Page Down from
 /// the keyboard, so they do nothing and reach no one.
 ///
-/// A press on a handle drags it and takes no focus. A double-click collapses and restores as
-/// Enter does. Escape, a window blur, a modal opening or the splitter leaving the view cancels
-/// a drag back to the sizes from before the press. Touch drags at once.
+/// A press on a handle drags it and takes no focus. A double-click on a handle beside a
+/// collapsible panel collapses and restores it as Enter does, and on any other handle puts the
+/// handle back where the layout started ([`ui_behaviors::Splitter::double_click`]). Escape, a
+/// window blur, a modal opening or the splitter leaving the view cancels a drag back to the
+/// sizes from before the press. Touch drags at once.
 ///
 /// [`Splitter::on_change`] hears every change live. [`Splitter::on_commit`] hears a released
 /// drag that changed the sizes, a keyboard gesture that changed them when a release, a blur,
@@ -325,7 +327,7 @@ impl<S: 'static> Splitter<S> {
         let step = self.wiring.clone();
         let set = self.wiring.clone();
         let drag = self.wiring.clone();
-        let toggle = self.wiring.clone();
+        let double_click = self.wiring.clone();
         let (across, cursor) = match orientation {
             Orientation::Horizontal => (rune::Orientation::Vertical, Cursor::ResizeEw),
             Orientation::Vertical => (rune::Orientation::Horizontal, Cursor::ResizeNs),
@@ -343,7 +345,7 @@ impl<S: 'static> Splitter<S> {
             .on_step(move |s: &mut S, delta, tx: &mut Tx| step.assistive_step(s, id, delta, tx))
             .on_set_value(move |s: &mut S, value, tx: &mut Tx| set.assistive_set(s, id, value, tx))
             .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| drag.drag(s, id, d, tx, dir))
-            .on_double_press(move |s: &mut S, tx: &mut Tx| toggle.toggle(s, id, tx))
+            .on_double_press(move |s: &mut S, tx: &mut Tx| double_click.double_click(s, id, tx))
             .on_drawn_layout_tx(move |s: &mut S, [_, _, w, h], tx: &mut Tx| {
                 let state = (measure.split)(s).1;
                 state.drawn_handles[id.index()] = match state.model.orientation() {
@@ -408,8 +410,8 @@ impl<S: 'static> Wiring<S> {
         self.carry(s, out, tx);
     }
 
-    fn toggle(&self, s: &mut S, handle: HandleId, tx: &mut Tx) {
-        let out = (self.lens.split)(s).1.model.toggle(handle);
+    fn double_click(&self, s: &mut S, handle: HandleId, tx: &mut Tx) {
+        let out = (self.lens.split)(s).1.model.double_click(handle);
         self.carry(s, out, tx);
     }
 

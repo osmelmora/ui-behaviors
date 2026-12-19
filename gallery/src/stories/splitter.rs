@@ -192,7 +192,7 @@ fn view(s: &SplitterStory, cx: &mut rune::Cx<SplitterStory>) -> El {
     let widget = splitter(p)
         .view(s, cx, dir(c), panes)
         .size(c.size_points.0, c.size_points.1);
-    let note = "Arrows move the focused handle by one percent, Shift with an arrow by ten. Home and End go as far as the panes allow, and Enter or a double-click collapses Files or Inbox and restores it.";
+    let note = "Arrows move the focused handle by one percent, Shift with an arrow by ten. Home and End go as far as the panes allow, and Enter or a double-click collapses Files or Inbox and restores it. A double-click on any other handle puts it back where it started.";
     let page = look::page(p, "Splitter", note)
         .child(look::stop::<SplitterStory>(p, "before", "Before"))
         .child(widget)

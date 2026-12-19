@@ -24,6 +24,7 @@ struct Layout {
     step: f64,
     large_step: Option<f64>,
     zoom: f64,
+    move_handle: bool,
 }
 
 pub struct ResizeStory {
@@ -118,6 +119,12 @@ const FRAMES: Layout = Layout {
     step: 4.0,
     large_step: None,
     zoom: 0.5,
+    move_handle: false,
+};
+
+const MOVE_HANDLES: Layout = Layout {
+    move_handle: true,
+    ..FRAMES
 };
 
 const WINDOWS: Layout = Layout {
@@ -161,6 +168,7 @@ const WINDOWS: Layout = Layout {
     step: 1.0,
     large_step: Some(16.0),
     zoom: 0.75,
+    move_handle: false,
 };
 
 const SCOPE: &str = "desk";
@@ -212,6 +220,7 @@ fn grip(p: Pal, view: &ResizeHandleView<'_, &'static str>) -> El {
     let (w, h) = match view.handle {
         Handle::North | Handle::South => (16.0, 4.0),
         Handle::East | Handle::West => (4.0, 16.0),
+        Handle::Move => (0.0, 0.0),
         _ => (8.0, 8.0),
     };
     let ink = match (view.disabled, view.dragging) {
@@ -226,10 +235,13 @@ fn grip(p: Pal, view: &ResizeHandleView<'_, &'static str>) -> El {
         .child(el().size(w, h).radius(2.0).fill(ink))
 }
 
-fn area(p: Pal) -> Resize<ResizeStory, Vec<Panel>> {
-    Resize::new(SCOPE, lens!(ResizeStory => panels, resize))
-        .movable()
-        .item(move |_, view| look(p, view))
+fn area(p: Pal, move_handle: bool) -> Resize<ResizeStory, Vec<Panel>> {
+    let area = Resize::new(SCOPE, lens!(ResizeStory => panels, resize)).movable();
+    let area = match move_handle {
+        true => area.move_handle(),
+        false => area,
+    };
+    area.item(move |_, view| look(p, view))
         .handle(move |_, view| grip(p, view))
         .scale(zoom)
         .on_resize(|s: &mut ResizeStory, key, rect, _, _: &mut Tx| {
@@ -263,7 +275,7 @@ fn held(s: &ResizeStory) -> String {
 fn view(s: &ResizeStory, cx: &mut Cx<ResizeStory>) -> El {
     let p = look::pal(cx);
     let (w, h) = s.layout.area;
-    let surface = area(p)
+    let surface = area(p, s.layout.move_handle)
         .view(s, cx, s.layout.name)
         .size(w as f32, h as f32)
         .radius(look::RADIUS)
@@ -290,11 +302,16 @@ fn view(s: &ResizeStory, cx: &mut Cx<ResizeStory>) -> El {
         .label(zoom_words.clone())
         .on_press(|s: &mut ResizeStory| s.zoomed = !s.zoomed);
     let large = s.layout.large_step.unwrap_or(s.layout.step * 10.0);
+    let moves = match s.layout.move_handle {
+        true => " Each box's first Tab stop is its Move handle, whose arrows move the box.",
+        false => "",
+    };
     let note = format!(
         "Drag a handle to resize a box, or drag the box to move it. Focus a handle and press \
-         an arrow to move its edge {} points, or {large} with Shift. Hold Shift while dragging a \
-         corner to keep the box's shape. Escape during a drag puts it back. {} keeps its ratio, \
-         and {} is locked.",
+         an arrow to move its edge {} points, or {large} with Shift. On an edge, Home and End \
+         give the box its least and greatest size, and Page Up and Page Down move the edge \
+         {large} points. Hold Shift while dragging a corner to keep the box's shape. Escape \
+         during a drag puts it back. {} keeps its ratio, and {} is locked.{moves}",
         s.layout.step, s.layout.panels[1].name, s.layout.panels[2].name,
     );
     let held = held(s);
@@ -364,10 +381,14 @@ fn pattern(s: &ResizeStory) -> Pattern {
                     name: b.name.into(),
                     rect: (r.x, r.y, r.w, r.h),
                     enabled: !b.locked,
-                    handles: (Handle::EDGES_AND_CORNERS.iter())
-                        .map(|&h| ExpectedResizeHandle {
+                    handles: (layout.move_handle.then_some(Handle::Move).into_iter())
+                        .chain(Handle::EDGES_AND_CORNERS)
+                        .map(|h| ExpectedResizeHandle {
                             key: format!("{SCOPE}/row/{}/{}", b.name, code(h)),
-                            name: format!("Resize {}", place(h)),
+                            name: match h {
+                                Handle::Move => "Move".into(),
+                                _ => format!("Resize {}", place(h)),
+                            },
                             handle: h,
                         })
                         .collect(),
@@ -399,6 +420,16 @@ const FRAME_KEYS: &[Step] = &[
     Step::key(Press::Tab, "Tab onto the right edge"),
     Step::key(Press::Right, "Shift with Right widens the frame 40 points").shift(),
     Step::key(Press::Right, "Shift with Right stops at its greatest width").shift(),
+    Step::key(Press::Home, "Home gives the frame its least width"),
+];
+
+const MOVE_KEYS: &[Step] = &[
+    Step::key(Press::Tab, "Tab onto the frame's Move handle"),
+    Step::key(Press::Right, "Right moves the frame 4 points right"),
+    Step::key(Press::Up, "Shift with Up moves it to the top of its bounds").shift(),
+    Step::key(Press::Up, "Shift with Up moves it no further").shift(),
+    Step::key(Press::Tab, "Tab onto its top left corner"),
+    Step::key(Press::Down, "Down moves its top edge 4 points down"),
 ];
 
 const WINDOW_KEYS: &[Step] = &[
@@ -432,6 +463,13 @@ pub static DEF: Def<ResizeStory> = Def {
             apply: |s| *s = build(&WINDOWS),
             start: "before",
             script: WINDOW_KEYS,
+            pattern: Some(pattern),
+        },
+        Variant {
+            name: "Move handles",
+            apply: |s| *s = build(&MOVE_HANDLES),
+            start: "before",
+            script: MOVE_KEYS,
             pattern: Some(pattern),
         },
     ],

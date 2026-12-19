@@ -804,18 +804,54 @@ impl<'a, 'p, S: 'static> SplitterCheck<'a, 'p, S> {
         Ok(())
     }
 
+    /// A double-click on a handle beside a collapsible panel collapses and restores it, as Enter
+    /// does. On any other handle it puts the handle back where the layout started.
     fn double_click(&mut self) -> Result<(), PatternError> {
         for h in 0..self.p.handles.len() {
-            self.toggle_twice(h, "a double-click", |c, step| {
-                let interval = c.run.rt.double_click_interval;
-                c.run.rt.frame(interval + super::FRAME);
-                let at = c.handle_center(step, h)?;
-                for _ in 0..2 {
-                    c.pointer_press(at);
-                    c.pointer_lift(at);
+            let beside = [&self.p.panes[h], &self.p.panes[h + 1]];
+            match beside.iter().any(|pane| pane.collapsed.is_some()) {
+                true => {
+                    self.toggle_twice(h, "a double-click", |c, step| c.double_click_on(step, h))?
                 }
-                Ok(())
-            })?;
+                false => self.reset(h)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn double_click_on(&mut self, step: &str, h: usize) -> Result<(), PatternError> {
+        let interval = self.run.rt.double_click_interval;
+        self.run.rt.frame(interval + super::FRAME);
+        let at = self.handle_center(step, h)?;
+        for _ in 0..2 {
+            self.pointer_press(at);
+            self.pointer_lift(at);
+        }
+        Ok(())
+    }
+
+    /// A step moves handle `h`, then a double-click puts it back where it started: the panels
+    /// before it add up to their sizes at the start again, whichever of them gave way. A second
+    /// double-click changes nothing.
+    fn reset(&mut self, h: usize) -> Result<(), PatternError> {
+        let key = self.p.handles[h].key.clone();
+        let sizes = self.observe(&format!("before a step on {key}"))?.sizes;
+        self.act(h, "Increment", Ak::Increment, None, sizes[h] + self.p.step)?;
+        let started: f64 = self.p.panes[..=h].iter().map(|pane| pane.initial).sum();
+        for (label, moves) in [("a double-click", true), ("a double-click again", false)] {
+            let step = format!("{label} on {key} puts it back where the layout started");
+            self.double_click_on(&step, h)?;
+            self.changes += u64::from(moves);
+            self.commits += u64::from(moves);
+            let seen = self.observe(&step)?;
+            let before: f64 = seen.sizes[..=h].iter().sum();
+            self.run.check(
+                &format!("{step}: the panels before it add up to {started:.2}, read {before:.2}"),
+                true,
+                (before - started).abs() <= seen.slack() * (h + 1) as f64,
+            )?;
+            self.check_ranges(&step, &seen)?;
+            self.count(&step, &seen)?;
         }
         Ok(())
     }
