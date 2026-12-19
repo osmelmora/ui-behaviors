@@ -249,13 +249,22 @@ fn run(dir: LayoutDirection) -> Runtime<App> {
 }
 
 fn run_with(dir: LayoutDirection, boxes: bool, mistake: Option<Mistake>) -> Runtime<App> {
+    run_selecting(dir, boxes, mistake, Vec::new())
+}
+
+fn run_selecting(
+    dir: LayoutDirection,
+    boxes: bool,
+    mistake: Option<Mistake>,
+    selected: Vec<Name>,
+) -> Runtime<App> {
     let app = App {
         packing: Packing(places()),
         transfer: TransferState::default(),
         dir,
         refuse: false,
         boxes,
-        selected: Vec::new(),
+        selected,
         mistake,
     };
     let mut rt = Runtime::new(app, view, (600.0, 400.0), Env::default());
@@ -384,9 +393,7 @@ fn each_mistake_with_the_selection_fails_where_a_user_would_meet_it() {
 
 #[test]
 fn a_board_with_a_card_checked_at_the_start_fails_the_fixture_check() {
-    let mut rt = run_with(LayoutDirection::LeftToRight, true, None);
-    rt.state.selected = vec!["Boots"];
-    rt.frame(FRAME);
+    let mut rt = run_selecting(LayoutDirection::LeftToRight, true, None, vec!["Boots"]);
     let failed = check_pattern(
         &mut rt,
         Pattern::Transfer(Box::new(pattern_with(false, true))),
