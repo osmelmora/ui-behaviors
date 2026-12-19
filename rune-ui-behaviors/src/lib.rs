@@ -69,7 +69,8 @@
 //!   the field saves. A page-level widget.
 //! - [`Grid`]: a data grid of cells in rows, every cell mounted. One Tab stop with
 //!   `active_descendant`, as in [`Tree`]; `ui-behaviors` owns every key. A pointer drag selects
-//!   a rectangle of cells. A page-level widget, like [`Tabs`].
+//!   a rectangle of cells. Copy, cut, paste and Delete work on the cells once the app turns them
+//!   on, as tab-separated text. A page-level widget, like [`Tabs`].
 //! - [`Reorder`]: a list whose items a handle moves, by the keys and by a pointer drag.
 //! - [`TreeReorder`]: a tree whose items a handle moves before, after or into other items, by
 //!   the keys and by a pointer drag.
@@ -400,7 +401,7 @@ pub use date_picker::{
 pub use dialog::{AppDialog, Dialog};
 pub use drawer::{Drawer, DrawerState};
 pub use field::{Field, Form};
-pub use grid::{CellView, Grid};
+pub use grid::{CellView, CellWrite, Grid, WriteReason};
 pub use hover_card::HoverCard;
 pub use inline_edit::{InlineEdit, InlineEditState};
 pub use lasso::{Lasso, LassoItemView, LassoState};
