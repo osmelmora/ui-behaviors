@@ -189,9 +189,11 @@ impl<K: Clone> Outcome<K> {
 #[derive(Clone, Copy, Debug)]
 enum Way {
     Press,
-    /// The radius is in the units of the rects.
+    /// The radius is in the units of the rects, and the pointer is where the drag's pointer is,
+    /// snapped or not.
     Drag {
         radius: f64,
+        pointer: Point,
     },
 }
 
@@ -287,7 +289,8 @@ impl<K: Clone + Eq> Connect<K> {
 
     /// A pointer drags a line out of `from` from `at`, as [`Connect::start`] starts one, and snaps
     /// to a port within `radius` of it, as [`Connect::drag_to`] does. A radius that isn't positive
-    /// snaps to nothing. [`Outcome::Ignored`] for an `at` that isn't finite too.
+    /// snaps to nothing. [`Outcome::Ignored`] for an `at` that isn't finite too, and an ignored
+    /// start leaves the line that is open as it was.
     pub fn start_drag(
         &mut self,
         from: (K, Rect),
@@ -298,8 +301,14 @@ impl<K: Clone + Eq> Connect<K> {
         if !at.is_finite() {
             return Outcome::Ignored;
         }
-        let started = self.open(from, can_take, at, Way::Drag { radius });
-        let _ = self.drag_to(at);
+        let way = Way::Drag {
+            radius,
+            pointer: at,
+        };
+        let started = self.open(from, can_take, at, way);
+        if started != Outcome::Ignored {
+            let _ = self.drag_to(at);
+        }
         started
     }
 
@@ -338,12 +347,16 @@ impl<K: Clone + Eq> Connect<K> {
         let Some(draft) = self.draft.as_mut() else {
             return Outcome::Ignored;
         };
-        let Way::Drag { radius } = draft.way else {
+        let Way::Drag { radius, .. } = draft.way else {
             return Outcome::Ignored;
         };
         if !at.is_finite() {
             return Outcome::Held;
         }
+        draft.way = Way::Drag {
+            radius,
+            pointer: at,
+        };
         let nearest = (draft.can_take.iter().enumerate())
             .map(|(i, (_, rect))| (i, rect.center().distance(at)))
             .filter(|&(_, distance)| radius > 0.0 && distance <= radius)
@@ -446,10 +459,11 @@ impl<K: Clone + Eq> Connect<K> {
     }
 
     /// Keeps the ports `keep` takes and drops the others from the line being drawn, as when the
-    /// app removes ports. A line that points at a dropped port points at none, and its loose end
-    /// goes back to the source's center, or stays at a drag's pointer. Dropping the source or the
-    /// last port that can take the line lets go. [`Outcome::Held`] when the line stays open, and
-    /// [`Outcome::Ignored`] while none is.
+    /// app removes ports. A line started by a press that points at a dropped port points at none,
+    /// and its loose end goes back to the source's center. A drag's line snaps again from its
+    /// pointer, as [`Connect::drag_to`] does, and its loose end goes back to the pointer when no
+    /// port is near. Dropping the source or the last port that can take the line lets go.
+    /// [`Outcome::Held`] when the line stays open, and [`Outcome::Ignored`] while none is.
     pub fn retain(&mut self, keep: impl Fn(&K) -> bool) -> Outcome<K> {
         let Some(draft) = self.draft.as_mut() else {
             return Outcome::Ignored;
@@ -464,8 +478,13 @@ impl<K: Clone + Eq> Connect<K> {
         }
         let pointed = to.is_some();
         draft.to = to.and_then(|to| draft.can_take.iter().position(|(key, _)| *key == to));
-        if pointed && draft.to.is_none() && matches!(draft.way, Way::Press) {
-            draft.at = draft.from_rect.center();
+        if pointed && draft.to.is_none() {
+            match draft.way {
+                Way::Press => draft.at = draft.from_rect.center(),
+                Way::Drag { pointer, .. } => {
+                    let _ = self.drag_to(pointer);
+                }
+            }
         }
         Outcome::Held
     }

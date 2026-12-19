@@ -488,22 +488,68 @@ fn a_port_removed_during_a_line_leaves_it() {
 }
 
 #[test]
-fn a_drag_s_end_stays_at_the_pointer_when_its_target_goes() {
+fn a_drag_s_end_goes_back_to_the_pointer_when_its_target_goes() {
     let mut connect = Connect::new();
     let at = Point::new(300.0, 60.0);
     let _ = connect.start_drag(placed("a.out"), inputs("a.out"), at, 28.0);
-    assert_eq!(connect.retain(|k| *k != "b.in"), Outcome::Held);
-    // The end is the target's center until the next move: it stays there.
     assert_eq!(
         connect.draft().map(|d| (d.to(), d.at())),
-        Some((None, Point::new(300.0, 50.0)))
+        Some((Some(&"b.in"), Point::new(300.0, 50.0)))
     );
+    assert_eq!(connect.retain(|k| *k != "b.in"), Outcome::Held);
+    assert_eq!(connect.draft().map(|d| (d.to(), d.at())), Some((None, at)));
     assert_eq!(
         connect.release(),
         Outcome::LetGo {
             from: "a.out",
             by: By::Drag
         }
+    );
+}
+
+#[test]
+fn a_drag_whose_target_goes_snaps_again_to_a_port_near_its_pointer() {
+    let mut connect = Connect::new();
+    let near = [("b.in", port(300.0, 50.0)), ("e.in", port(300.0, 75.0))];
+    let at = Point::new(300.0, 60.0);
+    let _ = connect.start_drag(placed("a.out"), near, at, 28.0);
+    assert_eq!(connect.draft().and_then(|d| d.to()), Some(&"b.in"));
+    assert_eq!(connect.retain(|k| *k != "b.in"), Outcome::Held);
+    assert_eq!(
+        connect.draft().map(|d| (d.to(), d.at())),
+        Some((Some(&"e.in"), Point::new(300.0, 75.0)))
+    );
+}
+
+#[test]
+fn an_ignored_drag_start_leaves_the_open_line_as_it_was() {
+    let mut connect = Connect::new();
+    let at = Point::new(300.0, 60.0);
+    let _ = connect.start_drag(placed("a.out"), inputs("a.out"), at, 28.0);
+    let before = connect
+        .draft()
+        .map(|d| (*d.from(), d.to().copied(), d.at()));
+    let far = Point::new(900.0, 900.0);
+    assert_eq!(
+        connect.start_drag(("z.out", port(900.0, 900.0)), [], far, 28.0),
+        Outcome::Ignored
+    );
+    assert_eq!(
+        connect.start_drag(
+            placed("c.in"),
+            inputs("c.in"),
+            Point::new(f64::NAN, 0.0),
+            28.0
+        ),
+        Outcome::Ignored
+    );
+    let after = connect
+        .draft()
+        .map(|d| (*d.from(), d.to().copied(), d.at()));
+    assert_eq!(after, before);
+    assert_eq!(
+        before,
+        Some(("a.out", Some("b.in"), Point::new(300.0, 50.0)))
     );
 }
 
