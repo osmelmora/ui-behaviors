@@ -1,13 +1,15 @@
 use std::borrow::Cow;
-use std::fmt::Display;
+use std::fmt::{Debug, Display};
+use std::hash::Hash;
 use std::iter;
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 
 use rune::{Cx, Drag, El, KeyEvent, LiveRegion, Phase, Tx, col, row};
 use ui_behaviors::drag::THRESHOLD;
-use ui_behaviors::grid::{Bounds, Changes, Outcome};
+use ui_behaviors::grid::{Bounds, Changes, Landing, Outcome, takes_part};
 use ui_behaviors::{Collection, Grid as State, LayoutDirection, Rectangular, Selection};
+use ui_behaviors::{KeyName, KeyPress, Mods, tsv};
 
 use crate::keys::{self, Keys, rune_dir};
 use crate::lens::Lens;
@@ -38,6 +40,30 @@ pub struct CellView<'a, K> {
     pub selected: bool,
     /// The cells' collection disables it: it takes no focus and no press.
     pub disabled: bool,
+}
+
+/// The cells a paste, a cut or Delete changes, for the app to apply in one go. See
+/// [`Grid::on_write`].
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct CellWrite<'a, K> {
+    /// Which key asked for it.
+    pub reason: WriteReason,
+    /// Each cell with its new text, row by row, at least one. An empty text clears its cell. Each
+    /// [`takes_part`], and [`Grid::editable`] lets it change.
+    pub cells: &'a [(K, String)],
+}
+
+/// Which key asked for a [`CellWrite`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WriteReason {
+    /// Delete or Backspace.
+    Clear,
+    /// ⌘X, or Ctrl+X off macOS. The clipboard already has the texts.
+    Cut,
+    /// ⌘V, or Ctrl+V off macOS.
+    Paste,
 }
 
 /// Where a cell was drawn, on its element: the pressed cell hears the whole drag, and finds the
@@ -87,9 +113,11 @@ type CellRender<S, K> = Rc<dyn for<'a> Fn(&S, &CellView<'a, K>) -> El>;
 /// also never turns a [`Carousel`](crate::Carousel) or another pager around the grid.
 ///
 /// The adapter sets `on_press` on each enabled cell. In multiple selection it also sets
-/// `on_drag`, `click_slop` and `touch_drag_axis` there, and `data` on every cell.
+/// `on_drag`, `click_slop` and `touch_drag_axis` there, and `data` on every cell. With
+/// [`Grid::on_write`] it sets `read_only` on each enabled cell that [`Grid::editable`] keeps.
 ///
-/// On macOS, Control works as ⌘ does with every key, as vercel reads `ctrlKey || metaKey`.
+/// On macOS, Control works as ⌘ does with every key that moves or selects, as vercel reads
+/// `ctrlKey || metaKey`.
 /// Elsewhere Meta works as Ctrl does, except with A: Rune sends Meta+A as text, which the
 /// grid leaves to the app and the desktop.
 ///
@@ -101,9 +129,53 @@ type CellRender<S, K> = Rc<dyn for<'a> Fn(&S, &CellView<'a, K>) -> El>;
 ///   scrolls.
 /// - Vercel leaves touch to the app, whose `touch-action` says whether a finger selects or
 ///   scrolls. Its examples set `none`, so a finger selects whichever way it moves.
+///
+/// # Copy, cut, paste and clear
+///
+/// The grid leaves these keys to the app until the app turns them on. They act on the selected
+/// cells, or on the active cell when none is.
+///
+/// | Key | Turned on by | Does |
+/// |---|---|---|
+/// | ⌘C | [`copy_text`](Grid::copy_text) | Copies the cells as tab-separated text, which a spreadsheet pastes as cells. |
+/// | ⌘V | [`on_write`](Grid::on_write) | Writes the clipboard's rows of texts from the top left cell on, as far as the grid goes. Then it selects the cells they cover and says how many. |
+/// | Delete, Backspace | [`on_write`](Grid::on_write) | Clears the cells. |
+/// | ⌘X | both | Copies the cells, then clears them. |
+///
+/// Off macOS, Ctrl takes the place of ⌘. On macOS, Control with C, X or V stays the app's. With
+/// another modifier beside ⌘ the key passes, and so does Delete with ⌘, Control or Alt. A key
+/// held down works once.
+///
+/// A disabled cell, a group header and a separator copy as empty ones and never change, and a
+/// paste passes over them, so no other text changes column. They are the cells a selection
+/// leaves out too: those [`takes_part`] says no to. [`Grid::editable`] names cells that stay as
+/// they are too, and those read as read-only.
+/// One pasted text goes to one cell, however many are selected. Copy, cut and Delete say nothing.
+///
+/// A cut clears the cells once the clipboard holds their text, a frame later, and leaves them as
+/// they are when the clipboard refuses it. The clipboard answers a paste later too. The texts go
+/// to the cell that was the top left one at the key press, or nowhere once the app has removed
+/// it. When `on_write` moves any cell the paste covers, as a sort does, the paste selects nothing
+/// and makes its first cell active, wherever that went. The app selects what it likes then. On
+/// the web the browser may ask the user first, or refuse.
+///
+/// Where this differs from vercel's spreadsheet example:
+///
+/// - Vercel copies, writes and clears every cell of the rectangle, and has no read-only cells.
+/// - After a paste the active cell is the block's top left one, where a range here starts, and the
+///   grid says the size. Vercel leaves the active cell where it was and says nothing.
+/// - A paste the app refuses selects nothing. Vercel selects the block all the same.
+/// - The texts arrive as the clipboard has them. Vercel's example trims each.
+/// - Alt+Delete passes, and a held Delete clears once. Vercel clears at Alt+Delete, and again at
+///   each repeat.
+/// - Ctrl+Insert and Shift+Insert copy and paste nothing. Vercel takes the browser's copy, cut and
+///   paste events, whatever key or menu they come from.
+/// - One empty cell copies as a line break, as in a spreadsheet, so that pasting it clears a cell.
+///   Vercel copies no text. See [`tsv`].
 pub struct Grid<S, C: Collection + ?Sized> {
     wiring: Wiring<S, C>,
     render: CellRender<S, C::Key>,
+    texts: Texts<S, C::Key>,
 }
 
 struct Wiring<S, C: Collection + ?Sized> {
@@ -120,6 +192,66 @@ impl<S, C: Collection + ?Sized> Clone for Wiring<S, C> {
 }
 
 impl<S, C: Collection + ?Sized> Copy for Wiring<S, C> {}
+
+type CopyText<S, K> = Rc<dyn Fn(&S, &K) -> String>;
+type Write<S, K> = Rc<dyn Fn(&mut S, &CellWrite<'_, K>, &mut Tx) -> bool>;
+type Editable<S, K> = Rc<dyn Fn(&S, &K) -> bool>;
+
+/// How the app reads and writes its cells' texts. A key works once the app gave what it needs.
+struct Texts<S, K> {
+    copy: Option<CopyText<S, K>>,
+    write: Option<Write<S, K>>,
+    editable: Editable<S, K>,
+}
+
+impl<S, K> Clone for Texts<S, K> {
+    fn clone(&self) -> Self {
+        Texts {
+            copy: self.copy.clone(),
+            write: self.write.clone(),
+            editable: self.editable.clone(),
+        }
+    }
+}
+
+/// The cells a [`TextKey`] acts on.
+struct Target<K> {
+    /// The top left one, which can be disabled.
+    first: K,
+    /// Row by row, `None` for one that takes no part.
+    rows: Vec<Vec<Option<K>>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextKey {
+    Copy,
+    Cut,
+    Paste,
+    Clear,
+}
+
+impl TextKey {
+    /// Reads `press` from [`keys::press`], which leaves macOS's Control to the app.
+    fn of(press: &KeyPress<'_>) -> Option<Self> {
+        let mods = press.mods;
+        let primary_alone = mods
+            == Mods {
+                primary: true,
+                ..Mods::NONE
+            };
+        match press.key {
+            KeyName::Shortcut('c') if primary_alone => Some(TextKey::Copy),
+            KeyName::Shortcut('x') if primary_alone => Some(TextKey::Cut),
+            KeyName::Shortcut('v') if primary_alone => Some(TextKey::Paste),
+            KeyName::Delete | KeyName::Backspace
+                if !(mods.primary || mods.secondary || mods.alt) =>
+            {
+                Some(TextKey::Clear)
+            }
+            _ => None,
+        }
+    }
+}
 
 impl<S: 'static, C> Grid<S, C>
 where
@@ -143,6 +275,11 @@ where
                 page: DEFAULT_PAGE_ROWS,
             },
             render: Rc::new(|_, cell| rune::text(cell.label.to_string())),
+            texts: Texts {
+                copy: None,
+                write: None,
+                editable: Rc::new(|_, _| true),
+            },
         }
     }
 
@@ -151,6 +288,38 @@ where
     /// them is a press on the cell.
     pub fn cell(mut self, render: impl Fn(&S, &CellView<'_, C::Key>) -> El + 'static) -> Self {
         self.render = Rc::new(render);
+        self
+    }
+
+    /// Turns on copy. `text` is what an enabled cell copies, usually the value it shows. It can
+    /// hold tabs and line breaks, which [`tsv`] quotes.
+    pub fn copy_text(mut self, text: impl Fn(&S, &C::Key) -> String + 'static) -> Self {
+        self.texts.copy = Some(Rc::new(text));
+        self
+    }
+
+    /// Turns on paste, Delete and Backspace, and cut when [`Grid::copy_text`] is there too.
+    /// `write` applies every cell of the [`CellWrite`] in one change, one step for an app's undo,
+    /// and returns `true`. Or it changes none and returns `false`, when a text doesn't fit its
+    /// cell, and says why in its own words. It isn't called when there is no cell to change.
+    ///
+    /// A paste and a cut write once the clipboard answers, a frame or more after their key,
+    /// through the `write` of the view the key was pressed in. They do so even when the app has
+    /// dropped `on_write` since, which the answer can't see. So `write` checks the app's own
+    /// rules, such as whether the sheet is locked now, and returns `false` to refuse.
+    pub fn on_write(
+        mut self,
+        write: impl Fn(&mut S, &CellWrite<'_, C::Key>, &mut Tx) -> bool + 'static,
+    ) -> Self {
+        self.texts.write = Some(Rc::new(write));
+        self
+    }
+
+    /// Which enabled cells a paste, a cut and Delete can change. Default: all. With
+    /// [`Grid::on_write`], the others read as read-only. They take focus, and copy, as any cell
+    /// does.
+    pub fn editable(mut self, editable: impl Fn(&S, &C::Key) -> bool + 'static) -> Self {
+        self.texts.editable = Rc::new(editable);
         self
     }
 
@@ -167,6 +336,7 @@ where
     /// view's root. O(cells).
     pub fn view(&self, s: &S, _cx: &Cx<S>, host: El, name: &str, dir: LayoutDirection) -> El {
         let wiring = self.wiring;
+        let texts = self.texts.clone();
         let (cells, state) = (wiring.lens.read)(s);
         let host = host
             .key(wiring.keys.owner())
@@ -175,7 +345,9 @@ where
             .multiselectable(state.selects())
             .dir(rune_dir(dir))
             .focusable(true)
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| wiring.key(s, ev, tx, dir));
+            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                texts.key(wiring, s, ev, tx) || wiring.key(s, ev, tx, dir)
+            });
         let Some(grid) = wiring.shape(cells) else {
             return host;
         };
@@ -246,6 +418,9 @@ where
         if view.disabled {
             return cell.disabled(true);
         }
+        if self.texts.read_only(s, &key) {
+            cell = cell.read_only(true);
+        }
         let wiring = self.wiring;
         let pressed = key.clone();
         let cell = cell.on_press(move |s: &mut S, tx: &mut Tx| wiring.press(s, &pressed, tx));
@@ -255,6 +430,112 @@ where
         cell.click_slop(CLICK_SLOP)
             .touch_drag_axis(true)
             .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| wiring.drag(s, &key, d, tx))
+    }
+}
+
+impl<S: 'static, K> Texts<S, K>
+where
+    K: Clone + Eq + Hash + Debug + Display + 'static,
+{
+    fn read_only(&self, s: &S, key: &K) -> bool {
+        self.write.is_some() && !(self.editable)(s, key)
+    }
+
+    fn key<C>(&self, wiring: Wiring<S, C>, s: &mut S, ev: &KeyEvent, tx: &mut Tx) -> bool
+    where
+        C: Collection<Key = K> + ?Sized + 'static,
+    {
+        let Some(press) = keys::press(ev, tx) else {
+            return false;
+        };
+        let Some(key) = TextKey::of(&press) else {
+            return false;
+        };
+        let turned_on = match key {
+            TextKey::Copy => self.copy.is_some(),
+            TextKey::Cut => self.copy.is_some() && self.write.is_some(),
+            TextKey::Paste | TextKey::Clear => self.write.is_some(),
+        };
+        let Some(target) = turned_on.then(|| wiring.target(s)).flatten() else {
+            return false;
+        };
+        if press.repeat {
+            return true;
+        }
+        let copied = (self.copy.as_ref()).map(|text| {
+            let of = |cell: &Option<K>| cell.as_ref().map_or_else(String::new, |key| text(s, key));
+            let rows: Vec<Vec<String>> = (target.rows.iter())
+                .map(|row| row.iter().map(of).collect())
+                .collect();
+            tsv::to_text(&rows)
+        });
+        let taking_part = target.rows.iter().flatten().flatten();
+        let cleared: Vec<(K, String)> = taking_part
+            .map(|key| (key.clone(), String::new()))
+            .collect();
+        match (key, copied) {
+            (TextKey::Copy, Some(copied)) => tx.copy(copied),
+            (TextKey::Paste, _) => self.paste(wiring, target.first, tx),
+            (TextKey::Clear, _) => {
+                self.write(wiring, s, WriteReason::Clear, cleared, tx);
+            }
+            (TextKey::Cut, Some(copied)) => {
+                // The cells clear only once the clipboard holds their text.
+                let texts = self.clone();
+                tx.copy_then(copied, move |s: &mut S, result, tx| {
+                    if result.is_ok() {
+                        texts.write(wiring, s, WriteReason::Cut, cleared, tx);
+                    }
+                });
+            }
+            (TextKey::Copy | TextKey::Cut, None) => {}
+        }
+        true
+    }
+
+    fn paste<C>(&self, wiring: Wiring<S, C>, first: K, tx: &mut Tx)
+    where
+        C: Collection<Key = K> + ?Sized + 'static,
+    {
+        let texts = self.clone();
+        tx.read_clipboard(move |s: &mut S, content, tx| {
+            let rows = tsv::from_text(content.text());
+            let (cells, _) = (wiring.lens.read)(s);
+            let landing = (wiring.shape(cells)).and_then(|grid| Landing::at(&grid, &first, rows));
+            let Some(Landing { cells, from, to }) = landing else {
+                return;
+            };
+            let keys: Vec<K> = (cells.iter().map(|(key, _)| key.clone()))
+                .chain([from.clone(), to.clone()])
+                .collect();
+            let places = wiring.places(s, &keys);
+            if !texts.write(wiring, s, WriteReason::Paste, cells, tx) {
+                return;
+            }
+            match wiring.places(s, &keys) == places {
+                true => wiring.select_pasted(s, &from, &to, tx),
+                false => wiring.select_pasted_and_moved(s, &from, tx),
+            }
+        });
+    }
+
+    /// Whether the app took the new texts of the cells it lets change. A cell the app removed, or
+    /// that stopped taking part, since the key press, is left out.
+    fn write<C>(
+        &self,
+        wiring: Wiring<S, C>,
+        s: &mut S,
+        reason: WriteReason,
+        mut cells: Vec<(K, String)>,
+        tx: &mut Tx,
+    ) -> bool
+    where
+        C: Collection<Key = K> + ?Sized + 'static,
+    {
+        cells.retain(|(key, _)| wiring.takes_part(s, key) && (self.editable)(s, key));
+        let cells = cells.as_slice();
+        (self.write.as_ref())
+            .is_some_and(|write| !cells.is_empty() && write(s, &CellWrite { reason, cells }, tx))
     }
 }
 
@@ -290,8 +571,67 @@ where
         self.carry_out(tx, out)
     }
 
+    /// Whether the cell holding `key` is still there, and [`takes_part`].
+    fn takes_part(&self, s: &S, key: &C::Key) -> bool {
+        let (cells, _) = (self.lens.read)(s);
+        let grid = self.shape(cells);
+        grid.is_some_and(|grid| grid.index_of(key).is_some_and(|i| takes_part(&grid, i)))
+    }
+
+    fn target(&self, s: &S) -> Option<Target<C::Key>> {
+        let (cells, state) = (self.lens.read)(s);
+        let grid = self.shape(cells)?;
+        let bounds = state.target(&grid)?;
+        let at = |row: usize, column: usize| row * grid.columns().get() + column;
+        let taking_part = |i: usize| takes_part(&grid, i).then(|| grid.key(i));
+        let row = |row: usize| {
+            (bounds.left..=bounds.right)
+                .map(|column| taking_part(at(row, column)))
+                .collect()
+        };
+        Some(Target {
+            first: grid.key(at(bounds.top, bounds.left)),
+            rows: (bounds.top..=bounds.bottom).map(row).collect(),
+        })
+    }
+
+    /// Where each of `keys` is in the cells, `None` for one no cell holds.
+    fn places(&self, s: &S, keys: &[C::Key]) -> Vec<Option<usize>> {
+        let (cells, _) = (self.lens.read)(s);
+        keys.iter().map(|key| cells.index_of(key)).collect()
+    }
+
+    /// After a write that moved the pasted cells, which cover no rectangle then: selects nothing,
+    /// makes `from` active, and says nothing.
+    fn select_pasted_and_moved(&self, s: &mut S, from: &C::Key, tx: &mut Tx) {
+        let (cells, state) = (self.lens.split)(s);
+        let Some(grid) = self.shape(cells) else {
+            return;
+        };
+        let out = state.select(&grid, from, from);
+        self.carry_out(
+            tx,
+            Outcome {
+                announce: None,
+                ..out
+            },
+        );
+    }
+
+    /// Says the size even when those cells were selected already.
+    fn select_pasted(&self, s: &mut S, from: &C::Key, to: &C::Key, tx: &mut Tx) {
+        let (cells, state) = (self.lens.split)(s);
+        let Some(grid) = self.shape(cells) else {
+            return;
+        };
+        let out = state.select(&grid, from, to);
+        let says = out.handled && state.selects();
+        let announce = says.then(|| state.target(&grid)).flatten();
+        self.carry_out(tx, Outcome { announce, ..out });
+    }
+
     fn press(&self, s: &mut S, key: &C::Key, tx: &mut Tx) {
-        let mods = keys::mods(tx.mods());
+        let mods = keys::mods(tx.mods(), tx);
         let (cells, state) = (self.lens.split)(s);
         if let Some(grid) = self.shape(cells) {
             let out = state.press(&grid, key, mods);
@@ -309,7 +649,7 @@ where
                 let Some(grid) = self.shape(cells) else {
                     return;
                 };
-                let out = state.start_drag(&grid, pressed, keys::mods(d.press_mods()));
+                let out = state.start_drag(&grid, pressed, keys::mods(d.press_mods(), tx));
                 self.carry_out(tx, out);
             }
             _ => tx.live_only(),
