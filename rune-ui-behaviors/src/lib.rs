@@ -64,6 +64,9 @@
 //! - [`OtpInput`]: a one-time code drawn as slots, over one invisible text field that a screen
 //!   reader hears as one field. `ui-behaviors` reads every edit and paste whole, and owns the
 //!   arrows, Home and End. A page-level widget.
+//! - [`PasswordInput`]: a password field and a button that shows the password with the caret kept,
+//!   a warning while Caps Lock is on, and the hint that tells a password manager a current
+//!   password from a new one. A screen reader never reads a shown password. A page-level widget.
 //! - [`DateInput`], [`TimeInput`] and [`DateTimeInput`]: a date, a time or both, typed in segments
 //!   that a screen reader hears as spin buttons. Each segment is a text field and a Tab stop, and
 //!   `ui-behaviors` reads every edit and paste and owns the keys. They are one
@@ -368,6 +371,7 @@ mod native;
 mod navigation_menu;
 mod number_input;
 mod otp_input;
+mod password_input;
 mod placed;
 mod popover;
 mod popup;
@@ -422,6 +426,7 @@ pub use native::{NativeListbox, NativeState};
 pub use navigation_menu::{NavItem, NavItemView, NavLink, NavPanel, NavTrigger, NavigationMenu};
 pub use number_input::{NumberInput, NumberInputParts, NumberInputState};
 pub use otp_input::{OtpInput, OtpInputState, OtpSlotView};
+pub use password_input::{PasswordInput, PasswordInputParts, PasswordInputState, PasswordKind};
 pub use popover::Popover;
 pub use popup::{Placement, TriggerView};
 pub use radio::{RadioGroup, RadioView};

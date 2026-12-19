@@ -30,6 +30,7 @@ mod navigation_menu;
 mod number_input;
 mod otp_input;
 mod overlay;
+mod password_input;
 mod popup;
 mod radio;
 mod reorder;
@@ -78,6 +79,7 @@ pub use otp_input::OtpInputPattern;
 pub use overlay::{
     DialogPattern, OverlayFixture, PopoverPattern, SelectInDialogPattern, TooltipPattern,
 };
+pub use password_input::PasswordInputPattern;
 pub use popup::{
     ExpectedMenuItem, ExpectedMenuKind, MenuButtonPattern, PopupFixture, SelectPattern,
 };
@@ -388,6 +390,17 @@ pub enum Pattern {
     /// read-only states, its selection while it has focus, and how often the change and complete
     /// callbacks ran.
     OtpInput(Box<OtpInputPattern>),
+    /// A password field and the button that shows its password, by vercel's password input: the
+    /// field stays a password field without a value and nothing in the tree reads the password,
+    /// hidden or shown, where vercel's turns into a text box. The button keeps its name, controls
+    /// the field and reads pressed while the password is shown. A pointer's press on it leaves the
+    /// field's focus and selection, or brings focus back to the field's caret; Space, Enter and
+    /// assistive technology's Click leave focus where it is. Enter in the field submits and hides
+    /// the password. A polite status warns of Caps Lock only while the field has focus, also when
+    /// Caps Lock is pressed alone. Read-only, the password can be shown and not changed; disabled,
+    /// the field and the button are no Tab stops and take no press. After every step it reads both
+    /// parts, the warning, and how often the change callback ran and the field submitted.
+    PasswordInput(Box<PasswordInputPattern>),
     /// A date or a time typed in segments, by vercel's date input: a named group of text fields
     /// with the `spinbutton` role and no other node, each a Tab stop, drawn in the layout's
     /// direction. Left and Right move between them in that direction and stop at the ends. Up from
@@ -776,6 +789,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::RadioGroup(p) => radio::check(rt, &p),
         Pattern::NumberInput(p) => number_input::check(rt, &p),
         Pattern::OtpInput(p) => otp_input::check(rt, &p),
+        Pattern::PasswordInput(p) => password_input::check(rt, &p),
         Pattern::SegmentsInput(p) => segments_input::check(rt, &p),
         Pattern::InlineEdit(p) => inline_edit::check(rt, &p),
         Pattern::Grid(p) => grid::check(rt, &p),

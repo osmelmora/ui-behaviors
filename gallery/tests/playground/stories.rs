@@ -48,6 +48,8 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Inputs/OTP input", "Digits", Pass),
     ("Inputs/OTP input", "Alphanumeric", Pass),
     ("Inputs/OTP input", "Right to left", Pass),
+    ("Inputs/Password input", "Sign in", Pass),
+    ("Inputs/Password input", "New password", Pass),
     ("Inputs/Date input", "Month first", Pass),
     ("Inputs/Date input", "Day first with bounds", Pass),
     ("Inputs/Date input", "Right to left", Pass),

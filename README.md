@@ -49,6 +49,7 @@ browser with WebGPU.
 | `Carousel` | Slides shown one page at a time, turned by a swipe, a wheel, Previous and Next, an indicator per page or the arrows, with only the page shown read to a screen reader. |
 | `DatePicker` | A text field that reads a typed date, or two for a range's ends, beside a trigger that opens a calendar in a popover, with presets and Clear. |
 | `OtpInput` | A one-time code drawn as slots over one text field, which takes typing, an input method, autofill and a pasted code, and is read as one field. |
+| `PasswordInput` | A password field with a button that shows the password and keeps the caret, a warning while Caps Lock is on, and the hint that tells a password manager a current password from a new one. A shown password is shown to the eye only: a screen reader never reads it. |
 | `DateInput`, `TimeInput` and `DateTimeInput` | A date, a time or both, typed in segments for the year, month, day, hour, minute, second and AM/PM, in any order, each a spin button, with a paste that fills them all. |
 | `Form` and `Field` | A label, a hint and an error on any control, which reads them with its name, and a submit that shows the errors and goes to the first field in error. |
 | `InlineEdit` | A value edited where it's shown, such as a title or a name in a list: Enter, F2, a double click or typing puts a text field in its place, and the app can refuse what it saves. |

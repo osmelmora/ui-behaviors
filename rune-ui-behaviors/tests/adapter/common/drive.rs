@@ -1,4 +1,4 @@
-use rune::{AccessibilityLink, Key, KeyEvent, Mods, Runtime};
+use rune::{AccessibilityLink, Key, KeyEvent, Mods, PhysicalInput, Runtime};
 use serde_json::Value;
 
 pub const FRAME: f64 = 1.0 / 60.0;
@@ -57,6 +57,15 @@ pub fn space<S: 'static>(rt: &mut Runtime<S>) {
 
 pub fn typed<S: 'static>(rt: &mut Runtime<S>, text: &str) {
     plain(rt, Key::Text(text.into()));
+}
+
+/// Caps Lock turned on or off with no other key, as every one of Rune's hosts sends it: the lock
+/// state, then the modifiers held.
+pub fn caps_lock<S: 'static>(rt: &mut Runtime<S>, on: bool) {
+    rt.set_key_modifier_state(rt.key_modifier_state().with_caps_lock(on));
+    rt.physical_input(PhysicalInput::Modifiers(Mods::default()));
+    rt.frame(FRAME);
+    rt.frame(FRAME);
 }
 
 pub fn focus<S: 'static>(rt: &mut Runtime<S>, key: &'static str) {
