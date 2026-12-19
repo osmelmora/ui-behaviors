@@ -33,9 +33,14 @@ On the web the side column makes a variant's report when the variant is first sh
 | --- | --- | --- |
 | Navigation | Tabs | Automatic, Manual, Right to left, Vertical |
 | Navigation | Toolbar | Formatting, Right to left, Vertical |
+| Navigation | Spatial focus | Board, Disabled skipped |
 | Navigation | Navigation menu | Site, Vertical |
+| Navigation | Pagination | Results |
 | Inputs | Slider | Volume, Price range, Right to left |
 | Inputs | Number input | Quantity, Amount, German amount |
+| Inputs | Date input | Month first, Day first with bounds, Right to left |
+| Inputs | Date and time input | With seconds |
+| Inputs | Time input | 12-hour, 24-hour, Korean, Disabled, Read-only |
 | Inputs | Inline edit | Crew |
 | Inputs | Combobox | Strict, Inline completion |
 | Inputs | Async combobox | Search, Without messages |
@@ -45,7 +50,7 @@ On the web the side column makes a variant's report when the variant is first sh
 | Inputs | Radio group | Delivery, Right to left |
 | Inputs | Segmented control | Horizontal, Vertical |
 | Pickers | Calendar | Single, Range across two months, Right to left, Bookings |
-| Pickers | DatePicker | Single, Range, Day-first |
+| Pickers | DatePicker | Single, Range, Day-first, Booked out |
 | Pickers | Color picker | Area and opacity, Red, green and blue |
 | Lists | Native listbox | Single, Banana selected |
 | Lists | Virtual listbox | Single, Multiple |
@@ -72,6 +77,7 @@ On the web the side column makes a variant's report when the variant is first sh
 | Direct manipulation | Area | XY pad, Color |
 | Direct manipulation | Lasso | Shapes, Photos |
 | Direct manipulation | Spans | Day, Week |
+| Direct manipulation | Viewport | Whiteboard |
 | Disclosure | Accordion | Single, Multiple, One always open |
 | Disclosure | Collapsible | Order details |
 

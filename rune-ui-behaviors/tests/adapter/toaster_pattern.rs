@@ -16,6 +16,16 @@ struct App {
     actions: usize,
     dismissals: Vec<Reason>,
     flaw: Option<Flaw>,
+    layout: Layout,
+    grown: bool,
+}
+
+/// How the kit lays out a toast with an action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layout {
+    ButtonsBelow,
+    ActionAtTheLeftEdge,
+    ButtonsCoverIt,
 }
 
 /// A mistake of the app or its kit that the check must catch.
@@ -23,6 +33,8 @@ struct App {
 enum Flaw {
     ButtonsSkippedByTab,
     LiveBookkeeping,
+    /// A press on a toast grows the region over the window, so the pointer never leaves it.
+    PressGrowsTheRegion,
 }
 
 const WINDOW: Window<App> = window!(App => overlays);
@@ -55,23 +67,40 @@ fn options(key: u32) -> Options {
 
 fn toaster() -> Toaster<App, u32> {
     Toaster::new("toasts", WINDOW, lens!(App => toasts))
-        .region(|_, _| {
-            col()
+        .region(|s: &App, _| match s.grown {
+            true => col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)),
+            false => col()
                 .pin(None, None, Some(10.0), Some(10.0))
                 .w(260.0)
-                .gap(8.0)
+                .gap(8.0),
         })
-        .toast(|_, _, parts| {
-            col()
+        .toast(|s: &App, _, parts| {
+            if s.layout != Layout::ButtonsBelow && parts.action.is_some() {
+                let toast = row().w(240.0).h(64.0).children(parts.action);
+                return match s.layout {
+                    Layout::ButtonsCoverIt => toast.children(parts.close),
+                    _ => toast.child(parts.title).children(parts.close),
+                };
+            }
+            let toast = col()
                 .w(240.0)
                 .padding(6.0)
                 .gap(4.0)
                 .child(parts.title)
                 .children(parts.description)
-                .child(row().gap(6.0).children(parts.action).children(parts.close))
+                .child(row().gap(6.0).children(parts.action).children(parts.close));
+            match s.flaw {
+                Some(Flaw::PressGrowsTheRegion) => toast.on_press(|s: &mut App| s.grown = true),
+                _ => toast,
+            }
         })
         .button(|s: &App, _, label| {
             let button = text(label.to_owned()).px(6.0).h(22.0);
+            let button = match s.layout {
+                Layout::ButtonsBelow => button,
+                Layout::ActionAtTheLeftEdge => button.h(64.0),
+                Layout::ButtonsCoverIt => button.w(120.0).h(64.0),
+            };
             match s.flaw {
                 Some(Flaw::ButtonsSkippedByTab) => button.tab_index(-1),
                 _ => button,
@@ -181,16 +210,18 @@ fn pattern(max_visible: usize) -> ToasterPattern {
 }
 
 fn app(config: Config) -> Runtime<App> {
-    app_with(config, None)
+    app_with(config, None, Layout::ButtonsBelow)
 }
 
-fn app_with(config: Config, flaw: Option<Flaw>) -> Runtime<App> {
+fn app_with(config: Config, flaw: Option<Flaw>, layout: Layout) -> Runtime<App> {
     let app = App {
         overlays: Overlays::new(),
         toasts: ToasterState::new(config),
         actions: 0,
         dismissals: Vec::new(),
         flaw,
+        layout,
+        grown: false,
     };
     let mut rt = Runtime::new(app, view, (720.0, 480.0), Env::default());
     rt.poll = Some(poll);
@@ -220,13 +251,26 @@ fn a_toaster_that_shows_one_toast_at_a_time_meets_its_pattern() {
 }
 
 #[test]
+fn a_toast_with_a_button_at_its_left_edge_or_all_over_it_meets_its_pattern() {
+    for layout in [Layout::ActionAtTheLeftEdge, Layout::ButtonsCoverIt] {
+        let mut rt = app_with(Config::default(), None, layout);
+        check_pattern(&mut rt, Pattern::Toaster(Box::new(pattern(3))))
+            .unwrap_or_else(|error| panic!("{layout:?}: {error:#?}"));
+    }
+}
+
+#[test]
 fn the_pattern_fails_a_flawed_toaster_or_fixture() {
     let flaws = [
         (Flaw::ButtonsSkippedByTab, "the buttons Tab reached"),
         (Flaw::LiveBookkeeping, "is not a live region"),
+        (
+            Flaw::PressGrowsTheRegion,
+            "the pointer after a press let go, time up",
+        ),
     ];
     for (flaw, failed) in flaws {
-        let mut rt = app_with(Config::default(), Some(flaw));
+        let mut rt = app_with(Config::default(), Some(flaw), Layout::ButtonsBelow);
         let pattern = Pattern::Toaster(Box::new(pattern(3)));
         let err = check_pattern(&mut rt, pattern).unwrap_err();
         assert!(

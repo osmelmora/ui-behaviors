@@ -43,6 +43,7 @@ enum Setup {
     OwnWords,
     MixedWidths,
     WholeItem,
+    WatchesFocus,
 }
 
 struct App {
@@ -55,6 +56,7 @@ struct App {
     group_saw_press: Cell<Option<bool>>,
     group_fails: Cell<bool>,
     keys_past_the_list: usize,
+    focus_seen: Vec<bool>,
 }
 
 fn width(setup: Setup, key: &str) -> f32 {
@@ -69,10 +71,16 @@ fn width(setup: Setup, key: &str) -> f32 {
 fn list(setup: Setup) -> Reorder<App, Vec<Task>> {
     let list = Reorder::new("tasks", lens!(App => tasks, reorder))
         .item(move |_, item, handle| {
-            row()
+            let item = row()
                 .size(width(setup, item.key), ITEM_HEIGHT)
                 .child(handle)
-                .child(text(item.label.to_string()))
+                .child(text(item.label.to_string()));
+            match setup {
+                Setup::WatchesFocus => item.on_focus_within_change(|s: &mut App, inside, _| {
+                    s.focus_seen.push(inside);
+                }),
+                _ => item,
+            }
         })
         .on_reorder(|s: &mut App, order, reason, _: &mut Tx| {
             s.heard.push((order.clone(), reason));
@@ -99,7 +107,7 @@ fn list(setup: Setup) -> Reorder<App, Vec<Task>> {
             _ => format!("{label} {:?}", message.kind),
         }),
         Setup::WholeItem => list.drag_whole_item(),
-        Setup::Takes | Setup::Refuses | Setup::MixedWidths => list,
+        Setup::Takes | Setup::Refuses | Setup::MixedWidths | Setup::WatchesFocus => list,
     }
 }
 
@@ -134,6 +142,7 @@ fn run_in(view: fn(&App, &mut Cx<App>) -> El, setup: Setup, layout: Layout) -> R
         group_saw_press: Cell::new(None),
         group_fails: Cell::new(false),
         keys_past_the_list: 0,
+        focus_seen: Vec::new(),
     };
     let mut rt = Runtime::new(app, view, (LIST_WIDTH, 400.0), Env::default());
     tick(&mut rt);
@@ -355,6 +364,133 @@ fn an_assistive_click_focuses_the_handle_so_the_arrows_move_its_item() {
     assert_eq!(focused(&rt), "tasks/handle/a(ring)");
     plain(&mut rt, Key::Down);
     assert_eq!(shown(&rt), ["b", "a", "c", "d", "e", "f"]);
+}
+
+/// Item a is up and moved last, with focus on its handle.
+fn holding_a_last(setup: Setup) -> Runtime<App> {
+    let mut rt = run(setup, Layout::Vertical);
+    focus(&mut rt, "tasks/handle/a");
+    space(&mut rt);
+    plain(&mut rt, Key::End);
+    assert_eq!(said(&rt), "a, position 6 of 6.");
+    rt
+}
+
+fn press_blank_space(rt: &mut Runtime<App>) {
+    rt.pointer_move(LIST_WIDTH - 5.0, 395.0);
+    rt.pointer_down(LIST_WIDTH - 5.0, 395.0);
+    release(rt, LIST_WIDTH - 5.0, 395.0);
+}
+
+#[test]
+fn focus_on_another_control_puts_a_keyboard_item_back_and_stays_there() {
+    let mut rt = holding_a_last(Setup::Takes);
+    focus(&mut rt, "after");
+    tick(&mut rt);
+    assert_eq!(said(&rt), "Moved a back to position 1 of 6.");
+    assert_eq!(listed(&rt), ["a", "b", "c", "d", "e", "f"]);
+    assert_eq!(focused(&rt), "after(ring)");
+    assert!(rt.state.heard.is_empty(), "nothing dropped");
+}
+
+#[test]
+fn focus_on_another_items_handle_puts_the_first_back_and_space_picks_up_its_own() {
+    for after_a_blank_press in [false, true] {
+        let mut rt = holding_a_last(Setup::Takes);
+        if after_a_blank_press {
+            press_blank_space(&mut rt);
+            assert_eq!(focused(&rt), "");
+            assert_eq!(listed(&rt), ["b", "c", "d", "e", "f", "a"], "a stays up");
+        }
+        focus(&mut rt, "tasks/handle/b");
+        tick(&mut rt);
+        assert_eq!(said(&rt), "Moved a back to position 1 of 6.");
+        space(&mut rt);
+        assert_eq!(said(&rt), "Picked up b, position 2 of 6.");
+        assert_eq!(listed(&rt), ["a", "b", "c", "d", "e", "f"]);
+        assert!(rt.state.heard.is_empty(), "nothing dropped");
+    }
+}
+
+#[test]
+fn a_press_on_another_items_handle_puts_the_first_back_and_the_next_press_drags() {
+    let mut rt = holding_a_last(Setup::Takes);
+    let (x, y) = press(&mut rt, "tasks/handle/b");
+    assert_eq!(said(&rt), "Moved a back to position 1 of 6.");
+    assert_eq!(focused(&rt), "tasks/handle/b");
+    move_to(&mut rt, x, y + 3.0 * ITEM_HEIGHT);
+    assert_eq!(listed(&rt), ["a", "b", "c", "d", "e", "f"]);
+    release(&mut rt, x, y + 3.0 * ITEM_HEIGHT);
+    assert!(rt.state.heard.is_empty(), "the list moved under that press");
+    rt.settle_all();
+    tick(&mut rt);
+    let (x, _) = press(&mut rt, "tasks/handle/b");
+    let past_c = center(&rt, "tasks/row/c").1 + 1.0;
+    move_to(&mut rt, x, past_c);
+    release(&mut rt, x, past_c);
+    assert_eq!(order(&rt), ["a", "c", "b", "d", "e", "f"]);
+}
+
+#[test]
+fn only_the_press_that_moved_focus_drags_nothing_however_soon_the_next_comes() {
+    let mut rt = holding_a_last(Setup::Takes);
+    let at = rt.clock();
+    for drags in [false, true] {
+        let (x, y) = center(&rt, "tasks/handle/b");
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(0.0);
+        assert_eq!(rt.state.reorder.model().drag_id().is_some(), drags);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        rt.settle_all();
+        rt.frame(0.0);
+    }
+    assert_eq!(rt.clock(), at);
+}
+
+#[test]
+fn an_assistive_click_on_another_handle_puts_the_first_item_back_and_picks_up_its_own() {
+    let mut rt = holding_a_last(Setup::Takes);
+    let mut link = listening(&mut rt);
+    read_out(&mut rt, &mut link);
+    assert!(rt.accessibility_action("tasks/handle/b", Action::Click, None));
+    tick(&mut rt);
+    assert!(rt.state.heard.is_empty(), "nothing dropped");
+    assert_eq!(
+        read_out(&mut rt, &mut link),
+        [
+            "Moved a back to position 1 of 6.",
+            "Picked up b, position 2 of 6."
+        ]
+    );
+    assert_eq!(focused(&rt), "tasks/handle/b(ring)");
+    plain(&mut rt, Key::Down);
+    assert_eq!(listed(&rt), ["a", "c", "b", "d", "e", "f"]);
+}
+
+#[test]
+fn focus_that_leaves_during_a_drag_leaves_the_drag_going() {
+    let mut rt = run(Setup::Takes, Layout::Vertical);
+    let (x, _) = press(&mut rt, "tasks/handle/a");
+    let past_b = center(&rt, "tasks/row/b").1 + 1.0;
+    move_to(&mut rt, x, past_b);
+    assert_eq!(listed(&rt)[..2], ["b", "a"]);
+    focus(&mut rt, "after");
+    tick(&mut rt);
+    assert_eq!(listed(&rt)[..2], ["b", "a"]);
+    release(&mut rt, x, past_b);
+    assert_eq!(order(&rt), ["b", "a", "c", "d", "e", "f"]);
+}
+
+#[test]
+fn the_apps_own_focus_handler_on_an_item_still_runs() {
+    let mut rt = holding_a_last(Setup::WatchesFocus);
+    rt.state.focus_seen.clear();
+    focus(&mut rt, "after");
+    assert_eq!(rt.state.focus_seen, [false]);
+    tick(&mut rt);
+    assert_eq!(said(&rt), "Moved a back to position 1 of 6.");
 }
 
 #[test]
@@ -767,6 +903,16 @@ fn scrolling_an_idle_list_runs_no_view() {
     let scrolled = top - rect(&rt, "tasks/row/a")[1];
     assert_eq!(scrolled, 50.0, "each frame's wheel scrolls the list");
     assert_eq!(BUILDS.get(), 0, "views run while the list scrolls");
+}
+
+#[test]
+fn focus_the_app_moves_into_an_idle_list_runs_the_view_once() {
+    let mut rt = run_in(scrolling, Setup::Takes, Layout::Vertical);
+    rt.check_live_only(false);
+    BUILDS.set(0);
+    focus(&mut rt, "tasks/handle/a");
+    assert_eq!(focused(&rt), "tasks/handle/a(ring)");
+    assert_eq!(BUILDS.get(), 1);
 }
 
 #[test]

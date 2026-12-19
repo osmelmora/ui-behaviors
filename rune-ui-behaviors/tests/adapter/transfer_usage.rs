@@ -3,7 +3,9 @@ use crate::common;
 use std::borrow::Cow;
 use std::cell::Cell;
 
-use common::drive::{FRAME, center, focus, focused, node, plain, space, states};
+use common::drive::{
+    FRAME, center, focus, focused, listening, node, plain, read_out, space, states,
+};
 use rune::accesskit::Action;
 use rune::{Cx, El, Env, Key, Runtime, Tx, col, el, row, text};
 use rune_ui_behaviors::{Transfer, TransferState, lens};
@@ -122,6 +124,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     col()
         .size(400.0, 400.0)
         .child(board.view(s, cx, LayoutDirection::LeftToRight))
+        .child(el().key("after").focusable(true).size(10.0, 10.0))
 }
 
 fn cards(names: &[Name]) -> Vec<Card> {
@@ -401,6 +404,83 @@ fn an_assistive_click_on_a_handle_focuses_it_and_does_what_space_does() {
     plain(&mut rt, Key::Left);
     plain(&mut rt, Key::Right);
     assert_eq!(said(&rt), "Login, Doing, position 2 of 2.");
+}
+
+/// Login is up and moved to Doing, with focus on its handle there.
+fn holding_login_in_doing() -> Runtime<App> {
+    let mut rt = run(Setup::Takes);
+    focus(&mut rt, "board/handle/Login");
+    space(&mut rt);
+    plain(&mut rt, Key::Right);
+    assert_eq!(said(&rt), "Login, Doing, position 2 of 2.");
+    assert_eq!(focused(&rt), "board/handle/Login(ring)");
+    rt
+}
+
+#[test]
+fn focus_on_another_control_puts_a_keyboard_card_back_in_its_list_and_stays_there() {
+    let mut rt = holding_login_in_doing();
+    focus(&mut rt, "after");
+    tick(&mut rt);
+    assert_eq!(said(&rt), "Moved Login back to To do, position 3 of 3.");
+    assert_eq!(
+        read(&rt),
+        lists(&[
+            ("To do", &["Search", "Billing", "Login"]),
+            ("Doing", &["Docs"]),
+            ("Done", &["Icons"]),
+        ])
+    );
+    assert_eq!(focused(&rt), "after(ring)");
+    assert!(rt.state.heard.is_empty(), "nothing dropped");
+}
+
+#[test]
+fn another_cards_handle_puts_the_first_card_back_and_picks_up_its_own() {
+    for by_click in [false, true] {
+        let mut rt = holding_login_in_doing();
+        let mut link = listening(&mut rt);
+        read_out(&mut rt, &mut link);
+        if by_click {
+            assert!(rt.accessibility_action("board/handle/Docs", Action::Click, None));
+            tick(&mut rt);
+        } else {
+            focus(&mut rt, "board/handle/Docs");
+            space(&mut rt);
+        }
+        assert!(rt.state.heard.is_empty(), "nothing dropped");
+        assert_eq!(
+            read_out(&mut rt, &mut link),
+            [
+                "Moved Login back to To do, position 3 of 3.",
+                "Picked up Docs, Doing, position 1 of 1."
+            ]
+        );
+        assert_eq!(focused(&rt), "board/handle/Docs(ring)");
+        assert_eq!(held(&rt)[0], ["Search", "Billing", "Login"]);
+    }
+}
+
+#[test]
+fn a_press_on_another_cards_handle_puts_the_first_card_back_and_drags_nothing() {
+    let mut rt = holding_login_in_doing();
+    press(&mut rt, "board/handle/Docs");
+    let (x, y) = center(&rt, "board/row/Icons");
+    move_to(&mut rt, x, y);
+    assert_eq!(said(&rt), "Moved Login back to To do, position 3 of 3.");
+    assert_eq!(
+        read(&rt),
+        lists(&[
+            ("To do", &["Search", "Billing", "Login"]),
+            ("Doing", &["Docs"]),
+            ("Done", &["Icons"]),
+        ])
+    );
+    release(&mut rt, x, y);
+    assert!(
+        rt.state.heard.is_empty(),
+        "the lists moved under that press"
+    );
 }
 
 #[test]

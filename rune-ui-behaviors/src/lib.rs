@@ -34,6 +34,8 @@
 //! - [`Tabs`]: a strip of tabs and the selected tab's panel. Every tab is mounted and takes
 //!   real focus; `ui-behaviors` owns every key, through a handler on each tab, in both activation
 //!   modes. A page-level widget: it needs no [`Layer`], only the window's layout direction.
+//! - [`Pagination`]: a list of page numbers with gaps, and First, Previous, Next and Last, as
+//!   buttons or links. It keeps no state: the app holds its page number. A page-level widget.
 //! - [`Slider`]: a track and one or more thumbs, each thumb a Tab stop with real focus.
 //!   `ui-behaviors` owns every key through a handler on each thumb; Rune's step handler carries
 //!   only assistive technology's adjustments. A press on the track or a thumb drags. A
@@ -47,6 +49,8 @@
 //!   page-level widget, like [`Tabs`]; the app also runs [`Tree::poll`] from its `poll`.
 //! - [`Accordion`]: headers that expand and collapse their panels. One section is a collapsible.
 //! - [`Toolbar`]: controls with one Tab stop, each taking real focus. A page-level widget.
+//! - [`SpatialFocus`]: the app's own controls, placed anywhere, behind one Tab stop, where an
+//!   arrow goes to the nearest one on screen. A page-level widget.
 //! - [`RadioGroup`]: radios behind one Tab stop, each taking real focus, and a segmented control
 //!   drawn as segments. `ui-behaviors` owns the arrows and Space. A page-level widget.
 //! - [`Calendar`]: a grid of days per month shown, each day taking real focus behind one Tab
@@ -63,6 +67,13 @@
 //! - [`OtpInput`]: a one-time code drawn as slots, over one invisible text field that a screen
 //!   reader hears as one field. `ui-behaviors` reads every edit and paste whole, and owns the
 //!   arrows, Home and End. A page-level widget.
+//! - [`PasswordInput`]: a password field and a button that shows the password with the caret kept,
+//!   a warning while Caps Lock is on, and the hint that tells a password manager a current
+//!   password from a new one. A screen reader never reads a shown password. A page-level widget.
+//! - [`DateInput`], [`TimeInput`] and [`DateTimeInput`]: a date, a time or both, typed in segments
+//!   that a screen reader hears as spin buttons. Each segment is a text field and a Tab stop, and
+//!   `ui-behaviors` reads every edit and paste and owns the keys. They are one
+//!   [`SegmentsInput`]. A page-level widget.
 //! - [`Form`] and [`Field`]: a label, a hint and an error for any control, errors that wait for a
 //!   submit, and focus on the first field in error after a refused one.
 //! - [`InlineEdit`]: a value edited where it's shown, on any element of the app's. Enter, F2, a
@@ -81,6 +92,8 @@
 //! - [`Area`]: a value in two dimensions that a press, a drag or the keys pick on a surface.
 //! - [`Lasso`]: a surface where a pointer draws a rectangle that selects the items it touches.
 //! - [`Spans`]: ranges on tracks that a pointer drag draws, moves and resizes, and the arrows move.
+//! - [`Viewport`]: a pane onto a larger canvas that the user pans and zooms, and that brings an
+//!   item into view when keyboard focus reaches it.
 //!
 //! # A color picker
 //!
@@ -361,6 +374,8 @@ mod native;
 mod navigation_menu;
 mod number_input;
 mod otp_input;
+mod pagination;
+mod password_input;
 mod placed;
 mod popover;
 mod popup;
@@ -368,9 +383,11 @@ mod radio;
 mod reorder;
 mod resize;
 mod row;
+mod segments_input;
 mod select;
 mod slider;
 mod spans;
+mod spatial_focus;
 mod splitter;
 mod stick_to_bottom;
 mod tabs;
@@ -382,6 +399,7 @@ mod transfer;
 mod tree;
 mod tree_reorder;
 mod trigger_menu;
+mod viewport;
 mod r#virtual;
 
 pub use accordion::{Accordion, SectionParts, SectionView};
@@ -413,15 +431,22 @@ pub use native::{NativeListbox, NativeState};
 pub use navigation_menu::{NavItem, NavItemView, NavLink, NavPanel, NavTrigger, NavigationMenu};
 pub use number_input::{NumberInput, NumberInputParts, NumberInputState};
 pub use otp_input::{OtpInput, OtpInputState, OtpSlotView};
+pub use pagination::{PageStepView, PageView, Pagination};
+pub use password_input::{PasswordInput, PasswordInputParts, PasswordInputState, PasswordKind};
 pub use popover::Popover;
 pub use popup::{Placement, TriggerView};
 pub use radio::{RadioGroup, RadioView};
 pub use reorder::{Reorder, ReorderItemView, ReorderState};
 pub use resize::{Resize, ResizeBoxView, ResizeHandleView, ResizeState};
 pub use row::RowView;
+pub use segments_input::{
+    DateInput, DateTimeInput, SegmentView, SegmentWords, SegmentsInput, SegmentsInputState,
+    TimeInput,
+};
 pub use select::Select;
 pub use slider::{InvalidThumbSize, Slider, SliderState, ThumbSize, ThumbView};
 pub use spans::{SpanEdgeView, SpanTrackView, SpanView, Spans};
+pub use spatial_focus::SpatialFocus;
 pub use splitter::{HandleView, Splitter, SplitterState};
 pub use stick_to_bottom::{JumpView, StickToBottom, StickToBottomParts, StickToBottomState};
 pub use tabs::{Panel, TabView, Tabs, TabsParts};
@@ -432,4 +457,5 @@ pub use transfer::{Transfer, TransferItemView, TransferListView, TransferState};
 pub use tree::{Tree, TreeRowView, TreeState};
 pub use tree_reorder::{TreeReorder, TreeReorderRowView, TreeReorderState};
 pub use trigger_menu::{TriggerMenu, TriggerMenuParts, TriggerMenuState};
+pub use viewport::Viewport;
 pub use r#virtual::{InvalidRowHeight, RowHeight, VirtualListbox, VirtualState};
