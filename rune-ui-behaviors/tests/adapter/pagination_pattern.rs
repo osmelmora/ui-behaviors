@@ -64,6 +64,8 @@ enum NegativeControl {
     PageTwoLists(&'static [usize]),
     /// Focus drops after assistive technology's Click, and stays after the other presses.
     AssistiveClickBlurs,
+    /// The list reads as the current page too.
+    CurrentOnList,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -228,6 +230,10 @@ fn by_hand(s: &App, broken: Option<NegativeControl>) -> El {
     let list = match is(NegativeControl::ListWithoutRole) {
         true => list,
         false => list.role("list"),
+    };
+    let list = match is(NegativeControl::CurrentOnList) {
+        true => list.current(Current::Page),
+        false => list,
     };
     let landmark = el().key("results").role("navigation").child(list);
     match is(NegativeControl::LandmarkUnnamed) {
@@ -440,13 +446,19 @@ fn a_list_the_fixture_does_not_describe_right_fails() {
 }
 
 #[test]
-fn focus_dropped_by_an_assistive_click_fails() {
-    let failed = check(
-        RESULTS,
-        Kit::HandWritten(Some(NegativeControl::AssistiveClickBlurs)),
-    );
-    let Err(PatternError::Assertion { step, .. }) = &failed else {
-        panic!("{failed:?}");
+fn focus_dropped_by_an_assistive_click_and_a_second_current_mark_fail() {
+    let failed_at = |broken| match check(RESULTS, Kit::HandWritten(Some(broken))) {
+        Err(PatternError::Assertion { step, .. }) => step,
+        other => format!("{other:?}"),
     };
-    assert_eq!(step, "page 1: AssistiveClick on Page 1: focus and its ring");
+    assert_eq!(
+        [
+            failed_at(NegativeControl::AssistiveClickBlurs),
+            failed_at(NegativeControl::CurrentOnList),
+        ],
+        [
+            "page 1: AssistiveClick on Page 1: focus and its ring",
+            "start: one node in the landmark reads as the current page",
+        ]
+    );
 }

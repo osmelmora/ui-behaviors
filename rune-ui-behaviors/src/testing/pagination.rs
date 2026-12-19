@@ -242,6 +242,11 @@ impl<'a, 'p, S: 'static> PaginationCheck<'a, 'p, S> {
                 })
                 .collect(),
         )?;
+        self.run.check(
+            &format!("{step}: one node in the landmark reads as the current page"),
+            1,
+            all(landmark, |n| n["current"] == "page").len(),
+        )?;
         let named = |n: &Value| n["name"].as_str().is_some_and(|name| !name.is_empty());
         let in_buttons: usize = buttons.iter().map(|b| all(b, named).len()).sum();
         self.run.check(
