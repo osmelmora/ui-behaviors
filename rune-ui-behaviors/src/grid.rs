@@ -420,8 +420,13 @@ where
     /// view's root. O(cells).
     pub fn view(&self, s: &S, cx: &Cx<S>, host: El, name: &str, dir: LayoutDirection) -> El {
         let wiring = self.wiring;
-        let texts = self.texts.hosted(wiring);
-        let on_key = texts.clone();
+        // The grid as it draws this frame, with an editor held to the grid's rules.
+        let this = Grid {
+            wiring,
+            render: self.render.clone(),
+            texts: self.texts.hosted(wiring),
+        };
+        let on_key = this.texts.clone();
         let (cells, state) = (wiring.lens.read)(s);
         let host = host
             .key(wiring.keys.owner())
@@ -448,7 +453,7 @@ where
         let rows = (0..grid.rows()).map(|r| {
             let first = r * columns;
             let members = (first..cells.len().min(first + columns))
-                .map(|i| self.cell_element(s, cx, &texts, &grid, &selection, i, active));
+                .map(|i| this.cell_element(s, cx, &grid, &selection, i, active));
             let line = row()
                 .key(wiring.keys.row(&grid.key(first)))
                 .role("row")
@@ -476,7 +481,6 @@ where
         &self,
         s: &S,
         cx: &Cx<S>,
-        texts: &Texts<S, C::Key>,
         grid: &Rectangular<'_, C>,
         selection: &Selection<C::Key>,
         index: usize,
@@ -493,6 +497,7 @@ where
             selected: selection.is_selected(grid, index),
             disabled: grid.disabled(index),
         };
+        let texts = &self.texts;
         let edits = texts.edits(self.wiring, s, &key);
         let field = (texts.edit.as_ref())
             .filter(|_| edits)
