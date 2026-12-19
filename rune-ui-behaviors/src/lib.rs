@@ -463,6 +463,6 @@ pub use tooltip::Tooltip;
 pub use transfer::{Transfer, TransferItemView, TransferListView, TransferState};
 pub use tree::{Tree, TreeRowView, TreeState};
 pub use tree_reorder::{TreeReorder, TreeReorderRowView, TreeReorderState};
-pub use trigger_menu::{TriggerMenu, TriggerMenuParts, TriggerMenuState};
+pub use trigger_menu::{TokenChange, TriggerMenu, TriggerMenuParts, TriggerMenuState};
 pub use viewport::Viewport;
 pub use r#virtual::{InvalidRowHeight, RowHeight, VirtualListbox, VirtualState};

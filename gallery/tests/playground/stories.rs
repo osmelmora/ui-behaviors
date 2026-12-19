@@ -76,6 +76,7 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Inputs/Trigger menu", "Message", Pass),
     ("Inputs/Trigger menu", "Commands", Pass),
     ("Inputs/Trigger menu", "Task", Pass),
+    ("Inputs/Trigger menu", "Tokens", Pass),
     ("Inputs/Select", "Coffee", Pass),
     ("Inputs/Select", "Sold out value", Pass),
     ("Inputs/Select", "Grouped", Pass),

@@ -772,6 +772,17 @@ impl<K: Clone + Eq + Hash + Debug> Presentation<K> {
         &self.listed[index].matched
     }
 
+    /// Keeps the listed rows whose index `keep` holds.
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(usize) -> bool) {
+        let mut index = 0;
+        self.listed.retain(|_| {
+            index += 1;
+            keep(index - 1)
+        });
+        let keys = self.listed.iter().enumerate();
+        self.by_key = keys.map(|(index, row)| (row.key.clone(), index)).collect();
+    }
+
     /// Where the row holding `key` is listed.
     pub fn index_of(&self, key: &K) -> Option<usize> {
         self.by_key.get(key).copied()

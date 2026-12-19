@@ -1,4 +1,4 @@
-use rune::{Ime, Key, Mods, Runtime};
+use rune::{AccessibilityLink, Ime, Key, Mods, Runtime};
 use serde_json::Value;
 use ui_behaviors::trigger_menu::Load;
 
@@ -13,6 +13,8 @@ const TEXT_AREA: &str = "multiline-text-input";
 const STATUS: &str = "status";
 const POLITE: &str = "live-polite";
 const PAGE: isize = 10;
+/// What the reader's link names the window's root when the app gives no title.
+const READER_ROOT: &str = "Window";
 const LOAD_PAUSE: f64 = 0.15;
 const STATUS_PAUSE: f64 = 0.35;
 const CTRL: Mods = Mods {
@@ -61,9 +63,18 @@ pub struct ExpectedSuggestion {
 pub struct ExpectedTrigger {
     /// Its text, such as `@`.
     pub text: String,
-    /// Its items in order with no query typed. A loader's are those its load for no query
-    /// brings.
+    /// Its items in order with no query typed, those past `max_visible` too. A loader's are
+    /// those its load for no query brings.
     pub items: Vec<ExpectedSuggestion>,
+    /// How many items or argument suggestions it lists at most, vercel's `maxVisible`. `None`
+    /// for all of them.
+    pub max_visible: Option<usize>,
+}
+
+impl ExpectedTrigger {
+    fn listed(&self) -> usize {
+        self.max_visible.unwrap_or(usize::MAX)
+    }
 }
 
 /// Text typed into the empty field, one `char` at a time, and what it then lists. A `'\n'`
@@ -134,6 +145,20 @@ pub struct ExpectedSubmit {
     /// An element whose accessible name is the field's text as the app last submitted it, by an
     /// item or by the field's own submit, which Rune makes of Enter and of ⌘Enter or Ctrl+Enter.
     pub submitted_key: String,
+}
+
+/// A choice that goes into the text as one token, such as a mention, by vercel's token input.
+#[derive(Clone, Debug)]
+pub struct ExpectedTokens {
+    /// A trigger and a query, whose first listed enabled item goes in as a token. It asks for no
+    /// arguments, and choosing it closes the list. The first trigger opens right after a token.
+    pub typed: TypedCase,
+    /// What the token reads in the text, its trigger included if the app shows one.
+    pub label: String,
+    /// What a reader hears once the token is in the text, such as `"Inserted mention Ada"`.
+    pub inserted: String,
+    /// What a reader hears once it is out of the text.
+    pub removed: String,
 }
 
 /// A control that makes the app write into the field, vercel's `user: false` edit.
@@ -221,6 +246,8 @@ pub struct TriggerMenuPattern {
     pub submitting: Option<ExpectedSubmit>,
     /// A command that asks for arguments.
     pub arguments: Option<ExpectedArguments>,
+    /// A choice that goes in as a token. `None` for a menu whose choices go in as text.
+    pub tokens: Option<ExpectedTokens>,
     /// A button that Space presses, which makes the app refuse every opening until pressed
     /// again.
     pub refuse_key: Option<String>,
@@ -273,6 +300,7 @@ pub(super) fn check<S: 'static>(
         run: PatternRun::new(rt),
         p,
         shown: Shown::default(),
+        reader: None,
     };
     check.run()?;
     check.run.report.result()
@@ -280,7 +308,8 @@ pub(super) fn check<S: 'static>(
 
 fn fixture_rules(p: &TriggerMenuPattern) {
     let first = p.triggers.first().expect("the fixture has a trigger");
-    let enabled = first.items.iter().filter(|item| item.enabled).count();
+    let listed = first.items.iter().take(first.listed());
+    let enabled = listed.filter(|item| item.enabled).count();
     assert!(enabled >= 2, "the first trigger lists two enabled items");
     assert!(
         p.narrowing.text.starts_with(&first.text),
@@ -328,6 +357,21 @@ fn fixture_rules(p: &TriggerMenuPattern) {
             !a.unlisted.is_empty() && a.unlisted.trim() == a.unlisted,
             "the unlisted value is text with no space at its ends"
         );
+    }
+    if let Some(tokens) = &p.tokens {
+        let listed = tokens.typed.listed.as_deref().unwrap_or_default();
+        let mut items = listed.iter().map(|name| trigger_item(p, name));
+        let item = (items.find(|item| item.enabled)).expect("the token's query lists an item");
+        assert!(
+            item.arguments.is_empty() && item.after == ExpectedAfter::Compose,
+            "the token's item asks for no arguments and closes the list"
+        );
+        let mut triggers = p.triggers.iter();
+        assert!(
+            triggers.any(|trigger| tokens.typed.text.starts_with(&trigger.text)),
+            "the token's text starts with a trigger"
+        );
+        assert!(!tokens.label.is_empty(), "the token reads something");
     }
     if let Some(loader) = &p.loader {
         assert!(loader.answer >= 0.5, "a load takes half a second");
@@ -414,6 +458,8 @@ struct TriggerMenuCheck<'a, S: 'static> {
     run: PatternRun<'a, S>,
     p: &'a TriggerMenuPattern,
     shown: Shown<'a>,
+    /// A screen reader's link while the token steps run, which reads every announcement in turn.
+    reader: Option<AccessibilityLink>,
 }
 
 type Step<T = ()> = Result<T, PatternError>;
@@ -451,6 +497,9 @@ impl<'a, S: 'static> TriggerMenuCheck<'a, S> {
             self.arguments(arguments)?;
             self.unlisted_value(arguments)?;
         }
+        if let Some(tokens) = &p.tokens {
+            self.tokens(tokens)?;
+        }
         if let Some(key) = &p.refuse_key {
             self.refused(key)?;
         }
@@ -478,7 +527,7 @@ impl<'a, S: 'static> TriggerMenuCheck<'a, S> {
         let first = &p.triggers[0];
         self.start_from_empty("empty the field for the arrows")?;
         self.type_trigger(first)?;
-        let count = first.items.len();
+        let count = self.shown.listed.len();
         for n in 1..=count + 1 {
             self.arrow(&format!("Down #{n}"), Key::Down, 1)?;
         }
@@ -537,9 +586,9 @@ impl<'a, S: 'static> TriggerMenuCheck<'a, S> {
         let first = &p.triggers[0];
         self.start_from_empty("empty the field for the pointer")?;
         self.type_trigger(first)?;
-        let at = first.items.iter().rposition(|item| item.enabled);
+        let at = self.shown.listed.iter().rposition(|item| item.enabled);
         let at = at.expect("an enabled item");
-        let target = &first.items[at];
+        let target = self.shown.listed[at];
         let option = self.option_key(&target.name)?;
         let step = format!("the pointer on {} highlights it, unheard", target.name);
         let offset = self.run.rt.scroll_offset_f64(&p.list_key);
@@ -932,6 +981,137 @@ impl<'a, S: 'static> TriggerMenuCheck<'a, S> {
         self.shown.hint = hints.join(" ");
     }
 
+    /// Each token step hears every announcement through a reader's link, so one said twice fails.
+    /// A link that is never activated then takes the reader away, and later steps read the
+    /// announcer from the tree again.
+    fn tokens(&mut self, t: &'a ExpectedTokens) -> Step {
+        let reader = AccessibilityLink::new();
+        reader.activate();
+        self.reader = Some(reader);
+        let checked = self.token_steps(t);
+        self.reader = None;
+        let _ = AccessibilityLink::new().service(self.run.rt, READER_ROOT);
+        checked
+    }
+
+    fn token_steps(&mut self, t: &'a ExpectedTokens) -> Step {
+        let label = t.label.as_str();
+        let end = label.len();
+        let after = format!("{label}x");
+        let before = format!("x{label}");
+        let x = || Key::Text("x".into());
+        let undo = || Key::Command('z');
+        self.start_from_empty("empty the field for a token")?;
+        self.type_case(&t.typed)?;
+        self.token_goes_in(t)?;
+        let step = "Undo takes the token and its space back in one step, and the list opens on it";
+        self.token_key(step, undo(), PRIMARY, Some(&t.removed), |c| {
+            c.model_typed_into_empty(&t.typed.text);
+            let listed = c.trigger_listing(t.typed.listed.as_deref());
+            c.model_listing(listed, "input-change");
+        })?;
+        self.token_goes_in(t)?;
+
+        let step = "Backspace takes the space after the token, and the list stays closed";
+        self.token_key(step, Key::Backspace, PLAIN, None, |c| c.holds(label, end))?;
+        self.pause(step)?;
+        let step = "type x right after the token: the list stays closed";
+        self.token_key(step, x(), PLAIN, None, |c| c.holds(&after, end + 1))?;
+        let step = "Backspace takes the x after the token";
+        self.token_key(step, Key::Backspace, PLAIN, None, |c| c.holds(label, end))?;
+
+        let first = &self.p.triggers[0];
+        let step = format!("type {:?} right after the token: every item", first.text);
+        let tree = self.type_text(&step, &first.text)?;
+        self.model_typed_into_empty(&format!("{label}{}", first.text));
+        self.model_listing(Some(first.items.iter().collect()), "input-change");
+        self.expect(&step, &tree)?;
+        let step = "Backspace takes the trigger after the token, and the list closes";
+        let mut tree = Value::Null;
+        for _ in first.text.chars() {
+            tree = self.run.key(step, Key::Backspace, PLAIN)?;
+        }
+        self.close("input-change");
+        self.holds(label, end);
+        self.expect(step, &tree)?;
+
+        let step = "Left crosses the whole token";
+        self.token_key(step, Key::Left, PLAIN, None, |c| c.holds(label, 0))?;
+        let step = "type x before the token";
+        self.token_key(step, x(), PLAIN, None, |c| c.holds(&before, 1))?;
+        let step = "Backspace takes the x before the token";
+        self.token_key(step, Key::Backspace, PLAIN, None, |c| c.holds(label, 0))?;
+        let step = "Right crosses the whole token";
+        self.token_key(step, Key::Right, PLAIN, None, |c| c.holds(label, end))?;
+        let step = "Backspace takes the whole token out";
+        let removed = Some(t.removed.as_str());
+        self.token_key(step, Key::Backspace, PLAIN, removed, |c| c.holds("", 0))?;
+        let step = "Undo brings the token back in one step, and the list stays closed";
+        let inserted = Some(t.inserted.as_str());
+        self.token_key(step, undo(), PRIMARY, inserted, |c| c.holds(label, end))?;
+        self.pause(step)
+    }
+
+    fn token_goes_in(&mut self, t: &ExpectedTokens) -> Step {
+        self.highlight_one()?;
+        let chosen = self.highlighted().expect("a highlighted item");
+        let step = format!("Enter puts {} in as a token and a space", chosen.name);
+        let inserted = Some(t.inserted.as_str());
+        self.token_key(&step, Key::Enter, PLAIN, inserted, |c| {
+            c.replace_match(&format!("{} ", t.label));
+            c.model_selected(chosen, &[], false);
+        })?;
+        self.pause(&step)
+    }
+
+    /// Presses `key`, checks the page against what `model` says it leaves, and then every
+    /// announcement it makes. `announced` is what one says, and `None` or empty words are silence.
+    fn token_key(
+        &mut self,
+        step: &str,
+        key: Key,
+        mods: Mods,
+        announced: Option<&str>,
+        model: impl FnOnce(&mut Self),
+    ) -> Step {
+        let _ = self.heard();
+        let tree = self.run.key(step, key, mods)?;
+        model(self);
+        self.expect(step, &tree)?;
+        let expected = announced.filter(|words| !words.is_empty());
+        let heard = self.heard();
+        self.run.check(
+            &format!("{step}: what is announced"),
+            expected.into_iter().map(str::to_owned).collect(),
+            heard,
+        )
+    }
+
+    /// What the reader's link hears, in turn, until it has nothing new. Rune sends one
+    /// announcement per tree update.
+    fn heard(&mut self) -> Vec<String> {
+        use rune::accesskit::Role;
+        let reader = self
+            .reader
+            .as_mut()
+            .expect("the token steps read through a link");
+        let rt = &mut *self.run.rt;
+        std::iter::from_fn(|| {
+            let update = reader.service(rt, READER_ROOT)?;
+            let mut nodes = update.nodes.iter().map(|(_, node)| node);
+            let node =
+                nodes.find(|node| node.role() == Role::Status && node.author_id().is_none())?;
+            let words = node.label().unwrap_or_default();
+            Some(words.trim_end_matches('\u{200B}').to_owned())
+        })
+        .collect()
+    }
+
+    fn holds(&mut self, text: &str, caret: usize) {
+        self.shown.text = text.to_owned();
+        self.shown.caret = caret;
+    }
+
     fn refused(&mut self, key: &str) -> Step {
         let p = self.p;
         self.start_from_empty("empty the field for a refused opening")?;
@@ -1151,7 +1331,8 @@ impl<'a, S: 'static> TriggerMenuCheck<'a, S> {
         let was_open = s.open;
         let (open, listed) = match listed {
             None => (false, Vec::new()),
-            Some(listed) => {
+            Some(mut listed) => {
+                listed.truncate(s.level.map_or(usize::MAX, ExpectedTrigger::listed));
                 let open = !listed.is_empty() || s.busy || p.empty_message.is_some();
                 (open, listed)
             }
