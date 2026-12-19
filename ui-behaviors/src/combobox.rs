@@ -79,7 +79,9 @@
 //!   completion too.
 //! - A chosen option's value is [`Value::Option`], so the app knows which one. Vercel's value is
 //!   the label, and its `onValueChange` names the item. For vercel's `submitOnSelect`, the app
-//!   submits when it hears [`Value::Option`].
+//!   submits when it hears [`Value::Option`], which it hears only when the value changes:
+//!   choosing the option the value already holds submits nothing. Vercel's submits on every
+//!   choice.
 //! - A chosen option reads selected when the list reopens. In vercel's, the highlighted option
 //!   reads selected.
 //! - Not ported: the arrows filling in the text with `inlineComplete`, `openOnFocus`,

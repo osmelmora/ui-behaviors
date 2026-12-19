@@ -319,7 +319,9 @@ pub struct ChipView<'a, K> {
 ///   event.
 /// - A chosen suggestion is [`Value::Option`]. For vercel's `submitOnSelect`, the app submits
 ///   from `on_change` when it hears that variant: the Enter that chose is the combobox's, and
-///   Rune runs no `on_submit` for it.
+///   Rune runs no `on_submit` for it. This submits only when the value changes: choosing the
+///   suggestion the value already holds is no change, so `on_change` doesn't run and nothing is
+///   submitted. Vercel's `submitOnSelect` submits on every choice.
 ///
 /// # Multiple values
 ///
