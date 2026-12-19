@@ -4,8 +4,8 @@ use ui_behaviors::trigger_menu::Load;
 
 use super::overlay::{PLAIN, PatternRun, SHIFT};
 use super::{
-    FRAME, GROUP, LISTBOX, OPTION, PAUSE, PatternError, PatternReport, all, named, read_under,
-    states,
+    FRAME, GROUP, LISTBOX, OPTION, PAUSE, PatternError, PatternReport, all, named, new_words,
+    read_under, said, states,
 };
 
 const COMBOBOX: &str = "editable-combo-box";
@@ -136,6 +136,20 @@ pub struct ExpectedSubmit {
     pub submitted_key: String,
 }
 
+/// A choice that goes into the text as one token, such as a mention, by vercel's token input.
+#[derive(Clone, Debug)]
+pub struct ExpectedTokens {
+    /// A trigger and a query, whose first listed enabled item goes in as a token. It asks for no
+    /// arguments, and choosing it closes the list. The first trigger opens right after a token.
+    pub typed: TypedCase,
+    /// What the token reads in the text, its trigger included if the app shows one.
+    pub label: String,
+    /// What a reader hears once the token is in the text, such as `"Inserted mention Ada"`.
+    pub inserted: String,
+    /// What a reader hears once it is out of the text.
+    pub removed: String,
+}
+
 /// A control that makes the app write into the field, vercel's `user: false` edit.
 #[derive(Clone, Debug)]
 pub struct AppEdit {
@@ -221,6 +235,8 @@ pub struct TriggerMenuPattern {
     pub submitting: Option<ExpectedSubmit>,
     /// A command that asks for arguments.
     pub arguments: Option<ExpectedArguments>,
+    /// A choice that goes in as a token. `None` for a menu whose choices go in as text.
+    pub tokens: Option<ExpectedTokens>,
     /// A button that Space presses, which makes the app refuse every opening until pressed
     /// again.
     pub refuse_key: Option<String>,
@@ -328,6 +344,21 @@ fn fixture_rules(p: &TriggerMenuPattern) {
             !a.unlisted.is_empty() && a.unlisted.trim() == a.unlisted,
             "the unlisted value is text with no space at its ends"
         );
+    }
+    if let Some(tokens) = &p.tokens {
+        let listed = tokens.typed.listed.as_deref().unwrap_or_default();
+        let mut items = listed.iter().map(|name| trigger_item(p, name));
+        let item = (items.find(|item| item.enabled)).expect("the token's query lists an item");
+        assert!(
+            item.arguments.is_empty() && item.after == ExpectedAfter::Compose,
+            "the token's item asks for no arguments and closes the list"
+        );
+        let mut triggers = p.triggers.iter();
+        assert!(
+            triggers.any(|trigger| tokens.typed.text.starts_with(&trigger.text)),
+            "the token's text starts with a trigger"
+        );
+        assert!(!tokens.label.is_empty(), "the token reads something");
     }
     if let Some(loader) = &p.loader {
         assert!(loader.answer >= 0.5, "a load takes half a second");
@@ -450,6 +481,9 @@ impl<'a, S: 'static> TriggerMenuCheck<'a, S> {
         if let Some(arguments) = &p.arguments {
             self.arguments(arguments)?;
             self.unlisted_value(arguments)?;
+        }
+        if let Some(tokens) = &p.tokens {
+            self.tokens(tokens)?;
         }
         if let Some(key) = &p.refuse_key {
             self.refused(key)?;
@@ -930,6 +964,102 @@ impl<'a, S: 'static> TriggerMenuCheck<'a, S> {
             .collect();
         self.shown.argument = Some(command.arguments[index].name.clone());
         self.shown.hint = hints.join(" ");
+    }
+
+    fn tokens(&mut self, t: &'a ExpectedTokens) -> Step {
+        let label = t.label.as_str();
+        let end = label.len();
+        let after = format!("{label}x");
+        let before = format!("x{label}");
+        let x = || Key::Text("x".into());
+        let undo = || Key::Command('z');
+        self.start_from_empty("empty the field for a token")?;
+        self.type_case(&t.typed)?;
+        self.token_goes_in(t)?;
+        let step = "Undo takes the token and its space back in one step, and the list opens on it";
+        self.token_key(step, undo(), PRIMARY, Some(&t.removed), |c| {
+            c.model_typed_into_empty(&t.typed.text);
+            let listed = c.trigger_listing(t.typed.listed.as_deref());
+            c.model_listing(listed, "input-change");
+        })?;
+        self.token_goes_in(t)?;
+
+        let step = "Backspace takes the space after the token, and the list stays closed";
+        self.token_key(step, Key::Backspace, PLAIN, None, |c| c.holds(label, end))?;
+        self.pause(step)?;
+        let step = "type x right after the token: the list stays closed";
+        self.token_key(step, x(), PLAIN, None, |c| c.holds(&after, end + 1))?;
+        let step = "Backspace takes the x after the token";
+        self.token_key(step, Key::Backspace, PLAIN, None, |c| c.holds(label, end))?;
+
+        let first = &self.p.triggers[0];
+        let step = format!("type {:?} right after the token: every item", first.text);
+        let tree = self.type_text(&step, &first.text)?;
+        self.model_typed_into_empty(&format!("{label}{}", first.text));
+        self.model_listing(Some(first.items.iter().collect()), "input-change");
+        self.expect(&step, &tree)?;
+        let step = "Backspace takes the trigger after the token, and the list closes";
+        let mut tree = Value::Null;
+        for _ in first.text.chars() {
+            tree = self.run.key(step, Key::Backspace, PLAIN)?;
+        }
+        self.close("input-change");
+        self.holds(label, end);
+        self.expect(step, &tree)?;
+
+        let step = "Left crosses the whole token";
+        self.token_key(step, Key::Left, PLAIN, None, |c| c.holds(label, 0))?;
+        let step = "type x before the token";
+        self.token_key(step, x(), PLAIN, None, |c| c.holds(&before, 1))?;
+        let step = "Backspace takes the x before the token";
+        self.token_key(step, Key::Backspace, PLAIN, None, |c| c.holds(label, 0))?;
+        let step = "Right crosses the whole token";
+        self.token_key(step, Key::Right, PLAIN, None, |c| c.holds(label, end))?;
+        let step = "Backspace takes the whole token out";
+        let removed = Some(t.removed.as_str());
+        self.token_key(step, Key::Backspace, PLAIN, removed, |c| c.holds("", 0))?;
+        let step = "Undo brings the token back in one step, and the list stays closed";
+        let inserted = Some(t.inserted.as_str());
+        self.token_key(step, undo(), PRIMARY, inserted, |c| c.holds(label, end))?;
+        self.pause(step)
+    }
+
+    fn token_goes_in(&mut self, t: &ExpectedTokens) -> Step {
+        self.highlight_one()?;
+        let chosen = self.highlighted().expect("a highlighted item");
+        let step = format!("Enter puts {} in as a token and a space", chosen.name);
+        let inserted = Some(t.inserted.as_str());
+        self.token_key(&step, Key::Enter, PLAIN, inserted, |c| {
+            c.replace_match(&format!("{} ", t.label));
+            c.model_selected(chosen, &[], false);
+        })?;
+        self.pause(&step)
+    }
+
+    /// Presses `key`, checks the page against what `model` says it leaves, and then what is
+    /// announced, `None` for nothing.
+    fn token_key(
+        &mut self,
+        step: &str,
+        key: Key,
+        mods: Mods,
+        announced: Option<&str>,
+        model: impl FnOnce(&mut Self),
+    ) -> Step {
+        let before = said(&self.run.rt.accessibility_json());
+        let tree = self.run.key(step, key, mods)?;
+        model(self);
+        self.expect(step, &tree)?;
+        self.run.check(
+            &format!("{step}: what is announced"),
+            announced.map(str::to_owned),
+            new_words(said(&tree), &before),
+        )
+    }
+
+    fn holds(&mut self, text: &str, caret: usize) {
+        self.shown.text = text.to_owned();
+        self.shown.caret = caret;
     }
 
     fn refused(&mut self, key: &str) -> Step {

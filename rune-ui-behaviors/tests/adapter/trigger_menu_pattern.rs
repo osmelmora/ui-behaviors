@@ -1,10 +1,10 @@
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col, el, text};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, TextEdit, Tx, col, el, text};
 use rune_ui_behaviors::testing::{
     AppEdit, Composition, ExpectedAfter, ExpectedArgument, ExpectedArguments, ExpectedLoader,
-    ExpectedSubmit, ExpectedSuggestion, ExpectedTrigger, LateLoads, Pattern, PatternError,
-    TriggerMenuPattern, TypedCase, check_pattern,
+    ExpectedSubmit, ExpectedSuggestion, ExpectedTokens, ExpectedTrigger, LateLoads, Pattern,
+    PatternError, TriggerMenuPattern, TypedCase, check_pattern,
 };
-use rune_ui_behaviors::{Layer, TriggerMenu, TriggerMenuState, Window, lens, window};
+use rune_ui_behaviors::{Layer, TokenChange, TriggerMenu, TriggerMenuState, Window, lens, window};
 use ui_behaviors::Overlays;
 use ui_behaviors::trigger_menu::{
     After, Argument, Boundary, Config, Entry, Insertion, Item, Items, OpenReason, Spaces, Trigger,
@@ -16,6 +16,8 @@ const NAME: &str = "Message";
 const EMPTY: &str = "No matches";
 const ANSWER: f64 = 0.5;
 const CHANNELS: [&str; 4] = ["design", "devops", "general", "random"];
+/// The trigger whose choices go in as tokens, its text in their labels.
+const PAGES: &str = "[[";
 
 struct App {
     overlays: Overlays,
@@ -31,7 +33,7 @@ struct App {
 }
 
 /// A mistake of the app or its kit that the check must catch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Flaw {
     /// No mistake, so the check must let it pass: a highlighted row grows.
     HighlightedRowGrows,
@@ -39,6 +41,16 @@ enum Flaw {
     RevealsUnderThePointer,
     /// The app's own ⌘Enter or Ctrl+Enter sends before the field hears the key.
     SendsOverTheList,
+    /// A page goes in as text.
+    WritesText,
+    /// A page's token and the space after it are an undo step each.
+    TakesTwoUndos,
+    /// A token that goes is not announced.
+    SaysNoRemoval,
+    /// The app refuses a list while a token is in the text.
+    RefusesBesideTokens,
+    /// The app turns the tokens into text as the key goes down while the field holds the text.
+    LosesTokens(Key, &'static str),
 }
 
 fn item(key: &str, label: &str) -> Item<String> {
@@ -145,11 +157,31 @@ fn menu() -> TriggerMenu<App, String> {
                 .map(|(name, value)| format!("{name}={value}"))
                 .collect();
             s.action = format!("select:{}:{}", selection.key, arguments.join(","));
-            Insertion::Default
+            if selection.matched.trigger != PAGES || s.flaw == Some(Flaw::WritesText) {
+                return Insertion::Default;
+            }
+            let (id, label) = (&selection.key, format!("{PAGES}{}", selection.label));
+            let range = selection.range.clone();
+            if s.flaw == Some(Flaw::TakesTwoUndos) {
+                let editor = s.composer.editor_mut();
+                editor.replace_with_pill(range, id, &label);
+                editor.insert(" ");
+            } else {
+                s.composer.insert_token(range, id, &label);
+            }
+            Insertion::Nothing
         })
         .on_open_change(|s: &mut App, change, _: &mut Tx| {
             s.opened = format!("{}:{}", change.open, reason(change.reason));
-            !(change.open && s.refusing)
+            let token = s.composer.editor_mut().pills().next().is_some();
+            let refusing = s.refusing || (token && s.flaw == Some(Flaw::RefusesBesideTokens));
+            !(change.open && refusing)
+        })
+        .token_message(|s: &App, change| match change {
+            TokenChange::Inserted { label, .. } => format!("Inserted page {label}"),
+            _ if s.flaw == Some(Flaw::SaysNoRemoval) => String::new(),
+            TokenChange::Removed { label, .. } => format!("Removed page {label}"),
+            _ => unreachable!("a token comes or goes"),
         })
         .on_load(|s: &mut App, load, _: &mut Tx| s.loads.push(load))
         .on_submit(submit)
@@ -165,6 +197,16 @@ fn sends_first(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         submit(s, tx);
     }
     sends
+}
+
+fn loses_tokens(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
+    if let Some(Flaw::LosesTokens(key, text)) = &s.flaw
+        && ev.key == *key
+        && s.composer.text() == *text
+    {
+        s.composer.editor_mut().set_marks(Vec::new());
+    }
+    false
 }
 
 fn answer(s: &mut App, now: f64, tx: &mut Tx) -> bool {
@@ -200,6 +242,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         let composer = col().child(field).child(parts.status);
         match s.flaw {
             Some(Flaw::SendsOverTheList) => composer.on_key_preview(sends_first),
+            Some(Flaw::LosesTokens(..)) => composer.on_key_preview(loses_tokens),
             _ => composer,
         }
     });
@@ -236,9 +279,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 fn runtime(config: Config, single_line: bool, flaw: Option<Flaw>) -> Runtime<App> {
+    let editor = TextEdit::new("").rich().allow_marks([]).allow_blocks([]);
     let app = App {
         overlays: Overlays::new(),
-        composer: TriggerMenuState::new(Machine::new(triggers(), config), ""),
+        composer: TriggerMenuState::with_editor(Machine::new(triggers(), config), editor),
         single_line,
         empty_part: config.empty_part,
         opened: String::new(),
@@ -415,6 +459,12 @@ fn pattern(single_line: bool, config: Config) -> TriggerMenuPattern {
             back_to_command: vec!["model".into()],
             unlisted: "haiku".into(),
         }),
+        tokens: Some(ExpectedTokens {
+            typed: case("[[h", Some(&["Home"])),
+            label: "[[Home".into(),
+            inserted: "Inserted page [[Home".into(),
+            removed: "Removed page [[Home".into(),
+        }),
         refuse_key: Some("refuse".into()),
         app_edit: Some(AppEdit {
             key: "app-edit".into(),
@@ -476,7 +526,8 @@ fn a_highlighted_row_that_grows_is_no_scroll() {
 }
 
 #[test]
-fn the_pattern_fails_an_app_that_scrolls_under_the_pointer_or_sends_over_the_list() {
+fn the_pattern_fails_an_app_with_a_flaw() {
+    let loses = Flaw::LosesTokens;
     let flaws = [
         (
             Flaw::RevealsUnderThePointer,
@@ -487,10 +538,64 @@ fn the_pattern_fails_an_app_that_scrolls_under_the_pointer_or_sends_over_the_lis
             "a command Enter while the list is open chooses and submits nothing: what the app \
              submitted",
         ),
+        (
+            Flaw::WritesText,
+            "Enter puts Home in as a token and a space: what is announced",
+        ),
+        (
+            Flaw::SaysNoRemoval,
+            "Undo takes the token and its space back in one step, and the list opens on it: what \
+             is announced",
+        ),
+        (
+            Flaw::TakesTwoUndos,
+            "Undo takes the token and its space back in one step, and the list opens on it: the \
+             field's text",
+        ),
+        (
+            loses(Key::Backspace, "[[Home "),
+            "Backspace takes the space after the token, and the list stays closed: the field's \
+             expanded and collapsed states",
+        ),
+        (
+            loses(Key::Text("x".into()), "[[Home"),
+            "type x right after the token: the list stays closed: the field's expanded and \
+             collapsed states",
+        ),
+        (
+            loses(Key::Backspace, "[[Homex"),
+            "Backspace takes the x after the token: the field's expanded and collapsed states",
+        ),
+        (
+            loses(Key::Backspace, "[[Home@"),
+            "Backspace takes the trigger after the token, and the list closes: the field's \
+             expanded and collapsed states",
+        ),
+        (
+            Flaw::RefusesBesideTokens,
+            "type \"@\" right after the token: every item: the field's expanded and collapsed \
+             states",
+        ),
+        (
+            loses(Key::Left, "[[Home"),
+            "Left crosses the whole token: the field's caret",
+        ),
+        (
+            loses(Key::Right, "[[Home"),
+            "Right crosses the whole token: the field's caret",
+        ),
+        (
+            loses(Key::Backspace, "[[Home"),
+            "Backspace takes the whole token out: the field's text",
+        ),
     ];
+    // An empty part opens the list on a query that lists nothing, such as a label read as one.
+    let config = Config {
+        empty_part: true,
+        ..Config::default()
+    };
     for (flaw, failed) in flaws {
-        let config = Config::default();
-        let mut rt = runtime(config, true, Some(flaw));
+        let mut rt = runtime(config, true, Some(flaw.clone()));
         let pattern = Pattern::TriggerMenu(Box::new(pattern(true, config)));
         let error = check_pattern(&mut rt, pattern).unwrap_err();
         assert!(

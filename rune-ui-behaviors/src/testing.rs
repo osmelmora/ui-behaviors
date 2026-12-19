@@ -98,7 +98,8 @@ pub use tree::{
 pub use tree_reorder::{ExpectedTreeReorderRow, TreeReorderPattern};
 pub use trigger_menu::{
     AppEdit, Composition, ExpectedAfter, ExpectedArgument, ExpectedArguments, ExpectedLoader,
-    ExpectedSubmit, ExpectedSuggestion, ExpectedTrigger, LateLoads, TriggerMenuPattern, TypedCase,
+    ExpectedSubmit, ExpectedSuggestion, ExpectedTokens, ExpectedTrigger, LateLoads,
+    TriggerMenuPattern, TypedCase,
 };
 
 use rune::Runtime;
@@ -570,8 +571,11 @@ pub enum Pattern {
     /// and not on Tab. A command asks for its arguments, Tab moves to the next, Backspace goes back
     /// past an argument's start and past the first, Enter finishes once only optional ones are
     /// left, and a required one takes no Enter. Enter takes text no suggestion matches only where
-    /// the argument takes custom values. The app refuses an opening, its own edit opens nothing,
-    /// and an input method's composition changes nothing until it commits.
+    /// the argument takes custom values. A choice goes in as one token that a reader hears, one
+    /// Undo takes it and its space back, an arrow crosses it and Backspace takes it out whole. Its
+    /// label opens nothing, and a trigger typed right after it opens the list. The app refuses an
+    /// opening, its own edit opens nothing, and an input method's composition changes nothing until
+    /// it commits.
     TriggerMenu(Box<TriggerMenuPattern>),
     /// A calendar's grids of days, by the APG date picker dialog's grid and vercel's calendar
     /// specs, in single, multiple or range selection, left to right or right to left. One Tab

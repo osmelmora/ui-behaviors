@@ -1,10 +1,10 @@
-use rune::{Cx, El, LiveRegion, Tx, col, el, row, text};
+use rune::{Cx, El, LiveRegion, PillStyle, TextEdit, Tx, col, el, row, text};
 use rune_ui_behaviors::testing::{
     Composition, ExpectedAfter, ExpectedArgument, ExpectedArguments, ExpectedLoader,
-    ExpectedSubmit, ExpectedSuggestion, ExpectedTrigger, LateLoads, Pattern, TriggerMenuPattern,
-    TypedCase,
+    ExpectedSubmit, ExpectedSuggestion, ExpectedTokens, ExpectedTrigger, LateLoads, Pattern,
+    TriggerMenuPattern, TypedCase,
 };
-use rune_ui_behaviors::{Layer, TriggerMenu, TriggerMenuState, Window, lens, window};
+use rune_ui_behaviors::{Layer, TokenChange, TriggerMenu, TriggerMenuState, Window, lens, window};
 use ui_behaviors::Overlays;
 use ui_behaviors::trigger_menu::{
     After, Argument, Boundary, Config, Insertion, Item, Items, OpenReason, Trigger,
@@ -21,6 +21,7 @@ enum Kind {
     Message,
     Commands,
     Task,
+    Tokens,
 }
 
 pub struct TriggerMenuStory {
@@ -40,6 +41,8 @@ const WINDOW: Window<TriggerMenuStory> = window!(TriggerMenuStory => overlays);
 const SIZE: (f32, f32) = (720.0, 560.0);
 const EMPTY: &str = "No one found";
 const LATENCY: f64 = 0.6;
+const MENTION: &str = "mention";
+const FILE: &str = "file";
 
 const PEOPLE: [(&str, &str); 5] = [
     ("hollis", "Hollis Grant"),
@@ -66,6 +69,7 @@ const CHANNELS: [&str; 7] = [
     "support",
 ];
 const COMMANDS: &[&str] = &["status", "search", "away", "clear"];
+const FILES: [&str; 4] = ["budget.xlsx", "launch-plan.md", "logo.svg", "notes.md"];
 
 fn item(key: &str, label: &str) -> Item<String> {
     Item::new(key.to_owned(), label)
@@ -86,6 +90,11 @@ fn people() -> Trigger<String> {
         .into()
     });
     Trigger::new("@", Items::Data(people.into()))
+}
+
+fn files() -> Trigger<String> {
+    let files = FILES.map(|file| item(file, file).into());
+    Trigger::new("#", Items::Data(files.into()))
 }
 
 fn commands() -> Trigger<String> {
@@ -148,8 +157,13 @@ fn composer(kind: Kind) -> TriggerMenuState<String> {
                 empty_part: false,
             },
         ),
+        Kind::Tokens => (vec![people(), files()], Config::default()),
     };
-    TriggerMenuState::new(Machine::new(triggers, config), "")
+    let editor = match kind {
+        Kind::Tokens => TextEdit::new("").rich().allow_marks([]).allow_blocks([]),
+        _ => TextEdit::new(""),
+    };
+    TriggerMenuState::with_editor(Machine::new(triggers, config), editor)
 }
 
 fn reason(reason: OpenReason) -> &'static str {
@@ -166,6 +180,20 @@ fn reason(reason: OpenReason) -> &'static str {
     }
 }
 
+/// A token's kind and name, as in "mention Hollis Grant".
+fn spoken(id: &str, label: &str) -> String {
+    let kind = id.split(':').next().unwrap_or_default();
+    format!("{kind} {}", label.trim_start_matches(['@', '#']))
+}
+
+/// Sends the message and empties the field, as Return does.
+fn send(s: &mut TriggerMenuStory, _: &mut Tx) {
+    let editor = s.composer.editor_mut();
+    let tokens: Vec<&str> = editor.pills().map(|(_, id)| id).collect();
+    s.submitted = format!("{} ({})", editor.text.trim(), tokens.join(", "));
+    editor.clear();
+}
+
 fn wiring(kind: Kind) -> TriggerMenu<TriggerMenuStory, String> {
     let menu = TriggerMenu::new("composer", WINDOW, lens!(TriggerMenuStory => composer))
         .on_select(|s: &mut TriggerMenuStory, selection, _: &mut Tx| {
@@ -173,7 +201,20 @@ fn wiring(kind: Kind) -> TriggerMenu<TriggerMenuStory, String> {
                 .map(|(name, value)| format!("{name}={value}"))
                 .collect();
             s.chose = format!("select:{}:{}", selection.key, arguments.join(","));
-            Insertion::Default
+            if s.kind != Kind::Tokens {
+                return Insertion::Default;
+            }
+            let trigger = &selection.matched.trigger;
+            let kind = if trigger == "@" { MENTION } else { FILE };
+            let id = format!("{kind}:{}", selection.key);
+            let label = format!("{trigger}{}", selection.label);
+            s.composer.insert_token(selection.range.clone(), id, &label);
+            Insertion::Nothing
+        })
+        .token_message(|_, change| match change {
+            TokenChange::Inserted { id, label } => format!("Inserted {}", spoken(id, label)),
+            TokenChange::Removed { id, label } => format!("Removed {}", spoken(id, label)),
+            _ => String::new(),
         })
         .on_open_change(|s: &mut TriggerMenuStory, change, _: &mut Tx| {
             s.opened = format!("{}:{}", change.open, reason(change.reason));
@@ -189,19 +230,32 @@ fn wiring(kind: Kind) -> TriggerMenu<TriggerMenuStory, String> {
     }
 }
 
+fn area(p: Pal, field: El) -> El {
+    field
+        .w(360.0)
+        .h(76.0)
+        .padding(8.0)
+        .radius(look::RADIUS)
+        .fill(p.sunken)
+        .color(p.text)
+        .focus_within_ring(2.0, 0.0, p.accent)
+}
+
+/// A mention's chip and a file's in their own colours.
+fn chips(p: Pal, field: El) -> El {
+    field.pill_style(move |id| match id.starts_with(MENTION) {
+        true => PillStyle::default().bg(p.accent_soft).fg(p.accent),
+        false => PillStyle::default().bg(p.line).fg(p.text),
+    })
+}
+
 fn looks(kind: Kind, p: Pal) -> TriggerMenu<TriggerMenuStory, String> {
     let menu = wiring(kind)
         .text_style(look::BODY)
         .field(move |_, field| match kind {
             Kind::Task => look::field(p, field).w(360.0),
-            _ => field
-                .w(360.0)
-                .h(76.0)
-                .padding(8.0)
-                .radius(look::RADIUS)
-                .fill(p.sunken)
-                .color(p.text)
-                .focus_within_ring(2.0, 0.0, p.accent),
+            Kind::Tokens => chips(p, area(p, field)).on_submit(send),
+            _ => area(p, field),
         })
         .surface(move |_| look::surface(p).w(240.0))
         .row(move |_, r| look::marked_row(p, &r.label, r.matched, false, r.active, r.disabled))
@@ -251,6 +305,10 @@ fn view(s: &TriggerMenuStory, cx: &mut Cx<TriggerMenuStory>) -> El {
         Kind::Task => (
             "Task",
             "A single-line field. Type @ to assign someone. Nothing is highlighted until an arrow moves, and the arrows stop at the ends of the list.",
+        ),
+        Kind::Tokens => (
+            "Message",
+            "Type @ to mention someone or # to attach a file. Each goes in as one token, coloured by its kind. An arrow crosses it, Backspace takes it out whole, and Undo brings it back. Return sends the message.",
         ),
     };
     let composer = looks(s.kind, p).view(s, cx, name, &mut layer, |parts| {
@@ -393,6 +451,7 @@ fn base(kind: Kind, name: &str, triggers: Vec<ExpectedTrigger>) -> TriggerMenuPa
         continuing: None,
         submitting: None,
         arguments: None,
+        tokens: None,
         refuse_key: None,
         app_edit: None,
         compositions: Vec::new(),
@@ -474,6 +533,21 @@ fn commands_pattern(_: &TriggerMenuStory) -> Pattern {
     Pattern::TriggerMenu(Box::new(p))
 }
 
+fn tokens_pattern(_: &TriggerMenuStory) -> Pattern {
+    let files = ExpectedTrigger {
+        text: "#".into(),
+        items: suggestions(&FILES),
+    };
+    let mut p = base(Kind::Tokens, "Message", vec![expected_people(), files]);
+    p.tokens = Some(ExpectedTokens {
+        typed: case("#la", Some(&["launch-plan.md"])),
+        label: "#launch-plan.md".into(),
+        inserted: "Inserted file launch-plan.md".into(),
+        removed: "Removed file launch-plan.md".into(),
+    });
+    Pattern::TriggerMenu(Box::new(p))
+}
+
 fn task_pattern(_: &TriggerMenuStory) -> Pattern {
     let p = base(Kind::Task, "Task", vec![expected_people()]);
     Pattern::TriggerMenu(Box::new(p))
@@ -529,6 +603,25 @@ const TASK: &[Step] = &[
     Step::key(Press::Enter, "Return assigns Inès Moreau"),
 ];
 
+const TOKENS: &[Step] = &[
+    Step::key(Press::Tab, "Tab into the message field"),
+    Step::key(Press::Text("@"), "Type @: everyone"),
+    Step::key(Press::Text("k"), "Typing narrows the people"),
+    Step::key(Press::Enter, "Return puts Kofi Mensah in as one token"),
+    Step::key(Press::Text("#"), "Type #: the files"),
+    Step::key(
+        Press::Text("la"),
+        "Typing la narrows them to launch-plan.md",
+    ),
+    Step::key(Press::Enter, "Return puts launch-plan.md in as a token"),
+    Step::key(Press::Left, "Left goes back over the space"),
+    Step::key(Press::Left, "Left again crosses the whole token"),
+    Step::key(Press::Backspace, "Backspace takes the space before it"),
+    Step::key(Press::Backspace, "Backspace takes the mention out whole"),
+    Step::key(Press::End, "End goes to the end of the message"),
+    Step::key(Press::Enter, "Return sends the message"),
+];
+
 fn fresh() -> TriggerMenuStory {
     TriggerMenuStory {
         overlays: Overlays::new(),
@@ -575,6 +668,13 @@ pub static DEF: Def<TriggerMenuStory> = Def {
             start: "before",
             script: TASK,
             pattern: Some(task_pattern),
+        },
+        Variant {
+            name: "Tokens",
+            apply: |s| set(s, Kind::Tokens),
+            start: "before",
+            script: TOKENS,
+            pattern: Some(tokens_pattern),
         },
     ],
 };
