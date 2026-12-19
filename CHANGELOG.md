@@ -7,6 +7,134 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0](https://github.com/osmelmora/ui-behaviors/compare/v0.5.2...v0.6.0) - 2026-12-19
+
+### Upgrading
+
+Most of these breaks are new fields on the checkers' pattern structs. An app that builds one adds the field, usually set to `None`:
+
+- `SliderPattern`: `thumbs_inside: false`, or `true` with `ThumbAlignment::Edge`.
+- `GridPattern`: `copies: None`, `writes: None` and `editing: None`. `ExpectedCell` gains `read_only`, which `ExpectedCell::new` sets to `false`.
+- `TriggerMenuPattern`: `tokens: None`. `Trigger` and `ExpectedTrigger` gain `max_visible: None`, or build with `..Trigger::new(text, items)`.
+- `ComboboxPattern`: `free_text: None`.
+- `ExpectedTransferItem`: `select_key: None`.
+
+Other code changes:
+
+- `Transfer::on_key` and `Transfer::drag_to` take one more argument, the group of a picked-up item: pass `|_| Vec::new()` for none. `Transfer::grab` takes the group as a slice: pass `&[]`.
+- A popover host of the app's own, on the core, calls `Overlays::heard_tab_inside` when a popup's surface hears Tab or Shift-Tab that the host goes on to move focus for, before the next `poll`. Apps on `rune-ui-behaviors` change nothing.
+- The core's `transfer::Message`, `transfer::Change` and `transfer::Moving` gain `count`, `moved` and `keys`. Code that builds one, or matches one without `..`, adds the field.
+- `SubmenuPattern` or `MenubarPattern` with `rest: 0.3` changes it to `rest: 0.1`.
+
+Behavior an app may notice:
+
+- A popover or hover card stays open, with focus on itself, when its last control goes away.
+- Submenus, the menubar and the navigation menu switch after 100 ms of rest instead of 300 ms, as vercel's do.
+- In a grid with multiple selection, a finger moving sideways on a cell selects, and one moving up or down scrolls. A finger held on an enabled cell no longer opens a context menu around the grid, though a right click still does, and a drag from one no longer turns a carousel or other pager around it. `Pattern::Grid` now drags every rectangle grid.
+- In a browser on a Mac, ⌘ is the main shortcut key for the grid, tree, virtual list, context menu, slider and splitter. Before, a web build took Control.
+
+### Added
+
+- *(testing)* [**breaking**] check a free-text combobox
+- *(testing)* [**breaking**] check a grid's cell editing
+- *(grid)* edit cells in place
+- *(testing)* [**breaking**] check copies and writes on their own
+- *(trigger-menu)* [**breaking**] cap the list
+- *(trigger-menu)* [**breaking**] check tokens
+- *(testing)* [**breaking**] check that a Transfer selection moves as one block
+- *(transfer)* [**breaking**] move a selected group of items as one block
+- *(trigger-menu)* say tokens as they come and go
+- *(trigger-menu)* keep tokens whole beside triggers
+- *(testing)* [**breaking**] check a grid's clipboard
+- *(grid)* copy, cut, paste and clear cells
+- *(slider)* [**breaking**] thumbs that stay inside the track
+- *(splitter)* a double-click puts a handle back where the layout started
+- *(resize)* a Move handle that moves a box by keyboard
+- *(resize)* Home, End and the Page keys on an edge handle
+- *(testing)* check a grid's drag selection
+- *(grid)* select cells by dragging
+- *(combobox)* let the text be the value
+- *(grid)* step the active cell one cell from a cell
+- *(crop)* crop math for an image cropper built from Resize
+- *(grid)* say which cells a copy takes and where a paste lands
+- read and write cells as tab-separated text
+- *(grid)* keep whether a pointer drag is selecting
+- *(grid)* select from one cell to another by key
+
+### Fixed
+
+- *(testing)* [**breaking**] check every value a free-text app hears in a step
+- *(testing)* read the highlight before Enter on free text that spells a label
+- *(testing)* [**breaking**] compare the text a free-text combobox submits
+- *(combobox)* tell on_change the user's edit, not on_query_change's value
+- *(grid)* clear a cut's cells only when no edit started or saved meanwhile
+- *(testing)* time a navigation menu's crossing just short of its 100 ms rest
+- *(popover)* send Tab from a popover resting on itself past its trigger
+- *(popover)* close it for a Tab Rune replays after a key sequence runs out
+- *(popover)* keep it open when the app's surface takes the Tab that removes its last control
+- *(testing)* catch edits that wrap or reach later read-only cells
+- *(testing)* stop rejecting correct grids in the edit check
+- *(grid)* read a cell the editor refuses as read-only
+- *(grid)* hold an edit to the grid's rules while it lasts
+- *(grid)* cancel an edit whose cell is gone
+- *(grid)* drop a paste the clipboard answers after an edit
+- *(navigation-menu)* give a stopped crossing up after 100 ms
+- *(menu)* [**breaking**] give a stopped crossing up after 100 ms
+- *(popover)* [**breaking**] keep a popover or hover card open when its last control leaves
+- *(testing)* hear every token announcement, and take empty words as silence
+- *(trigger-menu)* say a choice's tokens once and a loaded draft's never
+- *(trigger-menu)* keep a write within the text and a token within the length limit
+- *(trigger-menu)* end every query at a token
+- *(testing)* press Delete on a read-only cell in a grid's check
+- *(grid)* select nothing after a paste whose write moves the cells
+- *(grid)* clear a cut's cells only once the clipboard holds them
+- *(testing)* check a Transfer selection by a drag and beside a lone pickup
+- *(grid)* leave group headers and separators out of a cut and a clear
+- *(keys)* read the primary modifier from the runtime's key platform
+- *(splitter)* check a reset by the panels before the handle, and say it can pass its start
+- *(slider)* edge thumbs map presses by the drawn track under scaling
+- *(resize)* a disabled box and an overflowing Page key keep the size keys
+- *(grid)* follow the cell drawn under a drag, and start each press afresh
+- *(combobox)* take a held Enter's repeats in free text
+- *(combobox)* submit the text while new suggestions load
+- *(trigger-menu)* list no stray rows under a cap, and press only a listed item
+- *(crop)* whole pixels for the least size, the ratio and a crop's place
+- *(transfer)* never say or commit a place the next rebase undoes
+- *(grid)* measure a paste's width by the rows that fit
+- *(tsv)* keep a quoted empty cell at the end of the text
+
+### Other
+
+- Merge remote-tracking branch 'origin/main' into feat/combobox-free-text
+- *(combobox)* list how vercel's inline completion highlights
+- *(combobox)* say the submitOnSelect recipe submits only on a change
+- Merge pull request #104 from osmelmora/feat/grid-edit
+- Merge remote-tracking branch 'origin/main' into feat/grid-edit
+- *(combobox)* document a free-text combobox as Autocomplete
+- *(combobox)* pin a free-text combobox in an app
+- *(grid)* draw the cells through the grid as it hosts the editor
+- Merge remote-tracking branch 'origin/main' into fix/popover-and-rest-time
+- *(popover)* say where a popover whose last control leaves still closes
+- *(testing)* fail the edit check on three more faults
+- Merge remote-tracking branch 'origin/main' into feat/grid-clipboard
+- Merge pull request #99 from osmelmora/feat/trigger-menu-tokens
+- Merge pull request #98 from osmelmora/feat/transfer-groups
+- Merge pull request #97 from osmelmora/feat/grid-drag-select
+- Merge remote-tracking branch 'origin/main' into feat/trigger-menu-tokens
+- Merge remote-tracking branch 'origin/main' into feat/transfer-groups
+- Merge remote-tracking branch 'origin/main' into feat/grid-drag-select
+- Merge remote-tracking branch 'origin/main' into feat/widget-keys
+- *(grid)* wrap the clipboard docs at 100 columns
+- *(grid)* say that a pending paste writes through the key press's on_write
+- *(transfer)* start the fixture with a card checked, not set it after
+- Merge remote-tracking branch 'origin/main' into feat/grid-drag-select
+- *(grid)* pin what a drag over the cells needs from Rune
+- Merge pull request #102 from osmelmora/feat/grid-clipboard
+- Merge pull request #100 from osmelmora/feat/crop
+- Merge remote-tracking branch 'origin/main' into feat/crop
+- *(trigger-menu)* build the cap's kept rows with an iterator
+- *(crop)* group a float's digits as clippy asks
+
 ## [0.5.2](https://github.com/osmelmora/ui-behaviors/compare/v0.5.1...v0.5.2) - 2026-12-19
 
 ### Changed
