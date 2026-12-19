@@ -786,7 +786,7 @@ fn a_crop_taken_to_points_and_back_keeps_its_pixels() {
 fn a_value_within_floating_point_error_of_a_whole_pixel_is_that_pixel() {
     let c = cropping(4000.0, 3000.0, ratio(16.0 / 9.0));
     // Its middle, at 1299.9999999996, is in the pixel before 1300 until it counts as 1300.
-    let off = upright(499.999_999_999_5, 600.0, 1600.000_000_000_2, 900.0);
+    let off = upright(499.999_999_999_5, 600.0, 1_600.000_000_000_2, 900.0);
     assert_eq!(c.limited(off), upright(500.0, 600.0, 1600.0, 900.0));
 }
 
