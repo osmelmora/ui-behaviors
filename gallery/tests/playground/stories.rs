@@ -40,6 +40,7 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Inputs/Slider", "Volume", Pass),
     ("Inputs/Slider", "Price range", Pass),
     ("Inputs/Slider", "Right to left", Pass),
+    ("Inputs/Slider", "Inside the track", Pass),
     ("Inputs/Number input", "Quantity", Pass),
     ("Inputs/Number input", "Amount", Pass),
     ("Inputs/Number input", "German amount", Pass),

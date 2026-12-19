@@ -4,7 +4,7 @@ use rune::{Cx, Direction, El, Env, Key, KeyEvent, Runtime, Tx, col, el};
 use rune_ui_behaviors::testing::{
     ExpectedOrientation, ExpectedThumb, Pattern, PatternError, SliderPattern, check_pattern,
 };
-use rune_ui_behaviors::{Slider, SliderState, lens};
+use rune_ui_behaviors::{Slider, SliderState, ThumbAlignment, lens};
 use ui_behaviors::slider::{Grid, Steps};
 use ui_behaviors::{LayoutDirection, Orientation, Slider as Model};
 
@@ -20,6 +20,7 @@ struct Config {
     large: u32,
     vertical: bool,
     rtl: bool,
+    inside: bool,
     disabled: bool,
 }
 
@@ -33,6 +34,7 @@ fn config(min: f64, max: f64, step: f64, values: &[f64]) -> Config {
         large: 10,
         vertical: false,
         rtl: false,
+        inside: false,
         disabled: false,
     }
 }
@@ -53,6 +55,7 @@ struct App {
     slider: SliderState,
     dir: LayoutDirection,
     vertical: bool,
+    inside: bool,
     broken: Option<NegativeControl>,
     hand_built: Vec<f64>,
     hand_built_key_before: Option<Vec<f64>>,
@@ -65,8 +68,13 @@ fn words(value: f64) -> String {
     format!("{value:.2} units")
 }
 
-fn descriptor() -> Slider<App> {
+fn descriptor(inside: bool) -> Slider<App> {
+    let alignment = match inside {
+        true => ThumbAlignment::Edge,
+        false => ThumbAlignment::Center,
+    };
     Slider::new("level", lens!(App => slider))
+        .thumb_alignment(alignment)
         .thumb_label(|_, t| NAMES[t.index].into())
         .value_text(|_, t| words(t.value))
         .on_change(|s: &mut App, _, _| s.changes += 1)
@@ -96,7 +104,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     .absolute(50.0, 50.0);
     let slider = match s.broken {
-        None => descriptor().view(s, cx, "Level", s.dir, track),
+        None => descriptor(s.inside).view(s, cx, "Level", s.dir, track),
         Some(broken) => hand_built(s, broken, track),
     };
     col()
@@ -272,6 +280,7 @@ fn run(c: &Config, broken: Option<NegativeControl>, full_keyboard_access: bool) 
             LayoutDirection::LeftToRight
         },
         vertical: c.vertical,
+        inside: c.inside,
         broken,
         hand_built: c.values.clone(),
         hand_built_key_before: None,
@@ -283,7 +292,7 @@ fn run(c: &Config, broken: Option<NegativeControl>, full_keyboard_access: bool) 
     rt.set_full_keyboard_access(full_keyboard_access);
     rt.frame(0.0);
     if c.disabled && broken.is_none() {
-        rt.update(|s, tx| descriptor().set_disabled(s, true, tx));
+        rt.update(|s, tx| descriptor(s.inside).set_disabled(s, true, tx));
     }
     rt.frame(1.0 / 60.0);
     rt
@@ -317,6 +326,7 @@ fn pattern(c: &Config) -> Pattern {
             ExpectedOrientation::Horizontal
         },
         rtl: c.rtl,
+        thumbs_inside: c.inside,
         disabled: c.disabled,
         changes_key: "changes".into(),
         commits_key: "commits".into(),
@@ -382,6 +392,42 @@ fn a_vertical_three_thumb_range_right_to_left() {
         large: 6,
         ..config(0.0, 100.0, 1.0, &[20.0, 50.0, 80.0])
     });
+}
+
+#[test]
+fn thumbs_inside_a_horizontal_track_either_way_and_a_vertical_one() {
+    passes(&Config {
+        inside: true,
+        ..config(0.0, 100.0, 1.0, &[35.0])
+    });
+    passes(&Config {
+        inside: true,
+        rtl: true,
+        gap: 2,
+        ..config(0.0, 500.0, 5.0, &[100.0, 300.0])
+    });
+    passes(&Config {
+        inside: true,
+        vertical: true,
+        large: 6,
+        ..config(-12.0, 12.0, 0.5, &[0.0])
+    });
+}
+
+#[test]
+fn thumbs_centred_on_their_values_fail_a_check_that_expects_them_inside() {
+    let c = config(0.0, 100.0, 1.0, &[35.0]);
+    let mut rt = run(&c, None, true);
+    let inside = Config {
+        inside: true,
+        ..c.clone()
+    };
+    match check_pattern(&mut rt, pattern(&inside)) {
+        Err(PatternError::Assertion { step, .. }) => {
+            assert!(step.starts_with("start: Low's centre drawn"), "{step}");
+        }
+        other => panic!("the centred slider passed: {other:?}"),
+    }
 }
 
 #[test]

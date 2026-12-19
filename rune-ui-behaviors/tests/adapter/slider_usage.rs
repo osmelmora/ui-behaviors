@@ -8,7 +8,7 @@ use rune::{
     Cx, El, Env, Key, KeyEvent, Mods, PhysicalInput, PhysicalKeyCode, Runtime, ScrollSpec,
     TouchPhase, Tx, col, el,
 };
-use rune_ui_behaviors::{Slider, SliderState, ThumbSize, lens};
+use rune_ui_behaviors::{Slider, SliderState, ThumbAlignment, ThumbSize, lens};
 use serde_json::{Value, json};
 use ui_behaviors::slider::{Grid, Steps};
 use ui_behaviors::{LayoutDirection, Orientation, Slider as Model};
@@ -52,6 +52,7 @@ struct App {
     scroll: bool,
     scale: Option<f32>,
     track_width: f32,
+    inside: bool,
     hidden: bool,
     modal: bool,
     volume: SliderState,
@@ -73,6 +74,7 @@ fn app(show: Show) -> App {
         scroll: false,
         scale: None,
         track_width: 200.0,
+        inside: false,
         hidden: false,
         modal: false,
         volume: SliderState::new(Model::new(grid(0.0, 100.0, 1.0), [35.0]).unwrap()),
@@ -167,12 +169,16 @@ fn stop(key: &'static str) -> El {
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     let horizontal = || el().size(s.track_width, 20.0).absolute(50.0, 50.0);
+    let aligned = |slider: Slider<App>| match s.inside {
+        true => slider.thumb_alignment(ThumbAlignment::Edge),
+        false => slider,
+    };
     let slider = match s.show {
-        Show::Volume => volume().view(s, cx, "Volume", s.dir, horizontal()),
-        Show::Price => price().view(s, cx, "Price", s.dir, horizontal()),
-        Show::Span => span().view(s, cx, "Span", s.dir, horizontal()),
-        Show::Fine => fine().view(s, cx, "Fine", s.dir, horizontal()),
-        Show::Gain => gain().view(
+        Show::Volume => aligned(volume()).view(s, cx, "Volume", s.dir, horizontal()),
+        Show::Price => aligned(price()).view(s, cx, "Price", s.dir, horizontal()),
+        Show::Span => aligned(span()).view(s, cx, "Span", s.dir, horizontal()),
+        Show::Fine => aligned(fine()).view(s, cx, "Fine", s.dir, horizontal()),
+        Show::Gain => aligned(gain()).view(
             s,
             cx,
             "Gain",
@@ -309,6 +315,71 @@ fn physical_key(
     );
     frame(rt);
     frame(rt);
+}
+
+#[test]
+fn thumbs_inside_the_track_meet_its_ends_and_a_press_lands_under_the_pointer() {
+    let mut rt = run(App {
+        inside: true,
+        ..app(Show::Volume)
+    });
+    let track = rect(&rt, "volume");
+    focus(&mut rt, "volume/thumb/0");
+    tap(&mut rt, Key::Home);
+    let thumb = rect(&rt, "volume/thumb/0");
+    assert_eq!(
+        thumb[0], track[0],
+        "at 0 its start edge meets the track's start"
+    );
+    tap(&mut rt, Key::End);
+    let thumb = rect(&rt, "volume/thumb/0");
+    assert_eq!(
+        thumb[0] + thumb[2],
+        track[0] + track[2],
+        "at 100 its end edge meets the track's end"
+    );
+    take(&mut rt);
+    // 75 sits 8 + 0.75 × (200 - 16) = 146 points in, where a centred thumb's 75 is 150.
+    let at = (track[0] + 146.0, track[1] + 10.0);
+    down(&mut rt, at);
+    up(&mut rt, at);
+    assert_eq!(take(&mut rt), ["change 0 [75.0]", "commit 0 [75.0]"]);
+    let landed = center(&rt, "volume/thumb/0");
+    assert_eq!(landed.0, at.0, "under the pointer");
+    down(&mut rt, landed);
+    up(&mut rt, landed);
+    assert!(
+        take(&mut rt).is_empty(),
+        "a press on the thumb moves nothing"
+    );
+}
+
+#[test]
+fn thumbs_inside_the_track_meet_its_ends_right_to_left_and_upright() {
+    let mut rt = run(App {
+        inside: true,
+        dir: RTL,
+        ..app(Show::Volume)
+    });
+    let track = rect(&rt, "volume");
+    focus(&mut rt, "volume/thumb/0");
+    tap(&mut rt, Key::End);
+    assert_eq!(
+        rect(&rt, "volume/thumb/0")[0],
+        track[0],
+        "right to left, 100 is at the left"
+    );
+    let mut rt = run(App {
+        inside: true,
+        ..app(Show::Gain)
+    });
+    let track = rect(&rt, "gain");
+    focus(&mut rt, "gain/thumb/0");
+    tap(&mut rt, Key::End);
+    assert_eq!(rect(&rt, "gain/thumb/0")[1], track[1], "the top");
+    tap(&mut rt, Key::Home);
+    let thumb = rect(&rt, "gain/thumb/0");
+    assert_eq!(thumb[1] + thumb[3], track[1] + track[3], "the bottom");
 }
 
 #[test]
