@@ -377,6 +377,7 @@ fn pattern(s: &ComboboxStory) -> Pattern {
             remove_name: |name| format!("Remove {name}"),
             toward_chips: Key::Left,
         }),
+        free_text: None,
     }))
 }
 

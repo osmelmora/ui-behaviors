@@ -103,6 +103,11 @@ pub struct App {
     pub queries: Vec<String>,
     pub app_filters_by_prefix: bool,
     pub submits: usize,
+    /// What the fruit field's `on_submit` adds to `submits`: 1, or a broken app's 0 or 2.
+    pub submits_per_enter: usize,
+    /// The fruit combobox's `on_change` submits on a chosen option, as vercel's
+    /// `submitOnSelect`.
+    pub submits_on_choice: bool,
     pub dialog_refuses_to_close: bool,
     pub outside: usize,
     pub kept_focus: usize,
@@ -131,14 +136,17 @@ pub fn fruit() -> Combobox<App, Vec<Fruit>> {
         .field(|_, field| {
             field
                 .size(160.0, 24.0)
-                .on_submit(|s: &mut App, _| s.submits += 1)
+                .on_submit(|s: &mut App, _| s.submits += s.submits_per_enter)
         })
         .surface(|_| col().w(200.0))
         .row(|_, option| text(option.label.to_string()).h(24.0))
         .trigger_button(|_, open| text(if open { "▴" } else { "▾" }).size(20.0, 24.0))
         .clear_button("Clear", |_| text("×").size(20.0, 24.0))
         .transition(Transition::none())
-        .on_change(|s: &mut App, value, _| s.log.push(said(&value)))
+        .on_change(|s: &mut App, value, _| {
+            s.submits += usize::from(s.submits_on_choice && matches!(value, Value::Option(_)));
+            s.log.push(said(&value))
+        })
         .on_values_change(|s: &mut App, values, _| {
             s.log.push(format!("values:{}", values.join(", ")))
         })
@@ -185,7 +193,11 @@ pub fn city() -> Combobox<App, Vec<Fruit>> {
 
 pub fn town() -> Combobox<App, Vec<Town>> {
     Combobox::new("town", WINDOW, lens!(App => towns, town))
-        .field(|_, field| field.size(160.0, 24.0))
+        .field(|_, field| {
+            field
+                .size(160.0, 24.0)
+                .on_submit(|s: &mut App, _| s.submits += 1)
+        })
         .surface(|_| col().w(200.0).max_h(TOWN_ROW * TOWNS_IN_VIEW as f32))
         .row(|_, option| text(option.label.to_string()).h(TOWN_ROW))
         .transition(Transition::none())
@@ -289,7 +301,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(town)
         .child(hint)
         .child(log("log".to_owned(), &s.log))
-        .child(log("town-log".to_owned(), &s.town_log));
+        .child(log("town-log".to_owned(), &s.town_log))
+        .child(log("submits".to_owned(), &[s.submits.to_string()]));
     layer
         .mount(page)
         .unwrap_or_else(|error| text(error.to_string()).key("mount-error"))
@@ -325,6 +338,8 @@ pub fn app(config: Config, value: Value<&'static str>) -> App {
         queries: Vec::new(),
         app_filters_by_prefix: false,
         submits: 0,
+        submits_per_enter: 1,
+        submits_on_choice: false,
         dialog_refuses_to_close: false,
         outside: 0,
         kept_focus: 0,
@@ -336,6 +351,13 @@ pub fn multiple_app(values: &[&'static str], max: Option<usize>) -> App {
     let mut app = app(Config::default(), Value::Empty);
     let fruit = Machine::multiple(&app.fruits, values.iter().copied(), max, Config::default());
     app.fruit = ComboboxState::new(fruit);
+    app
+}
+
+/// The fruit combobox as an autocomplete: what is typed is the value.
+pub fn free_text_app(text: &str, config: Config) -> App {
+    let mut app = app(Config::default(), Value::Empty);
+    app.fruit = ComboboxState::new(Machine::free_text(text, config));
     app
 }
 
