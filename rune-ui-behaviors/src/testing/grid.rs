@@ -1546,6 +1546,13 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
             )?;
         }
         self.clear(&format!("{step}: Backspace"), Key::Backspace, writes)?;
+        let m = &self.model;
+        if let Some(read_only) = (m.all().into_iter()).find(|&at| m.enabled(at) && !m.editable(at))
+        {
+            self.press(step, read_only)?;
+            let step = format!("{step}: Delete on a read-only cell");
+            self.clear(&step, Key::Delete, writes)?;
+        }
         if let Some(refusal) = &writes.refused {
             self.refused(step, writes, refusal)?;
         }

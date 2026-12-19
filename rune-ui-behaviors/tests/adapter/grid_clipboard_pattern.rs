@@ -89,6 +89,7 @@ enum Fault {
     CutEmptiesTheClipboard,
     CutKeepsItsCells,
     DeleteClearsReadOnlyCells,
+    DeleteClearsTheActiveReadOnlyCell,
     PasteGoesOnInTheNextRow,
     PasteFillsReadOnlyCells,
     PasteStartsAtTheActiveCell,
@@ -184,6 +185,15 @@ fn before_the_grid(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         (Some(Fault::CopySaysSo), Key::Command('c')) => {
             tx.announce("Copied", LiveRegion::Polite);
+            false
+        }
+        (Some(Fault::DeleteClearsTheActiveReadOnlyCell), Key::Delete) => {
+            let cells = Rectangular::new(&s.amounts, four(&s.amounts)).unwrap();
+            let active = cells.key(s.grid.active(&cells).unwrap());
+            let amount = s.amounts.of(&active);
+            if amount.read_only {
+                amount.text.clear();
+            }
             false
         }
         (Some(Fault::PasteStartsAtTheActiveCell), Key::Command('v')) => {
@@ -448,6 +458,11 @@ fn the_check_fails_on_each_thing_a_grid_can_do_wrong_with_the_clipboard() {
             "role, name",
         ),
         (
+            Fault::DeleteClearsTheActiveReadOnlyCell,
+            "writes: Delete on a read-only cell: press: A1",
+            "role, name",
+        ),
+        (
             Fault::PasteGoesOnInTheNextRow,
             "writes: ⌘V in the last column: press: A2",
             "role, name",
@@ -488,6 +503,20 @@ fn the_check_fails_on_each_thing_a_grid_can_do_wrong_with_the_clipboard() {
         let mut rt = runtime(|s| s.fault = Some(fault));
         fails(&mut rt, pattern(), step, what, &case);
     }
+}
+
+#[test]
+fn the_check_fails_on_delete_clearing_a_read_only_cell_in_a_grid_without_selection() {
+    let mut rt = runtime(|s| {
+        s.grid = Pure::none();
+        s.fault = Some(Fault::DeleteClearsTheActiveReadOnlyCell);
+    });
+    let fixture = GridPattern {
+        selection: ExpectedGridSelection::None,
+        ..pattern()
+    };
+    let step = "writes: Delete on a read-only cell: press: A1";
+    fails(&mut rt, fixture, step, "role, name", step);
 }
 
 #[test]
