@@ -64,6 +64,7 @@ pub mod color;
 pub mod color_picker;
 pub mod combobox;
 pub mod command;
+pub mod crop;
 mod cursor;
 pub mod date;
 pub mod date_picker;
