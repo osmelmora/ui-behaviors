@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.5.2](https://github.com/osmelmora/ui-behaviors/compare/v0.5.1...v0.5.2) - 2026-12-19
 
+### Changed
+
+- *(testing)* `Pattern::Reorder`, `Pattern::TreeReorder` and `Pattern::Transfer` now check that an
+  item picked up with the keyboard goes back down when focus leaves it. The adapters do this. An
+  app that drives `Reorder`, `TreeReorder` or `Transfer` from its own view calls their new
+  `focus_left` when focus leaves the held item, or its check fails.
+
 ### Added
 
 - *(testing)* check a board of ports with ConnectPattern
