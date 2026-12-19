@@ -55,7 +55,8 @@
 //!   widget, like [`Tabs`].
 //! - [`Carousel`]: slides a page at a time, scrolled and snapped by Rune. A swipe, a wheel,
 //!   Previous and Next, one indicator per page and the arrows turn the page, and a screen reader
-//!   finds only the slides of the page shown. A page-level widget.
+//!   finds only the slides of the page shown. It can also turn by itself, and pauses for whoever
+//!   is reading it. A page-level widget.
 //! - [`DatePicker`]: a text field, or two for a range, where a user types a date, and a trigger
 //!   that opens a [`Calendar`] in a [`Popover`]. Enter and focus leaving a field commit its
 //!   text, Alt+Down opens the calendar, and focus opens on its selected day. A page-level widget.
@@ -387,7 +388,8 @@ pub use accordion::{Accordion, SectionParts, SectionView};
 pub use area::{Area, AreaState, AreaThumbView};
 pub use calendar::{Calendar, CalendarParts, CalendarState, CalendarWords, StepButtonView};
 pub use carousel::{
-    Carousel, CarouselParts, CarouselState, CarouselWords, IndicatorView, SlideAlign, SlideView,
+    Carousel, CarouselParts, CarouselState, CarouselWords, IndicatorView, PlayButtonView,
+    RotationWords, SlideAlign, SlideView,
 };
 pub use combobox::{ChipView, Combobox, ComboboxParts, ComboboxState};
 pub use command::{Command, CommandPalette, CommandParts, CommandRow, CommandState, Ran};

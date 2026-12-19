@@ -19,6 +19,7 @@ mod calendar_rune_facts;
 mod calendar_usage;
 mod carousel_pattern;
 mod carousel_rotation_rune_facts;
+mod carousel_rotation_usage;
 mod carousel_rune_facts;
 mod carousel_usage;
 mod color_picker_rune_facts;
