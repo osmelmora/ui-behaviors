@@ -8,6 +8,7 @@ mod carousel;
 mod color_picker;
 mod combobox;
 mod command;
+mod connect;
 mod date_picker;
 mod drawer;
 mod field;
@@ -94,6 +95,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &resize::DEF,
         &area::DEF,
         &lasso::DEF,
+        &connect::DEF,
         &spans::DEF,
         &viewport::DEF,
         &accordion::ACCORDION,
