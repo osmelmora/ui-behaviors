@@ -354,11 +354,54 @@ pub(crate) fn edge(keys: Keys, edge: Edge) -> El {
     crate::layer::polls_when_focus_moves(stop)
 }
 
-pub(crate) fn flow_surface(surface: El, keys: Keys, body: El, returns_to: &str) -> El {
+pub(crate) fn flow_surface<S: 'static>(
+    surface: El,
+    window: Window<S>,
+    keys: Keys,
+    body: El,
+    returns_to: &str,
+) -> El {
+    let id = keys.id();
+    let own = keys.popup();
+    // On the content, before the control with focus hears the key, since a text field keeps
+    // Tab from `on_key`. Below the surface, so a Tab the app's preview there takes marks nothing.
+    let body = body.chain_on_key_preview(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+        if ev.key == Key::Tab {
+            (window.write)(s).heard_tab_inside(id, tx.clock());
+        }
+        false
+    });
     // Rune's own Tab would leave a root-mounted popup for the wrong place, so both ways out
     // pass an edge stop the window's poll knows.
     surface
         .focus_return(returns_to)
+        .chain_on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+            if ev.key != Key::Tab {
+                return false;
+            }
+            // A Tab that bubbles up unheard by the preview is one Rune replays once a key
+            // sequence it began runs out (`Keymap::chord_timeout`), which skips every preview.
+            if tx.focused() != Some(own.as_str()) {
+                (window.write)(s).heard_tab_inside(id, tx.clock());
+                return false;
+            }
+            // Focus rests on the surface itself, as in a popup with no Tab stop. Tab goes on as
+            // from the trigger, into the first stop or past the trigger, and Shift-Tab back to
+            // the trigger, as vercel's do. Rune's own Tab lands on the start edge, which sends
+            // focus back to the trigger, and its Shift-Tab on the page's stop before the popup.
+            let shift = Mods {
+                shift: true,
+                ..Mods::default()
+            };
+            match ev.mods {
+                mods if mods == Mods::default() => tab_in_from_trigger(window, keys, s, ev, tx),
+                mods if mods == shift => {
+                    tx.focus(keys.owner(), true);
+                    true
+                }
+                _ => false,
+            }
+        })
         .child(edge(keys, Edge::Start))
         .child(body)
         .child(edge(keys, Edge::End))
@@ -389,7 +432,20 @@ pub(crate) fn flow_trigger_tab<S>(
     if crate::layer::is_plain_tab(ev) {
         let _ = (window.write)(s).heard_tab(Some(id));
     }
-    (window.write)(s).entering(id, tx.clock());
+    tab_in_from_trigger(window, keys, s, ev, tx)
+}
+
+/// Tab from popup `keys`' trigger, or from its surface, which goes on as from the trigger: the
+/// key again from the start edge, which lands on the first Tab stop, else on the end edge, which
+/// closes the popup and goes on past the trigger.
+fn tab_in_from_trigger<S>(
+    window: Window<S>,
+    keys: Keys,
+    s: &mut S,
+    ev: &KeyEvent,
+    tx: &mut Tx,
+) -> bool {
+    (window.write)(s).entering(keys.id(), tx.clock());
     tx.focus(keys.edge(Edge::Start), true);
     tx.send_key(KeyEvent {
         key: Key::Tab,

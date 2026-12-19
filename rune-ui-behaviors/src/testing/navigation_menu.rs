@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use super::overlay::{PLAIN, PatternRun, SHIFT};
 use super::{
-    ExpectedOrientation, PatternError, PatternReport, actions, all, bounds, named, states,
+    ExpectedOrientation, FRAME, PatternError, PatternReport, actions, all, bounds, named, states,
 };
 
 const NAVIGATION: &str = "navigation";
@@ -18,7 +18,9 @@ const MENU_ROLES: [&str; 4] = [
     "menu-item-radio",
 ];
 const SLACK: f64 = 0.1;
-const REST: f64 = 0.3;
+const REST: f64 = 0.1;
+/// The timers count whole milliseconds, so a sample this far short of one comes before it.
+const SHORT_OF: f64 = 0.002;
 const WARM_FOR: f64 = 0.3;
 /// Rune delivers a key the library sends a frame after the handler or the poll that sends it.
 const FRAMES_A_SENT_KEY_TAKES: usize = 3;
@@ -241,10 +243,12 @@ impl<S: 'static> NavCheck<'_, S> {
         let crossing = self.crossing("a crossing")?;
         let apex = "the first trigger's corner toward the panel";
         self.point(apex, crossing.start, Some(0))?;
-        let crossed = "crossing the second trigger to the panel";
-        self.point(crossed, crossing.end, Some(0))?;
-        self.wait("crossing, short of a rest", REST - SLACK, Some(0))?;
-        self.wait("resting on the crossed trigger", SLACK * 2.0, Some(1))?;
+        self.run.hover_at(crossing.end);
+        let crossed_at = self.run.rt.clock();
+        self.open = Some(0);
+        self.expect("crossing the second trigger to the panel")?;
+        self.short_of_the_rest(crossed_at)?;
+        self.wait("resting on the crossed trigger", SHORT_OF * 2.0, Some(1))?;
 
         self.hover("leave the bar", &p.away_key, Some(1))?;
         self.wait("within the close delay", p.close_delay - SLACK, Some(1))?;
@@ -552,6 +556,23 @@ impl<S: 'static> NavCheck<'_, S> {
             }
         };
         Ok(Path { start, end })
+    }
+
+    /// The crossing that began at `crossed_at` still holds just short of the rest. The rest is
+    /// shorter than the frames a step takes to settle, so this one steps frame by frame from the
+    /// crossing and reads the tree with none to settle.
+    fn short_of_the_rest(&mut self, crossed_at: f64) -> Result<(), PatternError> {
+        let step = "crossing, just short of a rest";
+        let at = crossed_at + REST - SHORT_OF;
+        while at - self.run.rt.clock() > SHORT_OF / 2.0 {
+            let dt = (at - self.run.rt.clock()).min(FRAME);
+            self.run.rt.frame(dt);
+        }
+        let tree = self.run.rt.accessibility_json();
+        for i in 0..self.triggers.len() {
+            self.trigger(step, &tree, i)?;
+        }
+        Ok(())
     }
 
     fn crossing(&mut self, step: &str) -> Result<Path, PatternError> {

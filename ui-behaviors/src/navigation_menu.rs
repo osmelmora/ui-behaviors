@@ -118,7 +118,7 @@ pub const WARM_FOR: f64 = 0.3;
 
 /// Seconds the pointer rests on a trigger it crossed on its way to the open panel before that
 /// trigger's panel takes over. vercel's.
-pub const REST: f64 = 0.3;
+pub const REST: f64 = 0.1;
 
 /// How the pointer opens and closes a menu's panels. Seconds on the host's clock, counted in
 /// whole milliseconds. The default is vercel's: 0.05, 0.05, on.

@@ -298,7 +298,7 @@ fn crossing_another_item_on_the_way_to_the_open_menu_keeps_the_menu_and_resting_
     rt.frame(FRAME);
     assert_eq!(open_menus(&rt), ["File"], "heading down to File's menu");
     assert_eq!(h, ITEM.1);
-    rt.frame(0.31);
+    rt.frame(0.11);
     settle(&mut rt);
     assert_eq!(open_menus(&rt), ["Edit"], "the crossing rested out");
 }

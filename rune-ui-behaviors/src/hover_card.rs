@@ -33,9 +33,10 @@ use crate::popup::{self, Placement, ReturnTo, Spot};
 ///   element that holds the card: a page control keyed like its content is the page's. Escape
 ///   from inside the card gives focus back to the trigger.
 /// - A press on the trigger runs the trigger's own press handler, and the card stays as it is.
-/// - When the control with focus leaves or turns disabled and no other Tab stop is left in the
-///   card, the card closes as if Tab had left it, where vercel's stays open. Keep one Tab stop in
-///   it while its content changes, as in a [`Popover`](crate::Popover).
+/// - When the control with focus leaves or turns disabled, focus goes to the next Tab stop left
+///   in the card, else to the card itself, which stays open. From there Tab goes on past the
+///   trigger. This reads wrong in the cases a [`Popover`](crate::Popover)'s does, under "When its
+///   content changes".
 ///
 /// One card serves every trigger whose [`HoverCard::view`] goes through descriptors of the same
 /// name, as a feed's author links share one profile card. The pointer or keyboard focus
@@ -242,7 +243,7 @@ impl<S: 'static> HoverCard<S> {
             .on_hover_change(move |s: &mut S, inside: bool, tx: &mut Tx| {
                 on_hover.hover(s, TipPart::Content, inside, tx)
             });
-        let surface = popup::flow_surface(surface, keys, body, &holder);
+        let surface = popup::flow_surface(surface, window, keys, body, &holder);
         let surface = layer::polls_when_focus_moves(surface);
         let surface = layer::press_zone(surface, id, within);
         let surface = layer::sees_presses(surface, window, id);

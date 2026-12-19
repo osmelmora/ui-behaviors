@@ -111,7 +111,7 @@ fn pattern(orientation: ExpectedOrientation, rtl: bool, edge: ExpectedEdge) -> P
         orientation,
         rtl,
         edge,
-        rest: 0.3,
+        rest: 0.1,
     }))
 }
 

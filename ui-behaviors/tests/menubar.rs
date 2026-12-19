@@ -749,7 +749,7 @@ fn crossing_another_item_on_the_way_to_the_open_menu_keeps_the_menu() {
     let out = run.over("Edit", Point { x: 50.0, y: 20.0 }, 0.02);
     assert_eq!(run.open(), Some("File"));
     assert!(!out.changed);
-    assert_eq!(run.bar.next_wake(&run.popup), Some(0.02 + 0.3));
+    assert_eq!(run.bar.next_wake(&run.popup), Some(0.02 + 0.1));
     let out = run.bar.pointer(
         &run.rows,
         &mut run.popup,
@@ -896,7 +896,7 @@ fn a_move_onto_the_next_item_reported_before_the_leave_starts_the_crossing_too()
     let _ = run.over("Edit", Point { x: 50.0, y: 20.0 }, 0.01);
     let _ = run.left("File", 0.01);
     assert_eq!(run.open(), Some("File"), "heading down to the menu");
-    assert_eq!(run.bar.next_wake(&run.popup), Some(0.01 + 0.3));
+    assert_eq!(run.bar.next_wake(&run.popup), Some(0.01 + 0.1));
 }
 
 #[test]

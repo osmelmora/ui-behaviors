@@ -551,6 +551,36 @@ fn tab_either_way_onto_a_page_control_keyed_like_the_cards_content_closes_it() {
 }
 
 #[test]
+fn a_card_whose_one_control_leaves_stays_open_with_focus_on_itself() {
+    fn view(s: &App, cx: &mut Cx<App>) -> El {
+        let mut layer = Layer::new(WINDOW, s);
+        let ada = card().view(s, cx, &mut layer, "ada", link("@ada"), |s, _, inner| {
+            let follow = button(&inner.key("follow")).on_press(|s: &mut App| s.followed += 1);
+            let follow = match s.followed {
+                0 => follow,
+                _ => text("Following"),
+            };
+            col().child(text("Ada Lovelace")).child(follow)
+        });
+        let page = col().pl(120.0).gap(100.0);
+        let page = page.child(button("before")).child(ada);
+        layer.mount(page.child(button("after"))).unwrap()
+    }
+    let mut rt = page_runtime(view);
+    open_by_tab(&mut rt);
+    plain(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), "ada/follow(ring)");
+    space(&mut rt);
+    settle(&mut rt);
+    assert!(shows(&rt, "Following"));
+    assert_eq!(focused(&rt), "ada-popup(ring)");
+    plain(&mut rt, Key::Tab);
+    settle(&mut rt);
+    assert!(!shows(&rt, "Ada Lovelace"), "Tab from the card closes it");
+    assert_eq!(focused(&rt), "after(ring)", "and goes on past its trigger");
+}
+
+#[test]
 fn focus_the_app_moves_to_a_page_control_keyed_like_the_old_content_closes_the_moved_card() {
     let mut rt = runtime();
     open_inside_ada(&mut rt);

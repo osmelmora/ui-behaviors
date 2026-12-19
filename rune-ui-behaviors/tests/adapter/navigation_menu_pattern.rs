@@ -7,6 +7,7 @@ use rune_ui_behaviors::{
     Layer, NavItem, NavLink, NavPanel, NavTrigger, NavigationMenu, Window, window,
 };
 use ui_behaviors::navigation_menu::NavigationMenuPolicy;
+use ui_behaviors::popup::Opener;
 use ui_behaviors::{Orientation, Overlays};
 
 const WINDOW: Window<App> = window!(App => overlays);
@@ -35,6 +36,9 @@ enum Break {
     GroupKeyedAsGuidesIsCurrent,
     /// No link is current, and the Products trigger says it is the current page.
     TriggerIsCurrent,
+    /// The pointer resting on a trigger it crossed on its way to Products' panel switches to it
+    /// after 60 ms, not 100.
+    CrossingRestsSixtyMs,
 }
 
 struct App {
@@ -48,6 +52,8 @@ struct App {
     orientation: Orientation,
     rtl: bool,
     breaks: Break,
+    /// Seconds into the crossing at which [`Break::CrossingRestsSixtyMs`] switched.
+    switched_after: Option<f64>,
 }
 
 fn name_of(key: &str) -> &'static str {
@@ -176,13 +182,35 @@ fn runtime(orientation: Orientation, rtl: bool, breaks: Break) -> Runtime<App> {
         orientation,
         rtl,
         breaks,
+        switched_after: None,
     };
     let mut rt = Runtime::new(app, view, (900.0, 760.0), Env::default());
-    rt.poll = Some(|s: &mut App, now, tx| WINDOW.poll(s, now, tx));
+    rt.poll = Some(poll);
     rt.on_key = Some(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| WINDOW.on_key(s, ev, tx));
     rt.set_full_keyboard_access(true);
     rt.frame(0.0);
     rt
+}
+
+fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
+    let changed = WINDOW.poll(s, now, tx);
+    let crossing = s.breaks == Break::CrossingRestsSixtyMs
+        && s.switched_after.is_none()
+        && s.overlays.navigation_menu("site") == Some("products");
+    // The first wake due within 100 ms while Products shows is its crossing's rest.
+    let Some(due) = (s.overlays.next_wake()).filter(|due| crossing && due - now <= 0.101) else {
+        return changed;
+    };
+    let early = due - 0.04;
+    if now < early {
+        tx.wake_at(early);
+        return changed;
+    }
+    if s.overlays.open_navigation("resources", Opener::Hover, now) {
+        s.switched_after = Some(now - (due - 0.1));
+        return true;
+    }
+    changed
 }
 
 fn link(key: &str, name: &str) -> ExpectedNavLink {
@@ -294,6 +322,19 @@ fn a_bar_whose_links_show_their_pages_passes_the_navigation_menu_pattern() {
     rt.state.routes = true;
     let pattern = pattern_routing(ExpectedOrientation::Horizontal, false, true);
     passes(check_pattern(&mut rt, pattern));
+}
+
+#[test]
+fn a_crossing_that_switches_after_60_ms_fails_just_short_of_the_rest() {
+    let mut rt = runtime(Orientation::Horizontal, false, Break::CrossingRestsSixtyMs);
+    let pattern = pattern(ExpectedOrientation::Horizontal, false);
+    let step = failed_step(check_pattern(&mut rt, pattern));
+    let after = rt.state.switched_after.expect("the fixture switched early");
+    assert!((0.06..0.09).contains(&after), "switched after {after} s");
+    assert_eq!(
+        step,
+        "crossing, just short of a rest: products's expanded state"
+    );
 }
 
 #[test]
