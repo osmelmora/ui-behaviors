@@ -67,8 +67,7 @@ pub struct GridPattern {
 /// and Shift+Tab save and make the cell below, above, in the next column or in the one before
 /// active, as an arrow would, with focus on the grid and nothing selected. Escape puts the text
 /// back. A press on another cell saves too. A cell that reads read-only edits nothing, and those
-/// keys reach the app. The grid has a cell that can change, and for each of up, down, back and
-/// forward, a cell that can change has an enabled cell that way.
+/// keys reach the app. The grid has a cell that can change.
 #[derive(Clone, Debug)]
 pub struct ExpectedCellEditing {
     /// The text field's key.
@@ -76,8 +75,8 @@ pub struct ExpectedCellEditing {
     /// The field's accessible name while it edits the cell at a row and a column, both from 0.
     pub input_name: fn(usize, usize) -> String,
     /// The text each cell's field opens with at first, laid out as [`GridPattern::rows`]. The
-    /// check doesn't read a disabled or read-only cell's. In a grid that copies, a cell copies
-    /// the text it holds, so these are [`GridPattern::copies`].
+    /// check doesn't read a disabled or read-only cell's. What a cell copies,
+    /// [`GridPattern::copies`], may differ, such as an amount with its currency.
     pub texts: Vec<Vec<String>>,
     /// The accessible name of the cell at a row and a column, both from 0, once it holds a text,
     /// as [`ExpectedWrites::name`] says in a grid that has both.
@@ -269,9 +268,11 @@ enum AppHandler {
 
 struct Model {
     cells: Vec<Vec<ExpectedCell>>,
-    /// What each cell holds: the text it copies and its field opens with. Nothing at all in a
-    /// grid that neither copies nor edits.
-    texts: Vec<Vec<String>>,
+    /// What each cell copies. Nothing at all in a grid that doesn't copy. A paste writes the
+    /// text the cell then copies. After a save the check copies no more.
+    copies: Vec<Vec<String>>,
+    /// What each cell's field opens with. Nothing at all in a grid that doesn't edit.
+    edits: Vec<Vec<String>>,
     rtl: bool,
     active: At,
     range: Option<Corners>,
@@ -397,9 +398,16 @@ impl Model {
         }
     }
 
+    /// The first cell that can change from which a step `toward` stays put, at the grid's edge,
+    /// or moves.
+    fn cell_that_can_change(&self, toward: Toward, at_the_edge: bool) -> Option<At> {
+        let stays = |at: At| self.moved_from(at, Goal::Step(toward)) == at;
+        (self.all().into_iter()).find(|&at| self.editable(at) && stays(at) == at_the_edge)
+    }
+
     /// One of the typed texts, unlike what the cell at `at` holds.
     fn new_text<'e>(&self, editing: &'e ExpectedCellEditing, (r, c): At) -> &'e str {
-        let held = &self.texts[r][c];
+        let held = &self.edits[r][c];
         let mut typed = editing.typed.iter();
         typed
             .find(|&text| text != held)
@@ -477,7 +485,7 @@ impl Model {
     fn copied(&self) -> String {
         let (top, left, bottom, right) = self.rows_and_columns_selected_or_active_cell();
         let text = |r: usize, c: usize| match self.enabled((r, c)) {
-            true => self.texts[r][c].clone(),
+            true => self.copies[r][c].clone(),
             false => String::new(),
         };
         let rows: Vec<Vec<String>> = (top..=bottom)
@@ -492,8 +500,10 @@ impl Model {
         if editable {
             let (r, c) = at;
             self.cells[r][c].name = (writes.name)(r, c, text);
-            if let Some(texts) = self.texts.get_mut(r) {
-                texts[c] = text.to_owned();
+            for texts in [&mut self.copies, &mut self.edits] {
+                if let Some(texts) = texts.get_mut(r) {
+                    texts[c] = text.to_owned();
+                }
             }
         }
         editable
@@ -502,7 +512,7 @@ impl Model {
     /// The cell holding `text` from now on.
     fn save(&mut self, editing: &ExpectedCellEditing, (r, c): At, text: &str) {
         self.cells[r][c].name = (editing.name)(r, c, text);
-        self.texts[r][c] = text.to_owned();
+        self.edits[r][c] = text.to_owned();
     }
 
     fn clear(&mut self, writes: &ExpectedWrites) {
@@ -563,10 +573,11 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
         check_texts(p);
         let board = memory();
         rt.use_clipboard(&board);
-        let texts = p.editing.as_ref().map(|editing| editing.texts.clone());
+        let edits = p.editing.as_ref().map(|editing| editing.texts.clone());
         let mut model = Model {
             cells: p.rows.clone(),
-            texts: texts.or_else(|| p.copies.clone()).unwrap_or_default(),
+            copies: p.copies.clone().unwrap_or_default(),
+            edits: edits.unwrap_or_default(),
             rtl: p.rtl,
             active: (0, 0),
             range: None,
@@ -1727,7 +1738,7 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
     /// Enter opens the field in the active cell, with its whole text selected.
     fn opens_by_enter(&mut self, step: &str) -> Step {
         let (r, c) = self.model.active;
-        let text = self.model.texts[r][c].clone();
+        let text = self.model.edits[r][c].clone();
         let step = format!("{step}: Enter opens the field with its text selected");
         self.opens(&step, Key::Enter, &text, [0, text.len()])
     }
@@ -1799,7 +1810,7 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
             self.extend(&shift_down, Key::Down, SHIFT, Goal::Step(Toward::Down))?;
         }
         let (r, c) = at;
-        let text = self.model.texts[r][c].clone();
+        let text = self.model.edits[r][c].clone();
         let all = [0, text.len()];
         for (name, key) in [("Enter", Key::Enter), ("F2", Key::Function(2))] {
             let step = format!("{step}: {name}");
@@ -1831,7 +1842,11 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
             ("Tab", Key::Tab, PLAIN, Toward::NextColumn),
             ("Shift+Tab", Key::Tab, SHIFT, Toward::PreviousColumn),
         ] {
-            self.saves(&format!("{step}: {name}"), e, key, mods, toward)?;
+            let m = &self.model;
+            let moves = m.cell_that_can_change(toward, false);
+            let from = moves.or_else(|| m.cell_that_can_change(toward, true));
+            let from = from.expect("the fixture has a cell that can change");
+            self.saves(&format!("{step}: {name}"), e, key, mods, toward, from)?;
         }
         self.saves_on_a_press(&format!("{step}: a press"), e)?;
         if let Some(refusal) = &e.refused {
@@ -1852,9 +1867,9 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
         Ok(())
     }
 
-    /// Enter opens a cell's field, a new text goes in, and `key` saves it and makes the cell one
-    /// step `toward` from it active. In a grid that selects, it drops the range Shift and an
-    /// arrow made first.
+    /// Enter opens the field of `from`, a new text goes in, and `key` saves it and makes the cell
+    /// one step `toward` from it active, or keeps `from` active at the grid's edge. In a grid that
+    /// selects, it drops the range Shift and an arrow made first.
     fn saves(
         &mut self,
         step: &str,
@@ -1862,11 +1877,8 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
         key: Key,
         mods: Mods,
         toward: Toward,
+        from: At,
     ) -> Step {
-        let m = &self.model;
-        let from = (m.all().into_iter())
-            .find(|&at| m.editable(at) && m.moved_from(at, Goal::Step(toward)) != at)
-            .expect("for each way, a cell that can change has an enabled cell that way");
         self.press(step, from)?;
         if self.rectangle_mode() {
             let arrow = self.model.arrow(toward);
@@ -1880,7 +1892,11 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
         self.model.editing = None;
         self.model.active = self.model.moved_from(from, Goal::Step(toward));
         self.model.range = None;
-        self.ends(&format!("{step} saves and moves on"), key, mods)?;
+        let does = match self.model.active == from {
+            true => "saves and stays",
+            false => "saves and moves on",
+        };
+        self.ends(&format!("{step} {does}"), key, mods)?;
         self.shows(step, self.model.active)
     }
 
@@ -2032,9 +2048,6 @@ fn check_editing(p: &GridPattern, editing: &ExpectedCellEditing, shaped: bool) {
     for (r, row) in p.rows.iter().enumerate() {
         for (c, cell) in row.iter().enumerate() {
             let text = &editing.texts[r][c];
-            if let (true, Some(copies)) = (cell.enabled, &p.copies) {
-                assert_eq!(&copies[r][c], text, "a cell copies the text it holds");
-            }
             if !cell.enabled || cell.read_only {
                 continue;
             }

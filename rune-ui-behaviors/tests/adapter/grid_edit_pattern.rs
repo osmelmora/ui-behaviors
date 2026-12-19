@@ -111,7 +111,11 @@ struct App {
     edit: InlineEditState<String>,
     dir: LayoutDirection,
     copies: bool,
+    /// A cell copies its amount with a currency, which its field leaves out.
+    copies_with_currency: bool,
     writes: bool,
+    /// B1 is the one cell that can change.
+    only_b1: bool,
     app_keys: usize,
     /// The count the view last showed. A key the app's handler counts and lets through commits
     /// no new view, so the poll asks for one when the two differ.
@@ -225,12 +229,17 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .page_rows(NonZeroUsize::new(PAGE).unwrap())
         .cell(|_, cell| text(cell.label.to_string()).size(CELL_W, CELL_H))
         .editable(|s, key| {
-            (s.amounts.0.iter()).all(|amount| amount.key != *key || !amount.read_only)
+            let kept = (s.amounts.0.iter()).all(|amount| amount.key != *key || !amount.read_only);
+            kept && (!s.only_b1 || key == "B1")
         });
     if s.copies {
         grid = grid.copy_text(|s: &App, key| {
             let amount = s.amounts.0.iter().find(|amount| amount.key == *key);
-            amount.expect("a cell of the sheet").text.clone()
+            let text = amount.expect("a cell of the sheet").text.clone();
+            match s.copies_with_currency {
+                true => format!("{text} USD"),
+                false => text,
+            }
         });
     }
     if s.writes {
@@ -266,7 +275,9 @@ fn runtime(change: impl FnOnce(&mut App)) -> Runtime<App> {
         edit: InlineEditState::new(),
         dir: LayoutDirection::LeftToRight,
         copies: false,
+        copies_with_currency: false,
         writes: false,
+        only_b1: false,
         app_keys: 0,
         shown_keys: Cell::new(0),
         fault: None,
@@ -377,6 +388,37 @@ fn a_grid_that_edits_its_cells_and_has_the_clipboard_follows_the_pattern() {
             s.writes = true;
         },
         with_the_clipboard,
+    );
+}
+
+#[test]
+fn a_grid_whose_cells_copy_other_texts_than_their_fields_hold_follows_the_pattern() {
+    passes(
+        |s| {
+            s.copies = true;
+            s.copies_with_currency = true;
+        },
+        |fixture| {
+            let texts = fixture
+                .editing
+                .as_ref()
+                .map(|editing| editing.texts.clone());
+            let with_currency = |row: Vec<String>| row.into_iter().map(|t| format!("{t} USD"));
+            let copies = texts.map(|rows| rows.into_iter().map(with_currency));
+            fixture.copies = copies.map(|rows| rows.map(Iterator::collect).collect());
+        },
+    );
+}
+
+#[test]
+fn a_grid_with_one_cell_that_can_change_follows_the_pattern() {
+    passes(
+        |s| s.only_b1 = true,
+        |fixture| {
+            let others = fixture.rows.iter_mut().flatten();
+            let others = others.filter(|cell| cell.enabled && !cell.name.starts_with("B1 "));
+            others.for_each(|cell| cell.read_only = true);
+        },
     );
 }
 
