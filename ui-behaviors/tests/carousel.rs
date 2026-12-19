@@ -392,3 +392,42 @@ fn a_carousel_that_was_not_made_to_rotate_never_does() {
     assert_eq!((carousel.interval(), carousel.next_wake()), (None, None));
     assert_eq!(carousel.tick(&slides, 100.0), None);
 }
+
+#[test]
+fn a_zero_interval_changes_nothing() {
+    let slides = rows("A, B, C");
+    let mut still = carousel(1, Edge::Clamp).rotating(Duration::ZERO);
+    still.resume(Pause::Offscreen, 0.0);
+    assert_eq!((still.interval(), still.next_wake()), (None, None));
+    assert_eq!(still.tick(&slides, 0.0), None);
+    let mut kept = rotating(Edge::Clamp).rotating(Duration::ZERO);
+    assert_eq!(kept.interval(), Some(Duration::from_secs(5)));
+    let _ = kept.tick(&slides, 5.0);
+    assert_eq!(kept.tick(&slides, 5.0), None, "one turn at a time");
+}
+
+#[test]
+fn a_new_interval_keeps_the_pauses_and_the_time_left() {
+    let slides = rows("A, B, C");
+    let mut carousel = rotating(Edge::Clamp);
+    carousel.pause(Pause::Hover, 2.0);
+    let mut carousel = carousel.rotating(Duration::from_secs(7));
+    assert_eq!(carousel.next_wake(), None, "the pointer is still over it");
+    carousel.resume(Pause::Hover, 10.0);
+    assert_eq!(carousel.next_wake(), Some(13.0), "the old page's 3 seconds");
+    let _ = carousel.tick(&slides, 13.0);
+    assert_eq!(carousel.next_wake(), Some(20.0));
+    carousel.set_playing(false, 14.0);
+    let carousel = carousel.rotating(Duration::from_secs(4));
+    assert!(!carousel.playing(), "stopped stays stopped");
+}
+
+#[test]
+fn a_clock_set_back_holds_a_page_for_an_interval_at_most() {
+    let mut carousel = carousel(1, Edge::Clamp).rotating(Duration::from_secs(5));
+    carousel.resume(Pause::Offscreen, 100.0);
+    assert_eq!(carousel.next_wake(), Some(105.0));
+    carousel.pause(Pause::Hover, 0.0);
+    carousel.resume(Pause::Hover, 1.0);
+    assert_eq!(carousel.next_wake(), Some(6.0));
+}

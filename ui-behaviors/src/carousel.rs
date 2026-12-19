@@ -21,7 +21,9 @@
 //! motion.
 //!
 //! The host calls [`Carousel::tick`] at [`Carousel::next_wake`], and scrolls to the slide it
-//! names.
+//! names. Every `now` the carousel is given comes from one clock that never runs backward, such
+//! as a renderer's frame clock. A page counts its time left from the last `now`, and keeps no
+//! more than a whole interval of it, so a clock set back can hold a page that long at most.
 //!
 //! ```
 //! # use std::num::NonZeroUsize;
@@ -237,8 +239,12 @@ impl Rotation {
         match self.timer {
             Timer::Stopped => {}
             Timer::Held { left } => self.give(left, now),
-            Timer::Running { due } => self.give((due - now).max(0.0), now),
+            Timer::Running { due } => self.give((due - now).clamp(0.0, self.seconds()), now),
         }
+    }
+
+    fn seconds(&self) -> f64 {
+        self.interval.as_secs_f64()
     }
 }
 
@@ -278,14 +284,33 @@ impl<K: Clone + Eq + Hash + Debug> Carousel<K> {
     /// The carousel also turns by itself, and shows each page for `interval`. It plays, and waits
     /// for [`Pause::Offscreen`] to be cleared: call [`Carousel::resume`] when the slides first
     /// come on screen.
+    ///
+    /// On a carousel that rotates already, it changes the interval only: what pauses it, whether
+    /// it plays and the time the page has left stay, and the next page gets the new interval. So
+    /// change the interval of a carousel on screen this way, on the model it has. A new model
+    /// waits for the host to clear [`Pause::Offscreen`] again.
+    ///
+    /// A zero interval leaves the carousel as it was: no page can show for no time, so one that
+    /// rotated already keeps its interval, and one that didn't still doesn't.
     pub fn rotating(self, interval: Duration) -> Self {
-        let left = interval.as_secs_f64();
-        Carousel {
-            rotation: Some(Rotation {
+        if interval.is_zero() {
+            return self;
+        }
+        let rotation = match self.rotation {
+            Some(rotation) => Rotation {
+                interval,
+                ..rotation
+            },
+            None => Rotation {
                 interval,
                 pauses: Pause::Offscreen.bit(),
-                timer: Timer::Held { left },
-            }),
+                timer: Timer::Held {
+                    left: interval.as_secs_f64(),
+                },
+            },
+        };
+        Carousel {
+            rotation: Some(rotation),
             ..self
         }
     }
