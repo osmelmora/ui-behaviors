@@ -16,6 +16,8 @@ pub struct App {
     pub loads: Vec<Load>,
     pub answer: Insertion,
     pub edit_on_select: fn(&mut TextEdit),
+    /// A choice goes in as a token labelled with its trigger, whatever `answer` says.
+    pub tokens: bool,
     pub refuse_closes: bool,
     pub submitted: usize,
     /// How often the field itself submitted, which is how Rune tells an app to send.
@@ -70,6 +72,11 @@ pub fn commands() -> Vec<Entry<String>> {
     vec![model.into(), send.into()]
 }
 
+/// An editor for text with tokens and no formatting.
+pub fn token_field(text: &str) -> TextEdit {
+    TextEdit::new(text).rich().allow_marks([]).allow_blocks([])
+}
+
 pub fn triggers() -> Vec<Trigger<String>> {
     vec![
         Trigger::new("@", Items::Data(people())),
@@ -90,6 +97,12 @@ pub fn menu() -> TriggerMenu<App, String> {
             s.log
                 .push(format!("select {} {arguments:?}", selection.key));
             (s.edit_on_select)(s.composer.editor_mut());
+            if s.tokens {
+                let id = format!("id:{}", selection.key);
+                let label = format!("{}{}", selection.matched.trigger, selection.label);
+                s.composer.insert_token(selection.range.clone(), id, &label);
+                return Insertion::Nothing;
+            }
             s.answer.clone()
         })
         .on_open_change(|s: &mut App, change, _: &mut Tx| {
@@ -158,6 +171,7 @@ pub fn app(text: &str, config: Config) -> App {
         loads: Vec::new(),
         answer: Insertion::Default,
         edit_on_select: |_| {},
+        tokens: false,
         refuse_closes: false,
         submitted: 0,
         sent: 0,

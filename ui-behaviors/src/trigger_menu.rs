@@ -78,10 +78,13 @@
 //!   first.
 //! - [`Filter::Contains`] folds case but not accents, as in [`combobox`].
 //!   Vercel folds both.
-//! - Vercel's Token Input (token inserts, the `type` option, a pending token from an
-//!   `onSelect` Promise, `waitUntil` and `pendingAnnouncement`), `onOpenChangeComplete`, the
-//!   `status` option, CSS custom properties, `data-*` attributes, `render`, a portal
-//!   `container` and editor adapters are left out.
+//! - A token in the text is the host's, which answers a choice with [`Insertion::Nothing`] and
+//!   inserts one itself. The host reads its label to the menu as U+FFFC, as vercel's Token
+//!   Input does.
+//! - Vercel's `type` option, a pending token from an `onSelect` Promise, `waitUntil` and
+//!   `pendingAnnouncement`, `onOpenChangeComplete`, the `status` option, CSS custom
+//!   properties, `data-*` attributes, `render`, a portal `container` and editor adapters are
+//!   left out.
 //!
 //! Each input costs what it reads. Finding a match reads at most [`look_behind`] UTF-16 code
 //! units before the caret for each trigger ([`find_match`]), an edit moves each dismissed match

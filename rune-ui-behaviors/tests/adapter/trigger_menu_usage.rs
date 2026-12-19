@@ -2,12 +2,12 @@ use crate::common;
 
 use common::drive::{FRAME, center, click, drawn, find, focus, focused, key, node, plain, rect};
 use common::drive::{mounted, states, typed};
-use common::trigger_menu::{App, NAME, app, item, menu, runtime};
+use common::trigger_menu::{App, NAME, app, item, menu, runtime, token_field};
 use rune::{Ime, Key, Mods, Pick, Runtime, TextEdit};
 use rune_ui_behaviors::TriggerMenuState;
 use std::ops::Range;
 use ui_behaviors::trigger_menu::{
-    Argument, Config, Entry, Insertion, Item, Items, Trigger, TriggerMenu as Machine,
+    After, Argument, Config, Entry, Insertion, Item, Items, Trigger, TriggerMenu as Machine,
 };
 
 const CTRL: Mods = Mods {
@@ -930,4 +930,243 @@ fn undo_does_not_restore_a_draft_cleared_on_submit() {
     assert_eq!(rt.state.composer.editor_mut().history_len(), (0, 0));
     undo(&mut rt);
     assert_eq!(text(&rt), "");
+}
+
+/// An empty field whose choices go in as tokens.
+fn with_tokens(trigger: &str, items: Vec<Entry<String>>) -> Runtime<App> {
+    with_tokens_in(token_field(""), trigger, items)
+}
+
+fn with_tokens_in(editor: TextEdit, trigger: &str, items: Vec<Entry<String>>) -> Runtime<App> {
+    let triggers = vec![Trigger::new(trigger, Items::Data(items))];
+    let machine = Machine::new(triggers, Config::default());
+    let mut rt = runtime(App {
+        composer: TriggerMenuState::with_editor(machine, editor),
+        tokens: true,
+        ..app("", Config::default())
+    });
+    focus(&mut rt, "composer");
+    rt
+}
+
+fn friends() -> Vec<Entry<String>> {
+    vec![item("ada", "Ada").into(), item("bob", "Bob").into()]
+}
+
+fn token(at: Range<usize>, id: &str) -> (Range<usize>, String) {
+    (at, id.to_owned())
+}
+
+#[test]
+fn backspace_against_a_token_labelled_with_its_trigger_opens_nothing_and_enter_keeps_it() {
+    let mut rt = with_tokens("@", friends());
+    typed(&mut rt, "@a");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(text(&rt), "@Ada ");
+    assert_eq!(selection(&mut rt), (5, 5));
+    let ada = [token(0..4, "id:ada")];
+    assert_eq!(pills(&mut rt), ada);
+    plain(&mut rt, Key::Backspace);
+    assert_eq!(text(&rt), "@Ada");
+    assert!(!open(&rt), "a token's label is no trigger");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(pills(&mut rt), ada, "Enter leaves the token as it is");
+    assert_eq!(rt.state.sent, 1, "Enter is the field's own again");
+}
+
+#[test]
+fn a_letter_after_a_token_opens_nothing_and_a_trigger_there_opens_the_list() {
+    let mut rt = with_tokens("@", friends());
+    typed(&mut rt, "@a");
+    plain(&mut rt, Key::Enter);
+    plain(&mut rt, Key::Backspace);
+    typed(&mut rt, "x");
+    assert_eq!(text(&rt), "@Adax");
+    assert!(!open(&rt));
+    plain(&mut rt, Key::Backspace);
+    typed(&mut rt, "@");
+    assert_eq!(options(&rt), ["Ada", "Bob"]);
+    typed(&mut rt, "b");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(text(&rt), "@Ada@Bob ");
+    assert_eq!(
+        pills(&mut rt),
+        [token(0..4, "id:ada"), token(4..8, "id:bob")]
+    );
+}
+
+#[test]
+fn a_query_typed_before_a_token_ends_where_the_token_starts() {
+    let mut rt = with_tokens("@", friends());
+    typed(&mut rt, "@a");
+    plain(&mut rt, Key::Enter);
+    plain(&mut rt, Key::Home);
+    typed(&mut rt, "@b");
+    assert_eq!(options(&rt), ["Bob"]);
+    plain(&mut rt, Key::Enter);
+    assert_eq!(text(&rt), "@Bob @Ada ");
+    assert_eq!(
+        pills(&mut rt),
+        [token(0..4, "id:bob"), token(5..9, "id:ada")]
+    );
+}
+
+#[test]
+fn one_undo_takes_back_a_token_with_its_space_and_the_list_opens_on_the_query() {
+    let mut rt = with_tokens("@", friends());
+    typed(&mut rt, "hi ");
+    typed(&mut rt, "@a");
+    plain(&mut rt, Key::Enter);
+    let ada = [token(3..7, "id:ada")];
+    assert_eq!(text(&rt), "hi @Ada ");
+    assert_eq!(pills(&mut rt), ada);
+    undo(&mut rt);
+    assert_eq!(text(&rt), "hi @a");
+    assert!(pills(&mut rt).is_empty());
+    assert_eq!(options(&rt), ["Ada"]);
+    redo(&mut rt);
+    assert_eq!(text(&rt), "hi @Ada ");
+    assert_eq!(pills(&mut rt), ada);
+    assert!(!open(&rt));
+}
+
+#[test]
+fn a_token_before_whitespace_takes_no_space_and_leaves_the_caret_after_it() {
+    for space in [" ", "\n", "\u{3000}"] {
+        let mut editor = token_field(&format!("{space}tail"));
+        editor.set_caret(0);
+        let mut rt = with_tokens_in(editor, "@", friends());
+        typed(&mut rt, "@a");
+        plain(&mut rt, Key::Enter);
+        assert_eq!(text(&rt), format!("@Ada{space}tail"));
+        assert_eq!(selection(&mut rt), (4, 4), "{space:?}");
+    }
+}
+
+#[test]
+fn an_empty_label_and_a_secure_field_take_no_token() {
+    let machine = || Machine::new(Vec::<Trigger<String>>::new(), Config::default());
+    let cases = [
+        ("", TextEdit::new("@a")),
+        ("Ada", TextEdit::new("@a").secure()),
+    ];
+    for (label, editor) in cases {
+        let mut state = TriggerMenuState::with_editor(machine(), editor);
+        state.insert_token(0..2, "id:ada", label);
+        assert_eq!(state.text(), "@a", "{label:?}");
+        assert_eq!(state.editor_mut().history_len(), (0, 0), "{label:?}");
+    }
+}
+
+#[test]
+fn a_draft_loaded_with_tokens_opens_nothing_and_keeps_them() {
+    let mut draft = token_field("hi ");
+    draft.insert_pill("id:ada", "@Ada");
+    let mut rt = with_tokens_in(draft, "@", friends());
+    assert_eq!(text(&rt), "hi @Ada");
+    typed(&mut rt, "!");
+    plain(&mut rt, Key::Backspace);
+    assert!(!open(&rt));
+    assert!(rt.state.log.is_empty(), "{:?}", rt.state.log);
+    assert_eq!(pills(&mut rt), [token(3..7, "id:ada")]);
+}
+
+/// `/ask `, which takes an argument, with a token labelled `label` pasted after it.
+fn asking(argument: Argument<String>, label: &str) -> Runtime<App> {
+    let ask = Item {
+        arguments: vec![argument],
+        ..item("ask", "ask")
+    };
+    let mut draft = token_field("");
+    draft.insert_pill("id:ada", label);
+    draft.set_selection(0, label.len());
+    let mut rt = with_tokens_in(draft, "/", vec![ask.into()]);
+    rt.state.tokens = false;
+    rt.use_clipboard(&rune::clipboard::memory());
+    key(&mut rt, Key::Command('x'), PRIMARY);
+    assert_eq!(text(&rt), "");
+    typed(&mut rt, "/a");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(text(&rt), "/ask ");
+    rt.update(|_, tx| tx.request_paste());
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    assert_eq!(text(&rt), format!("/ask {label}"));
+    assert_eq!(pills(&mut rt), [token(5..5 + label.len(), "id:ada")]);
+    rt
+}
+
+#[test]
+fn a_token_pasted_into_a_free_text_argument_is_its_value_and_stays_a_token() {
+    for label in ["@Ada", "Al"] {
+        let required = Argument {
+            required: true,
+            ..Argument::new("who")
+        };
+        let mut rt = asking(required, label);
+        plain(&mut rt, Key::Enter);
+        assert_eq!(text(&rt), format!("/ask {label} "));
+        assert_eq!(pills(&mut rt), [token(5..5 + label.len(), "id:ada")]);
+        let heard = format!("select ask [(\"who\", {label:?})]");
+        assert!(rt.state.log.contains(&heard), "{:?}", rt.state.log);
+    }
+}
+
+#[test]
+fn a_suggestion_that_continues_or_changes_a_tokens_label_replaces_the_token() {
+    // `Adam` continues `Ada`, and changes `Adz` after two letters.
+    for label in ["Ada", "Adz"] {
+        let loaded = Argument {
+            items: Some(Items::Loader),
+            ..Argument::new("who")
+        };
+        let mut rt = asking(loaded, label);
+        wait(&mut rt, 0.2);
+        let load = rt.state.loads.pop().expect("a load");
+        rt.update(move |s, tx| {
+            let adam = Ok(vec![item("Adam", "Adam").into()]);
+            menu().loaded(s, load.request.id, adam, tx);
+        });
+        rt.frame(FRAME);
+        assert_eq!(options(&rt), ["Adam"]);
+        plain(&mut rt, Key::Enter);
+        assert_eq!(text(&rt), "/ask Adam ", "{label}");
+        assert!(pills(&mut rt).is_empty(), "{label}");
+    }
+}
+
+#[test]
+fn an_item_that_continues_goes_in_as_a_token_and_the_next_choice_adds_another() {
+    let urgent = Item {
+        after: After::Continue,
+        ..item("urgent", "urgent")
+    };
+    let mut rt = with_tokens("+", vec![urgent.into(), item("later", "later").into()]);
+    typed(&mut rt, "+u");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(text(&rt), "+urgent ");
+    assert_eq!(options(&rt), ["urgent", "later"]);
+    typed(&mut rt, "l");
+    assert_eq!(options(&rt), ["later"]);
+    plain(&mut rt, Key::Enter);
+    assert_eq!(text(&rt), "+urgent +later ");
+    assert!(!open(&rt));
+    assert_eq!(
+        pills(&mut rt),
+        [token(0..7, "id:urgent"), token(8..14, "id:later")]
+    );
+}
+
+#[test]
+fn an_item_that_submits_goes_in_as_a_token_before_the_app_hears_it() {
+    let send = Item {
+        after: After::Submit,
+        ..item("send", "send")
+    };
+    let mut rt = with_tokens("/", vec![send.into()]);
+    typed(&mut rt, "/s");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(rt.state.submitted, 1);
+    assert_eq!(text(&rt), "/send ");
+    assert_eq!(pills(&mut rt), [token(0..5, "id:send")]);
 }
