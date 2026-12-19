@@ -205,3 +205,18 @@ fn a_value_set_from_on_change_replaces_what_was_typed() {
     plain(&mut rt, Key::Enter);
     assert_eq!(rt.state.submitted, ["custom:New York!"]);
 }
+
+#[test]
+fn on_change_hears_the_users_edit_when_on_query_change_sets_another_value() {
+    let mut app = free_text_app("", PLAIN);
+    app.query_change_sets = Some(("ban", "replacement "));
+    let mut rt = typing_into(app);
+    typed(&mut rt, "ban");
+    settle(&mut rt);
+    assert_eq!(shown(&rt, "fruit"), "replacement ", "the app's value shows");
+    assert_eq!(
+        rt.state.log,
+        ["custom:ban"],
+        "and on_change heard the user's"
+    );
+}

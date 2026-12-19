@@ -113,6 +113,8 @@ pub struct App {
     /// Typed text the fruit combobox's `on_change` replaces by `set_value`, and its
     /// replacement.
     pub expands: Option<(&'static str, &'static str)>,
+    /// The fruit combobox's `on_query_change` sets the second text when the query is the first.
+    pub query_change_sets: Option<(&'static str, &'static str)>,
     pub dialog_refuses_to_close: bool,
     pub outside: usize,
     pub kept_focus: usize,
@@ -165,8 +167,14 @@ pub fn fruit() -> Combobox<App, Vec<Fruit>> {
             s.log.push(format!("values:{}", values.join(", ")))
         })
         .chips(|_| row().gap(4.0).h(24.0).instant_changes())
-        .on_query_change(|s: &mut App, query, _| {
+        .on_query_change(|s: &mut App, query, tx| {
             s.queries.push(query.to_owned());
+            if let Some((from, to)) = s.query_change_sets
+                && query == from
+            {
+                let set = fruit().set_value(s, Value::Custom(to.to_owned()), tx);
+                set.expect("free text takes any text");
+            }
             if s.app_filters_by_prefix {
                 let query = query.to_lowercase();
                 s.fruits = fruits();
@@ -356,6 +364,7 @@ pub fn app(config: Config, value: Value<&'static str>) -> App {
         submits_on_choice: false,
         submitted: Vec::new(),
         expands: None,
+        query_change_sets: None,
         dialog_refuses_to_close: false,
         outside: 0,
         kept_focus: 0,

@@ -415,6 +415,12 @@ impl<S, C: Collection + ?Sized> Clone for Wiring<S, C> {
     }
 }
 
+/// What `on_change` or `on_values_change` hears of one input.
+enum Heard<K> {
+    Value(Value<K>),
+    Values(Vec<K>),
+}
+
 struct Told {
     handled: bool,
     changed: bool,
@@ -610,7 +616,8 @@ where
     /// read again: an app that filters its own rows
     /// ([`Filter::Off`](ui_behaviors::combobox::Filter::Off)) refilters here, and the list, the
     /// highlight and the announced count follow the rows it leaves. Empty text asks for every
-    /// row.
+    /// row. It runs before [`Combobox::on_change`] for the same edit, which still hears the
+    /// user's value when this sets another.
     pub fn on_query_change(mut self, change: impl Fn(&mut S, &str, &mut Tx) + 'static) -> Self {
         self.wiring.query_change = Some(Rc::new(change));
         self
@@ -1350,6 +1357,15 @@ where
         if let Some(write) = out.editor {
             (self.lens.split)(s).1.write(write);
         }
+        // The user's change, read before `on_query_change` may set another value, which the
+        // app is told of no change for.
+        let heard = (out.value == ValueChange::User).then(|| {
+            let machine = &(self.lens.read)(s).1.machine;
+            match machine.is_multiple() {
+                true => Heard::Values(machine.values().cloned().collect()),
+                false => Heard::Value(machine.value().to_value()),
+            }
+        });
         for effect in out.effects {
             match effect {
                 Effect::Focus {
@@ -1391,17 +1407,18 @@ where
                 (self.lens.split)(s).1.announcer_owes = Owed::ResultsForTypedText;
             }
         }
-        let machine = &(self.lens.read)(s).1.machine;
-        if out.value == ValueChange::User {
-            if machine.is_multiple() {
+        match heard {
+            Some(Heard::Values(values)) => {
                 if let Some(change) = &self.values_change {
-                    let values = machine.values().cloned().collect();
                     change(s, values, tx);
                 }
-            } else if let Some(change) = &self.change {
-                let value = machine.value().to_value();
-                change(s, value, tx);
             }
+            Some(Heard::Value(value)) => {
+                if let Some(change) = &self.change {
+                    change(s, value, tx);
+                }
+            }
+            None => {}
         }
         Told {
             handled: out.handled,
