@@ -87,6 +87,10 @@ impl PageRange {
     /// The pages to show out of `pages` while `page` is the current one, with a
     /// [`PageItem::Gap`] for each run of pages left out. It has the same length for every `page`.
     /// Empty when there are no pages.
+    ///
+    /// It holds `2 × (siblings + boundaries) + 3` items, or `pages` when that is fewer, the sum
+    /// saturating at `usize::MAX`. All of them are allocated at once, so a range and a page count
+    /// both in the billions can't be allocated, and the allocation fails as any `Vec`'s does.
     pub fn items(&self, page: usize, pages: usize) -> Vec<PageItem> {
         let (around, ends) = (self.siblings, self.boundaries);
         // Both ends, the current page with its siblings, and two gaps.
