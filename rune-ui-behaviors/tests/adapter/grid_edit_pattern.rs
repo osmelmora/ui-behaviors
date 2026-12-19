@@ -93,12 +93,15 @@ fn number(text: &str) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 enum Fault {
     NoEditing,
+    EnterSelectsNothing,
     TypingStartsWithTheText,
     EscapeMovesOn,
+    EndHidesTheRing,
     EnterStaysPut,
     ShiftTabGoesForward,
     PressDropsTheText,
     RefusalCloses,
+    RefusalSaysNothing,
     ReadOnlyEdits,
 }
 
@@ -153,7 +156,9 @@ fn editor() -> InlineEdit<App, String> {
                 return true;
             }
             if !number(text) {
-                tx.announce(REFUSAL, LiveRegion::Polite);
+                if !s.has(Fault::RefusalSaysNothing) {
+                    tx.announce(REFUSAL, LiveRegion::Polite);
+                }
                 return s.has(Fault::RefusalCloses);
             }
             s.amounts.of(key).text = text.to_owned();
@@ -162,7 +167,12 @@ fn editor() -> InlineEdit<App, String> {
     )
     .label(|_, key| format!("Edit {key}"))
     .field(|_, field| field.size(CELL_W, CELL_H))
-    .on_end(|s: &mut App, key, reason, _| s.ended = Some((key.clone(), reason)))
+    .on_end(|s: &mut App, key, reason, tx| {
+        if s.has(Fault::EndHidesTheRing) {
+            tx.focus("amounts", false);
+        }
+        s.ended = Some((key.clone(), reason));
+    })
 }
 
 /// Starts editing where the grid would not, or not that way, as the fault says.
@@ -174,13 +184,22 @@ fn before_the_grid(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(active) = s.grid.active(&cells).map(|at| cells.key(at)) else {
         return false;
     };
-    let read_only = s.amounts.of(&active).read_only;
+    let amount = s.amounts.of(&active);
+    let (read_only, held) = (amount.read_only, amount.text.clone());
     let start = match (&s.fault, &ev.key) {
-        (Some(Fault::ReadOnlyEdits), Key::Enter) if read_only => StartReason::Programmatic,
-        (Some(Fault::TypingStartsWithTheText), Key::Text(_)) if !read_only => StartReason::EditKey,
+        (Some(Fault::ReadOnlyEdits), Key::Enter) if read_only => {
+            Start::new(StartReason::Programmatic)
+        }
+        (Some(Fault::EnterSelectsNothing), Key::Enter) if !read_only => Start {
+            reason: StartReason::EditKey,
+            text: Some(held),
+        },
+        (Some(Fault::TypingStartsWithTheText), Key::Text(_)) if !read_only => {
+            Start::new(StartReason::EditKey)
+        }
         _ => return false,
     };
-    editor().start(s, &active, Start::new(start), tx)
+    editor().start(s, &active, start, tx)
 }
 
 /// Moves the active cell after an edit ended, as the fault says.
@@ -399,6 +418,11 @@ fn the_check_fails_on_each_thing_a_grid_can_do_wrong_with_editing() {
             "focus",
         ),
         (
+            Fault::EnterSelectsNothing,
+            "edits: Enter opens the field with its text selected: press",
+            "the field's selection",
+        ),
+        (
             Fault::TypingStartsWithTheText,
             "edits: \"5\" opens the field with it: press",
             "the field's role, key, name and text",
@@ -407,6 +431,11 @@ fn the_check_fails_on_each_thing_a_grid_can_do_wrong_with_editing() {
             Fault::EscapeMovesOn,
             "edits: Enter: Escape puts the text back: press",
             "role, name",
+        ),
+        (
+            Fault::EndHidesTheRing,
+            "edits: Enter: Escape puts the text back: back on the grid",
+            "focus and its ring",
         ),
         (
             Fault::EnterStaysPut,
@@ -427,6 +456,11 @@ fn the_check_fails_on_each_thing_a_grid_can_do_wrong_with_editing() {
             Fault::RefusalCloses,
             "edits: a refused text: Enter keeps the field: press",
             "focus",
+        ),
+        (
+            Fault::RefusalSaysNothing,
+            "edits: a refused text: Enter keeps the field: press",
+            "what was said",
         ),
         (
             Fault::ReadOnlyEdits,
