@@ -16,28 +16,32 @@ use rune::{
     row, text, text_input,
 };
 use rune_ui_behaviors::{
-    Combobox, ComboboxState, DatePicker, DatePickerState, Field, Form, Layer, NumberInput,
-    NumberInputState, OtpInput, OtpInputState, RadioGroup, Select, Window, lens, window,
+    Combobox, ComboboxState, DateInput, DatePicker, DatePickerState, Field, Form, Layer,
+    NumberInput, NumberInputState, OtpInput, OtpInputState, PasswordInput, PasswordInputState,
+    RadioGroup, SegmentsInputState, Select, Window, lens, window,
 };
 use ui_behaviors::calendar::{Calendar, Config, Mode, RangeRules, Value as Dates};
 use ui_behaviors::combobox::{self, Value};
-use ui_behaviors::date::Month;
+use ui_behaviors::date::{Date, FieldOrder, Month};
 use ui_behaviors::form::Problem;
 use ui_behaviors::number::{Grid, Separators};
 use ui_behaviors::otp::{Charset, Otp};
+use ui_behaviors::segments::{Layout, Segments};
 use ui_behaviors::{LayoutDirection, Overlays};
 
 const WINDOW: Window<App> = window!(App => overlays);
 
 /// Each field in reading order: its control's key, its name, and the widget's own description.
-const FIELDS: [(&str, &str, &str); 8] = [
+const FIELDS: [(&str, &str, &str); 10] = [
     ("email", "Email", ""),
     ("quantity", "Quantity", ""),
     ("due/input", "Start date", "YYYY-MM-DD"),
     ("due/end-input", "End date", "YYYY-MM-DD"),
+    ("birthday", "Birthday", ""),
     ("fruit", "Fruit", ""),
     ("size", "Size", ""),
     ("speed", "Delivery", ""),
+    ("password", "Password", ""),
     ("code", "Code", ""),
 ];
 
@@ -47,10 +51,12 @@ struct App {
     email: TextEdit,
     quantity: NumberInputState,
     due: DatePickerState,
+    birthday: SegmentsInputState<Date>,
     fruits: Vec<Fruit>,
     fruit: ComboboxState<&'static str>,
     size: ui_behaviors::Select<&'static str>,
     speed: ui_behaviors::RadioGroup<&'static str>,
+    password: PasswordInputState,
     code: OtpInputState,
     /// What is wrong with each field now, as the app's rules would say.
     problems: Vec<(&'static str, Problem)>,
@@ -94,6 +100,12 @@ fn due() -> DatePicker<App> {
         .field(|_, field| field.size(120.0, 24.0))
 }
 
+fn birthday() -> DateInput<App> {
+    DateInput::new("birthday", lens!(App => birthday))
+        .label(field("birthday").name())
+        .segment(|_, _, field| field.size(40.0, 24.0))
+}
+
 fn fruit() -> Combobox<App, Vec<Fruit>> {
     Combobox::new("fruit", WINDOW, lens!(App => fruits, fruit))
         .transition(Transition::none())
@@ -109,6 +121,10 @@ fn size() -> Select<App, Vec<Fruit>> {
 fn speed() -> RadioGroup<App, Vec<Fruit>> {
     RadioGroup::new("speed", lens!(App => fruits, speed))
         .radio(|_, radio| text(radio.label.to_string()).size(80.0, 20.0))
+}
+
+fn password() -> PasswordInput<App> {
+    PasswordInput::new("password", lens!(App => password)).field(|_, field| field.size(120.0, 24.0))
 }
 
 fn code() -> OtpInput<App> {
@@ -157,6 +173,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let dates = due().view(s, cx, &mut layer);
     let start = field("due/input").control(s, dates.input);
     let end = field("due/end-input").control(s, dates.end_input.expect("a range"));
+    let birthday = birthday().view(s, cx, &layer);
+    let birthday = field("birthday").control(s, birthday);
     let fruit = fruit().view(s, cx, text("Fruit"), &mut layer, |parts| {
         row()
             .child(parts.label)
@@ -167,6 +185,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let dir = LayoutDirection::LeftToRight;
     let speed = speed().view(s, cx, row(), field("speed").name(), dir);
     let speed = field("speed").control(s, speed);
+    let password = password().view(s, cx, field("password").name()).field;
+    let password = field("password").control(s, password);
     let save = el()
         .key("save")
         .role("button")
@@ -193,9 +213,11 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(laid_out(s, "quantity", number))
         .child(laid_out(s, "due/input", start))
         .child(laid_out(s, "due/end-input", end))
+        .child(laid_out(s, "birthday", birthday))
         .child(laid_out(s, "fruit", fruit))
         .child(laid_out(s, "size", size))
         .children((!s.speed_away).then(|| laid_out(s, "speed", speed)))
+        .child(laid_out(s, "password", password))
         .child(laid_out(s, "code", code().view(s, cx, dir)))
         .child(confirmation)
         .child(save);
@@ -227,10 +249,12 @@ fn app() -> App {
         email: TextEdit::default(),
         quantity: NumberInputState::new(quantity),
         due: DatePickerState::new(due),
+        birthday: SegmentsInputState::new(Segments::new(Layout::date(FieldOrder::Mdy, "/"), None)),
         fruit: ComboboxState::new(fruit),
         size: ui_behaviors::Select::new(None),
         speed: ui_behaviors::RadioGroup::new(),
         fruits,
+        password: PasswordInputState::new(),
         code: OtpInputState::new(Otp::new(NonZeroU8::new(4).unwrap(), Charset::Digits, "")),
         problems: Vec::new(),
         accepted: 0,
@@ -340,6 +364,17 @@ fn a_date_picker_reads_a_field_on_each_input_after_the_format_to_type() {
 }
 
 #[test]
+fn a_date_input_reads_its_field_on_its_group_and_takes_focus_on_its_first_segment() {
+    reads_its_field("birthday", "birthday/month");
+
+    let mut rt = with(&[on_submit("birthday")]);
+    let mut reader = listening(&mut rt);
+    click(&mut rt, "save");
+    assert_eq!(description(&rt, "birthday/month"), "Empty");
+    assert_eq!(read_out(&mut rt, &mut reader), ["Fill this in"]);
+}
+
+#[test]
 fn a_combobox_reads_its_field() {
     reads_its_field("fruit", "fruit");
 }
@@ -352,6 +387,11 @@ fn a_select_reads_its_field() {
 #[test]
 fn a_radio_group_reads_its_field_and_takes_focus_on_its_first_radio() {
     reads_its_field("speed", "speed/row/Apple");
+}
+
+#[test]
+fn a_password_input_reads_its_field() {
+    reads_its_field("password", "password");
 }
 
 #[test]
@@ -561,8 +601,10 @@ fn a_press_on_a_label_focuses_its_control_without_the_ring_and_opens_nothing() {
         ("quantity", "quantity"),
         ("due/input", "due/input"),
         ("due/end-input", "due/end-input"),
+        ("birthday", "birthday/month"),
         ("size", "size"),
         ("speed", "speed/row/Apple"),
+        ("password", "password"),
         ("code", "code"),
     ] {
         click(&mut rt, &format!("{control}/field-label"));

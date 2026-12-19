@@ -33,9 +33,14 @@ On the web the side column makes a variant's report when the variant is first sh
 | --- | --- | --- |
 | Navigation | Tabs | Automatic, Manual, Right to left, Vertical |
 | Navigation | Toolbar | Formatting, Right to left, Vertical |
+| Navigation | Spatial focus | Board, Disabled skipped |
 | Navigation | Navigation menu | Site, Vertical |
+| Navigation | Pagination | Results |
 | Inputs | Slider | Volume, Price range, Right to left |
 | Inputs | Number input | Quantity, Amount, German amount |
+| Inputs | Date input | Month first, Day first with bounds, Right to left |
+| Inputs | Date and time input | With seconds |
+| Inputs | Time input | 12-hour, 24-hour, Korean, Disabled, Read-only |
 | Inputs | Inline edit | Crew |
 | Inputs | Combobox | Strict, Inline completion |
 | Inputs | Async combobox | Search, Without messages |
@@ -66,12 +71,14 @@ On the web the side column makes a variant's report when the variant is first sh
 | Overlays | Hover card | Profiles |
 | Overlays | Toast | Stack |
 | Layout | Splitter | Editor, Right to left, Stacked |
-| Layout | Carousel | One to a page, Three to a page, Vertical |
+| Layout | Carousel | One to a page, Three to a page, Vertical, Rotating |
 | Direct manipulation | Move | Stickers, Notes on a grid |
 | Direct manipulation | Resize | Frames, Windows |
 | Direct manipulation | Area | XY pad, Color |
 | Direct manipulation | Lasso | Shapes, Photos |
+| Direct manipulation | Connect | Schema |
 | Direct manipulation | Spans | Day, Week |
+| Direct manipulation | Viewport | Whiteboard |
 | Disclosure | Accordion | Single, Multiple, One always open |
 | Disclosure | Collapsible | Order details |
 

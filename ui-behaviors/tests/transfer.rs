@@ -443,6 +443,31 @@ fn tab_puts_the_item_back_and_lets_focus_move_on() {
 }
 
 #[test]
+fn focus_that_leaves_puts_a_keyboard_item_back_in_its_list_and_asks_for_no_focus() {
+    let mut desk = Desk::new(packing());
+    assert_eq!(desk.transfer.focus_left(&desk.board), Outcome::default());
+    desk.key("Boots", KeyName::Space);
+    desk.key("Boots", KeyName::Right);
+    let out = desk.transfer.focus_left(&desk.board);
+    assert_eq!(out.said, Some(said(Cancel, "Boots", "closet", (2, 3))));
+    assert_eq!((out.commit, out.focus), (None, None));
+    assert_eq!(desk.shown(), lists_of(&packing()));
+    let next = desk.key("Scarf", KeyName::Space);
+    assert_eq!(next.said, Some(said(Grab, "Scarf", "closet", (3, 3))));
+}
+
+#[test]
+fn focus_that_leaves_lets_a_pointer_keep_its_drag() {
+    let mut desk = Desk::new(packing());
+    let id = press(&mut desk, "Boots", 50.0, 60.0);
+    drag(&mut desk, id, 150.0, 60.0);
+    let dragged = desk.shown();
+    assert_ne!(dragged, lists_of(&packing()), "the drag moved it");
+    assert_eq!(desk.transfer.focus_left(&desk.board), Outcome::default());
+    assert_eq!(desk.shown(), dragged);
+}
+
+#[test]
 fn keys_are_left_to_the_list_until_an_item_is_picked_up_then_swallowed() {
     let mut desk = Desk::new(packing());
     assert_eq!(desk.key("Boots", KeyName::Right), Outcome::default());

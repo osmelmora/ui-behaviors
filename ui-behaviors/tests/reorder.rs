@@ -224,6 +224,32 @@ fn tab_puts_the_item_back_and_lets_focus_move_on() {
 }
 
 #[test]
+fn focus_that_leaves_puts_a_keyboard_item_back_and_asks_for_no_focus() {
+    let mut list = List::new(&["a", "b", "c"], Layout::Vertical);
+    assert_eq!(list.reorder.focus_left(&list.rows), Outcome::default());
+    list.press("a", KeyName::Space);
+    list.press("a", KeyName::End);
+    let out = list.reorder.focus_left(&list.rows);
+    assert_eq!(out.said, Some(said(Cancel, "a", 1, (1, 3))));
+    assert_eq!((out.commit, out.focus), (None, None));
+    assert_eq!(list.shown(), ["a", "b", "c"]);
+    let next = list.press("b", KeyName::Space);
+    assert_eq!(next.said, Some(said(Grab, "b", 1, (2, 3))));
+}
+
+#[test]
+fn focus_that_leaves_lets_a_pointer_keep_its_drag() {
+    let mut list = List::new(&["a", "b", "c"], Layout::Vertical);
+    let press = list.reorder.press(&list.rows, &"a", Point::new(10.0, 10.0));
+    let (id, at) = (press.id.unwrap(), Point::new(10.0, 70.0));
+    let rect = stacked(&["a", "b", "c"]);
+    (list.reorder).drag_to(&list.rows, id, at, Ltr, rect, alone);
+    assert_eq!(list.shown(), ["b", "a", "c"]);
+    assert_eq!(list.reorder.focus_left(&list.rows), Outcome::default());
+    assert_eq!(list.shown(), ["b", "a", "c"]);
+}
+
+#[test]
 fn arrows_are_left_to_the_list_until_an_item_is_picked_up() {
     let mut list = List::new(&["a", "b", "c", "d"], Layout::Vertical);
     assert_eq!(list.press("a", KeyName::Down), Outcome::default());

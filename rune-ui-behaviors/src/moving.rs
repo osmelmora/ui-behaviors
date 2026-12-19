@@ -82,8 +82,10 @@ type OnMove<S, K> = Rc<dyn Fn(&mut S, Vec<(K, Point)>, Reason, &mut Tx) -> bool>
 /// Where this differs from vercel:
 ///
 /// - Each item is its own Tab stop. Vercel's examples rove between items with plain arrows by
-///   spatial focus, which this crate doesn't have yet. An app can rove from an `on_key` around
-///   the board, which hears every key an item passes on.
+///   spatial focus. [`SpatialFocus`](crate::SpatialFocus) wires elements the app builds, and this
+///   adapter builds its own, so the two don't share a board. An app can rove from an `on_key`
+///   around the board, which hears every key an item passes on, with
+///   [`nearest_in_direction`](ui_behaviors::spatial::nearest_in_direction).
 /// - Each item is a `group` named by its label, as a browser exposes vercel's focusable element
 ///   with a name. Vercel's grouped example also makes the board a `listbox` of selectable
 ///   `option`s, which this adapter doesn't build.
@@ -167,9 +169,14 @@ where
         self
     }
 
-    /// How many window points one unit of position takes, like a canvas's zoom, read at each
-    /// pointer move. A drag divides the pointer's travel by it, so the item keeps up with the
-    /// pointer on a board the app draws scaled. Default: 1.
+    /// How many window points one unit of position takes, like a canvas's zoom. A drag divides
+    /// the pointer's travel by it, so the item keeps up with the pointer on a board the app draws
+    /// scaled. [`Move::view`] reads it, so it is the one the board is drawn at. Default: 1.
+    ///
+    /// On the plane of a [`Viewport`](crate::Viewport), pass its zoom:
+    /// `.scale(|s| s.view.zoom())`. A wheel that pans the canvas during a drag leaves the item
+    /// behind until the pointer's next move. A zoom leaves it under the pointer, where the board's
+    /// top left corner is the point the app scales about, as at the plane's corner.
     pub fn scale(mut self, scale: impl Fn(&S) -> f64 + 'static) -> Self {
         self.wiring.scale = Some(Rc::new(scale));
         self
@@ -254,7 +261,10 @@ where
             item = item.cursor(Cursor::Grab).touch_drags_at_once();
         }
         let (on_drag, dragged) = (self.wiring.clone(), view.key.clone());
-        item.on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| on_drag.drag(s, &dragged, d, tx))
+        let drawn_at = self.wiring.scale.as_ref().map_or(1.0, |scale| scale(s));
+        item.on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
+            on_drag.drag(s, &dragged, drawn_at, d, tx)
+        })
     }
 }
 
@@ -287,14 +297,16 @@ where
         (model.pressed() == Some(on)).then(|| model.drag_id())?
     }
 
-    fn drag(&self, s: &mut S, on: &B::Key, d: &Drag, tx: &mut Tx) {
+    /// `scale` is the one the board was drawn at, as the place [`read_over_content`] reads is: a
+    /// wheel may have zoomed since.
+    fn drag(&self, s: &mut S, on: &B::Key, scale: f64, d: &Drag, tx: &mut Tx) {
         tx.instant();
         match d.phase {
             Phase::Down => {
-                let (lens, on) = (self.lens, on.clone());
+                let (wiring, on) = (self.clone(), on.clone());
                 read_over_content(tx, self.keys, d, move |s: &mut S, at| {
-                    let (board, model) = (lens.split)(s);
-                    let _ = model.press(board, &on, at);
+                    let (board, model) = (wiring.lens.split)(s);
+                    let _ = model.press_scaled(board, &on, at, scale);
                 });
             }
             Phase::Move => {
@@ -306,7 +318,6 @@ where
                 }
                 let wiring = self.clone();
                 read_over_content(tx, self.keys, d, move |s: &mut S, at| {
-                    let scale = wiring.scale.as_ref().map_or(1.0, |scale| scale(s));
                     let (board, model) = (wiring.lens.read)(s);
                     let mut model = model.clone();
                     model.drag_to(board, id, at, scale, |k| wiring.group_of(s, k));

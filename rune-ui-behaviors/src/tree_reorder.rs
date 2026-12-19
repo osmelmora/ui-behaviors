@@ -20,6 +20,9 @@ use crate::reorder::places_from_elements;
 pub struct TreeReorderState<K> {
     model: Model<K>,
     capture: Option<Capture<K>>,
+    /// When focus left the item the keys held. The press that moved focus reaches its own handle
+    /// next, at the same time, and starts no drag, as in vercel: the list moves under it.
+    left_at: Option<f64>,
 }
 
 impl<K: Clone + Eq + Hash> TreeReorderState<K> {
@@ -28,6 +31,7 @@ impl<K: Clone + Eq + Hash> TreeReorderState<K> {
         TreeReorderState {
             model,
             capture: None,
+            left_at: None,
         }
     }
 
@@ -108,6 +112,11 @@ type OnMove<S, K> = Rc<dyn Fn(&mut S, &Commit<K>, &mut Tx) -> bool>;
 /// with one of them moves nothing, and Space, Enter, Escape and Tab with one do what they do
 /// without it, as in vercel.
 ///
+/// Focus that reaches anything outside the picked-up row, as a press on a field or another
+/// row's handle takes it, puts the row back and stays where it went. The press on that
+/// handle drags nothing, and an assistive Click on it picks up its own row. A pointer's drag
+/// goes on wherever focus goes.
+///
 /// A press on the handle drags the item once the pointer travels 3 points. It goes after every
 /// row whose middle the pointer passed, and one level in for every
 /// [`ui_behaviors::TreeReorder::indent`] points the pointer went right of the press, left right
@@ -135,7 +144,8 @@ type OnMove<S, K> = Rc<dyn Fn(&mut S, &Commit<K>, &mut Tx) -> bool>;
 ///
 /// The handle takes `on_key`, `on_drag`, `on_press`, `aria_disabled`, `focus_return` and the
 /// grab cursor. The row takes `level`, `position_in_set` and `expanded`. The kit's looks set none
-/// of those.
+/// of those. The row also adds to `on_focus_within_change`, after a handler the kit's look gave
+/// it.
 ///
 /// Where this differs from vercel:
 ///
@@ -155,6 +165,12 @@ type OnMove<S, K> = Rc<dyn Fn(&mut S, &Commit<K>, &mut Tx) -> bool>;
 ///   Here the app turns that on.
 /// - A key that moves the item scrolls it into view, and so does Escape. Vercel's code scrolls
 ///   for a drag only.
+/// - A press on blank space takes focus from the handle and leaves the row up, as in vercel.
+///   Vercel then puts it back once focus reaches any control. Rune tells an element where focus
+///   went only as focus leaves it or enters it, so here the row waits for focus to reach
+///   another row of the tree.
+/// - A row that focus left glides back with Rune's layout motion, where Escape and Tab put it
+///   back at once, as vercel does each time. Rune lets no focus handler ask for that.
 /// - A release away from the last move reaches the drag as a move to that point, then the
 ///   release, as in the [`Reorder`] adapter.
 ///
@@ -332,12 +348,16 @@ where
                 preview: false,
             };
             let handle = self.handle_element(s, &view, dir, &rects);
+            let wiring = self.wiring.clone();
             let mut item = (self.row)(s, &view, handle)
                 .key(keys.row(view.key))
                 .role("treeitem")
                 .label(view.label.to_string())
                 .level(line.level as u32)
-                .position_in_set(line.position, line.set_size);
+                .position_in_set(line.position, line.set_size)
+                .chain_on_focus_within_change(move |s: &mut S, _, tx: &mut Tx| {
+                    wiring.focus_moved(s, tx)
+                });
             if let Some(open) = line.expanded {
                 item = item.expanded(open);
             }
@@ -480,6 +500,11 @@ where
 
     fn assistive_click(&self, s: &mut S, on: &C::Key, tx: &mut Tx, dir: LayoutDirection) {
         tx.focus(handle_key(self.keys, on), true);
+        let (rows, state) = (self.lens.split)(s);
+        if state.model.moving(rows).is_some_and(|m| m.key != *on) {
+            let out = state.model.focus_left(rows);
+            self.carry(s, out, tx);
+        }
         let space = KeyPress {
             key: KeyName::Space,
             mods: Mods::NONE,
@@ -487,6 +512,22 @@ where
             now: tx.clock(),
         };
         self.key_press(s, on, &space, tx, dir);
+    }
+
+    /// Puts the item the keys hold back once focus is on an element outside it. Focus that went
+    /// nowhere leaves it up, and so does a step that moves the item to another place in the view,
+    /// whose handle has focus again by the time Rune says focus left.
+    fn focus_moved(&self, s: &mut S, tx: &mut Tx) {
+        let (rows, state) = (self.lens.split)(s);
+        let held = state.model.moving(rows).filter(|m| !m.pointer);
+        let left = held
+            .is_some_and(|m| tx.focused().is_some() && !tx.focus_within(&self.keys.row(&m.key)));
+        if !left {
+            return tx.live_only();
+        }
+        state.left_at = Some(tx.clock());
+        let out = state.model.focus_left(rows);
+        self.carry(s, out, tx);
     }
 
     fn key_press(
@@ -514,6 +555,7 @@ where
         let at = Point::from_f32(d.window_point());
         let (rows, state) = (self.lens.split)(s);
         match d.phase {
+            Phase::Down if state.left_at.take() == Some(tx.clock()) => {}
             Phase::Down => {
                 let pressed = state.model.press(rows, on, at);
                 state.capture = pressed.id.map(|id| Capture {

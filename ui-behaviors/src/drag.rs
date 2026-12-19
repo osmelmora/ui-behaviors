@@ -40,6 +40,14 @@ pub fn edge_velocity(at: f64, start: f64, end: f64, edge: f64, speed: f64) -> f6
     0.0
 }
 
+/// `scale`, or 1 for one that isn't finite and above 0.
+pub(crate) fn scale_or_1(scale: f64) -> f64 {
+    match scale.is_finite() && scale > 0.0 {
+        true => scale,
+        false => 1.0,
+    }
+}
+
 /// One pointer gesture, minted by [`DragSession::begin`]. No two gestures share a token. A token
 /// moves or ends nothing in a session that didn't mint it, unless that session is a clone made
 /// while the gesture was open. It also moves or ends nothing in a session where its gesture has
@@ -324,6 +332,17 @@ impl<D, R> DragSession<D, R> {
     /// values under it. Whether a gesture was open.
     pub fn abort(&mut self) -> bool {
         self.close().is_some()
+    }
+
+    /// Puts the press of gesture `id` at `by` times its place, for content whose points are
+    /// counted from the content's origin and that is now drawn `by` times as large. The slop then
+    /// counts points as they are now.
+    pub(crate) fn scale_origin(&mut self, id: DragId, by: f64) {
+        if let State::Pending(entry) | State::Active(entry) = &mut self.state
+            && entry.id == id
+        {
+            entry.origin = Point::new(entry.origin.x * by, entry.origin.y * by);
+        }
     }
 
     fn entry(&self) -> Option<&Entry<D, R>> {
