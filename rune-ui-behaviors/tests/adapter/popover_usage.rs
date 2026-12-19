@@ -57,6 +57,8 @@ struct App {
     aims: usize,
     /// The popover's own name.
     dialog_label: Option<&'static str>,
+    /// The app's key preview on the surface takes Tab and resends, as a press on Resend does.
+    tab_resends: bool,
 }
 
 impl Default for App {
@@ -79,6 +81,7 @@ impl Default for App {
             aim_fills: false,
             aims: 0,
             dialog_label: None,
+            tab_resends: false,
         }
     }
 }
@@ -87,7 +90,15 @@ fn filters(modal: bool) -> Popover<App> {
     Popover::new("filters", WINDOW)
         .modal(modal)
         .transition(Transition::none())
-        .surface(|_| col().size(200.0, 200.0))
+        .surface(|_| {
+            col()
+                .size(200.0, 200.0)
+                .on_key_preview(|s: &mut App, ev: &KeyEvent, _: &mut Tx| {
+                    let takes = ev.key == Key::Tab && s.tab_resends;
+                    s.resent |= takes;
+                    takes
+                })
+        })
 }
 
 /// The app's choices for the popover: where focus opens and its own name.
@@ -632,6 +643,18 @@ fn a_popover_whose_one_control_leaves_or_is_disabled_stays_open_with_focus_on_it
         assert!(open(&rt), "{left:?}");
         assert_eq!(focused(&rt), "filters-popup(ring)", "{left:?}");
     }
+}
+
+#[test]
+fn a_tab_the_apps_surface_preview_takes_to_remove_the_one_control_keeps_it_open() {
+    let mut rt = opened(Content::Resend(Resent::Replaced));
+    assert_eq!(focused(&rt), "filters/resend(ring)");
+    rt.state.tab_resends = true;
+    plain(&mut rt, Key::Tab);
+    settle(&mut rt);
+    assert!(rt.state.resent);
+    assert!(open(&rt), "the Tab never moved focus");
+    assert_eq!(focused(&rt), "filters-popup(ring)");
 }
 
 #[test]
