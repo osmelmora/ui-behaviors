@@ -215,7 +215,8 @@ fn pattern(selection: ExpectedGridSelection, rtl: bool) -> Pattern {
         rtl,
         page_rows: PAGE,
         app_keys_key: "app-keys".into(),
-        clipboard: None,
+        copies: None,
+        writes: None,
     }))
 }
 

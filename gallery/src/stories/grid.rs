@@ -6,8 +6,7 @@ use rune::{
     Cx, Direction, DragAutoScroll, El, KeyEvent, LiveRegion, ScrollSpec, Tx, col, row, text,
 };
 use rune_ui_behaviors::testing::{
-    ExpectedCell, ExpectedClipboard, ExpectedGridSelection, ExpectedRefusal, ExpectedWrites,
-    GridPattern, Pattern,
+    ExpectedCell, ExpectedGridSelection, ExpectedRefusal, ExpectedWrites, GridPattern, Pattern,
 };
 use rune_ui_behaviors::{CellView, CellWrite, Grid, lens};
 use ui_behaviors::{Collection, Grid as Pure, LayoutDirection, Rectangular};
@@ -284,18 +283,19 @@ fn expected_cell(spot: &Spot) -> ExpectedCell {
     }
 }
 
-fn expected_clipboard(s: &GridStory) -> ExpectedClipboard {
+fn expected_copies(s: &GridStory) -> Vec<Vec<String>> {
     let text = |spot: &Spot| spot.text.clone().unwrap_or_default();
     let lines = s.cells.spots.chunks(s.cells.columns.get());
-    ExpectedClipboard {
-        texts: lines.map(|line| line.iter().map(text).collect()).collect(),
-        writes: Some(ExpectedWrites {
-            name: |row, column, text| amount_spoken(&sheet_place(row, column), text),
-            pasted: [["11", "12"], ["21", "22"]].map(|line| line.map(str::to_owned)),
-            refused: Some(ExpectedRefusal {
-                text: "soon".into(),
-                said: REFUSAL.into(),
-            }),
+    lines.map(|line| line.iter().map(text).collect()).collect()
+}
+
+fn expected_writes() -> ExpectedWrites {
+    ExpectedWrites {
+        name: |row, column, text| amount_spoken(&sheet_place(row, column), text),
+        pasted: [["11", "12"], ["21", "22"]].map(|line| line.map(str::to_owned)),
+        refused: Some(ExpectedRefusal {
+            text: "soon".into(),
+            said: REFUSAL.into(),
         }),
     }
 }
@@ -318,7 +318,8 @@ fn pattern(s: &GridStory) -> Pattern {
         rtl: s.dir == LayoutDirection::RightToLeft,
         page_rows: PAGE_ROWS,
         app_keys_key: "app-keys".into(),
-        clipboard: s.is_budget().then(|| expected_clipboard(s)),
+        copies: s.is_budget().then(|| expected_copies(s)),
+        writes: s.is_budget().then(expected_writes),
     }))
 }
 

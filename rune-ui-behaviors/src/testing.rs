@@ -59,10 +59,7 @@ pub use date_picker::DatePickerPattern;
 pub use drawer::{DrawerEdge, DrawerPattern};
 pub use edge_scroll::EdgeScrollPattern;
 pub use field::{ExpectedField, ExpectedLaterMistake, ExpectedMistake, FieldPattern};
-pub use grid::{
-    ExpectedCell, ExpectedClipboard, ExpectedGridSelection, ExpectedRefusal, ExpectedWrites,
-    GridPattern,
-};
+pub use grid::{ExpectedCell, ExpectedGridSelection, ExpectedRefusal, ExpectedWrites, GridPattern};
 pub use hover_card::HoverCardPattern;
 pub use inline_edit::{ExpectedInlineValue, InlineEditPattern};
 pub use lasso::{ExpectedLassoItem, LassoPattern};
@@ -402,11 +399,11 @@ pub enum Pattern {
     /// Control+A on macOS) and a press selecting a rectangle while focus stays, a drag selecting
     /// to the cell it reaches and nothing back on the one it pressed, a slide within a cell that
     /// presses it, Escape, the size each key's change says, and the keys it passes on, with every
-    /// cell read after every press, drag and release. In a grid that has them, also ⌘C and ⌘X
-    /// putting the cells on the clipboard as tab-separated text, ⌘V writing a block from the top
-    /// left selected cell on, as far as the grid goes, and selecting it, Delete and Backspace
-    /// clearing cells, disabled and read-only cells staying as they are, and a paste the app
-    /// refuses changing nothing.
+    /// cell read after every press, drag and release. In a grid that has them, also ⌘C putting
+    /// the cells on the clipboard as tab-separated text, ⌘V writing a block from the top left
+    /// selected cell on, as far as the grid goes, and selecting it, Delete and Backspace clearing
+    /// cells, ⌘X copying and clearing them, disabled and read-only cells staying as they are,
+    /// and a paste the app refuses changing nothing.
     Grid(Box<GridPattern>),
     /// A toaster's region and its toasts, after every frame: the region a `region` landmark
     /// named and advertising F6 while it holds toasts, and nothing while empty, at most the

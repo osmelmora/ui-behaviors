@@ -7,8 +7,8 @@ use std::num::NonZeroUsize;
 use common::drive::FRAME;
 use rune::{Cx, El, Env, Key, KeyEvent, LiveRegion, Runtime, ScrollSpec, Tx, col, el, text};
 use rune_ui_behaviors::testing::{
-    ExpectedCell, ExpectedClipboard, ExpectedGridSelection, ExpectedRefusal, ExpectedWrites,
-    GridPattern, Pattern, PatternError, PatternReport, check_pattern,
+    ExpectedCell, ExpectedGridSelection, ExpectedRefusal, ExpectedWrites, GridPattern, Pattern,
+    PatternError, PatternReport, check_pattern,
 };
 use rune_ui_behaviors::{CellWrite, Grid, WriteReason, lens};
 use ui_behaviors::grid::Landing;
@@ -103,6 +103,7 @@ struct App {
     amounts: Amounts,
     grid: Pure<String>,
     dir: LayoutDirection,
+    copies: bool,
     writes: bool,
     app_keys: usize,
     /// The count the view last showed. A key the app's handler counts and lets through commits
@@ -235,11 +236,13 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     s.shown_keys.set(s.app_keys);
     let mut grid = Grid::new("amounts", lens!(App => amounts, grid), four)
         .page_rows(NonZeroUsize::new(PAGE).unwrap())
-        .cell(|_, cell| text(cell.label.to_string()).size(60.0, CELL_H))
-        .copy_text(|s: &App, key| {
+        .cell(|_, cell| text(cell.label.to_string()).size(60.0, CELL_H));
+    if s.copies {
+        grid = grid.copy_text(|s: &App, key| {
             let amount = s.amounts.0.iter().find(|amount| amount.key == *key);
             amount.expect("a cell of the sheet").text.clone()
         });
+    }
     if s.writes {
         grid = grid.on_write(write);
     }
@@ -273,6 +276,7 @@ fn runtime(change: impl FnOnce(&mut App)) -> Runtime<App> {
         amounts: amounts(),
         grid: Pure::multiple(),
         dir: LayoutDirection::LeftToRight,
+        copies: true,
         writes: true,
         app_keys: 0,
         shown_keys: Cell::new(0),
@@ -310,15 +314,13 @@ fn pattern() -> GridPattern {
         rtl: false,
         page_rows: PAGE,
         app_keys_key: "app-keys".into(),
-        clipboard: Some(ExpectedClipboard {
-            texts: texts.chunks(COLUMNS).map(<[_]>::to_vec).collect(),
-            writes: Some(ExpectedWrites {
-                name,
-                pasted: [["11", "12"], ["21", "22"]].map(|row| row.map(str::to_owned)),
-                refused: Some(ExpectedRefusal {
-                    text: "soon".into(),
-                    said: REFUSAL.into(),
-                }),
+        copies: Some(texts.chunks(COLUMNS).map(<[_]>::to_vec).collect()),
+        writes: Some(ExpectedWrites {
+            name,
+            pasted: [["11", "12"], ["21", "22"]].map(|row| row.map(str::to_owned)),
+            refused: Some(ExpectedRefusal {
+                text: "soon".into(),
+                said: REFUSAL.into(),
             }),
         }),
     }
@@ -362,9 +364,28 @@ fn a_grid_that_only_copies_follows_the_pattern() {
     passes(
         |s| s.writes = false,
         |fixture| {
-            fixture.clipboard.as_mut().unwrap().writes = None;
+            fixture.writes = None;
             // A grid that takes no new text reads as read-only nowhere.
             (fixture.rows.iter_mut().flatten()).for_each(|cell| cell.read_only = false);
+        },
+    );
+}
+
+#[test]
+fn a_grid_that_takes_new_texts_without_copying_follows_the_pattern() {
+    passes(|s| s.copies = false, |fixture| fixture.copies = None);
+}
+
+#[test]
+fn a_grid_without_selection_that_takes_new_texts_without_copying_follows_the_pattern() {
+    passes(
+        |s| {
+            s.copies = false;
+            s.grid = Pure::none();
+        },
+        |fixture| {
+            fixture.copies = None;
+            fixture.selection = ExpectedGridSelection::None;
         },
     );
 }
@@ -471,15 +492,23 @@ fn the_check_fails_on_each_thing_a_grid_can_do_wrong_with_the_clipboard() {
 
 #[test]
 fn the_check_fails_when_a_grid_takes_keys_the_fixture_says_it_passes() {
-    let mut copies = pattern();
-    copies.clipboard.as_mut().unwrap().writes = None;
+    let copies = GridPattern {
+        writes: None,
+        ..pattern()
+    };
+    let writes = GridPattern {
+        copies: None,
+        ..pattern()
+    };
     let none = GridPattern {
-        clipboard: None,
+        copies: None,
+        writes: None,
         ..pattern()
     };
     for (fixture, step) in [
         (none, "passes: ⌘C reaches the app: press"),
         (copies, "passes: ⌘X reaches the app: press"),
+        (writes, "passes: ⌘C reaches the app: press"),
     ] {
         fails(&mut runtime(|_| {}), fixture, step, "", step);
     }

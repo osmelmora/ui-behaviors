@@ -49,19 +49,11 @@ pub struct GridPattern {
     /// Named by how many keys reached the app's key handler around the grid: the keys the grid
     /// passed on.
     pub app_keys_key: String,
-    /// What the cells copy, and what paste, cut and Delete do. `None` for a grid that passes ⌘C,
-    /// ⌘X, ⌘V, Delete and Backspace on.
-    pub clipboard: Option<ExpectedClipboard>,
-}
-
-/// A grid whose cells copy.
-#[derive(Clone, Debug)]
-pub struct ExpectedClipboard {
     /// What each cell copies at first, laid out as [`GridPattern::rows`]. The check doesn't read
-    /// a disabled cell's, which copies as an empty one.
-    pub texts: Vec<Vec<String>>,
-    /// What paste, cut, Delete and Backspace write. `None` for a grid that only copies, and passes
-    /// those keys on.
+    /// a disabled cell's, which copies as an empty one. `None` for a grid that passes ⌘C on.
+    pub copies: Option<Vec<Vec<String>>>,
+    /// What paste, Delete and Backspace write. `None` for a grid that passes those keys on. ⌘X
+    /// cuts in a grid with both this and [`GridPattern::copies`], and passes on in any other.
     pub writes: Option<ExpectedWrites>,
 }
 
@@ -189,11 +181,11 @@ pub(super) fn check<S: 'static>(rt: &mut Runtime<S>, p: &GridPattern) -> Step<Pa
         }
         ExpectedGridSelection::None => c.no_selection()?,
     }
-    if let Some(clipboard) = &p.clipboard {
+    if p.copies.is_some() {
         c.copies()?;
-        if let Some(writes) = &clipboard.writes {
-            c.writes(writes)?;
-        }
+    }
+    if let Some(writes) = &p.writes {
+        c.writes(writes)?;
     }
     c.passes()?;
     c.run.report.result()
@@ -430,7 +422,9 @@ impl Model {
         if editable {
             let (r, c) = at;
             self.cells[r][c].name = (writes.name)(r, c, text);
-            self.texts[r][c] = text.to_owned();
+            if let Some(texts) = self.texts.get_mut(r) {
+                texts[c] = text.to_owned();
+            }
         }
         editable
     }
@@ -490,15 +484,12 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
             );
         }
         assert!(p.page_rows >= 1, "the fixture's page is at least one row");
-        if let Some(clipboard) = &p.clipboard {
-            check_texts(clipboard, &p.rows);
-        }
+        check_texts(p);
         let board = memory();
         rt.use_clipboard(&board);
-        let texts = p.clipboard.as_ref().map(|clipboard| &clipboard.texts);
         let mut model = Model {
             cells: p.rows.clone(),
-            texts: texts.cloned().unwrap_or_default(),
+            texts: p.copies.clone().unwrap_or_default(),
             rtl: p.rtl,
             active: (0, 0),
             range: None,
@@ -1537,7 +1528,10 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
                 writes,
             )?;
         }
-        self.cut(&format!("{step}: ⌘X"), writes)?;
+        let copies = self.p.copies.is_some();
+        if copies {
+            self.cut(&format!("{step}: ⌘X"), writes)?;
+        }
 
         let editable = (self.model.all().into_iter())
             .find(|&at| self.model.editable(at))
@@ -1559,7 +1553,9 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
             true => self.select_every_cell(step)?,
             false => self.press(step, edge)?,
         }
-        self.copy(&format!("{step}: ⌘C copies the new texts"))?;
+        if copies {
+            self.copy(&format!("{step}: ⌘C copies the new texts"))?;
+        }
         self.clear(&format!("{step}: Delete"), Key::Delete, writes)
     }
 
@@ -1570,7 +1566,7 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
             .find(|&(r, c)| c + 1 < m.columns() && m.editable((r, c)) && m.editable((r, c + 1)))
             .expect("the fixture has two cells side by side that can change");
         let new = (writes.pasted.iter().flatten())
-            .find(|&text| *text != m.texts[r][c])
+            .find(|&text| (writes.name)(r, c, text) != m.name((r, c)))
             .expect("the four pasted texts differ");
         let block = [vec![new.clone(), refusal.text.clone()]];
         self.press(step, (r, c))?;
@@ -1595,13 +1591,15 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
             ("⌘+Page Down", Key::PageDown, PRIMARY),
             ("Alt+Down", Key::Down, ALT),
         ];
-        let clipboard = self.p.clipboard.as_ref();
-        if clipboard.is_none() {
+        let (copies, writes) = (self.p.copies.is_some(), self.p.writes.is_some());
+        if !copies {
             keys.push(("⌘C", Key::Command('c'), PRIMARY));
         }
-        if clipboard.is_none_or(|clipboard| clipboard.writes.is_none()) {
+        if !(copies && writes) {
+            keys.push(("⌘X", Key::Command('x'), PRIMARY));
+        }
+        if !writes {
             keys.extend([
-                ("⌘X", Key::Command('x'), PRIMARY),
                 ("⌘V", Key::Command('v'), PRIMARY),
                 ("Delete", Key::Delete, PLAIN),
                 ("Backspace", Key::Backspace, PLAIN),
@@ -1627,13 +1625,16 @@ fn press_at<S: 'static>(rt: &mut Runtime<S>, (x, y): (f32, f32)) {
     rt.frame(FRAME);
 }
 
-fn check_texts(clipboard: &ExpectedClipboard, rows: &[Vec<ExpectedCell>]) {
-    let texts = &clipboard.texts;
-    assert!(
-        texts.len() == rows.len() && texts.iter().zip(rows).all(|(t, row)| t.len() == row.len()),
-        "the fixture has a text for each cell"
-    );
-    let Some(writes) = &clipboard.writes else {
+fn check_texts(p: &GridPattern) {
+    let rows = &p.rows;
+    if let Some(texts) = &p.copies {
+        assert!(
+            texts.len() == rows.len()
+                && texts.iter().zip(rows).all(|(t, row)| t.len() == row.len()),
+            "the fixture has a text for each cell"
+        );
+    }
+    let Some(writes) = &p.writes else {
         return;
     };
     let mut pasted = HashSet::new();
@@ -1641,6 +1642,9 @@ fn check_texts(clipboard: &ExpectedClipboard, rows: &[Vec<ExpectedCell>]) {
         (writes.pasted.iter().flatten()).all(|text| !text.is_empty() && pasted.insert(text)),
         "the four pasted texts differ, and none is empty"
     );
+    let Some(texts) = &p.copies else {
+        return;
+    };
     for (r, row) in rows.iter().enumerate() {
         for (c, cell) in row.iter().enumerate() {
             if cell.enabled && !cell.read_only {
