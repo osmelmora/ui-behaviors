@@ -431,7 +431,7 @@ fn the_check_fails_on_each_thing_a_grid_can_do_wrong_with_editing() {
         (
             Fault::ReadOnlyEdits,
             "edits: a read-only cell: Enter reaches the app: press",
-            "focus",
+            "keys that reached the app",
         ),
     ] {
         let case = format!("{fault:?}");

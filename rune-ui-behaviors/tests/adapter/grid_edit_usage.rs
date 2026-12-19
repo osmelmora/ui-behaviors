@@ -69,6 +69,8 @@ struct App {
     edits: bool,
     /// The grid takes pastes.
     pastes: bool,
+    /// Cells the app made read-only.
+    locked: Vec<&'static str>,
     log: Vec<String>,
     passed: Vec<Key>,
 }
@@ -120,7 +122,7 @@ fn editor() -> InlineEdit<App, &'static str> {
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     let mut grid = Grid::new("sheet", lens!(App => sheet, grid), three)
         .cell(|_, cell| text(cell.label.to_string()).size(60.0, 20.0))
-        .editable(|_, key| !key.starts_with('A'));
+        .editable(|s: &App, key| !key.starts_with('A') && !s.locked.contains(key));
     if s.edits {
         grid = grid.editing(editor());
     }
@@ -158,6 +160,7 @@ fn app(change: impl FnOnce(&mut App)) -> Runtime<App> {
         dir: LayoutDirection::LeftToRight,
         edits: true,
         pastes: false,
+        locked: Vec::new(),
         log: Vec::new(),
         passed: Vec::new(),
     };
@@ -558,4 +561,54 @@ fn a_refused_edit_whose_cell_the_app_removes_ends_at_the_grids_next_key() {
     );
     plain(&mut rt, Key::Function(2));
     assert_eq!(field(&rt).2, "C3");
+}
+
+#[test]
+fn a_cell_made_read_only_while_edited_saves_nothing_and_its_edit_ends_at_the_next_key() {
+    let mut rt = app(|_| {});
+    on(&mut rt, "B1");
+    plain(&mut rt, Key::Enter);
+    typed(&mut rt, "900");
+    take(&mut rt);
+    rt.update(|s, _| s.locked.push("B1"));
+    settle(&mut rt);
+    assert!(!open(&rt));
+    assert!(states(&node(&rt, "sheet/cell/B1")).contains(&"read-only"));
+    assert_eq!(focused(&rt).trim_end_matches("(ring)"), "sheet");
+
+    plain(&mut rt, Key::Enter);
+    assert_eq!(text_of(&rt.state, "B1"), "Jan");
+    assert_eq!(
+        take(&mut rt),
+        ["end B1 Cancelled at B1"],
+        "the app's commit never ran"
+    );
+    assert!(!open(&rt));
+    plain(&mut rt, Key::Right);
+    assert_eq!(active(&rt.state), "C1");
+}
+
+#[test]
+fn an_edit_the_app_starts_on_a_cell_the_grid_keeps_read_only_shows_no_field_and_writes_nothing() {
+    let mut rt = app(|_| {});
+    on(&mut rt, "A3");
+    rt.update(|s, tx| {
+        let start = Start::new(StartReason::Programmatic);
+        assert!(editor().start(s, &"A3", start, tx));
+    });
+    settle(&mut rt);
+    assert!(!open(&rt));
+    rt.update(|_, tx| tx.focus("sheet", true));
+    settle(&mut rt);
+
+    typed(&mut rt, "9");
+    assert_eq!(
+        rt.state.passed,
+        [Key::Text("9".into())],
+        "A3 can't be edited"
+    );
+    assert_eq!(take(&mut rt), ["end A3 Cancelled at A3"]);
+    assert_eq!(text_of(&rt.state, "A3"), "Food");
+    plain(&mut rt, Key::Right);
+    assert_eq!(active(&rt.state), "B3");
 }

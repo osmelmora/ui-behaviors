@@ -510,6 +510,20 @@ impl<S: 'static, K: Clone + PartialEq + Display + 'static> InlineEdit<S, K> {
         }
     }
 
+    /// Whether the editor's own rule lets the value of `key` be edited.
+    pub(crate) fn can_edit(&self, s: &S, key: &K) -> bool {
+        (self.editable)(s, key)
+    }
+
+    /// The same editor, refusing a save without asking the app's commit where `allows` says no.
+    pub(crate) fn refusing_unless(mut self, allows: impl Fn(&S, &K) -> bool + 'static) -> Self {
+        let commit = self.commit.clone();
+        self.commit = Rc::new(move |s, key, text, reason, tx| {
+            allows(s, key) && commit(s, key, text, reason, tx)
+        });
+        self
+    }
+
     /// A count that grows whenever an edit starts or saves.
     pub(crate) fn changes(&self, s: &S) -> u64 {
         (self.lens.read)(s).1.changes

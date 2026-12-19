@@ -205,9 +205,13 @@ type CellRender<S, K> = Rc<dyn for<'a> Fn(&S, &CellView<'a, K>) -> El>;
 /// The app's commit may refuse the text. The field then stays open, with focus after Enter or Tab
 /// and without it after a press elsewhere, and the grid passes every key on until editing ends.
 /// Tab goes back to the field then, as a press on it does. Say why in the commit, with
-/// `tx.announce`. An edit whose cell the app removes or disables meanwhile ends at the grid's
-/// next key, with [`EndReason::Cancelled`]: its text is dropped, and the key then does what it
-/// does on the grid.
+/// `tx.announce`.
+///
+/// The grid holds an edit to its rules for as long as it lasts. A cell the app removes, disables
+/// or makes read-only while it is edited loses its field, and the grid refuses its save without
+/// asking the app's commit: nothing is written. An edit the app starts on such a cell from its
+/// own code shows no field either. Such an edit ends at the grid's next key, with
+/// [`EndReason::Cancelled`]: its text is dropped, and the key then does what it does on the grid.
 ///
 /// The cell being edited keeps its role, key, name and indexes, and takes no press, drag or
 /// double click. The field reads as a node of its own inside the cell, named by the editor's
@@ -414,7 +418,8 @@ where
     /// view's root. O(cells).
     pub fn view(&self, s: &S, cx: &Cx<S>, host: El, name: &str, dir: LayoutDirection) -> El {
         let wiring = self.wiring;
-        let texts = self.texts.clone();
+        let texts = self.texts.hosted(wiring);
+        let on_key = texts.clone();
         let (cells, state) = (wiring.lens.read)(s);
         let host = host
             .key(wiring.keys.owner())
@@ -424,12 +429,12 @@ where
             .dir(rune_dir(dir))
             .focusable(true)
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                texts.drop_lost_edit(wiring, s, tx);
+                on_key.drop_lost_edit(wiring, s, tx);
                 // A focused field's keys never reach here. A field left open without focus keeps
                 // every key from the grid until editing ends.
-                !texts.editing(s)
-                    && (texts.key(wiring, s, ev, tx)
-                        || texts.start(wiring, s, ev, tx)
+                !on_key.editing(s)
+                    && (on_key.key(wiring, s, ev, tx)
+                        || on_key.start(wiring, s, ev, tx)
                         || wiring.key(s, ev, tx, dir))
             });
         let Some(grid) = wiring.shape(cells) else {
@@ -441,7 +446,7 @@ where
         let rows = (0..grid.rows()).map(|r| {
             let first = r * columns;
             let members = (first..cells.len().min(first + columns))
-                .map(|i| self.cell_element(s, cx, &grid, &selection, i, active));
+                .map(|i| self.cell_element(s, cx, &texts, &grid, &selection, i, active));
             let line = row()
                 .key(wiring.keys.row(&grid.key(first)))
                 .role("row")
@@ -469,6 +474,7 @@ where
         &self,
         s: &S,
         cx: &Cx<S>,
+        texts: &Texts<S, C::Key>,
         grid: &Rectangular<'_, C>,
         selection: &Selection<C::Key>,
         index: usize,
@@ -485,7 +491,10 @@ where
             selected: selection.is_selected(grid, index),
             disabled: grid.disabled(index),
         };
-        let field = (self.texts.edit.as_ref()).and_then(|edit| edit.input(s, cx, &key));
+        let edits = texts.edits(self.wiring, s, &key);
+        let field = (texts.edit.as_ref())
+            .filter(|_| edits)
+            .and_then(|edit| edit.input(s, cx, &key));
         let edited = field.is_some();
         let look = field.unwrap_or_else(|| (self.render)(s, &view).a11y_hidden().inert());
         let element = self.wiring.cell(&key);
@@ -505,7 +514,7 @@ where
         if view.disabled {
             return cell.disabled(true);
         }
-        let read_only = self.texts.read_only(s, &key);
+        let read_only = texts.read_only(s, &key);
         if read_only {
             cell = cell.read_only(true);
         }
@@ -515,7 +524,7 @@ where
         let wiring = self.wiring;
         let pressed = key.clone();
         let mut cell = cell.on_press(move |s: &mut S, tx: &mut Tx| wiring.press(s, &pressed, tx));
-        if let Some(edit) = self.texts.edit.clone().filter(|_| !read_only) {
+        if let Some(edit) = texts.edit.clone().filter(|_| edits) {
             let pressed = key.clone();
             cell = cell.on_double_press(move |s: &mut S, tx: &mut Tx| {
                 edit.start(s, &pressed, Start::new(StartReason::DoubleClick), tx);
@@ -538,8 +547,33 @@ where
         (self.write.is_some() || self.edit.is_some()) && !(self.editable)(s, key)
     }
 
-    /// Cancels an edit whose cell no longer takes part, removed or disabled since, which shows no
-    /// field and would keep every key from the grid.
+    /// The same, with an editor that saves only into a cell [`Texts::edits`] keeps.
+    fn hosted<C>(&self, wiring: Wiring<S, C>) -> Self
+    where
+        C: Collection<Key = K> + ?Sized + 'static,
+    {
+        let rules = self.clone();
+        let mut texts = self.clone();
+        texts.edit = (self.edit.clone())
+            .map(|edit| edit.refusing_unless(move |s, key| rules.edits(wiring, s, key)));
+        texts
+    }
+
+    /// Whether an edit may change the cell holding `key`: there is an editor, and the cell takes
+    /// part, [`Grid::editable`] keeps it and so does the editor's own rule.
+    fn edits<C>(&self, wiring: Wiring<S, C>, s: &S, key: &K) -> bool
+    where
+        C: Collection<Key = K> + ?Sized + 'static,
+    {
+        let Some(edit) = &self.edit else {
+            return false;
+        };
+        wiring.takes_part(s, key) && (self.editable)(s, key) && edit.can_edit(s, key)
+    }
+
+    /// Cancels an edit of a cell [`Texts::edits`] no longer keeps, removed, disabled or made
+    /// read-only since, or one the app started there. It shows no field, and it would keep every
+    /// key from the grid.
     fn drop_lost_edit<C>(&self, wiring: Wiring<S, C>, s: &mut S, tx: &mut Tx)
     where
         C: Collection<Key = K> + ?Sized + 'static,
@@ -547,7 +581,7 @@ where
         let Some(edit) = &self.edit else {
             return;
         };
-        let lost = (edit.editing(s)).is_some_and(|key| !wiring.takes_part(s, key));
+        let lost = (edit.editing(s)).is_some_and(|key| !self.edits(wiring, s, key));
         if lost {
             edit.end(s, EndReason::Cancelled, tx);
         }
@@ -572,7 +606,7 @@ where
             return false;
         };
         let active = wiring.active(s);
-        active.is_some_and(|key| (self.editable)(s, &key) && edit.on_shown_key(s, &key, ev, tx))
+        active.is_some_and(|key| self.edits(wiring, s, &key) && edit.on_shown_key(s, &key, ev, tx))
     }
 
     fn key<C>(&self, wiring: Wiring<S, C>, s: &mut S, ev: &KeyEvent, tx: &mut Tx) -> bool
