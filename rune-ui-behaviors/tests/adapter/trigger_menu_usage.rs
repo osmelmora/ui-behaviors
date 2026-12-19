@@ -3,7 +3,7 @@ use crate::common;
 use common::drive::{FRAME, center, click, drawn, find, focus, focused, key, node, plain, rect};
 use common::drive::{listening, mounted, read_out, states, typed};
 use common::trigger_menu::{App, NAME, app, item, menu, runtime, token_field};
-use rune::{Ime, Key, Mods, Pick, Runtime, TextEdit};
+use rune::{Ime, InputBudget, Key, Mods, Pick, Runtime, TextEdit};
 use rune_ui_behaviors::{TokenChange, TriggerMenuState};
 use std::ops::Range;
 use ui_behaviors::combobox::Filter;
@@ -1337,4 +1337,64 @@ fn a_token_ends_a_query_whose_chars_take_its_filler() {
     plain(&mut rt, Key::Enter);
     assert_eq!(text(&rt), "@aé");
     assert_eq!(pills(&mut rt), [token(2..4, "saved")]);
+}
+
+#[test]
+fn a_final_argument_that_fills_a_length_limit_is_accepted_without_its_space() {
+    let ask = Item {
+        arguments: vec![Argument {
+            required: true,
+            ..Argument::new("query")
+        }],
+        ..item("ask", "ask")
+    };
+    let trigger = Trigger::new("/", Items::Data(vec![ask.into()]));
+    let draft = TextEdit::new("").with_input_budget(InputBudget::chars(8));
+    let mut rt = with_trigger(draft, trigger, false);
+    typed(&mut rt, "/a");
+    plain(&mut rt, Key::Enter);
+    typed(&mut rt, "abc");
+    assert_eq!(text(&rt), "/ask abc");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(text(&rt), "/ask abc");
+    assert!(!open(&rt));
+    let heard = r#"select ask [("query", "abc")]"#;
+    assert!(
+        rt.state.log.iter().any(|l| l == heard),
+        "{:?}",
+        rt.state.log
+    );
+}
+
+#[test]
+fn an_insert_a_length_limit_cuts_leaves_the_caret_after_what_went_in() {
+    let trigger = Trigger::new("@", Items::Data(friends()));
+    let draft = TextEdit::new("tail").with_input_budget(InputBudget::chars(5));
+    let mut rt = with_trigger(draft, trigger, false);
+    rt.update(|s, tx| {
+        s.composer.editor_mut().set_caret(0);
+        menu().insert(s, "XYZ", tx);
+    });
+    rt.frame(FRAME);
+    assert_eq!(text(&rt), "Xtail");
+    assert_eq!(selection(&mut rt), (1, 1));
+}
+
+#[test]
+fn a_token_a_length_limit_cant_take_whole_stays_out_and_its_space_goes_in_only_if_it_fits() {
+    let machine = || Machine::<String>::new(Vec::new(), Config::default());
+    let limited = |most| token_field("@a").with_input_budget(InputBudget::chars(most));
+    let mut state = TriggerMenuState::with_editor(machine(), limited(3));
+    state.insert_token(0..2, "ada", "@Ada");
+    assert_eq!(state.text(), "@a");
+    assert_eq!(state.editor_mut().pills().count(), 0);
+    assert_eq!(state.editor_mut().range(), (2, 2));
+    assert_eq!(state.editor_mut().history_len(), (0, 0));
+    let mut state = TriggerMenuState::with_editor(machine(), limited(4));
+    state.insert_token(0..2, "ada", "@Ada");
+    assert_eq!(state.text(), "@Ada");
+    assert_eq!(state.editor_mut().pills().count(), 1);
+    let mut state = TriggerMenuState::with_editor(machine(), limited(5));
+    state.insert_token(0..2, "ada", "@Ada");
+    assert_eq!(state.text(), "@Ada ");
 }

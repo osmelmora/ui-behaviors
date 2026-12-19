@@ -5,8 +5,9 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use rune::{
-    Align, AutoComplete, Cx, El, HasPopup, Key, KeyEvent, Keybind, LiveRegion, PointerButton,
-    PointerEvent, ScrollSpec, Side, TextEdit, TextStyle, Transition, Tx, col, el, text, text_input,
+    Align, AutoComplete, BudgetScope, Cx, El, HasPopup, Key, KeyEvent, Keybind, LiveRegion,
+    PointerButton, PointerEvent, ScrollSpec, Side, TextEdit, TextStyle, Transition, Tx, col, el,
+    text, text_input,
 };
 use ui_behaviors::RowKind;
 use ui_behaviors::TriggerMenu as Machine;
@@ -89,12 +90,14 @@ impl<K: Clone + Eq + Hash + Debug + Display> TriggerMenuState<K> {
     /// Replaces `range` of the text with a [token](TriggerMenu#tokens) that reads `label`, then
     /// puts a space after it unless whitespace follows, as one undo step. The caret goes after
     /// the space it wrote, else right after the token. The field keeps `id` beside the token,
-    /// where the app finds it in [`TextEdit::pills`]. An empty label changes nothing.
+    /// where the app finds it in [`TextEdit::pills`]. An empty label, a secure field and a label
+    /// the field's length limit can't take whole change nothing, and the space goes in only
+    /// where the limit takes it.
     ///
     /// Call it from [`TriggerMenu::on_select`] with [`Selection::range`], and return
     /// [`Insertion::Nothing`].
     pub fn insert_token(&mut self, range: Range<usize>, id: impl Into<String>, label: &str) {
-        if label.is_empty() || self.editor.is_secure() {
+        if label.is_empty() || self.editor.is_secure() || !self.takes(range.clone(), label) {
             return;
         }
         self.editor.undo_group(|editor| {
@@ -106,11 +109,38 @@ impl<K: Clone + Eq + Hash + Debug + Display> TriggerMenuState<K> {
         });
     }
 
+    /// Whether the field's length limit takes `label` whole in place of `range` and the tokens it
+    /// cuts, as Rune limits the app's own inserts. A field already past its limit takes what
+    /// doesn't make it longer. Rune's `replace_with_pill` checks no limit.
+    fn takes(&self, range: Range<usize>, label: &str) -> bool {
+        let Some(budget) = self.editor.input_budget() else {
+            return true;
+        };
+        if budget.scope() != BudgetScope::AllEdits {
+            return true;
+        }
+        let text = self.editor.text.as_str();
+        let end = text.floor_char_boundary(range.end.max(range.start));
+        let start = text.floor_char_boundary(range.start.min(end));
+        let cut = |(token, _): &(Range<usize>, &str)| token.start < end && start < token.end;
+        let tokens = self.editor.pills().filter(cut);
+        let (start, end) = tokens.fold((start, end), |(a, b), (token, _)| {
+            (a.min(token.start), b.max(token.end))
+        });
+        let before = budget.measure(text);
+        let after = before - budget.measure(&text[start..end]) + budget.measure(label);
+        after <= budget.max() || after <= before
+    }
+
     /// Replaces `range` with `text` as one undo step. It leaves alone what both hold, so a token
-    /// whose label `text` still holds as words of its own stays a token.
+    /// whose label `text` still holds as words of its own stays a token. The range ends where
+    /// the text does, which can be short of what the machine wrote before, as where a length
+    /// limit took less. The caret goes after what the field took.
     fn write(&mut self, range: Range<usize>, text: &str) {
-        let caret = range.start + text.len();
-        let edit = Edit::between(&self.editor.text[range.clone()], text);
+        let held = self.editor.text.as_str();
+        let end = held.floor_char_boundary(range.end);
+        let range = held.floor_char_boundary(range.start.min(end))..end;
+        let edit = Edit::between(&held[range.clone()], text);
         let differs = range.start + edit.range.start..range.start + edit.range.end;
         let with = &text[edit.range.start..edit.range.start + edit.inserted];
         let joins = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace());
@@ -121,14 +151,15 @@ impl<K: Clone + Eq + Hash + Debug + Display> TriggerMenuState<K> {
                 || (token.end == differs.start && joins(with.chars().next()))
                 || (token.start == differs.end && joins(with.chars().next_back()))
         };
-        let (replaced, with) = match self.editor.pills().any(|(token, _)| changes(token)) {
-            true => (range, text),
-            false => (differs, with),
+        let (replaced, with, kept) = match self.editor.pills().any(|(token, _)| changes(token)) {
+            true => (range, text, 0),
+            false => (differs, with, text.len() - edit.range.start - edit.inserted),
         };
         self.editor.undo_group(|editor| {
             editor.set_selection(replaced.start, replaced.end);
             editor.insert(with);
-            editor.set_caret(caret);
+            let (_, end) = editor.range();
+            editor.set_caret(end + kept);
         });
         self.last_seen_text = masked(&self.editor).into_owned();
     }
