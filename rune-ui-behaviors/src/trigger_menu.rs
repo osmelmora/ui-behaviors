@@ -202,14 +202,14 @@ fn owned<'a>(tokens: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<(String, S
 }
 
 /// The text with each token's label hidden, so the menu finds no trigger and no query in it.
-/// A label reads as U+FFFC, which ends a query and lets a trigger follow it, as vercel's tokens
-/// read. Every offset stays where it was: `(`, an opener too, fills the bytes U+FFFC's three
-/// don't.
+/// A label reads as U+FFFC, as vercel's tokens read, and NUL fills the bytes U+FFFC's three
+/// don't, so every offset stays where it was. The menu ends any query at either, and lets a
+/// trigger follow either.
 fn masked(editor: &TextEdit) -> Cow<'_, str> {
     let mut masked = String::new();
     for (pill, _) in editor.pills() {
         masked.push_str(&editor.text[masked.len()..pill.start]);
-        masked.push_str(&"(".repeat(pill.len() % 3));
+        masked.push_str(&"\0".repeat(pill.len() % 3));
         masked.push_str(&"\u{FFFC}".repeat(pill.len() / 3));
     }
     if masked.is_empty() {
@@ -290,10 +290,11 @@ pub struct TriggerMenuParts {
 /// `pill_style`, `pill_icon`, `pill_copy_text` and `on_pill_press` on it.
 ///
 /// The menu never reads a token's label as typed text. A trigger in a label opens nothing, a
-/// query ends where a token starts, and a trigger typed right after a token opens the list. A
-/// token pasted into a free-text argument stays one once the argument is accepted, and its
-/// value is the label, unless spaces come before it in the argument, which turn it into text.
-/// The argument's query holds filler in the token's place, U+FFFC for the most part.
+/// query ends where a token starts, whatever the trigger's query `char`s accept, and a trigger
+/// typed right after a token opens the list. A token pasted into a free-text argument stays one
+/// once the argument is accepted, and its value is the label, unless spaces come before it in
+/// the argument, which turn it into text. The argument's query holds filler in the token's
+/// place: U+FFFC, and NUL for the bytes left over.
 ///
 /// A screen reader hears each token the user's edit or a choice puts in or takes out, as
 /// [`TriggerMenu::token_message`] words it. Several changes at once are one message. An edit the
@@ -1117,7 +1118,9 @@ mod tests {
             let token = 3..3 + label.len();
             assert_eq!(&masked[..token.start], "é ", "{label:?}");
             assert_eq!(&masked[token.end..], " 山", "{label:?}");
-            let hidden = masked[token].chars().all(|c| matches!(c, '(' | '\u{FFFC}'));
+            let hidden = masked[token]
+                .chars()
+                .all(|c| matches!(c, '\0' | '\u{FFFC}'));
             assert!(hidden, "{label:?}: {masked:?}");
         }
     }
@@ -1126,7 +1129,7 @@ mod tests {
     fn two_tokens_side_by_side_are_both_masked() {
         let editor = holding("", &["@Ada", "@Bo"], " x");
         assert_eq!(editor.text, "@Ada@Bo x");
-        assert_eq!(masked(&editor), "(\u{FFFC}\u{FFFC} x");
+        assert_eq!(masked(&editor), "\0\u{FFFC}\u{FFFC} x");
     }
 
     #[test]

@@ -80,7 +80,8 @@
 //!   Vercel folds both.
 //! - A token in the text is the host's, which answers a choice with [`Insertion::Nothing`] and
 //!   inserts one itself. The host reads its label to the menu as U+FFFC, as vercel's Token
-//!   Input does.
+//!   Input does, and the bytes left over as NUL. A query never holds either, whatever
+//!   [`QueryChars::Custom`] accepts, so a token always ends one. Vercel's `pattern` decides.
 //! - With [`Trigger::max_visible`], a group label none of whose items are listed and a
 //!   separator with no listed item on one side are left out. Vercel keeps an empty group, and
 //!   a trailing separator when the cap cuts nothing.
@@ -182,7 +183,8 @@ pub enum QueryChars {
     /// Letters, numbers, marks, `_`, `-` and `.`, as vercel's `/[\p{L}\p{N}\p{M}_\-.]/u`.
     #[default]
     Default,
-    /// The app's test of one `char`.
+    /// The app's test of one `char`. A query never holds U+FFFC or NUL, whatever it says, so
+    /// a host can write them in a token's place.
     Custom(fn(char) -> bool),
 }
 

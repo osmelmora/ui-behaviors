@@ -175,9 +175,9 @@ pub fn valid_query<K>(query: &str, trigger: &Trigger<K>) -> bool {
 /// where `boundary` allows, as vercel's `isAtBoundary`. [`Boundary::Anywhere`] and the field's
 /// first byte always are, and [`Boundary::Start`] nowhere else. The `char` before the trigger
 /// decides the rest. [`Boundary::Line`] needs a line break, and [`Boundary::Word`] a space
-/// JavaScript's `\s` matches or an opener (`(`, `[`, `{`, `"`, `'` or U+FFFC, an object
-/// replacement). A full-width ［ reads as `[`. At `index` 0 the `char` before is outside
-/// `text`, so it is unknown and no boundary.
+/// JavaScript's `\s` matches or an opener (`(`, `[`, `{`, `"`, `'`, or U+FFFC or NUL, which a
+/// host writes in a token's place). A full-width ［ reads as `[`. At `index` 0 the `char`
+/// before is outside `text`, so it is unknown and no boundary.
 pub fn at_boundary(text: &str, index: usize, offset: usize, boundary: Boundary) -> bool {
     if boundary == Boundary::Anywhere || offset + index == 0 {
         return true;
@@ -191,7 +191,8 @@ pub fn at_boundary(text: &str, index: usize, offset: usize, boundary: Boundary) 
     match boundary {
         Boundary::Line => before == '\n',
         _ => {
-            javascript_space(before) || matches!(before, '(' | '[' | '{' | '"' | '\'' | '\u{FFFC}')
+            javascript_space(before)
+                || matches!(before, '(' | '[' | '{' | '"' | '\'' | '\u{FFFC}' | '\0')
         }
     }
 }
@@ -317,12 +318,14 @@ fn within_words(spaces: usize, trailing_space: bool, most: usize) -> bool {
 }
 
 impl QueryChars {
-    /// Whether a query may hold `c`.
+    /// Whether a query may hold `c`. Never U+FFFC or NUL, which a host writes in a token's
+    /// place.
     pub fn accepts(self, c: char) -> bool {
-        match self {
-            QueryChars::Default => default_query_char(c),
-            QueryChars::Custom(accepts) => accepts(c),
-        }
+        !matches!(c, '\u{FFFC}' | '\0')
+            && match self {
+                QueryChars::Default => default_query_char(c),
+                QueryChars::Custom(accepts) => accepts(c),
+            }
     }
 
     /// Vercel's scan reads UTF-16 code units, and its default pattern matches neither half of a
@@ -595,6 +598,20 @@ mod tests {
     #[test]
     fn an_empty_query_is_valid() {
         assert!(valid_query("", &mention()));
+    }
+
+    #[test]
+    fn a_token_stand_in_ends_any_query_and_opens_a_word_boundary() {
+        let any = Trigger {
+            query_chars: QueryChars::Custom(|_| true),
+            ..mention()
+        };
+        for text in ["@a\u{FFFC}", "@a\0", "@a\0\0", "@\0"] {
+            assert_eq!(found(text, std::slice::from_ref(&any), 0), None, "{text:?}");
+        }
+        assert!(!valid_query("a\0", &any));
+        assert!(at_boundary("\0@", 1, 0, Boundary::Word));
+        assert_eq!(found("\0@a", &[any], 0).as_deref(), Some("@a@1"));
     }
 
     #[test]

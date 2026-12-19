@@ -6,8 +6,10 @@ use common::trigger_menu::{App, NAME, app, item, menu, runtime, token_field};
 use rune::{Ime, Key, Mods, Pick, Runtime, TextEdit};
 use rune_ui_behaviors::{TokenChange, TriggerMenuState};
 use std::ops::Range;
+use ui_behaviors::combobox::Filter;
 use ui_behaviors::trigger_menu::{
-    After, Argument, Config, Entry, Insertion, Item, Items, Trigger, TriggerMenu as Machine,
+    After, Argument, Config, Entry, Insertion, Item, Items, QueryChars, Trigger,
+    TriggerMenu as Machine,
 };
 
 const CTRL: Mods = Mods {
@@ -938,11 +940,15 @@ fn with_tokens(trigger: &str, items: Vec<Entry<String>>) -> Runtime<App> {
 }
 
 fn with_tokens_in(editor: TextEdit, trigger: &str, items: Vec<Entry<String>>) -> Runtime<App> {
-    let triggers = vec![Trigger::new(trigger, Items::Data(items))];
-    let machine = Machine::new(triggers, Config::default());
+    with_trigger(editor, Trigger::new(trigger, Items::Data(items)), true)
+}
+
+/// A field over `editor` with `trigger`, whose choices go in as tokens when `tokens` says so.
+fn with_trigger(editor: TextEdit, trigger: Trigger<String>, tokens: bool) -> Runtime<App> {
+    let machine = Machine::new(vec![trigger], Config::default());
     let mut rt = runtime(App {
         composer: TriggerMenuState::with_editor(machine, editor),
-        tokens: true,
+        tokens,
         ..app("", Config::default())
     });
     focus(&mut rt, "composer");
@@ -1307,4 +1313,28 @@ fn a_submit_that_clears_the_draft_says_only_the_token_it_chose() {
     plain(&mut rt, Key::Enter);
     assert_eq!((rt.state.submitted, text(&rt)), (1, ""));
     assert_eq!(read_out(&mut rt, &mut reader), ["Inserted /send"]);
+}
+
+#[test]
+fn a_token_ends_a_query_whose_chars_take_its_filler() {
+    // `@` takes letters and `(`, and `é` is a token of two bytes, filler with no U+FFFC.
+    let trigger = Trigger {
+        filter: Filter::Off,
+        query_chars: QueryChars::Custom(|c| c.is_alphabetic() || c == '('),
+        ..Trigger::new("@", Items::Data(friends()))
+    };
+    let mut draft = token_field("");
+    draft.insert_pill("saved", "é");
+    draft.set_selection(0, 2);
+    let mut rt = with_trigger(draft, trigger, false);
+    rt.use_clipboard(&rune::clipboard::memory());
+    key(&mut rt, Key::Command('x'), PRIMARY);
+    typed(&mut rt, "@a");
+    assert!(open(&rt));
+    paste(&mut rt);
+    assert_eq!(text(&rt), "@aé");
+    assert!(!open(&rt), "the token ends the query");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(text(&rt), "@aé");
+    assert_eq!(pills(&mut rt), [token(2..4, "saved")]);
 }
