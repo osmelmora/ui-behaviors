@@ -299,7 +299,7 @@ fn limited_keeps_a_crop_inside_the_photo_at_the_ratio_and_the_least_size() {
     let free = cropping(800.0, 600.0, FREE);
     let limited = free.limited(upright(1000.0, 0.0, 200.5, 100.0));
     assert_eq!(limited.rect, Rect::new(599.0, 0.0, 201.0, 100.0));
-    // A crop under its least size is one within half a pixel of it.
+    // A least size rounds up to whole pixels: 100.4 is 101, so 100 grows about its middle.
     let least = cropping(
         800.0,
         600.0,
@@ -308,10 +308,15 @@ fn limited_keeps_a_crop_inside_the_photo_at_the_ratio_and_the_least_size() {
             ..FREE
         },
     );
-    let near = upright(10.0, 10.0, 100.0, 60.0);
-    assert_eq!(least.limited(near), near);
+    let wide_enough = upright(10.0, 10.0, 101.0, 60.0);
+    assert_eq!(least.limited(wide_enough), wide_enough);
+    let under = upright(10.0, 10.0, 100.0, 60.0);
+    assert_eq!(
+        least.limited(under).rect,
+        Rect::new(10.0, 10.0, 101.0, 60.0)
+    );
     let under = upright(10.0, 10.0, 99.0, 60.0);
-    assert_eq!(least.limited(under).rect, Rect::new(9.0, 10.0, 100.0, 60.0));
+    assert_eq!(least.limited(under).rect, Rect::new(9.0, 10.0, 101.0, 60.0));
 }
 
 #[test]
@@ -553,10 +558,10 @@ impl Xorshift {
     }
 }
 
-/// Whether `crop` keeps the rules: whole pixels inside the photo as it shows, at least the least
-/// size within half a pixel, and a size at the ratio rounded to whole pixels. The least size
-/// follows the limits' docs: a least side, at most the largest crop at the ratio, and with no
-/// aspect each side over the most zoom, or with one the largest crop's width over it.
+/// Whether `crop` keeps the rules, as the docs give them: whole pixels inside the photo as it
+/// shows, at least a pixel on each side, a zoom of at most the most zoom, each side at least the
+/// least size rounded up unless the crop is as large as the photo allows, and a size at the ratio
+/// rounded to whole pixels.
 fn kept(photo: Size, limits: CropLimits, crop: Crop) -> Result<(), String> {
     let shown = match crop.turn {
         Turn::Quarter | Turn::ThreeQuarters => Size::new(photo.h, photo.w),
@@ -564,30 +569,32 @@ fn kept(photo: Size, limits: CropLimits, crop: Crop) -> Result<(), String> {
     };
     let r = crop.rect;
     let whole = [r.x, r.y, r.w, r.h].iter().all(|v| v.fract() == 0.0);
-    let inside = r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= shown.w && r.y + r.h <= shown.h;
-    let (least_w, least_h) = match limits.aspect {
-        None => (
-            limits.min.w.max(shown.w / limits.max_zoom).min(shown.w),
-            limits.min.h.max(shown.h / limits.max_zoom).min(shown.h),
-        ),
-        Some(a) => {
-            let largest = shown.w.min(shown.h * a);
-            let w = (limits.min.w)
-                .max(limits.min.h * a)
-                .max(largest / limits.max_zoom)
-                .min(largest);
-            (w, w / a)
+    let inside = r.x >= 0.0
+        && r.y >= 0.0
+        && r.w >= 1.0
+        && r.h >= 1.0
+        && r.x + r.w <= shown.w
+        && r.y + r.h <= shown.h;
+    let zoom = (shown.w / r.w).min(shown.h / r.h);
+    let shallow = zoom <= limits.max_zoom.max(1.0) * (1.0 + 1e-12);
+    let (min_w, min_h) = (limits.min.w.max(1.0).ceil(), limits.min.h.max(1.0).ceil());
+    let large = match limits.aspect {
+        None => {
+            r.w >= min_w.max((shown.w / limits.max_zoom).ceil()).min(shown.w)
+                && r.h >= min_h.max((shown.h / limits.max_zoom).ceil()).min(shown.h)
         }
+        Some(_) => (r.w >= min_w && r.h >= min_h) || r.w == shown.w || r.h == shown.h,
     };
-    let large = r.w >= least_w - 0.5 && r.h >= least_h - 0.5;
-    let shaped = limits
-        .aspect
-        .is_none_or(|a| (r.w - r.h * a).abs() <= (1.0 + a) / 2.0 + 1e-9);
-    match (whole, inside, large, shaped) {
-        (true, true, true, true) => Ok(()),
+    let shaped = limits.aspect.is_none_or(|a| {
+        // Some width that rounds half up to r.w has a height at the ratio that rounds to r.h.
+        let low = |v: f64| if v <= 1.0 { 0.0 } else { v - 0.5 };
+        low(r.w).max(low(r.h) * a) < (r.w + 0.5).min((r.h + 0.5) * a)
+    });
+    match (whole, inside, shallow, large, shaped) {
+        (true, true, true, true, true) => Ok(()),
         _ => Err(format!(
-            "{crop:?} on {photo:?} {limits:?}: whole {whole}, inside {inside}, least {least_w} \
-             by {least_h} {large}, at the ratio {shaped}"
+            "{crop:?} on {photo:?} {limits:?}: whole {whole}, inside {inside}, zoom {zoom} \
+             {shallow}, least {large}, at the ratio {shaped}"
         )),
     }
 }
@@ -688,4 +695,289 @@ fn four_turns_give_back_a_free_crop_whose_least_size_fits_it_both_ways() {
         );
         assert_eq!(half.rect, flipped.rect, "case {case}");
     }
+}
+
+#[test]
+fn limited_gives_a_crop_with_no_pixels_on_a_side_one_pixel() {
+    for (w, h, aspect, empty, expected) in [
+        (
+            1.0,
+            1.0,
+            2.0,
+            upright(0.0, 0.0, 1.0, 0.0),
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        ),
+        (
+            1.0,
+            17.0,
+            2.0,
+            upright(0.0, 6.0, 1.0, 0.0),
+            Rect::new(0.0, 6.0, 1.0, 1.0),
+        ),
+        (
+            17.0,
+            1.0,
+            0.5,
+            upright(6.0, 0.0, 0.0, 1.0),
+            Rect::new(6.0, 0.0, 1.0, 1.0),
+        ),
+    ] {
+        let c = cropping(w, h, ratio(aspect));
+        assert_eq!(c.limited(empty).rect, expected, "{w} by {h} at {aspect}");
+    }
+    let free = cropping(10.0, 10.0, FREE);
+    assert_eq!(
+        free.limited(upright(4.0, 4.0, 0.0, 3.0)).rect,
+        Rect::new(4.0, 4.0, 1.0, 3.0)
+    );
+}
+
+#[test]
+fn the_most_zoom_holds_once_the_least_size_rounds_up_to_whole_pixels() {
+    // 12 over 10 is 1.2 pixels, so the least crop is 2 by 2, a zoom of 6.
+    let c = cropping(12.0, 12.0, FREE);
+    let crop = c.zoomed(c.start(), 100.0);
+    assert_eq!(crop.rect, Rect::new(5.0, 5.0, 2.0, 2.0));
+    assert_eq!(c.zoom(crop), 6.0);
+    // A least size of 1.2 rounds up too.
+    let min = cropping(
+        12.0,
+        12.0,
+        CropLimits {
+            min: Size::new(3.2, 1.0),
+            max_zoom: f64::INFINITY,
+            ..FREE
+        },
+    );
+    let crop = min.zoomed(min.start(), 100.0);
+    assert_eq!((crop.rect.w, crop.rect.h), (4.0, 4.0));
+}
+
+#[test]
+fn a_size_that_no_size_at_the_ratio_rounds_to_is_off_it() {
+    let c = cropping(400.0, 300.0, ratio(1.0));
+    let rect = c.limited(upright(12.0, 15.0, 101.0, 100.0)).rect;
+    assert_eq!(rect, Rect::new(12.0, 15.0, 100.0, 100.0));
+    // 1601 by 900 is 16:9 to whole pixels: 1600.6 by 900.3 rounds to it.
+    let wide = cropping(4000.0, 3000.0, ratio(16.0 / 9.0));
+    let crop = upright(500.0, 600.0, 1601.0, 900.0);
+    assert_eq!(wide.limited(crop), crop);
+}
+
+#[test]
+fn a_crop_taken_to_points_and_back_keeps_its_pixels() {
+    let c = cropping(4000.0, 3000.0, ratio(16.0 / 9.0));
+    let crop = upright(500.0, 600.0, 1601.0, 900.0);
+    for viewport in [
+        Size::new(400.0, 300.0),
+        Size::new(333.0, 271.0),
+        Size::new(1234.5, 99.9),
+    ] {
+        let view = c.view(crop, viewport).unwrap();
+        let back = Crop {
+            rect: view.to_pixels(view.crop),
+            ..crop
+        };
+        assert_eq!(c.limited(back), crop, "{viewport:?}");
+    }
+}
+
+#[test]
+fn a_value_within_floating_point_error_of_a_whole_pixel_is_that_pixel() {
+    let c = cropping(4000.0, 3000.0, ratio(16.0 / 9.0));
+    // Its middle, at 1299.9999999996, is in the pixel before 1300 until it counts as 1300.
+    let off = upright(499.999_999_999_5, 600.0, 1600.000_000_000_2, 900.0);
+    assert_eq!(c.limited(off), upright(500.0, 600.0, 1600.0, 900.0));
+}
+
+#[test]
+fn moving_a_crop_at_a_ratio_keeps_its_size() {
+    let c = cropping(4032.0, 3024.0, ratio(16.0 / 9.0));
+    let start = c.start();
+    assert_eq!(start.rect, Rect::new(403.0, 605.0, 3226.0, 1814.0));
+    let right = press(
+        &c,
+        start,
+        Size::new(400.0, 300.0),
+        Handle::Move,
+        KeyName::Right,
+        true,
+    );
+    assert_eq!(right.rect, Rect::new(503.0, 605.0, 3226.0, 1814.0));
+    let back = press(
+        &c,
+        right,
+        Size::new(400.0, 300.0),
+        Handle::Move,
+        KeyName::Left,
+        true,
+    );
+    assert_eq!(back, start);
+}
+
+#[test]
+fn opposite_arrows_on_an_edge_give_back_the_crop_with_no_drift() {
+    let limits = CropLimits {
+        min: Size::new(1600.0, 900.0),
+        ..ratio(16.0 / 9.0)
+    };
+    let c = cropping(4000.0, 3000.0, limits);
+    let start = c.turned(c.start(), true);
+    assert_eq!(start.rect, Rect::new(300.0, 1325.0, 2400.0, 1350.0));
+    let viewport = Size::new(400.0, 300.0);
+    for (shrink, grow) in [
+        (KeyName::Left, KeyName::Right),
+        (KeyName::Up, KeyName::Down),
+    ] {
+        let edge = match shrink {
+            KeyName::Left => Handle::East,
+            _ => Handle::South,
+        };
+        let mut crop = start;
+        for _ in 0..32 {
+            crop = press(&c, crop, viewport, edge, shrink, false);
+            assert_ne!(crop, start, "{edge:?} moved");
+            crop = press(&c, crop, viewport, edge, grow, false);
+            assert_eq!(crop, start, "{edge:?}");
+        }
+    }
+}
+
+#[test]
+fn a_crops_own_zoom_gives_back_the_crop() {
+    let c = cropping(4032.0, 3024.0, ratio(16.0 / 9.0));
+    let crop = c.start();
+    assert_eq!(c.zoomed(crop, c.zoom(crop)), crop);
+    let mut rng = Xorshift(0x5851_f42d_4c95_7f2d);
+    for case in 0..300 {
+        let photo = Size::new(rng.whole(20.0, 5000.0), rng.whole(20.0, 5000.0));
+        let limits = CropLimits {
+            aspect: rng.coin().then(|| rng.within(0.2, 5.0)),
+            min: Size::new(rng.within(1.0, 300.0), rng.within(1.0, 300.0)),
+            max_zoom: rng.within(1.0, 20.0),
+        };
+        let c = Cropping::new(photo, limits).unwrap();
+        let crop = c.limited(Crop {
+            rect: Rect::new(
+                rng.within(-500.0, 5500.0),
+                rng.within(-500.0, 5500.0),
+                rng.within(1.0, 6000.0),
+                rng.within(1.0, 6000.0),
+            ),
+            turn: rng.turn(),
+            flip_x: false,
+            flip_y: false,
+        });
+        assert_eq!(c.zoomed(crop, c.zoom(crop)), crop, "case {case}");
+    }
+}
+
+#[test]
+fn four_turns_at_a_ratio_give_back_the_crop_within_a_pixel() {
+    // The turned photo is narrower, so a turn rounds the crop to fewer pixels, and the way back
+    // can't always find the pixel it lost.
+    let c = cropping(4032.0, 3024.0, ratio(16.0 / 9.0));
+    let start = c.start();
+    let mut crop = start;
+    for _ in 0..4 {
+        crop = c.turned(crop, true);
+    }
+    let (a, b) = (crop.rect, start.rect);
+    for (now, was) in [(a.x, b.x), (a.y, b.y), (a.w, b.w), (a.h, b.h)] {
+        assert!((now - was).abs() <= 1.0, "{a:?} from {b:?}");
+    }
+    assert_eq!(
+        (crop.turn, crop.flip_x, crop.flip_y),
+        (Turn::None, false, false)
+    );
+}
+
+#[test]
+fn a_photo_as_wide_as_the_math_takes_mirrors_inside_itself() {
+    let most = ui_behaviors::crop::MOST_SIDE;
+    assert!(Cropping::new(Size::new(most * 2.0, 4.0), FREE).is_none());
+    let limits = CropLimits {
+        max_zoom: 1.0,
+        ..FREE
+    };
+    let c = cropping(most, 4.0, limits);
+    let crop = c.limited(upright(1.0, 0.0, most, 4.0));
+    assert_eq!(crop.rect, Rect::new(0.0, 0.0, most, 4.0));
+    let mirrored = c.flipped(crop, Orientation::Horizontal);
+    assert_eq!(mirrored.rect, Rect::new(0.0, 0.0, most, 4.0));
+}
+
+#[test]
+fn a_viewport_too_small_to_count_a_step_in_has_no_view() {
+    let c = cropping(2.0, 2.0, FREE);
+    assert_eq!(c.view(c.start(), Size::new(2e-310, 2e-310)), None);
+}
+
+#[test]
+fn moving_a_turned_free_crop_by_steps_and_back_gives_it_back() {
+    let c = cropping(800.0, 600.0, FREE);
+    let start = c.turned(c.start(), true);
+    let viewport = Size::new(400.0, 300.0);
+    let mut crop = start;
+    for _ in 0..20 {
+        let right = press(&c, crop, viewport, Handle::Move, KeyName::Right, true);
+        assert_eq!(right.rect.x, crop.rect.x + 30.0);
+        let right = press(&c, right, viewport, Handle::Move, KeyName::Right, false);
+        assert_eq!(right.rect.x, crop.rect.x + 33.0);
+        let left = press(&c, right, viewport, Handle::Move, KeyName::Left, false);
+        crop = press(&c, left, viewport, Handle::Move, KeyName::Left, true);
+        assert_eq!(crop, start);
+    }
+}
+
+#[test]
+fn a_thin_photo_whose_least_size_is_larger_stays_whole_through_every_change() {
+    for max_zoom in [0.0, 1.0] {
+        let c = cropping(
+            1.9,
+            17.8,
+            CropLimits {
+                min: Size::new(20.0, 30.0),
+                max_zoom,
+                ..FREE
+            },
+        );
+        let start = c.start();
+        assert_eq!(c.photo(), Size::new(1.0, 17.0));
+        assert_eq!(start.rect, Rect::new(0.0, 0.0, 1.0, 17.0));
+        let mut crop = start;
+        for i in 0..4 {
+            crop = c.turned(crop, true);
+            let expected = match i % 2 {
+                0 => Rect::new(0.0, 0.0, 17.0, 1.0),
+                _ => start.rect,
+            };
+            for axis in [Orientation::Horizontal, Orientation::Vertical] {
+                let flipped = c.flipped(crop, axis);
+                assert_eq!(flipped.rect, expected);
+                assert_eq!(c.flipped(flipped, axis), crop);
+            }
+            assert_eq!(c.zoomed(crop, 100.0), crop);
+            assert_eq!(c.zoom(crop), 1.0);
+        }
+        assert_eq!(crop, start);
+    }
+}
+
+#[test]
+fn a_turn_at_a_ratio_where_the_least_size_no_longer_fits_gives_the_largest_crop() {
+    let c = cropping(
+        800.0,
+        301.0,
+        CropLimits {
+            min: Size::new(400.0, 200.0),
+            ..ratio(2.0)
+        },
+    );
+    let small = c.zoomed(c.start(), 10.0);
+    assert_eq!((small.rect.w, small.rect.h), (400.0, 200.0));
+    let turned = c.turned(small, true);
+    assert_eq!((turned.rect.w, turned.rect.h), (301.0, 151.0));
+    assert_eq!(c.zoom(turned), 1.0);
+    assert_eq!(c.limited(turned), turned);
 }
