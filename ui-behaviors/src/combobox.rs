@@ -67,7 +67,7 @@
 //! label and closes the list. The value is then that option ([`Value::Option`]) until the next
 //! edit. Text that spells an option's label stays text. Enter with nothing highlighted closes the
 //! list and is no input of the combobox's ([`Outcome::handled`] is false), so the host submits
-//! the text. While loaded rows answer earlier text ([`Collection::is_stale`]), none is
+//! the text. A held Enter's repeats are the combobox's, so the text is submitted once. While loaded rows answer earlier text ([`Collection::is_stale`]), none is
 //! highlighted on its own, so Enter then submits the text too. A reopened list lists what the text matches ([`Combobox::filter_query`]), and a
 //! chosen option reads selected in it. An inline completion is no part of the value until Right
 //! or End accepts it, or a close other than Escape does. Escape drops it. A value the app sets
@@ -1531,6 +1531,10 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         }
         if press.mods.secondary {
             return Outcome::new(false);
+        }
+        if matches!(press.key, KeyName::Enter) && press.repeat && self.takes_free_text() {
+            // A held Enter submits the text once: its repeats submit nothing more.
+            return Outcome::new(true);
         }
         let page = |direction| Navigation::Page {
             direction,

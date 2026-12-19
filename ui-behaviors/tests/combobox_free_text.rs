@@ -10,7 +10,7 @@ use ui_behaviors::combobox::{
     Value, ValueChange,
 };
 use ui_behaviors::popup::{self, CloseReason, OutsideTarget, Popup};
-use ui_behaviors::{KeyName, Mods};
+use ui_behaviors::{KeyName, KeyPress, Mods};
 
 type Key = &'static str;
 
@@ -273,6 +273,33 @@ fn enter_with_nothing_highlighted_closes_the_list_and_leaves_the_key_to_the_fiel
     assert!(!out.handled, "Enter on the closed list is the field's too");
     assert_eq!(out.popup, None);
     assert_eq!(bench.value(), custom("zz top"));
+}
+
+#[test]
+fn a_held_enter_submits_the_text_once() {
+    let mut bench = Bench::new("", PLAIN_CONFIG);
+    let _ = bench.typed("zz top ");
+    let repeat = |bench: &mut Bench| {
+        bench.apply(Input::Key {
+            press: KeyPress {
+                repeat: true,
+                ..press(KeyName::Enter, PLAIN, 0.0)
+            },
+            composing: false,
+            page: PAGE,
+        })
+    };
+    assert!(!bench.key(KeyName::Enter).handled, "the press submits");
+    assert!(
+        repeat(&mut bench).handled,
+        "its repeat on the closed field doesn't"
+    );
+    assert!(repeat(&mut bench).handled);
+    assert!(
+        !bench.key(KeyName::Enter).handled,
+        "a new press submits again"
+    );
+    assert_eq!(bench.value(), custom("zz top "));
 }
 
 #[test]
