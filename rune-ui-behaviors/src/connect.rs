@@ -93,7 +93,8 @@ const TOUCH_SLOP: f32 = 8.0;
 /// The rule is read for every port when a line starts.
 ///
 /// The app's `on_connect` runs once Rune has read the last frame, on a `Tx` whose clock reads 0
-/// and that names no focus, as Rune runs `read_elements`.
+/// and that names no focus, as Rune runs `read_elements`. Code there that needs the time, such as
+/// a toast that goes after a while, takes it from the app's own state, not from `tx.clock()`.
 ///
 /// # Removing the board
 ///
