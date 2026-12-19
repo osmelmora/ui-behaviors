@@ -1,5 +1,6 @@
 //! What Rune does where a rotating `Carousel` leans on it: when half of an element comes on screen
-//! and leaves, through `on_intersection` with a 0.5 threshold, what hover and focus tell it, and what an element that a poll added hears as it mounts.
+//! and leaves, through `on_intersection` with a 0.5 threshold, what hover and focus tell it, and
+//! what an element that a poll added hears as it mounts.
 
 use rune::{
     Cx, El, Env, IntersectionEntry, IntersectionSpec, Runtime, ScrollSpec, TouchPhase, Tx, col, el,
