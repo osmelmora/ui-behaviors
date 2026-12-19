@@ -35,6 +35,7 @@ On the web the side column makes a variant's report when the variant is first sh
 | Navigation | Toolbar | Formatting, Right to left, Vertical |
 | Navigation | Spatial focus | Board, Disabled skipped |
 | Navigation | Navigation menu | Site, Vertical |
+| Navigation | Pagination | Results |
 | Inputs | Slider | Volume, Price range, Right to left |
 | Inputs | Number input | Quantity, Amount, German amount |
 | Inputs | Date input | Month first, Day first with bounds, Right to left |

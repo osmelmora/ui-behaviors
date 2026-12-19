@@ -34,6 +34,8 @@
 //! - [`Tabs`]: a strip of tabs and the selected tab's panel. Every tab is mounted and takes
 //!   real focus; `ui-behaviors` owns every key, through a handler on each tab, in both activation
 //!   modes. A page-level widget: it needs no [`Layer`], only the window's layout direction.
+//! - [`Pagination`]: a list of page numbers with gaps, and First, Previous, Next and Last, as
+//!   buttons or links. It keeps no state: the app holds its page number. A page-level widget.
 //! - [`Slider`]: a track and one or more thumbs, each thumb a Tab stop with real focus.
 //!   `ui-behaviors` owns every key through a handler on each thumb; Rune's step handler carries
 //!   only assistive technology's adjustments. A press on the track or a thumb drags. A
@@ -371,6 +373,7 @@ mod native;
 mod navigation_menu;
 mod number_input;
 mod otp_input;
+mod pagination;
 mod password_input;
 mod placed;
 mod popover;
@@ -426,6 +429,7 @@ pub use native::{NativeListbox, NativeState};
 pub use navigation_menu::{NavItem, NavItemView, NavLink, NavPanel, NavTrigger, NavigationMenu};
 pub use number_input::{NumberInput, NumberInputParts, NumberInputState};
 pub use otp_input::{OtpInput, OtpInputState, OtpSlotView};
+pub use pagination::{PageStepView, PageView, Pagination};
 pub use password_input::{PasswordInput, PasswordInputParts, PasswordInputState, PasswordKind};
 pub use popover::Popover;
 pub use popup::{Placement, TriggerView};

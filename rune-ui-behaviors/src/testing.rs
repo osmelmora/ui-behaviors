@@ -30,6 +30,7 @@ mod navigation_menu;
 mod number_input;
 mod otp_input;
 mod overlay;
+mod pagination;
 mod password_input;
 mod popup;
 mod radio;
@@ -79,6 +80,7 @@ pub use otp_input::OtpInputPattern;
 pub use overlay::{
     DialogPattern, OverlayFixture, PopoverPattern, SelectInDialogPattern, TooltipPattern,
 };
+pub use pagination::{ExpectedPageList, PaginationPattern};
 pub use password_input::PasswordInputPattern;
 pub use popup::{
     ExpectedMenuItem, ExpectedMenuKind, MenuButtonPattern, PopupFixture, SelectPattern,
@@ -680,6 +682,16 @@ pub enum Pattern {
     /// ring. After every step it reads every control, every error and the count of submits the
     /// form took.
     Field(Box<FieldPattern>),
+    /// A list of pages with steps around it, by vercel's pagination: a named `navigation` landmark
+    /// with one list, each item one button, one of them and nothing else the current page, and
+    /// nothing read for a gap. A list of other pages never moves the steps. Every button is a Tab
+    /// stop, a step at the end it goes to too, which reads disabled. On each page the fixture
+    /// describes, Enter, Space, a pointer press and assistive technology's Click on the focused
+    /// button go to its page, tell the app once and leave focus on it, and on the current page and
+    /// a disabled step do nothing. After every step it reads every button, where the list and the
+    /// steps lie, how often the app was told of a page, and that the default button was never
+    /// pressed.
+    Pagination(Box<PaginationPattern>),
 }
 
 /// Semantics a pattern requires that the adapters don't expose.
@@ -809,6 +821,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Carousel(p) => carousel::check(rt, &p),
         Pattern::DatePicker(p) => date_picker::check(rt, &p),
         Pattern::Field(p) => field::check(rt, &p),
+        Pattern::Pagination(p) => pagination::check(rt, &p),
     }
 }
 

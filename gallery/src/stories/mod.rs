@@ -23,6 +23,7 @@ mod navigation_menu;
 mod number_input;
 mod otp_input;
 mod overlays;
+mod pagination;
 mod password_input;
 mod radio;
 mod reorder;
@@ -53,6 +54,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &toolbar::DEF,
         &spatial_focus::DEF,
         &navigation_menu::DEF,
+        &pagination::DEF,
         &slider::DEF,
         &number_input::DEF,
         &otp_input::DEF,
