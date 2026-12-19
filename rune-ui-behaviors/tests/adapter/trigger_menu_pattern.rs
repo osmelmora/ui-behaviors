@@ -1,4 +1,4 @@
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, TextEdit, Tx, col, el, text};
+use rune::{Cx, El, Env, Key, KeyEvent, LiveRegion, Mods, Runtime, TextEdit, Tx, col, el, text};
 use rune_ui_behaviors::testing::{
     AppEdit, Composition, ExpectedAfter, ExpectedArgument, ExpectedArguments, ExpectedLoader,
     ExpectedSubmit, ExpectedSuggestion, ExpectedTokens, ExpectedTrigger, LateLoads, Pattern,
@@ -50,6 +50,8 @@ enum Flaw {
     TakesTwoUndos,
     /// A token that goes is not announced.
     SaysNoRemoval,
+    /// The app says a token that goes in again, after the menu says it.
+    SaysTwice,
     /// The app refuses a list while a token is in the text.
     RefusesBesideTokens,
     /// The app turns the tokens into text as the key goes down while the field holds the text.
@@ -213,6 +215,13 @@ fn loses_tokens(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
     false
 }
 
+fn says_twice(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if ev.key == Key::Enter && s.composer.text() == "[[h" {
+        tx.announce("Inserted page [[Home", LiveRegion::Polite);
+    }
+    false
+}
+
 fn answer(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     let due = s.loads.due(now);
     let answered = !due.is_empty();
@@ -247,6 +256,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         match s.flaw {
             Some(Flaw::SendsOverTheList) => composer.on_key_preview(sends_first),
             Some(Flaw::LosesTokens(..)) => composer.on_key_preview(loses_tokens),
+            Some(Flaw::SaysTwice) => composer.on_key_preview(says_twice),
             _ => composer,
         }
     });
@@ -549,6 +559,10 @@ fn the_pattern_fails_an_app_with_a_flaw() {
             "Enter puts Home in as a token and a space: what is announced",
         ),
         (
+            Flaw::SaysTwice,
+            "Enter puts Home in as a token and a space: what is announced",
+        ),
+        (
             Flaw::SaysNoRemoval,
             "Undo takes the token and its space back in one step, and the list opens on it: what \
              is announced",
@@ -609,4 +623,19 @@ fn the_pattern_fails_an_app_with_a_flaw() {
             "{flaw:?}: {error:?}"
         );
     }
+}
+
+#[test]
+fn an_app_that_says_nothing_as_a_token_goes_meets_a_pattern_that_expects_silence() {
+    let config = Config::default();
+    let mut rt = runtime(config, false, Some(Flaw::SaysNoRemoval));
+    let mut expected = pattern(false, config);
+    expected
+        .tokens
+        .as_mut()
+        .expect("a token case")
+        .removed
+        .clear();
+    let expected = Pattern::TriggerMenu(Box::new(expected));
+    check_pattern(&mut rt, expected).unwrap_or_else(|error| panic!("{error:#?}"));
 }

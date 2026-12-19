@@ -1,11 +1,11 @@
-use rune::{Ime, Key, Mods, Runtime};
+use rune::{AccessibilityLink, Ime, Key, Mods, Runtime};
 use serde_json::Value;
 use ui_behaviors::trigger_menu::Load;
 
 use super::overlay::{PLAIN, PatternRun, SHIFT};
 use super::{
-    FRAME, GROUP, LISTBOX, OPTION, PAUSE, PatternError, PatternReport, all, named, new_words,
-    read_under, said, states,
+    FRAME, GROUP, LISTBOX, OPTION, PAUSE, PatternError, PatternReport, all, named, read_under,
+    states,
 };
 
 const COMBOBOX: &str = "editable-combo-box";
@@ -13,6 +13,8 @@ const TEXT_AREA: &str = "multiline-text-input";
 const STATUS: &str = "status";
 const POLITE: &str = "live-polite";
 const PAGE: isize = 10;
+/// What the reader's link names the window's root when the app gives no title.
+const READER_ROOT: &str = "Window";
 const LOAD_PAUSE: f64 = 0.15;
 const STATUS_PAUSE: f64 = 0.35;
 const CTRL: Mods = Mods {
@@ -298,6 +300,7 @@ pub(super) fn check<S: 'static>(
         run: PatternRun::new(rt),
         p,
         shown: Shown::default(),
+        reader: None,
     };
     check.run()?;
     check.run.report.result()
@@ -455,6 +458,8 @@ struct TriggerMenuCheck<'a, S: 'static> {
     run: PatternRun<'a, S>,
     p: &'a TriggerMenuPattern,
     shown: Shown<'a>,
+    /// A screen reader's link while the token steps run, which reads every announcement in turn.
+    reader: Option<AccessibilityLink>,
 }
 
 type Step<T = ()> = Result<T, PatternError>;
@@ -976,7 +981,20 @@ impl<'a, S: 'static> TriggerMenuCheck<'a, S> {
         self.shown.hint = hints.join(" ");
     }
 
+    /// Each token step hears every announcement through a reader's link, so one said twice fails.
+    /// A link that is never activated then takes the reader away, and later steps read the
+    /// announcer from the tree again.
     fn tokens(&mut self, t: &'a ExpectedTokens) -> Step {
+        let reader = AccessibilityLink::new();
+        reader.activate();
+        self.reader = Some(reader);
+        let checked = self.token_steps(t);
+        self.reader = None;
+        let _ = AccessibilityLink::new().service(self.run.rt, READER_ROOT);
+        checked
+    }
+
+    fn token_steps(&mut self, t: &'a ExpectedTokens) -> Step {
         let label = t.label.as_str();
         let end = label.len();
         let after = format!("{label}x");
@@ -1046,8 +1064,8 @@ impl<'a, S: 'static> TriggerMenuCheck<'a, S> {
         self.pause(&step)
     }
 
-    /// Presses `key`, checks the page against what `model` says it leaves, and then what is
-    /// announced, `None` for nothing.
+    /// Presses `key`, checks the page against what `model` says it leaves, and then every
+    /// announcement it makes. `announced` is what one says, and `None` or empty words are silence.
     fn token_key(
         &mut self,
         step: &str,
@@ -1056,15 +1074,37 @@ impl<'a, S: 'static> TriggerMenuCheck<'a, S> {
         announced: Option<&str>,
         model: impl FnOnce(&mut Self),
     ) -> Step {
-        let before = said(&self.run.rt.accessibility_json());
+        let _ = self.heard();
         let tree = self.run.key(step, key, mods)?;
         model(self);
         self.expect(step, &tree)?;
+        let expected = announced.filter(|words| !words.is_empty());
+        let heard = self.heard();
         self.run.check(
             &format!("{step}: what is announced"),
-            announced.map(str::to_owned),
-            new_words(said(&tree), &before),
+            expected.into_iter().map(str::to_owned).collect(),
+            heard,
         )
+    }
+
+    /// What the reader's link hears, in turn, until it has nothing new. Rune sends one
+    /// announcement per tree update.
+    fn heard(&mut self) -> Vec<String> {
+        use rune::accesskit::Role;
+        let reader = self
+            .reader
+            .as_mut()
+            .expect("the token steps read through a link");
+        let rt = &mut *self.run.rt;
+        std::iter::from_fn(|| {
+            let update = reader.service(rt, READER_ROOT)?;
+            let mut nodes = update.nodes.iter().map(|(_, node)| node);
+            let node =
+                nodes.find(|node| node.role() == Role::Status && node.author_id().is_none())?;
+            let words = node.label().unwrap_or_default();
+            Some(words.trim_end_matches('\u{200B}').to_owned())
+        })
+        .collect()
     }
 
     fn holds(&mut self, text: &str, caret: usize) {
