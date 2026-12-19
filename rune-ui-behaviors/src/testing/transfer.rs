@@ -9,6 +9,7 @@ use super::{middle, with_set_sizes};
 const LIST: &str = "list";
 const LIST_ITEM: &str = "list-item";
 const BUTTON: &str = "button";
+const CHECKBOX: &str = "check-box";
 
 /// Lists the user moves items between, between two focusable sentinels, by vercel's transfer
 /// specs and its board example. The check drives the keys on each item's handle, an assistive
@@ -19,6 +20,14 @@ const BUTTON: &str = "button";
 /// The fixture shows the app's lists in the tree, as the name of an element. Only a drop the app
 /// takes changes them. The app takes every drop while its refusal is off
 /// ([`refuse_key`](Self::refuse_key)).
+///
+/// When the items have checkboxes ([`ExpectedTransferItem::select_key`]), the check last selects
+/// two items and picks up a third, which moves alone. Then it selects every item and moves the
+/// selection as a group, by the keys and by a drag, by vercel's rules: picking up a selected item
+/// picks up every selected item that is enabled and that its list takes, from every list,
+/// gathered into one block where the picked-up item is, in the app's order. The block moves as
+/// one, a list takes it only when it takes every item of it that it doesn't hold, and a reader
+/// hears "3 items" for the name.
 ///
 /// The lists stand side by side in the window's direction, top-aligned and the same height, with
 /// a gap of 4 points or more between each two, and each item is laid out in its list's column.
@@ -78,6 +87,12 @@ pub struct ExpectedTransferItem {
     /// `false` for an item that can't be picked up, by key or by pointer. Its handle reads as
     /// disabled and takes no assistive Click.
     pub enabled: bool,
+    /// A checkbox inside the item, the Tab stop just before its handle, whose press, by Space or
+    /// a click, puts the item in the app's selection or takes it out, and which reads as checked
+    /// while the item is in it. The app moves the selection with an item picked up when it holds
+    /// that item, else the item alone, as vercel's `group` example does. Every item has one, or
+    /// none does, and every checkbox starts unchecked.
+    pub select_key: Option<String>,
 }
 
 pub(super) fn check<S: 'static>(
@@ -93,12 +108,14 @@ pub(super) fn check<S: 'static>(
     c.past_a_full_list_into_an_empty_one()?;
     c.refused()?;
     c.tab_out()?;
+    c.focus_elsewhere()?;
     c.assistive_click()?;
     c.drag()?;
     c.drag_over_the_gaps()?;
     c.drag_cancelled()?;
     c.click()?;
     c.disabled()?;
+    c.group()?;
     c.run.report.result()
 }
 
@@ -128,6 +145,11 @@ struct TransferCheck<'a, 'p, S: 'static> {
     p: &'p TransferPattern,
     app: Board,
     shown: Board,
+    /// The items picked up, in the order they show, else empty.
+    block: Vec<Id>,
+    /// How many items the last pickup picked up, which a reader hears until the next one.
+    count: usize,
+    selected: Vec<Id>,
     focus: Option<Focus>,
     heard: String,
 }
@@ -153,7 +175,23 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
             true,
             fits,
         )?;
+        let selectable = items().filter(|i| i.select_key.is_some()).count();
+        run.check(
+            "fixture: a checkbox in every item or in none",
+            true,
+            selectable == 0 || selectable == items().count(),
+        )?;
         let tree = run.settle("start")?;
+        let checked = (items().filter_map(|i| i.select_key.as_deref()))
+            .filter(|&key| {
+                !all(&tree, |n| n["key"] == key && states(n).contains(&"checked")).is_empty()
+            })
+            .count();
+        run.check(
+            "fixture: every checkbox unchecked at the start, as the check starts with no selection",
+            0,
+            checked,
+        )?;
         let heard = said(&tree);
         let board: Board = (p.lists.iter().enumerate())
             .map(|(l, list)| (0..list.items.len()).map(|i| (l, i)).collect())
@@ -163,6 +201,9 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
             p,
             app: board.clone(),
             shown: board,
+            block: Vec::new(),
+            count: 1,
+            selected: Vec::new(),
             focus: None,
             heard,
         })
@@ -199,7 +240,10 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
     fn words(&self, words: Words, id: Id, board: &Board) -> Option<String> {
         let (list, at) = (board.iter().enumerate())
             .find_map(|(l, ids)| Some((l, ids.iter().position(|&i| i == id)?)))?;
-        let name = &self.item(id).name;
+        let name = match self.count {
+            0 | 1 => self.item(id).name.clone(),
+            count => format!("{count} items"),
+        };
         let list_name = &self.p.lists[list].name;
         let place = format!("{list_name}, position {} of {}", at + 1, board[list].len());
         Some(match words {
@@ -215,17 +259,51 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
         self.p.lists[list].most.is_none_or(|most| others < most)
     }
 
-    fn move_to(&mut self, id: Id, list: usize, index: usize) -> bool {
-        let (now, _) = self.place(id);
-        if list != now && !self.accepts(id, list) {
+    /// Picks `id` up with what moves with it, gathered where it is in the app's lists.
+    fn lift(&mut self, id: Id) {
+        let group = match self.selected.contains(&id) {
+            true => self.selected.clone(),
+            false => vec![id],
+        };
+        let (from, at) = (self.app.iter().enumerate())
+            .find_map(|(l, ids)| Some((l, ids.iter().position(|&i| i == id)?)))
+            .unwrap_or_default();
+        let joins = |l: usize, i: Id| {
+            group.contains(&i) && self.item(i).enabled && (l == from || self.accepts(i, from))
+        };
+        let block: Vec<Id> = (self.app.iter().enumerate())
+            .flat_map(|(l, ids)| ids.iter().map(move |&i| (l, i)))
+            .filter(|&(l, i)| i == id || joins(l, i))
+            .map(|(_, i)| i)
+            .collect();
+        let before = self.app[from][..at]
+            .iter()
+            .filter(|i| !block.contains(i))
+            .count();
+        let mut shown = self.app.clone();
+        for ids in &mut shown {
+            ids.retain(|i| !block.contains(i));
+        }
+        shown[from].splice(before..before, block.iter().copied());
+        self.shown = shown;
+        self.count = block.len();
+        self.block = block;
+    }
+
+    /// Moves the block to `index` among the other items of `list`, when `list` takes every item
+    /// of it that it doesn't hold.
+    fn move_to(&mut self, list: usize, index: usize) -> bool {
+        let block = self.block.clone();
+        let takes = (block.iter()).all(|&i| self.shown[list].contains(&i) || self.accepts(i, list));
+        if !takes {
             return false;
         }
         let mut next = self.shown.clone();
         for ids in &mut next {
-            ids.retain(|&i| i != id);
+            ids.retain(|i| !block.contains(i));
         }
         let at = index.min(next[list].len());
-        next[list].insert(at, id);
+        next[list].splice(at..at, block);
         let moved = next != self.shown;
         if moved {
             self.shown = next;
@@ -233,8 +311,11 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
         moved
     }
 
-    fn key_moves(&mut self, id: Id, key: &Key, mods: Mods) -> bool {
-        let (list, index) = self.place(id);
+    fn key_moves(&mut self, key: &Key, mods: Mods) -> bool {
+        let Some(&first) = self.block.first() else {
+            return false;
+        };
+        let (list, index) = self.place(first);
         let modified = mods.alt || mods.cmd || mods.ctrl || mods.logo;
         let on = match (key, self.p.rtl) {
             (Key::Right, false) | (Key::Left, true) => Some(true),
@@ -242,10 +323,10 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
             _ => None,
         };
         match key {
-            Key::Up => self.move_to(id, list, index.saturating_sub(1)),
-            Key::Down => self.move_to(id, list, index + 1),
-            Key::Home => self.move_to(id, list, 0),
-            Key::End => self.move_to(id, list, usize::MAX),
+            Key::Up => self.move_to(list, index.saturating_sub(1)),
+            Key::Down => self.move_to(list, index + 1),
+            Key::Home => self.move_to(list, 0),
+            Key::End => self.move_to(list, usize::MAX),
             _ => match on {
                 Some(on) if !modified => {
                     let mut to = list;
@@ -257,7 +338,7 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
                         let Some(next) = next else {
                             return false;
                         };
-                        if self.move_to(id, next, index) {
+                        if self.move_to(next, index) {
                             return true;
                         }
                         to = next;
@@ -284,10 +365,16 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
 
     fn drop_shown(&mut self) {
         self.app = self.shown.clone();
+        self.block.clear();
+    }
+
+    fn select_box(&self, id: Id) -> Option<String> {
+        self.item(id).select_key.clone()
     }
 
     fn put_back(&mut self) {
         self.shown = self.app.clone();
+        self.block.clear();
     }
 
     fn focus_on(&mut self, key: &str, ring: bool) {
@@ -394,6 +481,21 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
                     ),
                     read,
                 )?;
+                let Some(select) = &item.select_key else {
+                    continue;
+                };
+                let boxes = all(node, |b| b["key"] == select.as_str());
+                let step = format!("{step}: {}'s checkbox inside it, checked", item.name);
+                let read: Vec<(&str, bool)> = (boxes.iter())
+                    .map(|b| {
+                        (
+                            b["role"].as_str().unwrap_or_default(),
+                            states(b).contains(&"checked"),
+                        )
+                    })
+                    .collect();
+                let checked = self.selected.contains(&self.shown[l][at]);
+                self.run.check(&step, vec![(CHECKBOX, checked)], read)?;
             }
         }
         Ok(())
@@ -431,7 +533,7 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
     }
 
     fn key_move(&mut self, step: &str, id: Id, key: Key, mods: Mods) -> Result<(), PatternError> {
-        let heard = match self.key_moves(id, &key, mods) {
+        let heard = match self.key_moves(&key, mods) {
             true => self.words(Words::Move, id, &self.shown),
             false => None,
         };
@@ -439,7 +541,8 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
     }
 
     fn pick_up(&mut self, step: &str, id: Id, key: Key) -> Result<(), PatternError> {
-        let heard = self.words(Words::Grab, id, &self.app);
+        self.lift(id);
+        let heard = self.words(Words::Grab, id, &self.shown);
         self.key(step, key, heard)
     }
 
@@ -476,11 +579,18 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
         self.focus_on(&before, true);
         self.expect("focus the control before the row", None)?;
         let handles: Vec<(String, String)> = (self.shown.iter().flatten())
-            .map(|&id| (self.item(id).name.clone(), self.item(id).handle_key.clone()))
+            .flat_map(|&id| {
+                let item = self.item(id);
+                let select =
+                    (item.select_key.clone()).map(|key| (format!("{}'s checkbox", item.name), key));
+                select
+                    .into_iter()
+                    .chain([(format!("{}'s handle", item.name), item.handle_key.clone())])
+            })
             .collect();
         for (name, handle) in &handles {
             self.focus_on(handle, true);
-            self.key(&format!("Tab onto {name}'s handle"), Key::Tab, None)?;
+            self.key(&format!("Tab onto {name}"), Key::Tab, None)?;
         }
         let after = self.p.after_key.clone();
         self.focus_on(&after, true);
@@ -491,7 +601,7 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
         };
         for (name, handle) in handles.iter().rev() {
             self.focus_on(handle, true);
-            let step = format!("Shift-Tab back onto {name}'s handle");
+            let step = format!("Shift-Tab back onto {name}");
             self.key_with(&step, Key::Tab, shift, None)?;
         }
         Ok(())
@@ -603,9 +713,11 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
         self.ax_click("turn the app's refusal off", &refuse, None)
     }
 
-    fn tab_out(&mut self) -> Result<(), PatternError> {
+    /// Leaves an item up and moved to the last list, and says what a reader hears once it goes
+    /// back.
+    fn hold_one_in_the_last_list(&mut self) -> Result<Option<String>, PatternError> {
         let id = self.first_enabled(0)?;
-        self.focus_handle("focus an item to Tab away from", id)?;
+        self.focus_handle("focus an item to move away from", id)?;
         self.pick_up("Space picks it up", id, space())?;
         let on = self.on();
         for _ in 1..self.p.lists.len() {
@@ -621,19 +733,34 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
         }
         self.key_move("End moves it last in the last list", id, Key::End, PLAIN)?;
         self.put_back();
+        Ok(self.words(Words::Back, id, &self.app))
+    }
+
+    fn tab_out(&mut self) -> Result<(), PatternError> {
+        let heard = self.hold_one_in_the_last_list()?;
         let after = self.p.after_key.clone();
         self.focus_on(&after, true);
-        let heard = self.words(Words::Back, id, &self.app);
         self.key("Tab puts it back and moves on", Key::Tab, heard)
+    }
+
+    fn focus_elsewhere(&mut self) -> Result<(), PatternError> {
+        let heard = self.hold_one_in_the_last_list()?;
+        let before = self.p.before_key.clone();
+        let step = "focus on another control puts it back and stays there";
+        self.run.focus_at_once(step, &before)?;
+        self.focus_on(&before, true);
+        self.expect(step, heard)
     }
 
     fn assistive_click(&mut self) -> Result<(), PatternError> {
         let id = self.first_enabled(0)?;
         let handle = self.item(id).handle_key.clone();
         self.focus_on(&handle, true);
-        let heard = self.words(Words::Grab, id, &self.app);
+        self.lift(id);
+        let heard = self.words(Words::Grab, id, &self.shown);
         let step = "an assistive Click on a handle focuses it and picks its item up";
         self.ax_click(step, &handle, heard)?;
+        self.drop_shown();
         let heard = self.words(Words::Drop, id, &self.app);
         self.ax_click("another drops it", &handle, heard)
     }
@@ -669,10 +796,8 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
     ) -> Result<(f32, f32), PatternError> {
         let lists = self.list_rects(step)?;
         let [x, y, w, _] = lists[list];
-        let others: Vec<Id> = self.shown[list]
-            .iter()
-            .copied()
-            .filter(|&i| i != id)
+        let others: Vec<Id> = (self.shown[list].iter().copied())
+            .filter(|&i| i != id && !self.block.contains(&i))
             .collect();
         let y = match (index.checked_sub(1), others.first()) {
             (Some(before), _) => {
@@ -689,10 +814,8 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
     }
 
     fn index_at(&mut self, step: &str, id: Id, list: usize, y: f32) -> Result<usize, PatternError> {
-        let others: Vec<Id> = self.shown[list]
-            .iter()
-            .copied()
-            .filter(|&i| i != id)
+        let others: Vec<Id> = (self.shown[list].iter().copied())
+            .filter(|&i| i != id && !self.block.contains(&i))
             .collect();
         let mut index = 0;
         for other in others {
@@ -785,9 +908,12 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
         to: (f32, f32),
         starts: bool,
     ) -> Result<(), PatternError> {
-        let heard = match self.move_to(id, list, index) {
+        if starts {
+            self.lift(id);
+        }
+        let heard = match self.move_to(list, index) {
             true => self.words(Words::Move, id, &self.shown),
-            false if starts => self.words(Words::Grab, id, &self.app),
+            false if starts => self.words(Words::Grab, id, &self.shown),
             false => None,
         };
         self.pointer_to(to);
@@ -922,5 +1048,112 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
         self.no_copy("a drag of it moves nothing")?;
         self.release(to);
         self.expect("its release drops nothing", None)
+    }
+
+    /// Moves the picked-up block on, list by list, until it is in the last list.
+    fn on_to_the_last_list(&mut self, id: Id) -> Result<(), PatternError> {
+        let on = self.on();
+        for _ in 1..self.p.lists.len() {
+            if self.place(id).0 == self.last() {
+                break;
+            }
+            let step =
+                "the arrow on moves the block on, past each list that doesn't take all of it";
+            self.key_move(step, id, on.clone(), PLAIN)?;
+        }
+        let last = self.last();
+        let step = "the arrow on reaches the last list: its list";
+        self.run.check(step, last, self.place(id).0)
+    }
+
+    fn selected_in(&mut self, list: usize) -> Result<Id, PatternError> {
+        let found = (self.shown[list].iter().copied())
+            .find(|id| self.selected.contains(id) && self.item(*id).enabled);
+        let step = format!("a selected enabled item in {}", self.p.lists[list].name);
+        self.run.report.assertions += 1;
+        found.ok_or(PatternError::Assertion {
+            step,
+            expected: "a selected enabled item".into(),
+            observed: "none".into(),
+        })
+    }
+
+    /// Focuses `id`'s checkbox and selects it with Space.
+    fn select(&mut self, id: Id) -> Result<(), PatternError> {
+        let (key, name) = (
+            self.select_box(id).unwrap_or_default(),
+            self.item(id).name.clone(),
+        );
+        let step = format!("focus {name}'s checkbox");
+        self.run.focus(&step, &key)?;
+        self.focus_on(&key, true);
+        self.expect(&step, None)?;
+        self.selected.push(id);
+        self.key(&format!("Space selects {name}"), space(), None)
+    }
+
+    fn group(&mut self) -> Result<(), PatternError> {
+        let every: Vec<Id> = self.app.iter().flatten().copied().collect();
+        if every.iter().any(|&id| self.select_box(id).is_none()) {
+            return Ok(());
+        }
+        let enabled: Vec<Id> = (every.iter().copied())
+            .filter(|&id| self.item(id).enabled)
+            .collect();
+        if let [lone, a, b, ..] = enabled[..] {
+            self.select(a)?;
+            self.select(b)?;
+            self.focus_handle("focus an unselected item's handle", lone)?;
+            let step = "Space picks up an unselected item alone, while two others are selected";
+            self.pick_up(step, lone, space())?;
+            self.put_back();
+            let heard = self.words(Words::Back, lone, &self.app);
+            self.key("Escape puts it back", Key::Escape, heard)?;
+        }
+        for id in every {
+            if !self.selected.contains(&id) {
+                self.select(id)?;
+            }
+        }
+        let id = self.selected_in(0)?;
+        let refuse = self.p.refuse_key.clone();
+        self.ax_click("turn the app's refusal on", &refuse, None)?;
+        self.focus_handle("focus a selected item's handle in the first list", id)?;
+        let step = "Space gathers the selection from every list into one block";
+        self.pick_up(step, id, space())?;
+        self.key_move("Down moves the block on in its list", id, Key::Down, PLAIN)?;
+        self.key_move("Up moves it back", id, Key::Up, PLAIN)?;
+        self.on_to_the_last_list(id)?;
+        self.put_back();
+        let heard = self.words(Words::Back, id, &self.app);
+        let step = "Space drops the block, and the app's refusal puts every item of it back";
+        self.key(step, space(), heard)?;
+        self.ax_click("turn the app's refusal off", &refuse, None)?;
+        let held_in_second = (self.shown[1].iter().copied())
+            .find(|id| self.selected.contains(id) && self.item(*id).enabled);
+        if let Some(held) = held_in_second {
+            self.focus_handle("focus a selected item's handle in the second list", held)?;
+            let step = "Space picks up the selected items the second list takes, and no other";
+            self.pick_up(step, held, space())?;
+            self.put_back();
+            let heard = self.words(Words::Back, held, &self.app);
+            self.key("Escape puts them back", Key::Escape, heard)?;
+        }
+        self.focus_handle("focus the first list's handle again", id)?;
+        self.pick_up("Space gathers the block again", id, space())?;
+        self.on_to_the_last_list(id)?;
+        self.drop_it("Space drops the block in the last list", id)?;
+        let step = "press a selected item's handle in the last list";
+        let grip = self.grip(step, id)?;
+        self.press(step, grip, id)?;
+        let end = self.shown[0].len();
+        let step = "drag the selection into the first list, below its last item's middle";
+        let to = self.point_in(step, id, 0, end)?;
+        self.drag_into(step, id, 0, end, to, true)?;
+        self.release(to);
+        self.drop_shown();
+        let heard = self.words(Words::Drop, id, &self.app);
+        self.expect("release the selection there", heard)?;
+        self.no_copy("release the selection there")
     }
 }

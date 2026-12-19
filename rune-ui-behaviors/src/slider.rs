@@ -69,6 +69,19 @@ impl ThumbSize {
     }
 }
 
+/// Where a thumb sits at the ends of the track ([`Slider::thumb_alignment`]), as vercel's
+/// `thumbAlignment`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThumbAlignment {
+    /// Centred on its value, so at the ends half of it hangs past the track (vercel's `center`).
+    #[default]
+    Center,
+    /// Inside the track: at `min` its start edge meets the track's start, at `max` its end edge
+    /// meets the track's end, and its centre moves evenly between (vercel's `edge`).
+    Edge,
+}
+
 /// One thumb, for the kit's renderer and the app's words. The kit returns the thumb's look;
 /// the adapter then adds key, size, place, role, name, range, value text and every handler.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -122,6 +135,7 @@ type Callback<S> = Rc<dyn Fn(&mut S, Change, &mut Tx)>;
 pub struct Slider<S> {
     wiring: Wiring<S>,
     size: ThumbSize,
+    alignment: ThumbAlignment,
     render: Render<S>,
     label: Option<Words<S>>,
     value_text: Option<Words<S>>,
@@ -153,11 +167,14 @@ struct Projection {
 }
 
 impl Projection {
-    fn new(track: [f32; 4], axis: Axis) -> Option<Self> {
-        let (origin, extent) = match axis {
+    /// The span a thumb's centre travels on `track` as drawn: `share` of its length in from each
+    /// end, so it holds whatever scale the track is drawn at.
+    fn new(track: [f32; 4], axis: Axis, share: f32) -> Option<Self> {
+        let (start, length) = match axis {
             Axis::Horizontal(_) => (track[0], track[2]),
             Axis::Vertical => (track[1], track[3]),
         };
+        let (origin, extent) = (start + share * length, length * (1.0 - 2.0 * share));
         (origin.is_finite() && extent.is_finite() && extent > 0.0).then_some(Projection {
             axis,
             origin,
@@ -188,6 +205,8 @@ struct ThumbLayout<'a> {
     dir: LayoutDirection,
     layout_size: [f32; 2],
     thumbs: usize,
+    inset: f32,
+    share: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -210,6 +229,7 @@ impl<S: 'static> Slider<S> {
                 width: 16.0,
                 height: 16.0,
             },
+            alignment: ThumbAlignment::Center,
             render: Rc::new(|_, _| el()),
             label: None,
             value_text: None,
@@ -226,6 +246,20 @@ impl<S: 'static> Slider<S> {
     /// The box each thumb takes input in, centered on its value. Default: 16 × 16 points.
     pub fn thumb_size(mut self, size: ThumbSize) -> Self {
         self.size = size;
+        self
+    }
+
+    /// Where each thumb sits at the ends of the track. Default: [`ThumbAlignment::Center`].
+    ///
+    /// With [`ThumbAlignment::Edge`] a thumb's centre travels the track less one thumb's length,
+    /// as the thumb size says, and a press on the track maps onto that span, so the value it
+    /// gives sits under the pointer, at any scale the track is drawn at. A fill the kit draws to
+    /// [`ThumbView::fraction`] of the track then ends under the thumb, up to half a thumb from its
+    /// centre, as in vercel. A track no longer than a thumb leaves no room: its thumbs sit half a
+    /// thumb in from its start, and a press or a drag on it moves nothing, where vercel maps the
+    /// press onto a span of no length or less.
+    pub fn thumb_alignment(mut self, alignment: ThumbAlignment) -> Self {
+        self.alignment = alignment;
         self
     }
 
@@ -260,19 +294,35 @@ impl<S: 'static> Slider<S> {
     }
 
     /// The slider named `name` on `track`, the app's sized element with its look. The adapter
-    /// keys it, makes it the named group and places the thumbs on it, each centred on its
-    /// value, overhanging the ends by half a thumb. `dir` is the window's layout direction: a
-    /// horizontal slider runs right to left in it, a vertical one grows upward in either.
+    /// keys it, makes it the named group and places the thumbs on it, as
+    /// [`Slider::thumb_alignment`] says: by default each centred on its value, overhanging the
+    /// ends by half a thumb. `dir` is the window's layout direction: a horizontal slider runs
+    /// right to left in it, a vertical one grows upward in either.
     pub fn view(&self, s: &S, cx: &Cx<S>, name: &str, dir: LayoutDirection, track: El) -> El {
         let keys = self.wiring.keys;
         let (_, state) = (self.wiring.lens.read)(s);
         let [width, height] = cx.layout_size(keys.owner()).unwrap_or([0.0, 0.0]);
         let thumbs = state.model.thumbs();
+        let axis = state.model.axis(dir);
+        let inset = self.inset(axis);
+        let along = match axis {
+            Axis::Horizontal(_) => width,
+            Axis::Vertical => height,
+        };
+        // The inset as a share of the track's laid-out length, which a press applies to the
+        // track as drawn: half a thumb or more leaves no travel.
+        let share = if inset > 0.0 {
+            (inset / along).min(0.5)
+        } else {
+            0.0
+        };
         let layout = ThumbLayout {
             name,
             dir,
             layout_size: [width, height],
             thumbs: thumbs.len(),
+            inset,
+            share,
         };
         let thumbs: Vec<El> = thumbs
             .iter()
@@ -285,7 +335,7 @@ impl<S: 'static> Slider<S> {
             .role("group")
             .label(name)
             .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
-                drag.drag(s, Hit::Track, d, tx, dir)
+                drag.drag(s, Hit::Track, d, tx, (dir, share))
             })
             .touch_drags_at_once()
             .on_drawn_layout_tx(move |s: &mut S, rect, tx: &mut Tx| {
@@ -328,6 +378,16 @@ impl<S: 'static> Slider<S> {
         self.wiring.carry(s, out, tx);
     }
 
+    /// How far in from each end of the track a thumb's centre stops: half its length along the
+    /// axis with [`ThumbAlignment::Edge`], else nothing.
+    fn inset(&self, axis: Axis) -> f32 {
+        match (self.alignment, axis) {
+            (ThumbAlignment::Center, _) => 0.0,
+            (ThumbAlignment::Edge, Axis::Horizontal(_)) => self.size.width / 2.0,
+            (ThumbAlignment::Edge, Axis::Vertical) => self.size.height / 2.0,
+        }
+    }
+
     fn thumb_element(
         &self,
         s: &S,
@@ -340,6 +400,8 @@ impl<S: 'static> Slider<S> {
             dir,
             layout_size: [width, height],
             thumbs: count,
+            inset,
+            share,
         } = *layout;
         let model = &state.model;
         let view = ThumbView {
@@ -368,9 +430,10 @@ impl<S: 'static> Slider<S> {
             width: w,
             height: h,
         } = self.size;
+        let centre = |length: f32| inset + physical * (length - 2.0 * inset).max(0.0);
         let (x, y) = match model.axis(dir) {
-            Axis::Horizontal(_) => (physical * width - w / 2.0, (height - h) / 2.0),
-            Axis::Vertical => ((width - w) / 2.0, physical * height - h / 2.0),
+            Axis::Horizontal(_) => (centre(width) - w / 2.0, (height - h) / 2.0),
+            Axis::Vertical => ((width - w) / 2.0, centre(height) - h / 2.0),
         };
         let id = thumb.id;
         let key = self.wiring.clone();
@@ -403,7 +466,7 @@ impl<S: 'static> Slider<S> {
             .on_step(move |s: &mut S, delta, tx: &mut Tx| step.assistive_step(s, id, delta, tx))
             .on_set_value(move |s: &mut S, value, tx: &mut Tx| set.assistive_set(s, id, value, tx))
             .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
-                drag.drag(s, Hit::Thumb(id), d, tx, dir)
+                drag.drag(s, Hit::Thumb(id), d, tx, (dir, share))
             })
             .touch_drags_at_once()
             .disabled(view.disabled)
@@ -453,13 +516,22 @@ impl<S: 'static> Wiring<S> {
         self.carry(s, out, tx);
     }
 
-    fn drag(&self, s: &mut S, hit: Hit, d: &Drag, tx: &mut Tx, dir: LayoutDirection) {
+    /// `share` is how far in from each end of the track the thumbs' centres stop, as a share of
+    /// its length.
+    fn drag(
+        &self,
+        s: &mut S,
+        hit: Hit,
+        d: &Drag,
+        tx: &mut Tx,
+        (dir, share): (LayoutDirection, f32),
+    ) {
         let state = (self.lens.split)(s).1;
         match d.phase {
             Phase::Down => {
                 let axis = state.model.axis(dir);
-                let Some(projection) = state.drawn_track.and_then(|t| Projection::new(t, axis))
-                else {
+                let drawn = state.drawn_track;
+                let Some(projection) = drawn.and_then(|t| Projection::new(t, axis, share)) else {
                     return;
                 };
                 let Some(at) = projection.position(d.window_point()) else {

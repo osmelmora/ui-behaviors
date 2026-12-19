@@ -1,6 +1,6 @@
 use rune::{Cx, El, Env, KeyEvent, Runtime, Tx, col, el};
 use rune_ui_behaviors::testing::{
-    ExpectedResizeBox, ExpectedResizeHandle, Pattern, ResizePattern, check_pattern,
+    ExpectedResizeBox, ExpectedResizeHandle, Pattern, PatternError, ResizePattern, check_pattern,
 };
 use rune_ui_behaviors::{Resize, ResizeState, lens};
 use ui_behaviors::resize::{Handle, Limits, Options, Resizable, Size};
@@ -44,6 +44,7 @@ struct App {
     boxes: Vec<Frame>,
     resize: ResizeState<&'static str>,
     movable: bool,
+    move_handle: bool,
     refuse: bool,
     zoom: f64,
     unhandled: Option<Frame>,
@@ -72,6 +73,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         });
     if s.movable {
         area = area.movable();
+    }
+    if s.move_handle {
+        area = area.move_handle();
     }
     let mut area = area
         .view(s, cx, "Desk")
@@ -154,6 +158,7 @@ fn run(boxes: Vec<Frame>, options: Options, movable: bool) -> Runtime<App> {
         boxes,
         resize: ResizeState::new(Model::new(options)),
         movable,
+        move_handle: false,
         refuse: false,
         zoom: 1.0,
         unhandled: None,
@@ -231,6 +236,30 @@ fn pattern(boxes: &[Frame], step: f64, large_step: f64, movable: bool) -> Resize
     }
 }
 
+/// `p` with a Move handle first on each box.
+fn with_move_handles(mut p: ResizePattern) -> ResizePattern {
+    for b in &mut p.boxes {
+        let mover = ExpectedResizeHandle {
+            key: format!("{}/move", b.key),
+            name: "Move".into(),
+            handle: Handle::Move,
+        };
+        b.handles.insert(0, mover);
+    }
+    p
+}
+
+fn moving_desk(move_handle: bool) -> Runtime<App> {
+    let options = Options {
+        step: 4.0,
+        large_step: None,
+    };
+    let mut rt = run(desk(), options, true);
+    rt.update(move |s, _| s.move_handle = move_handle);
+    rt.frame(FRAME);
+    rt
+}
+
 #[test]
 fn a_desk_of_a_frame_a_video_and_locked_notes_passes() {
     let boxes = desk();
@@ -254,6 +283,41 @@ fn a_desk_on_a_unit_grid_with_its_own_large_step_and_boxes_that_stay_put_passes(
     let mut rt = run(boxes.clone(), options, false);
     let p = pattern(&boxes, 1.0, 16.0, false);
     check_pattern(&mut rt, Pattern::Resize(Box::new(p))).unwrap();
+}
+
+#[test]
+fn a_desk_whose_boxes_each_have_a_move_handle_passes() {
+    let mut rt = moving_desk(true);
+    let p = with_move_handles(pattern(&desk(), 4.0, 40.0, true));
+    check_pattern(&mut rt, Pattern::Resize(Box::new(p))).unwrap();
+}
+
+#[test]
+fn a_desk_without_move_handles_fails_a_check_that_expects_them() {
+    let mut rt = moving_desk(false);
+    let p = with_move_handles(pattern(&desk(), 4.0, 40.0, true));
+    match check_pattern(&mut rt, Pattern::Resize(Box::new(p))) {
+        Err(PatternError::Assertion { step, .. }) => {
+            assert!(step.starts_with("start: each handle in Frame"), "{step}");
+        }
+        other => panic!("the desk passed: {other:?}"),
+    }
+}
+
+#[test]
+fn a_move_handle_on_a_box_that_isnt_movable_or_after_another_handle_fails_the_fixture() {
+    let mut rt = moving_desk(true);
+    let mut p = with_move_handles(pattern(&desk(), 4.0, 40.0, true));
+    p.boxes[0].handles.swap(0, 1);
+    let unmovable = with_move_handles(pattern(&desk(), 4.0, 40.0, false));
+    for p in [p, unmovable] {
+        match check_pattern(&mut rt, Pattern::Resize(Box::new(p))) {
+            Err(PatternError::Assertion { step, .. }) => {
+                assert!(step.contains("a Move handle only first"), "{step}");
+            }
+            other => panic!("the fixture passed: {other:?}"),
+        }
+    }
 }
 
 #[test]

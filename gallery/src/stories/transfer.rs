@@ -71,6 +71,9 @@ pub struct TransferStory {
     state: TransferState<Name, Name>,
     dir: LayoutDirection,
     refuse: bool,
+    /// Each card has a checkbox, and the cards checked move together.
+    boxes: bool,
+    selected: Vec<Name>,
     slot: Slot,
 }
 
@@ -114,6 +117,8 @@ fn init() -> TransferStory {
         state: TransferState::default(),
         dir: LayoutDirection::LeftToRight,
         refuse: false,
+        boxes: false,
+        selected: Vec::new(),
         slot: Slot::default(),
     }
 }
@@ -129,6 +134,34 @@ fn grip(p: Pal) -> El {
         .press(p.press)
         .focus_ring(2.0, 0.0, p.accent)
         .children([bar(), bar(), bar()])
+}
+
+fn select(s: &mut TransferStory, name: Name) {
+    match s.selected.iter().position(|&n| n == name) {
+        Some(at) => {
+            s.selected.remove(at);
+        }
+        None => s.selected.push(name),
+    }
+}
+
+fn checkbox(p: Pal, s: &TransferStory, name: Name) -> El {
+    let checked = s.selected.contains(&name);
+    let mark = (checked).then(|| el().size(8.0, 8.0).radius(2.0).fill(p.surface));
+    col()
+        .key(format!("select/{name}"))
+        .size(16.0, 16.0)
+        .center()
+        .radius(4.0)
+        .fill(if checked { p.accent } else { p.surface })
+        .outline(1.0, 0.0, if checked { p.accent } else { p.line })
+        .focus_ring(2.0, 2.0, p.accent)
+        .role("checkbox")
+        .label(format!("Select {name}"))
+        .checked(checked)
+        .focusable(true)
+        .on_press(move |s: &mut TransferStory| select(s, name))
+        .children(mark)
 }
 
 fn look(p: Pal, card: &TransferItemView<'_, Name, Name>, tag: &str, handle: El) -> El {
@@ -150,6 +183,14 @@ fn look(p: Pal, card: &TransferItemView<'_, Name, Name>, tag: &str, handle: El) 
         .child(text(card.label.to_string()).font(look::BODY).color(ink))
         .child(el().grow(1.0))
         .child(text(tag.to_owned()).font(look::SMALL).color(p.muted));
+    let body = match (card.preview, card.count) {
+        (true, 2..) => body.child(
+            text(format!("{}", card.count))
+                .font(look::SMALL_STRONG)
+                .color(p.accent),
+        ),
+        _ => body,
+    };
     match card.dragging {
         true => body.opacity(0.5),
         false => body,
@@ -164,7 +205,21 @@ fn tag_of(s: &TransferStory, name: Name) -> &'static str {
 
 fn board(p: Pal) -> Transfer<TransferStory, Columns> {
     Transfer::new("board", lens!(TransferStory => columns, state))
-        .item(move |s, card, handle| look(p, card, tag_of(s, card.key), handle))
+        .item(move |s, card, handle| {
+            let handle = match s.boxes && !card.preview {
+                true => row()
+                    .gap(6.0)
+                    .center_y()
+                    .child(checkbox(p, s, card.key))
+                    .child(handle),
+                false => handle,
+            };
+            look(p, card, tag_of(s, card.key), handle)
+        })
+        .group(|s: &TransferStory, card| match s.selected.contains(card) {
+            true => s.selected.clone(),
+            false => Vec::new(),
+        })
         .handle(move |_, _| grip(p))
         .list(move |s: &TransferStory, list, element| {
             let most = (s.columns.0.iter())
@@ -192,7 +247,10 @@ fn board(p: Pal) -> Transfer<TransferStory, Columns> {
             )
         })
         .on_transfer(|s: &mut TransferStory, change, _: &mut Tx| {
-            if s.refuse {
+            // A list is asked about one card at a time, so a group can overfill one.
+            let overfills = (s.columns.0.iter().zip(&change.lists))
+                .any(|(c, (_, names))| c.most.is_some_and(|most| names.len() > most));
+            if s.refuse || overfills {
                 return false;
             }
             let mut cards: Vec<Card> = (s.columns.0.iter_mut())
@@ -241,7 +299,8 @@ fn view(s: &TransferStory, cx: &mut Cx<TransferStory>) -> El {
         "Each card's handle picks it up with Space or Enter. Up, Down, Home and End move it in its \
          column, Left and Right to the next column that takes it, Space or Enter drops it, and \
          Escape puts it back. Drag a handle to move a card. Doing holds two cards at most, and \
-         Billing is blocked.",
+         Billing is blocked. With checkboxes, the cards checked move with the one picked up, and \
+         Doing refuses a drop that would hold more than two.",
     )
     .dir(dir)
     .child(row().child(look::stop::<TransferStory>(p, "before", "Before")))
@@ -279,6 +338,7 @@ fn pattern(s: &TransferStory) -> Pattern {
                         handle_key: format!("board/handle/{}", card.name),
                         handle_name: format!("Move {}", card.name),
                         enabled: !card.blocked,
+                        select_key: s.boxes.then(|| format!("select/{}", card.name)),
                     })
                     .collect(),
             })
@@ -315,6 +375,27 @@ const RIGHT_TO_LEFT: &[Step] = &[
     Step::key(Press::Enter, "Enter drops it"),
 ];
 
+const SEVERAL: &[Step] = &[
+    Step::key(Press::Tab, "Tab onto Search's checkbox"),
+    Step::key(Press::Space, "Space checks Search"),
+    Step::key(Press::Tab, "Tab onto Search's handle"),
+    Step::key(Press::Tab, "Tab onto Billing's checkbox"),
+    Step::key(Press::Tab, "Tab onto Billing's handle"),
+    Step::key(Press::Tab, "Tab onto Login's checkbox"),
+    Step::key(Press::Space, "Space checks Login"),
+    Step::key(Press::Tab, "Tab onto Login's handle"),
+    Step::key(Press::Space, "Space picks up both checked cards"),
+    Step::key(Press::Right, "Right moves both to Doing, which takes each"),
+    Step::key(
+        Press::Space,
+        "Space drops them, and Doing refuses a third card",
+    ),
+    Step::key(Press::Space, "Space picks them up again"),
+    Step::key(Press::Right, "Right moves both to Doing"),
+    Step::key(Press::Right, "Right moves both on to Done"),
+    Step::key(Press::Space, "Space drops them in Done"),
+];
+
 pub static DEF: Def<TransferStory> = Def {
     path: "Lists/Transfer",
     init,
@@ -335,6 +416,13 @@ pub static DEF: Def<TransferStory> = Def {
             apply: |s| s.dir = LayoutDirection::RightToLeft,
             start: "before",
             script: RIGHT_TO_LEFT,
+            pattern: Some(pattern),
+        },
+        Variant {
+            name: "Several at once",
+            apply: |s| s.boxes = true,
+            start: "before",
+            script: SEVERAL,
             pattern: Some(pattern),
         },
     ],

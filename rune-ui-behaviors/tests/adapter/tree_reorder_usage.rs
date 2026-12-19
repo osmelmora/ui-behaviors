@@ -2,7 +2,9 @@ use crate::common;
 
 use std::cell::Cell;
 
-use common::drive::{FRAME, center, focus, focused, node, plain, space, states};
+use common::drive::{
+    FRAME, center, focus, focused, listening, node, plain, read_out, space, states,
+};
 use rune::accesskit::Action as Ak;
 use rune::{Cx, El, Env, Key, Runtime, Tx, col, el, row, text};
 use rune_ui_behaviors::{TreeReorder, TreeReorderState, lens};
@@ -751,14 +753,89 @@ fn what_a_reader_hears_names_the_level_the_tree_shows() {
     });
     tick(&mut rt);
     plain(&mut rt, Key::Up);
-    let up = "D, level 2 in A, position 2 of 2.";
-    assert_eq!(said(&rt), up);
+    assert_eq!(said(&rt), "D, level 2 in A, position 1 of 2.");
     rt.update(|s, _| s.pages[0].folded = true);
     tick(&mut rt);
     for key in [Key::Right, Key::Down] {
         plain(&mut rt, key.clone());
         let level = node(&rt, "pages/row/D")["level"].as_u64();
-        assert_eq!(level, Some(2), "{key:?}");
-        assert_eq!(said(&rt), up, "{key:?} says nothing new");
+        assert_eq!(level, Some(1), "{key:?}");
+        assert_eq!(said(&rt), "D, level 1, position 2 of 2.", "{key:?}");
     }
+}
+
+#[test]
+fn a_held_row_stays_under_the_parent_the_app_moves() {
+    let mut rt = run(pages("A\nB\n  C\nD"), Model::new());
+    focus(&mut rt, "pages/handle/A");
+    space(&mut rt);
+    for key in [Key::Down, Key::Down, Key::Right] {
+        plain(&mut rt, key);
+    }
+    assert_eq!(said(&rt), "A, level 2 in B, position 2 of 2.");
+    rt.update(|s, _| s.pages = pages("A\nD\nB\n  C"));
+    tick(&mut rt);
+    assert_eq!(names(&rt), ["D", "B", "C", "A"]);
+    space(&mut rt);
+    assert_eq!(outline(&rt), [("D", 0), ("B", 0), ("C", 1), ("A", 1)]);
+    assert_eq!(said(&rt), "Dropped A at level 2 in B, position 2 of 2.");
+}
+
+/// A is up and moved last, with focus on its handle.
+fn holding_a_last() -> Runtime<App> {
+    let mut rt = run(pages("A\nB\n  C\nD"), Model::new());
+    focus(&mut rt, "pages/handle/A");
+    space(&mut rt);
+    plain(&mut rt, Key::End);
+    assert_eq!(said(&rt), "A, level 1, position 3 of 3.");
+    rt
+}
+
+#[test]
+fn focus_on_another_control_puts_a_keyboard_row_back_and_stays_there() {
+    let mut rt = holding_a_last();
+    focus(&mut rt, "after");
+    tick(&mut rt);
+    assert_eq!(said(&rt), "Moved A back to level 1, position 1 of 3.");
+    assert_eq!(names(&rt), ["A", "B", "C", "D"]);
+    assert_eq!(focused(&rt), "after(ring)");
+    assert!(rt.state.moves.is_empty(), "nothing dropped");
+}
+
+#[test]
+fn another_rows_handle_puts_the_first_row_back_and_picks_up_its_own() {
+    for by_click in [false, true] {
+        let mut rt = holding_a_last();
+        let mut link = listening(&mut rt);
+        read_out(&mut rt, &mut link);
+        if by_click {
+            assert!(rt.accessibility_action("pages/handle/B", Ak::Click, None));
+            tick(&mut rt);
+        } else {
+            focus(&mut rt, "pages/handle/B");
+            space(&mut rt);
+        }
+        assert!(rt.state.moves.is_empty(), "nothing dropped");
+        assert_eq!(
+            read_out(&mut rt, &mut link),
+            [
+                "Moved A back to level 1, position 1 of 3.",
+                "Picked up B, level 1, position 2 of 3."
+            ]
+        );
+        assert_eq!(names(&rt), ["A", "B", "C", "D"]);
+        assert_eq!(focused(&rt), "pages/handle/B(ring)");
+    }
+}
+
+#[test]
+fn a_press_on_another_rows_handle_puts_the_first_row_back_and_drags_nothing() {
+    let mut rt = holding_a_last();
+    let (x, _) = press(&mut rt, "pages/handle/B");
+    let past_d = center(&rt, "pages/row/D").1 + 50.0;
+    move_to(&mut rt, x, past_d);
+    assert_eq!(said(&rt), "Moved A back to level 1, position 1 of 3.");
+    assert_eq!(names(&rt), ["A", "B", "C", "D"]);
+    release(&mut rt, x, past_d);
+    assert!(rt.state.moves.is_empty(), "the rows moved under that press");
 }

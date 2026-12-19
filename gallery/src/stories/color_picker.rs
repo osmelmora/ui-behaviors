@@ -603,6 +603,7 @@ fn red_pattern(_: &ColorStory) -> Pattern {
         gap_steps: 0,
         orientation: ExpectedOrientation::Horizontal,
         rtl: true,
+        thumbs_inside: false,
         disabled: false,
         changes_key: "changes".into(),
         commits_key: "saves".into(),

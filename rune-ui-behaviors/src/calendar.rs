@@ -423,8 +423,8 @@ impl<S: 'static> Calendar<S> {
             .label(name(s))
             .focusable(true)
             .aria_disabled(view.disabled);
-        // As a day does, a disabled button keeps its press, which turns nothing: Rune blurs on a
-        // press of an element with no press handler.
+        // As a day does, a disabled button keeps its press, which turns nothing: without a press
+        // handler, Return on it would press the window's default button.
         let wiring = self.wiring.clone();
         button
             .press_on_return()
@@ -483,8 +483,8 @@ impl<S: 'static> Calendar<S> {
                     let _ = model.hover(model.focused());
                 }
             });
-        // Every day keeps its press, and the model refuses what it must. Rune blurs on a press
-        // of an element with no press handler, and offers no Click on an aria-disabled one.
+        // Every day keeps its press, and the model refuses what it must. Rune offers no Click on
+        // an aria-disabled one.
         let wiring = self.wiring.clone();
         cell.on_press(move |s: &mut S, tx: &mut Tx| {
             let out = wiring.apply(s, |model, days| model.press(date, days));

@@ -14,6 +14,7 @@ mod calendar;
 mod carousel;
 mod combobox;
 mod command;
+mod connect;
 mod date_picker;
 mod drawer;
 mod edge_scroll;
@@ -30,12 +31,16 @@ mod navigation_menu;
 mod number_input;
 mod otp_input;
 mod overlay;
+mod pagination;
+mod password_input;
 mod popup;
 mod radio;
 mod reorder;
 mod resize;
+mod segments_input;
 mod slider;
 mod spans;
+mod spatial_focus;
 mod splitter;
 mod stick_to_bottom;
 mod tabs;
@@ -45,16 +50,18 @@ mod transfer;
 mod tree;
 mod tree_reorder;
 mod trigger_menu;
+mod viewport;
 
 pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
 pub use area::{AreaPattern, ExpectedAreaAxis};
 pub use calendar::{CalendarDate, CalendarPattern, ExpectedCalendarMode};
-pub use carousel::CarouselPattern;
+pub use carousel::{CarouselPattern, RotatingCarouselPattern};
 pub use combobox::{
     AsyncComboboxPattern, ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase,
     MultipleCombobox,
 };
 pub use command::{CommandPattern, ExpectedCommand, ExpectedPage, ExpectedPalette};
+pub use connect::{ConnectPattern, ExpectedConnectWords, ExpectedConnection};
 pub use date_picker::DatePickerPattern;
 pub use drawer::{DrawerEdge, DrawerPattern};
 pub use edge_scroll::EdgeScrollPattern;
@@ -78,14 +85,18 @@ pub use otp_input::OtpInputPattern;
 pub use overlay::{
     DialogPattern, OverlayFixture, PopoverPattern, SelectInDialogPattern, TooltipPattern,
 };
+pub use pagination::{ExpectedPageList, PaginationPattern};
+pub use password_input::PasswordInputPattern;
 pub use popup::{
     ExpectedMenuItem, ExpectedMenuKind, MenuButtonPattern, PopupFixture, SelectPattern,
 };
 pub use radio::{AppCheck, RadioGroupPattern};
 pub use reorder::{ExpectedReorderItem, ReorderPattern};
 pub use resize::{ExpectedResizeBox, ExpectedResizeHandle, ResizePattern};
+pub use segments_input::{ExpectedSegment, ExpectedSegmentKind, SegmentsInputPattern};
 pub use slider::{ExpectedThumb, SliderPattern};
 pub use spans::{ExpectedSpan, ExpectedSpanTrack, SpansPattern};
+pub use spatial_focus::{ExpectedNeighbors, ExpectedSpatialItem, SpatialFocusPattern};
 pub use splitter::{ExpectedHandle, ExpectedPane, SplitterPattern};
 pub use stick_to_bottom::StickToBottomPattern;
 pub use tabs::{
@@ -101,8 +112,10 @@ pub use tree::{
 pub use tree_reorder::{ExpectedTreeReorderRow, TreeReorderPattern};
 pub use trigger_menu::{
     AppEdit, Composition, ExpectedAfter, ExpectedArgument, ExpectedArguments, ExpectedLoader,
-    ExpectedSubmit, ExpectedSuggestion, ExpectedTrigger, LateLoads, TriggerMenuPattern, TypedCase,
+    ExpectedSubmit, ExpectedSuggestion, ExpectedTokens, ExpectedTrigger, LateLoads,
+    TriggerMenuPattern, TypedCase,
 };
+pub use viewport::ViewportPattern;
 
 use rune::Runtime;
 use serde_json::Value;
@@ -285,6 +298,12 @@ pub enum Pattern {
     Tabs(Box<TabsPattern>),
     /// A toolbar of buttons: one Tab stop, the arrows, Home and End, disabled items and presses.
     Toolbar(Box<ToolbarPattern>),
+    /// A group of items placed anywhere: its role and name, each item with the role, name and
+    /// disabled state of the app's own control, one Tab stop, each arrow going to the neighbor the
+    /// fixture lists and scrolling it into view or else doing nothing, Home and End, Shift with an
+    /// arrow as the arrow alone, keys with Alt, ⌘ or Control and every other key left to the app,
+    /// presses by Enter, Space and the pointer, and disabled items focused or skipped.
+    SpatialFocus(Box<SpatialFocusPattern>),
     /// A slider of one or more thumbs, horizontal or vertical, left to right or right to left:
     /// every arrow stepping by one (right to left reversing Left and Right only when
     /// horizontal), Shift with an arrow and the Page keys taking the large step, Home and End
@@ -379,6 +398,29 @@ pub enum Pattern {
     /// read-only states, its selection while it has focus, and how often the change and complete
     /// callbacks ran.
     OtpInput(Box<OtpInputPattern>),
+    /// A password field and the button that shows its password, by vercel's password input: the
+    /// field stays a password field without a value and nothing in the tree reads the password,
+    /// hidden or shown, where vercel's turns into a text box. The button keeps its name, controls
+    /// the field and reads pressed while the password is shown. A pointer's press on it leaves the
+    /// field's focus and selection, or brings focus back to the field's caret; Space, Enter and
+    /// assistive technology's Click leave focus where it is. Enter in the field submits and hides
+    /// the password. A polite status warns of Caps Lock only while the field has focus, also when
+    /// Caps Lock is pressed alone. Read-only, the password can be shown and not changed; disabled,
+    /// the field and the button are no Tab stops and take no press. After every step it reads both
+    /// parts, the warning, and how often the change callback ran and the field submitted.
+    PasswordInput(Box<PasswordInputPattern>),
+    /// A date or a time typed in segments, by vercel's date input: a named group of text fields
+    /// with the `spinbutton` role and no other node, each a Tab stop, drawn in the layout's
+    /// direction. Left and Right move between them in that direction and stop at the ends. Up from
+    /// the largest number goes to the smallest and Down goes back, and Home and End go to the two.
+    /// The same digit typed twice gives both. Focus moves on once no other digit could follow, the
+    /// separator typed next skips nothing, and one more moves on. Backspace empties a segment, then
+    /// goes back. A paste of no date and no time changes nothing. Disabled, no segment takes focus;
+    /// read-only, they take focus and the arrows and nothing else. After every step it reads the
+    /// group's role and name, each segment's role, name, text, number, range, description while
+    /// empty, disabled and read-only states, and that there is a value exactly when every segment
+    /// is filled.
+    SegmentsInput(Box<SegmentsInputPattern>),
     /// Values edited where they're shown, by vercel's inline edit: each one a Tab stop with the
     /// role and name the app gives it, that says how to edit it and offers an action that does.
     /// Enter, F2, a double click and the action put a text field in its place with the text
@@ -546,6 +588,15 @@ pub enum Pattern {
     /// never in the accessibility tree, the selection the app holds, focus and its ring, and what
     /// a reader heard, said politely in vercel's words.
     Lasso(Box<LassoPattern>),
+    /// Ports on a board joined by a line, by vercel's `createConnect` and its docs, with the press
+    /// that starts and ends a line this crate adds: each port a `button` with its name; Enter and
+    /// Space starting a line, the arrows pointing it at a port and Enter connecting once, with
+    /// focus on the port; Escape and focus leaving the board letting go; a port nothing takes a
+    /// line from starting nothing; a port the line can't end on connecting nothing; a press and
+    /// then a press connecting; and a pointer drag connecting on its release and nothing on
+    /// Escape. After every step it reads each port, the connections the app made, and what a
+    /// reader heard, said assertively in the app's words.
+    Connect(Box<ConnectPattern>),
     /// Spans on tracks, by vercel's `createSpans` and its spans examples. It drives the arrows
     /// along and across the tracks on either axis and in either direction, Shift with them,
     /// Delete and Backspace, keys with Alt, ⌘ or Control, a disabled span, a pointer drag that
@@ -557,6 +608,12 @@ pub enum Pattern {
     /// and its edges' places, the spans the app holds, focus with its ring, and what a reader
     /// heard, said politely in vercel's words.
     Spans(Box<SpansPattern>),
+    /// A pane onto a canvas larger than itself, by vercel's `createViewport` and its viewport
+    /// examples: `+`, `-` and `0` on the pane zooming to 125%, 80% and back to 100% about its
+    /// center, each said politely in the app's words, and keyboard focus on an item out of sight
+    /// bringing the whole item into the pane, with nothing said. After every step: the pane a
+    /// `group` with its name and a Tab stop, and focus with its ring.
+    Viewport(Box<ViewportPattern>),
     /// A text field with suggestions after a trigger, by vercel's trigger menu specs and the APG's
     /// combobox. After every step it reads the field's role (`combobox` when single-line, else its
     /// own), name, expanded state, `hasPopup`, `autoComplete` `list`, what it controls while open,
@@ -568,21 +625,24 @@ pub enum Pattern {
     /// vercel's words, the open change and the selection the app heard, what it submitted, and
     /// focus with its ring. The steps type text that opens its trigger's list or nothing, at each
     /// boundary, with a query that narrows, with spaces, with a `char` outside the pattern, past
-    /// the longest and with a full-width trigger. The arrows, PageDown and PageUp wrap or stop, a
-    /// disabled item among them, and the next edit takes the highlight from readers. End closes the
-    /// list. Enter and Tab insert the highlighted item, its trigger and a space, and then ask for
-    /// its arguments or do what it does once chosen. ⌘Enter, or Ctrl+Enter off Apple platforms,
-    /// chooses and submits nothing while the list is open. Undo takes the insertion back in one
-    /// step. Nothing chooses a disabled item. The pointer highlights unheard, scrolls nothing and
-    /// chooses with focus kept in the field. Escape dismisses the match through typing and through
-    /// text typed before it, and the shortcut reopens it. The caret moving out closes the list, and
-    /// moving back in opens nothing. A press outside, focus leaving and the window's blur close it
-    /// with their reasons. A load lands after its pause with its status, and a newer query's
-    /// replaced load lists nothing. An item continues on the same trigger, and one submits on Enter
-    /// and not on Tab. A command asks for its arguments, Tab moves to the next, Backspace goes back
-    /// past an argument's start and past the first, Enter finishes once only optional ones are
-    /// left, and a required one takes no Enter. Enter takes text no suggestion matches only where
-    /// the argument takes custom values. The app refuses an opening, its own edit opens nothing,
+    /// the longest and with a full-width trigger, and list at most as many items as it shows. The
+    /// arrows, PageDown and PageUp wrap or stop, a disabled item among them, and the next edit
+    /// takes the highlight from readers. End closes the list. Enter and Tab insert the highlighted
+    /// item, its trigger and a space, and then ask for its arguments or do what it does once
+    /// chosen. ⌘Enter, or Ctrl+Enter off Apple platforms, chooses and submits nothing while the
+    /// list is open. Undo takes the insertion back in one step. Nothing chooses a disabled item.
+    /// The pointer highlights unheard, scrolls nothing and chooses with focus kept in the field.
+    /// Escape dismisses the match through typing and through text typed before it, and the shortcut
+    /// reopens it. The caret moving out closes the list, and moving back in opens nothing. A press
+    /// outside, focus leaving and the window's blur close it with their reasons. A load lands after
+    /// its pause with its status, and a newer query's replaced load lists nothing. An item
+    /// continues on the same trigger, and one submits on Enter and not on Tab. A command asks for
+    /// its arguments, Tab moves to the next, Backspace goes back past an argument's start and past
+    /// the first, Enter finishes once only optional ones are left, and a required one takes no
+    /// Enter. Enter takes text no suggestion matches only where the argument takes custom values. A
+    /// choice goes in as one token that a reader hears, one Undo takes it and its space back, an
+    /// arrow crosses it and Backspace takes it out whole. Its label opens nothing, and a trigger
+    /// typed right after it opens the list. The app refuses an opening, its own edit opens nothing,
     /// and an input method's composition changes nothing until it commits.
     TriggerMenu(Box<TriggerMenuPattern>),
     /// A calendar's grids of days, by the APG date picker dialog's grid and vercel's calendar
@@ -618,6 +678,16 @@ pub enum Pattern {
     /// disabled and still takes focus, one tab per page with only the page's selected, and the
     /// page said once, but for a step on an indicator, where focus says it.
     Carousel(Box<CarouselPattern>),
+    /// A carousel that also turns by itself, by the APG's auto-rotating carousel and vercel's. Each
+    /// page shows for the interval, through every page and from the last to the first, and nothing
+    /// is said, the first page's time counted from the opening. The pointer over Next and over a
+    /// slide holds the page, which keeps the time it had left. Tab into the carousel lands on its
+    /// button with the ring and stops the rotation, as keyboard focus on Next does. Space and
+    /// assistive technology's Click on the button start and stop it, and Next or Previous stops
+    /// it. The button is named by what a press on it does. Then all that [`Pattern::Carousel`] checks, with the rotation stopped. What it
+    /// can't check: that a hidden window and scrolling out of view hold the page, and that it
+    /// opens stopped for a user who asked for less motion.
+    RotatingCarousel(Box<RotatingCarouselPattern>),
     /// A date picker's fields, trigger, dialog and Clear, by the APG date picker dialog and
     /// vercel's date picker specs, for one date or a range. Tab through the fields, the trigger
     /// and Clear. A press or Enter on the trigger, and Alt+Down in a field, open a dialog named
@@ -649,6 +719,16 @@ pub enum Pattern {
     /// ring. After every step it reads every control, every error and the count of submits the
     /// form took.
     Field(Box<FieldPattern>),
+    /// A list of pages with steps around it, by vercel's pagination: a named `navigation` landmark
+    /// with one list, each item one button, one of them and nothing else the current page, and
+    /// nothing read for a gap. A list of other pages never moves the steps. Every button is a Tab
+    /// stop, a step at the end it goes to too, which reads disabled. On each page the fixture
+    /// describes, Enter, Space, a pointer press and assistive technology's Click on the focused
+    /// button go to its page, tell the app once and leave focus on it, and on the current page and
+    /// a disabled step do nothing. After every step it reads every button, where the list and the
+    /// steps lie, how often the app was told of a page, and that the default button was never
+    /// pressed.
+    Pagination(Box<PaginationPattern>),
 }
 
 /// Semantics a pattern requires that the adapters don't expose.
@@ -749,6 +829,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::Command(p) => command::check(rt, &p),
         Pattern::Tabs(p) => tabs::check(rt, &p),
         Pattern::Toolbar(p) => toolbar::check(rt, &p),
+        Pattern::SpatialFocus(p) => spatial_focus::check(rt, &p),
         Pattern::Slider(p) => slider::check(rt, &p),
         Pattern::Splitter(p) => splitter::check(rt, &p),
         Pattern::Tree(p) => tree::check(rt, &p),
@@ -757,6 +838,8 @@ pub fn check_pattern<S: 'static>(
         Pattern::RadioGroup(p) => radio::check(rt, &p),
         Pattern::NumberInput(p) => number_input::check(rt, &p),
         Pattern::OtpInput(p) => otp_input::check(rt, &p),
+        Pattern::PasswordInput(p) => password_input::check(rt, &p),
+        Pattern::SegmentsInput(p) => segments_input::check(rt, &p),
         Pattern::InlineEdit(p) => inline_edit::check(rt, &p),
         Pattern::Grid(p) => grid::check(rt, &p),
         Pattern::Toaster(p) => toaster::check(rt, &p),
@@ -768,12 +851,16 @@ pub fn check_pattern<S: 'static>(
         Pattern::Resize(p) => resize::check(rt, &p),
         Pattern::Area(p) => area::check(rt, &p),
         Pattern::Lasso(p) => lasso::check(rt, &p),
+        Pattern::Connect(p) => connect::check(rt, &p),
         Pattern::Spans(p) => spans::check(rt, &p),
+        Pattern::Viewport(p) => viewport::check(rt, &p),
         Pattern::TriggerMenu(p) => trigger_menu::check(rt, &p),
         Pattern::Calendar(p) => calendar::check(rt, &p),
         Pattern::Carousel(p) => carousel::check(rt, &p),
+        Pattern::RotatingCarousel(p) => carousel::check_rotation(rt, &p),
         Pattern::DatePicker(p) => date_picker::check(rt, &p),
         Pattern::Field(p) => field::check(rt, &p),
+        Pattern::Pagination(p) => pagination::check(rt, &p),
     }
 }
 

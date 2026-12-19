@@ -5,8 +5,9 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use rune::{
-    Align, AutoComplete, Cx, El, HasPopup, Key, KeyEvent, Keybind, LiveRegion, PointerButton,
-    PointerEvent, ScrollSpec, Side, TextEdit, TextStyle, Transition, Tx, col, el, text, text_input,
+    Align, AutoComplete, BudgetScope, Cx, El, HasPopup, Key, KeyEvent, Keybind, LiveRegion,
+    PointerButton, PointerEvent, ScrollSpec, Side, TextEdit, TextStyle, Transition, Tx, col, el,
+    text, text_input,
 };
 use ui_behaviors::RowKind;
 use ui_behaviors::TriggerMenu as Machine;
@@ -33,25 +34,37 @@ type OnQueryChange<S> = Rc<dyn Fn(&mut S, &QueryChange, &mut Tx)>;
 type OnLoad<S> = Rc<dyn Fn(&mut S, Load, &mut Tx)>;
 type OnAbort<S> = Rc<dyn Fn(&mut S, RequestId, &mut Tx)>;
 type OnSubmit<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
+type TokenMessage<S> = Rc<dyn Fn(&S, &TokenChange) -> String>;
 
 /// What the app stores for one trigger menu. It holds the pure
 /// [`ui_behaviors::TriggerMenu`](ui_behaviors::trigger_menu::TriggerMenu), the field's editor,
-/// and the text the menu last saw.
+/// and what the menu last saw of it, which is the text with each token's label hidden, and the
+/// tokens.
 #[derive(Clone, Debug)]
 pub struct TriggerMenuState<K> {
     machine: Machine<K>,
     editor: TextEdit,
     last_seen_text: String,
+    /// Each token's id and label.
+    last_seen_tokens: Vec<(String, String)>,
     pressed_outside: bool,
 }
 
 impl<K: Clone + Eq + Hash + Debug + Display> TriggerMenuState<K> {
     /// The field starts with `text` and the caret at its end.
     pub fn new(machine: Machine<K>, text: &str) -> Self {
+        Self::with_editor(machine, TextEdit::new(text))
+    }
+
+    /// Over an editor the app built, such as a saved draft, or
+    /// `TextEdit::new("").rich().allow_marks([]).allow_blocks([])` for text with
+    /// [tokens](TriggerMenu#tokens) and no formatting.
+    pub fn with_editor(machine: Machine<K>, editor: TextEdit) -> Self {
         TriggerMenuState {
             machine,
-            editor: TextEdit::new(text),
-            last_seen_text: text.to_owned(),
+            last_seen_text: masked(&editor).into_owned(),
+            last_seen_tokens: owned(tokens(&editor)),
+            editor,
             pressed_outside: false,
         }
     }
@@ -74,22 +87,167 @@ impl<K: Clone + Eq + Hash + Debug + Display> TriggerMenuState<K> {
         &mut self.editor
     }
 
-    fn write(&mut self, range: Range<usize>, text: &str) {
+    /// Replaces `range` of the text with a [token](TriggerMenu#tokens) that reads `label`, then
+    /// puts a space after it unless whitespace follows, as one undo step. The caret goes after
+    /// the space it wrote, else right after the token. The field keeps `id` beside the token,
+    /// where the app finds it in [`TextEdit::pills`]. An empty label, a secure field and a label
+    /// the field's length limit can't take whole change nothing, and the space goes in only
+    /// where the limit takes it.
+    ///
+    /// Call it from [`TriggerMenu::on_select`] with [`Selection::range`], and return
+    /// [`Insertion::Nothing`].
+    pub fn insert_token(&mut self, range: Range<usize>, id: impl Into<String>, label: &str) {
+        if label.is_empty() || self.editor.is_secure() || !self.takes(range.clone(), label) {
+            return;
+        }
         self.editor.undo_group(|editor| {
-            editor.set_selection(range.start, range.end);
-            editor.insert(text);
+            editor.replace_with_pill(range, id, label);
+            let (_, end) = editor.range();
+            if !editor.text[end..].starts_with(char::is_whitespace) {
+                editor.insert(" ");
+            }
         });
-        self.last_seen_text = self.editor.text.clone();
+    }
+
+    /// Whether the field's length limit takes `label` whole in place of `range` and the tokens it
+    /// cuts, as Rune limits the app's own inserts. A field already past its limit takes what
+    /// doesn't make it longer. Rune's `replace_with_pill` checks no limit.
+    fn takes(&self, range: Range<usize>, label: &str) -> bool {
+        let Some(budget) = self.editor.input_budget() else {
+            return true;
+        };
+        if budget.scope() != BudgetScope::AllEdits {
+            return true;
+        }
+        let text = self.editor.text.as_str();
+        let end = text.floor_char_boundary(range.end.max(range.start));
+        let start = text.floor_char_boundary(range.start.min(end));
+        let cut = |(token, _): &(Range<usize>, &str)| token.start < end && start < token.end;
+        let tokens = self.editor.pills().filter(cut);
+        let (start, end) = tokens.fold((start, end), |(a, b), (token, _)| {
+            (a.min(token.start), b.max(token.end))
+        });
+        let before = budget.measure(text);
+        let after = before - budget.measure(&text[start..end]) + budget.measure(label);
+        after <= budget.max() || after <= before
+    }
+
+    /// Replaces `range` with `text` as one undo step. It leaves alone what both hold, so a token
+    /// whose label `text` still holds as words of its own stays a token. The range ends where
+    /// the text does, which can be short of what the machine wrote before, as where a length
+    /// limit took less. The caret goes after what the field took.
+    fn write(&mut self, range: Range<usize>, text: &str) {
+        let held = self.editor.text.as_str();
+        let end = held.floor_char_boundary(range.end);
+        let range = held.floor_char_boundary(range.start.min(end))..end;
+        let edit = Edit::between(&held[range.clone()], text);
+        let differs = range.start + edit.range.start..range.start + edit.range.end;
+        let with = &text[edit.range.start..edit.range.start + edit.inserted];
+        let joins = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace());
+        let changes = |token: Range<usize>| {
+            let holds = |at: usize| token.start < at && at < token.end;
+            holds(differs.start)
+                || holds(differs.end)
+                || (token.end == differs.start && joins(with.chars().next()))
+                || (token.start == differs.end && joins(with.chars().next_back()))
+        };
+        let (replaced, with, kept) = match self.editor.pills().any(|(token, _)| changes(token)) {
+            true => (range, text, 0),
+            false => (differs, with, text.len() - edit.range.start - edit.inserted),
+        };
+        self.editor.undo_group(|editor| {
+            editor.set_selection(replaced.start, replaced.end);
+            editor.insert(with);
+            let (_, end) = editor.range();
+            editor.set_caret(end + kept);
+        });
+        self.last_seen_text = masked(&self.editor).into_owned();
     }
 
     fn unseen_edit(&mut self) -> Option<Edit> {
-        if self.editor.is_composing() || self.editor.text == self.last_seen_text {
+        let text = masked(&self.editor);
+        if self.editor.is_composing() || text == self.last_seen_text {
             return None;
         }
-        let edit = Edit::between(&self.last_seen_text, &self.editor.text);
-        self.last_seen_text = self.editor.text.clone();
+        let edit = Edit::between(&self.last_seen_text, &text);
+        self.last_seen_text = text.into_owned();
         Some(edit)
     }
+
+    /// The tokens that went and came since this was last asked. One that moved did neither.
+    fn unseen_tokens(&mut self) -> Vec<TokenChange> {
+        let seen = self.last_seen_tokens.iter();
+        let same = seen.map(|(id, label)| (id.as_str(), label.as_str()));
+        if tokens(&self.editor).eq(same) {
+            return Vec::new();
+        }
+        let mut inserted = owned(tokens(&self.editor));
+        let mut removed = std::mem::replace(&mut self.last_seen_tokens, inserted.clone());
+        inserted.retain(
+            |token| match removed.iter().position(|held| held == token) {
+                Some(at) => {
+                    removed.remove(at);
+                    false
+                }
+                None => true,
+            },
+        );
+        let removed = removed
+            .into_iter()
+            .map(|(id, label)| TokenChange::Removed { id, label });
+        let inserted = inserted.into_iter();
+        let inserted = inserted.map(|(id, label)| TokenChange::Inserted { id, label });
+        removed.chain(inserted).collect()
+    }
+}
+
+/// A token the user's edit, or a choice, put into the text or took out of it, for
+/// [`TriggerMenu::token_message`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TokenChange {
+    /// The token came into the text.
+    Inserted {
+        /// The app's id for it.
+        id: String,
+        /// What it reads in the text.
+        label: String,
+    },
+    /// The token went out of the text.
+    Removed {
+        /// The app's id for it.
+        id: String,
+        /// What it read in the text.
+        label: String,
+    },
+}
+
+fn tokens(editor: &TextEdit) -> impl Iterator<Item = (&str, &str)> {
+    (editor.pills()).map(|(at, id)| (id, &editor.text[at]))
+}
+
+fn owned<'a>(tokens: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<(String, String)> {
+    tokens
+        .map(|(id, label)| (id.to_owned(), label.to_owned()))
+        .collect()
+}
+
+/// The text with each token's label hidden, so the menu finds no trigger and no query in it.
+/// A label reads as U+FFFC, as vercel's tokens read, and NUL fills the bytes U+FFFC's three
+/// don't, so every offset stays where it was. The menu ends any query at either, and lets a
+/// trigger follow either.
+fn masked(editor: &TextEdit) -> Cow<'_, str> {
+    let mut masked = String::new();
+    for (pill, _) in editor.pills() {
+        masked.push_str(&editor.text[masked.len()..pill.start]);
+        masked.push_str(&"\0".repeat(pill.len() % 3));
+        masked.push_str(&"\u{FFFC}".repeat(pill.len() / 3));
+    }
+    if masked.is_empty() {
+        return Cow::Borrowed(&editor.text);
+    }
+    masked.push_str(&editor.text[masked.len()..]);
+    Cow::Owned(masked)
 }
 
 /// The trigger menu's parts, each already wired, for the kit to lay out. The list and the
@@ -146,6 +304,61 @@ pub struct TriggerMenuParts {
 /// [`Window::poll_with`]. It settles those closes, reports the app's edits, starts a load
 /// after vercel's 150 ms pause and says the status 350 ms after the last change.
 ///
+/// # Tokens
+///
+/// For mentions, files or commands inside text, give `TriggerMenu` a rich [`TextEdit`] and
+/// insert tokens from `on_select`. Rune's field keeps each token whole.
+///
+/// A token is a [`Mark::Pill`](rune::Mark::Pill), a label the field draws as a chip, with an id
+/// of the app's. One arrow press crosses it, one Backspace or Delete takes it out, a selection
+/// that touches it covers it, and an Undo brings it back. Cut, copy and drag keep it within the
+/// app, and it pastes elsewhere as its label.
+///
+/// The app hands its editor to [`TriggerMenuState::with_editor`], inserts a token with
+/// [`TriggerMenuState::insert_token`], reads the tokens back from [`TextEdit::pills`], and saves
+/// them with [`TextEdit::to_html`]. What a token stands for stays in the app's state, by id. The
+/// adapter takes none of the field's token handlers, so [`TriggerMenu::field`] can set
+/// `pill_style`, `pill_icon`, `pill_copy_text` and `on_pill_press` on it.
+///
+/// The menu never reads a token's label as typed text. A trigger in a label opens nothing, a
+/// query ends where a token starts, whatever the trigger's query `char`s accept, and a trigger
+/// typed right after a token opens the list. A token pasted into a free-text argument stays one
+/// once the argument is accepted, and its value is the label, unless spaces come before it in
+/// the argument, which turn it into text. The argument's query holds filler in the token's
+/// place: U+FFFC, and NUL for the bytes left over.
+///
+/// A screen reader hears each token the user's edit or a choice puts in or takes out, as
+/// [`TriggerMenu::token_message`] words it. Several changes at once are one message, a choice's
+/// write and what `on_select` does included. An edit the app makes through
+/// [`TriggerMenuState::editor_mut`], such as loading a draft, says nothing outside `on_select`.
+/// Nor does an edit that leaves the text as it was, such as a token pasted over another with the
+/// same label, since Rune reports no input then.
+///
+/// What a screen reader says as the caret crosses a token is untested. Rune gives it the label
+/// as plain text in the field's value, with no role.
+///
+/// Differences from vercel's Token Input at `21c2516`:
+///
+/// - The value is the field's text and [`TextEdit::pills`]. Vercel's is an array of strings and
+///   token objects, with a codec that writes `[@label](type:value)`.
+/// - Only a copy made in this app pastes as tokens, so text from outside can't forge one.
+///   Vercel reads any pasted text in its codec's form. An app can read its own form in
+///   `on_input_paste`.
+/// - A token has no remove button, since a Rune field draws no elements in one. Vercel's is
+///   for the pointer alone, and readers skip it.
+/// - Backspace and Delete take a token out, vercel's `tokenDeletion` `whole`, its default.
+///   Its `select` and `revert` are left out.
+/// - Nothing marks a token as pending. The app shows a token's status in `pill_style`, and a
+///   label it changes or a token it takes out is an undo step. Vercel patches a pending token
+///   outside the history.
+/// - A length limit counts a token's label, and text pasted into a field that has one loses
+///   its tokens. Vercel counts a token as one.
+/// - The default message names no kind, such as vercel's "Inserted mention Ada", since only the
+///   app knows a token's kind from its id.
+/// - An Undo or a Redo that brings a token back says so. Vercel says only what they take out.
+///   One that turns a token into the same text, or back, says nothing, since Rune reports no
+///   change of the text.
+///
 /// Differences from vercel's `TriggerMenu` at `35162ea`, past the machine's:
 ///
 /// - The list sits below the caret, as Rune's [`Cx::caret`] reports it. Vercel places it at
@@ -187,6 +400,7 @@ struct Wiring<S, K> {
     load: Option<OnLoad<S>>,
     abort: Option<OnAbort<S>>,
     submit: Option<OnSubmit<S>>,
+    token_message: TokenMessage<S>,
 }
 
 impl<S, K> Clone for Wiring<S, K> {
@@ -202,6 +416,7 @@ impl<S, K> Clone for Wiring<S, K> {
             load: self.load.clone(),
             abort: self.abort.clone(),
             submit: self.submit.clone(),
+            token_message: self.token_message.clone(),
         }
     }
 }
@@ -234,6 +449,10 @@ where
                 load: None,
                 abort: None,
                 submit: None,
+                token_message: Rc::new(|_, change| match change {
+                    TokenChange::Inserted { label, .. } => format!("Inserted {label}"),
+                    TokenChange::Removed { label, .. } => format!("Removed {label}"),
+                }),
             },
             style: TextStyle::new(14.0, 400.0),
             single_line: false,
@@ -401,6 +620,15 @@ where
     /// Enter chose, as vercel submits the form.
     pub fn on_submit(mut self, submit: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
         self.wiring.submit = Some(Rc::new(submit));
+        self
+    }
+
+    /// What a screen reader hears as a [token](TriggerMenu#tokens) comes or goes. Defaults to
+    /// "Inserted Ada" and "Removed Ada" for a token labelled `Ada`. An app with several kinds
+    /// says the kind too, as vercel does, such as "Inserted mention Ada". An empty string says
+    /// nothing.
+    pub fn token_message(mut self, words: impl Fn(&S, &TokenChange) -> String + 'static) -> Self {
+        self.wiring.token_message = Rc::new(words);
         self
     }
 
@@ -646,6 +874,7 @@ where
         let wiring = &self.wiring;
         tx.focus(wiring.keys.owner(), false);
         let within = wiring.level(s);
+        wiring.tell_unseen_edit(s, tx, within, Author::App);
         let _ = wiring.transact(s, tx, within, Input::Open { trigger }, true);
     }
 
@@ -740,14 +969,32 @@ where
 
     /// Rune runs the field's `on_input_change` after each edit the user makes in it, an input
     /// method's commit included, and never after an edit the app makes. So that handler alone
-    /// passes [`Author::User`].
+    /// passes [`Author::User`], and only the user's edit says which tokens it changed.
     fn tell_unseen_edit(&self, s: &mut S, tx: &mut Tx, within: Within, by: Author) -> bool {
+        match by {
+            Author::User => self.say_tokens(s, tx),
+            Author::App => {
+                let _ = (self.lens.split)(s).1.unseen_tokens();
+            }
+        }
+        self.tell_edit(s, tx, within, by)
+    }
+
+    /// Tells the menu of the edit it hasn't seen, and leaves the tokens it changed unsaid.
+    fn tell_edit(&self, s: &mut S, tx: &mut Tx, within: Within, by: Author) -> bool {
         let Some(edit) = (self.lens.split)(s).1.unseen_edit() else {
             return false;
         };
         let focused = self.focused(tx);
         let edited = Input::Edited { edit, by };
         self.transact(s, tx, within, edited, focused).changed
+    }
+
+    fn say_tokens(&self, s: &mut S, tx: &mut Tx) {
+        let changes = (self.lens.split)(s).1.unseen_tokens();
+        let words = changes.iter().map(|change| (self.token_message)(s, change));
+        let words: Vec<String> = words.filter(|words| !words.is_empty()).collect();
+        tx.announce(words.join(". "), LiveRegion::Polite);
     }
 
     fn run(&self, s: &mut S, tx: &mut Tx, within: Within, input: Input<'_, K>) -> Told {
@@ -771,8 +1018,13 @@ where
         let active = machine.active_descendant().cloned();
         let hovered = matches!(input, Input::Hover(_));
         let (start, end) = editor.range();
+        let text = match input {
+            // These read what an argument holds, which the machine writes back, and no trigger.
+            Input::Key(_) | Input::Press(_) => Cow::Borrowed(editor.text.as_str()),
+            _ => masked(editor),
+        };
         let field = Field {
-            text: &editor.text,
+            text: &text,
             caret: (focused && start == end).then_some(end),
             composing: editor.is_composing(),
         };
@@ -815,6 +1067,10 @@ where
         } = out;
         if let Some(write) = write {
             (self.lens.split)(s).1.write(write.range, &write.text);
+            // A choice says what its write and `on_select` did to the tokens as one message.
+            if selection.is_none() {
+                self.say_tokens(s, tx);
+            }
         }
         if let (Some(change), Some(heard)) = (query, &self.query_change) {
             heard(s, &change, tx);
@@ -836,11 +1092,15 @@ where
                 Some(select) => select(s, &selection, tx),
                 None => Insertion::Default,
             };
-            self.tell_unseen_edit(s, tx, within, Author::App);
+            self.tell_edit(s, tx, within, Author::App);
             let _ = self.transact(s, tx, within, Input::Selected(insertion), focused);
+            self.say_tokens(s, tx);
         }
         if let (true, Some(submit)) = (submit, &self.submit) {
+            // The choice is said before the app sends it, and what the app's send does is unsaid.
+            self.say_tokens(s, tx);
             submit(s, tx);
+            let _ = (self.lens.split)(s).1.unseen_tokens();
         }
         self.mirror_open_in_overlays(s, tx, within);
         if let Some(wake) = (self.lens.read)(s).1.machine.next_wake() {
@@ -861,5 +1121,65 @@ where
         let _ = popup::transact(s, tx.clock(), self.spot(within), |_, popup| {
             popup.apply(input)
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LABELS: [&str; 9] = [
+        "a",
+        "é",
+        "@Al",
+        "Zoé",
+        "@Émi",
+        "@André",
+        "@Zoé ok",
+        "👩‍🚀",
+        "山田",
+    ];
+
+    fn holding(before: &str, labels: &[&str], after: &str) -> TextEdit {
+        let mut editor = TextEdit::new(before);
+        for label in labels {
+            editor.insert_pill("id", label);
+        }
+        editor.insert(after);
+        editor
+    }
+
+    #[test]
+    fn a_masked_label_keeps_every_offset_and_the_text_around_it() {
+        let lengths = LABELS.map(str::len);
+        assert!(
+            (1..=7).all(|length| lengths.contains(&length)),
+            "{lengths:?}"
+        );
+        for label in LABELS {
+            let editor = holding("é ", &[label], " 山");
+            let masked = masked(&editor);
+            assert_eq!(masked.len(), editor.text.len(), "{label:?}");
+            let token = 3..3 + label.len();
+            assert_eq!(&masked[..token.start], "é ", "{label:?}");
+            assert_eq!(&masked[token.end..], " 山", "{label:?}");
+            let hidden = masked[token]
+                .chars()
+                .all(|c| matches!(c, '\0' | '\u{FFFC}'));
+            assert!(hidden, "{label:?}: {masked:?}");
+        }
+    }
+
+    #[test]
+    fn two_tokens_side_by_side_are_both_masked() {
+        let editor = holding("", &["@Ada", "@Bo"], " x");
+        assert_eq!(editor.text, "@Ada@Bo x");
+        assert_eq!(masked(&editor), "\0\u{FFFC}\u{FFFC} x");
+    }
+
+    #[test]
+    fn text_with_no_token_is_borrowed_as_it_is() {
+        let editor = TextEdit::new("hi @Ada");
+        assert!(matches!(masked(&editor), Cow::Borrowed("hi @Ada")));
     }
 }

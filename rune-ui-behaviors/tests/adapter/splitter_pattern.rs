@@ -300,6 +300,23 @@ fn a_collapsed_middle_pane_the_pane_before_cannot_reopen_passes() {
 }
 
 #[test]
+fn a_reset_after_a_collapse_and_restore_shifted_the_panels_before_it_passes() {
+    check(Config {
+        panes: vec![
+            pane("Files", 20.0, 0.0, 100.0),
+            Pane {
+                collapsed: Some(0.0),
+                ..pane("Editor", 30.0, 10.0, 100.0)
+            },
+            pane("Preview", 20.0, 10.0, 40.0),
+            pane("Notes", 30.0, 0.0, 100.0),
+        ],
+        ..three()
+    })
+    .unwrap();
+}
+
+#[test]
 fn disabled_panes_pass() {
     check(Config {
         disabled: true,

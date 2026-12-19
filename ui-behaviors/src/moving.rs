@@ -42,6 +42,8 @@
 //!   each key once, where vercel counts a repeated key again in its message.
 //! - A step that isn't finite and above 0 counts as 1, a large step that isn't counts as ten
 //!   steps, and a scale that isn't counts as 1. Vercel divides by them as given.
+//! - [`Move::press_scaled`] keeps the item under the pointer when the scale changes during a
+//!   drag. Vercel divides all of the travel by the scale now.
 //! - An item's name is its [`Collection::label`]. Vercel reads its `label` option, else the key.
 //!
 //! Every call costs O(n) in the board's items or less, plus O(m) in the group. A nudge, a press,
@@ -52,7 +54,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::Arc;
 
-use crate::drag::{DragEnd, DragId, DragMove, DragOutcome, DragSession, THRESHOLD};
+use crate::drag::{DragEnd, DragId, DragMove, DragOutcome, DragSession, THRESHOLD, scale_or_1};
 use crate::geometry::Point;
 use crate::{Collection, Item, KeyName, KeyPress};
 
@@ -208,6 +210,8 @@ impl<K> Default for Outcome<K> {
 #[derive(Clone, Debug, PartialEq)]
 struct Grip<K> {
     key: K,
+    /// The scale at the press, then at each move. `None` for a pointer in window points.
+    scale: Option<f64>,
     draft: Option<Draft<K>>,
 }
 
@@ -301,12 +305,38 @@ impl<K: Clone + Eq + Hash> Move<K> {
         on: &K,
         at: Point,
     ) -> Option<DragId> {
+        self.begin(board, on, at, None)
+    }
+
+    /// [`Move::press`] for a host that counts the pointer's points from the board's origin, where
+    /// it draws the board `scale` times its size. The item then stays under the pointer when the
+    /// scale changes during the drag: the draft's offset is `at / scale` at the move less
+    /// `at / scale` at the press. The threshold is [`THRESHOLD`] points at every scale. Give
+    /// [`Move::drag_to`] points from the same origin.
+    pub fn press_scaled<B: Board<Key = K> + ?Sized>(
+        &mut self,
+        board: &B,
+        on: &K,
+        at: Point,
+        scale: f64,
+    ) -> Option<DragId> {
+        self.begin(board, on, at, Some(scale_or_1(scale)))
+    }
+
+    fn begin<B: Board<Key = K> + ?Sized>(
+        &mut self,
+        board: &B,
+        on: &K,
+        at: Point,
+        scale: Option<f64>,
+    ) -> Option<DragId> {
         let _ = self.drags.cancel_active();
         if board.index_of(on).is_some_and(|i| board.disabled(i)) {
             return None;
         }
         let grip = Grip {
             key: on.clone(),
+            scale,
             draft: None,
         };
         Some(self.drags.begin(at, grip, ())?.id)
@@ -325,10 +355,8 @@ impl<K: Clone + Eq + Hash> Move<K> {
         scale: f64,
         group: impl FnOnce(&K) -> Vec<K>,
     ) {
-        let scale = match scale.is_finite() && scale > 0.0 {
-            true => scale,
-            false => 1.0,
-        };
+        let scale = scale_or_1(scale);
+        self.follow_scale(id, scale);
         let travel = |origin: Point, at: Point| {
             Point::new((at.x - origin.x) / scale, (at.y - origin.y) / scale)
         };
@@ -395,6 +423,21 @@ impl<K: Clone + Eq + Hash> Move<K> {
         let at = board.position(board.index_of(key)?);
         let by = Point::new(to.x - at.x, to.y - at.y);
         self.move_by(board, std::slice::from_ref(key), by)
+    }
+
+    /// A press made with [`Move::press_scaled`] stays on its point of the content as the scale
+    /// changes.
+    fn follow_scale(&mut self, id: DragId, scale: f64) {
+        if self.drags.id() != Some(id) {
+            return;
+        }
+        let Some(pressed) = self.drags.data_mut().and_then(|grip| grip.scale.as_mut()) else {
+            return;
+        };
+        let was = std::mem::replace(pressed, scale);
+        if was != scale {
+            self.drags.scale_origin(id, scale / was);
+        }
     }
 
     fn step(&self) -> f64 {
@@ -955,6 +998,64 @@ mod tests {
             let id = drag(&mut m, &stickers, "a", (5.4, 0.0), scale, alone);
             let commit = m.end(&stickers, id, DragEnd::Commit).unwrap();
             assert_eq!(commit.positions, [("a", Point::new(5.0, 0.0))]);
+        }
+    }
+
+    #[test]
+    fn a_press_with_its_scale_stays_on_its_point_of_the_board_at_another_scale() {
+        let stickers = board(&[("a", 0.0, 0.0)], None);
+        let mut m = step(1.0);
+        let id = m.press_scaled(&stickers, &"a", Point::new(280.0, 200.0), 2.0);
+        let id = id.unwrap();
+        let mut offset = |x, y, scale| {
+            m.drag_to(&stickers, id, Point::new(x, y), scale, alone);
+            m.draft().unwrap().offset
+        };
+        assert_eq!(offset(320.0, 200.0, 2.0), Point::new(20.0, 0.0));
+        assert_eq!(offset(640.0, 400.0, 4.0), Point::new(20.0, 0.0));
+        assert_eq!(offset(644.0, 408.0, 4.0), Point::new(21.0, 2.0));
+        assert_eq!(offset(161.0, 102.0, 1.0), Point::new(21.0, 2.0));
+        let commit = m.end(&stickers, id, DragEnd::Commit).unwrap();
+        assert_eq!(commit.positions, [("a", Point::new(21.0, 2.0))]);
+    }
+
+    #[test]
+    fn a_press_without_its_scale_divides_the_travel_by_the_scale_now() {
+        let stickers = board(&[("a", 0.0, 0.0)], None);
+        let mut m = step(1.0);
+        let id = m.press(&stickers, &"a", Point::new(280.0, 200.0)).unwrap();
+        for (scale, x) in [(2.0, 20.0), (4.0, 10.0)] {
+            m.drag_to(&stickers, id, Point::new(320.0, 200.0), scale, alone);
+            assert_eq!(m.draft().unwrap().offset, Point::new(x, 0.0));
+        }
+    }
+
+    #[test]
+    fn the_threshold_is_3_window_points_at_every_scale() {
+        let stickers = board(&[("a", 0.0, 0.0)], None);
+        for pressed_at in [4.0, 1.0] {
+            let mut m = step(1.0);
+            let at = 10.0 * pressed_at;
+            let id = m.press_scaled(&stickers, &"a", Point::new(at, at), pressed_at);
+            let id = id.unwrap();
+            m.drag_to(&stickers, id, Point::new(42.9, 40.0), 4.0, alone);
+            assert_eq!(m.draft(), None, "pressed at {pressed_at}");
+            m.drag_to(&stickers, id, Point::new(43.0, 40.0), 4.0, alone);
+            assert_eq!(m.draft().unwrap().offset, Point::new(0.75, 0.0));
+        }
+    }
+
+    #[test]
+    fn a_press_s_scale_that_isnt_above_0_counts_as_1_and_another_press_changes_nothing() {
+        let stickers = board(&[("a", 0.0, 0.0)], None);
+        for bad in [0.0, -2.0, f64::NAN, f64::INFINITY] {
+            let mut m = step(1.0);
+            let at = Point::new(10.0, 10.0);
+            let ended = m.press_scaled(&stickers, &"a", at, 2.0).unwrap();
+            let id = m.press_scaled(&stickers, &"a", at, bad).unwrap();
+            m.drag_to(&stickers, ended, at, 8.0, alone);
+            m.drag_to(&stickers, id, Point::new(30.0, 20.0), 2.0, alone);
+            assert_eq!(m.draft().unwrap().offset, Point::new(5.0, 0.0));
         }
     }
 
