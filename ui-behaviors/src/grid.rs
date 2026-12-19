@@ -563,7 +563,7 @@ pub struct Landing<K> {
     /// The cell the first text lands on, which can be disabled.
     pub from: K,
     /// The rectangle's opposite corner, in the last row that fits and as many columns along as
-    /// the longest of `rows` reaches. It can be disabled too.
+    /// the longest of the rows that fit reaches. It can be disabled too.
     pub to: K,
 }
 
@@ -573,21 +573,18 @@ impl<K: Clone + Eq + Hash + Debug> Landing<K> {
     /// disabled cell, which shifts no other. A row shorter than the rest leaves the cells after
     /// its end out.
     ///
-    /// `None` when no cell holds `key` or `rows` hold no text. One [`Collection::index_of`], plus
-    /// O(texts).
+    /// `None` when no cell holds `key` or the rows that fit hold no text. One
+    /// [`Collection::index_of`], plus O(texts).
     pub fn at<C: Collection<Key = K> + ?Sized>(
         cells: &Rectangular<'_, C>,
         key: &K,
         rows: Vec<Vec<String>>,
     ) -> Option<Self> {
-        let widest = rows
-            .iter()
-            .map(Vec::len)
-            .max()
-            .filter(|&widest| widest > 0)?;
         let from = cells.index_of(key)?;
         let shape = Shape::of(cells);
         let (top, left) = shape.place(from);
+        let fit = rows.iter().take(shape.rows - top);
+        let widest = fit.map(Vec::len).max().filter(|&widest| widest > 0)?;
         let bottom = (top + rows.len()).min(shape.rows) - 1;
         let right = (left + widest).min(shape.columns) - 1;
         let mut landed = Vec::new();

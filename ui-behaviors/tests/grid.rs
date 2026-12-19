@@ -1027,3 +1027,14 @@ fn a_paste_of_nothing_or_on_a_cell_the_app_removed_lands_nowhere() {
     assert_eq!(landing(&s, "a1", &[&[], &[]]), None);
     assert_eq!(landing(&s, "z9", &[&["1"]]), None);
 }
+
+#[test]
+fn a_paste_is_as_wide_as_the_rows_that_fit() {
+    let s = sheet(THREE_BY_THREE);
+    assert_eq!(
+        landing(&s, "b3", &[&["1"], &["2", "3", "4"]]),
+        lands(&[("b3", "1")], "b3", "b3"),
+        "the wide row is past the last row"
+    );
+    assert_eq!(landing(&s, "a3", &[&[], &["1", "2"]]), None);
+}
