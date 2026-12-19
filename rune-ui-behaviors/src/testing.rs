@@ -437,9 +437,10 @@ pub enum Pattern {
     /// edges, Home and End, ⌘ with them (and Control on macOS), the Page keys, each key
     /// scrolling the cell it lands on into the grid's view, disabled cells skipped, read
     /// disabled and never selected, a press, Shift with the keys, Space, ⌘+Space, ⌘A (and
-    /// Control+A on macOS) and a press selecting a rectangle while focus stays, Escape, the
-    /// size each change says, and the keys it passes on, with every cell read after every press
-    /// and release.
+    /// Control+A on macOS) and a press selecting a rectangle while focus stays, a drag selecting
+    /// to the cell it reaches and nothing back on the one it pressed, a slide within a cell that
+    /// presses it, Escape, the size each key's change says, and the keys it passes on, with every
+    /// cell read after every press, drag and release.
     Grid(Box<GridPattern>),
     /// A toaster's region and its toasts, after every frame: the region a `region` landmark
     /// named and advertising F6 while it holds toasts, and nothing while empty, at most the

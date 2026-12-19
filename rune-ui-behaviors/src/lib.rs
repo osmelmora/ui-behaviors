@@ -80,8 +80,8 @@
 //!   typed character or a double click puts a text field in its place, and Enter, Tab or leaving
 //!   the field saves. A page-level widget.
 //! - [`Grid`]: a data grid of cells in rows, every cell mounted. One Tab stop with
-//!   `active_descendant`, as in [`Tree`]; `ui-behaviors` owns every key. A page-level widget,
-//!   like [`Tabs`].
+//!   `active_descendant`, as in [`Tree`]; `ui-behaviors` owns every key. A pointer drag selects
+//!   a rectangle of cells. A page-level widget, like [`Tabs`].
 //! - [`Reorder`]: a list whose items a handle moves, by the keys and by a pointer drag.
 //! - [`TreeReorder`]: a tree whose items a handle moves before, after or into other items, by
 //!   the keys and by a pointer drag.
@@ -177,16 +177,18 @@
 //! A pointer drag held near the edge of a scroll area can scroll it, to reach what is out of
 //! view. Rune does the scrolling, and the app turns it on for each area with
 //! [`El::scroll_drag_auto_scroll`](rune::El::scroll_drag_auto_scroll). [`Reorder`],
-//! [`TreeReorder`], [`Transfer`], [`Move`], [`Resize`], [`Area`], [`Lasso`] and [`Spans`] follow
-//! the content that scrolls under a still pointer, and a release lands where the pointer is.
+//! [`TreeReorder`], [`Transfer`], [`Move`], [`Resize`], [`Area`], [`Lasso`], [`Spans`] and
+//! [`Grid`] follow the content that scrolls under a still pointer, and a release lands where the
+//! pointer is.
 //!
 //! Turn it on while the widget's own model has a pointer drag, as the example does, and not for
 //! good. Rune counts every held press, so an area that always has it on also scrolls under a
 //! click that shakes near its edge and under a slider's drag. For [`Reorder`], [`TreeReorder`]
 //! and [`Transfer`] that is `moving(..)` with
 //! [`Moving::pointer`](ui_behaviors::reorder::Moving::pointer) set. For [`Move`], [`Resize`],
-//! [`Lasso`] and [`Spans`] it is `draft(..)`, and for [`Area`]
-//! [`drag_id()`](ui_behaviors::Area::drag_id).
+//! [`Lasso`] and [`Spans`] it is `draft(..)`, for [`Area`]
+//! [`drag_id()`](ui_behaviors::Area::drag_id), and for [`Grid`]
+//! [`dragging()`](ui_behaviors::Grid::dragging).
 //!
 //! ```
 //! use rune_ui_behaviors::rune::{
@@ -256,9 +258,9 @@
 //!   the speed grows with the square of how deep the pointer is in it, up to 900 points a second.
 //! - The scroll area is an element around the widget, or the list, tree, row of lists, board or
 //!   boxes' area the widget's view gives. Each list of a [`Transfer`] can be one too, in
-//!   [`Transfer::list`]. An [`Area`]'s surface, a [`Lasso`]'s and all of a [`Spans`]'s tracks go
-//!   inside one scroll area instead, since they read the pointer from the element pressed, which
-//!   its own scroll doesn't move.
+//!   [`Transfer::list`], and a [`Grid`]'s `host`. An [`Area`]'s surface, a [`Lasso`]'s and all of
+//!   a [`Spans`]'s tracks go inside one scroll area instead, since they read the pointer from the
+//!   element pressed, which its own scroll doesn't move.
 //! - The scrolling stops when the pointer leaves the zone or the area, at the content's end, on
 //!   the release and on Escape. Outside the area the drag goes on, and back at its edge the area
 //!   scrolls again.
@@ -267,19 +269,19 @@
 //! - A wheel during a drag also scrolls the area, and a [`Move`] or a [`Resize`] is back under the
 //!   pointer at the pointer's next move. A release with no move between leaves it where the wheel
 //!   took it.
-//! - While the area scrolls, what an [`Area`], a [`Lasso`] or a [`Spans`] draws is up to a frame
-//!   behind the pointer, 15 points at full speed and 60 frames a second. It catches up when the
-//!   scrolling stops.
+//! - While the area scrolls, what an [`Area`], a [`Lasso`], a [`Spans`] or a [`Grid`] draws is up
+//!   to a frame behind the pointer, 15 points at full speed and 60 frames a second. It catches up
+//!   when the scrolling stops.
 //! - The area draws at its own size. Under a scale other than 1, Rune gives how far it scrolled
 //!   unscaled, so a [`Move`] or a [`Resize`] leaves the pointer as the content scrolls. A scaled
 //!   board inside the area is followed.
 //!
 //! Where this differs from vercel's `createAutoScroll`:
 //!
-//! - It is off until the app turns it on, for each area. Vercel's transfer and spans scroll in
-//!   every drag, and its reorder and tree reorder in a drag with a `preview`, unless the app opts
-//!   out. They scroll the nearest area under the pointer that can, else the page. Its move,
-//!   resize, area and lasso scroll nothing.
+//! - It is off until the app turns it on, for each area. Vercel's cell range scrolls in every
+//!   drag. Its transfer and spans do too, and its reorder and tree reorder in a drag with a
+//!   `preview`, unless the app opts out. They scroll the nearest area under the pointer that can,
+//!   else the page. Its move, resize, area and lasso scroll nothing.
 //! - Vercel keeps scrolling an area at full speed while the pointer is past its edge. Rune stops.
 //! - Vercel's speed grows evenly to 18 points a frame.
 //! - Vercel's `inset` starts the zone past what covers the area's edge, such as a sticky header.

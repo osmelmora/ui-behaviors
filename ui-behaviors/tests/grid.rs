@@ -779,3 +779,162 @@ fn a_range_says_and_reports_only_the_rows_and_columns_its_selected_cells_fill() 
         (Some(bounds(0, 0, 0, 1)), vec!["a1", "b1"])
     );
 }
+
+fn select(grid: &mut Grid<&'static str>, s: &Sheet, from: &'static str, to: &'static str) -> Seen {
+    let out = grid.select(&s.grid(), &from, &to);
+    assert_eq!((out.focus, out.reveal), (false, None), "{from} to {to}");
+    (out.handled, out.changes, out.announce)
+}
+
+type Seen = (bool, Changes, Option<Bounds>);
+
+fn changed(active: bool, selection: bool) -> Changes {
+    Changes { active, selection }
+}
+
+#[test]
+fn select_makes_its_first_cell_active_and_selects_to_the_other_either_way() {
+    let s = sheet(THREE_BY_THREE);
+    let mut grid = Grid::multiple();
+    assert_eq!(
+        select(&mut grid, &s, "b2", "a3"),
+        (true, changed(true, true), Some(bounds(1, 0, 2, 1)))
+    );
+    assert_eq!(active(&grid, &s), "b2");
+    assert_eq!(selected(&grid, &s), ["a2", "b2", "a3", "b3"]);
+    assert_eq!(
+        select(&mut grid, &s, "b2", "c1"),
+        (true, changed(false, true), Some(bounds(0, 1, 1, 2)))
+    );
+    assert_eq!(selected(&grid, &s), ["b1", "c1", "b2", "c2"]);
+    assert_eq!(
+        select(&mut grid, &s, "b2", "c1"),
+        (true, changed(false, false), None),
+        "the same range again"
+    );
+    let out = key(&mut grid, &s, Left, SHIFT);
+    assert_eq!(
+        out.announce,
+        Some(bounds(0, 1, 1, 1)),
+        "a Shift key moves the corner it selected to"
+    );
+}
+
+#[test]
+fn select_from_a_cell_to_itself_selects_nothing_and_says_the_one_cell() {
+    let (mut grid, s) = a1_to_b2(THREE_BY_THREE);
+    assert_eq!(
+        select(&mut grid, &s, "c3", "c3"),
+        (true, changed(true, true), Some(bounds(2, 2, 2, 2)))
+    );
+    assert_eq!(range_of(&grid, &s), (None, vec![]));
+    assert_eq!(active(&grid, &s), "c3");
+}
+
+#[test]
+fn select_takes_a_disabled_cell_at_either_end_and_makes_only_an_enabled_one_active() {
+    let s = sheet("a1 b1- c1 / a2 b2 c2-");
+    let mut grid = Grid::multiple();
+    press(&mut grid, &s, "c1");
+    assert_eq!(
+        select(&mut grid, &s, "a1", "c2"),
+        (true, changed(true, true), Some(bounds(0, 0, 1, 2)))
+    );
+    assert_eq!(selected(&grid, &s), ["a1", "c1", "a2", "b2"]);
+    assert_eq!(
+        select(&mut grid, &s, "b1", "c2"),
+        (true, changed(false, true), Some(bounds(0, 1, 1, 2)))
+    );
+    assert_eq!(
+        (active(&grid, &s), selected(&grid, &s)),
+        ("a1", vec!["c1", "b2"])
+    );
+}
+
+#[test]
+fn select_changes_nothing_without_both_cells_or_an_enabled_one() {
+    let (mut grid, s) = a1_to_b2(THREE_BY_THREE);
+    let before = range_of(&grid, &s);
+    let nothing = (false, changed(false, false), None);
+    assert_eq!(select(&mut grid, &s, "z9", "c3"), nothing);
+    assert_eq!(select(&mut grid, &s, "c3", "z9"), nothing);
+    assert_eq!((active(&grid, &s), range_of(&grid, &s)), ("a1", before));
+    let s = sheet("a1- b1-");
+    let mut grid = Grid::multiple();
+    assert_eq!(select(&mut grid, &s, "a1", "b1"), nothing);
+    assert_eq!(range_of(&grid, &s), (None, vec![]));
+}
+
+#[test]
+fn select_without_selection_only_moves_the_active_cell() {
+    let s = sheet(THREE_BY_THREE);
+    let mut grid = Grid::none();
+    assert_eq!(
+        select(&mut grid, &s, "b2", "c3"),
+        (true, changed(true, false), None)
+    );
+    assert_eq!(active(&grid, &s), "b2");
+    assert_eq!(grid.range(&s.grid()), None);
+}
+
+#[test]
+fn a_drag_goes_on_from_the_pressed_cell_until_it_ends_and_keeps_its_range() {
+    let (mut grid, s) = a1_to_b2(THREE_BY_THREE);
+    assert!(!grid.dragging());
+    let out = grid.start_drag(&s.grid(), &"c2", Mods::NONE);
+    assert_eq!(
+        out,
+        Outcome {
+            handled: true,
+            changes: changed(true, true),
+            focus: true,
+            reveal: None,
+            announce: None,
+        }
+    );
+    assert_eq!(
+        (active(&grid, &s), selected(&grid, &s), grid.dragging()),
+        ("c2", vec![], true)
+    );
+    let _ = select(&mut grid, &s, "c2", "b3");
+    assert!(grid.dragging());
+    grid.end_drag();
+    assert!(!grid.dragging());
+    assert_eq!(selected(&grid, &s), ["b2", "c2", "b3", "c3"]);
+}
+
+#[test]
+fn a_drag_with_shift_selects_to_its_pressed_cell_and_goes_no_further() {
+    let s = sheet(THREE_BY_THREE);
+    let mut grid = Grid::multiple();
+    press(&mut grid, &s, "b2");
+    let out = grid.start_drag(&s.grid(), &"c3", SHIFT);
+    assert!(out.handled && out.focus);
+    assert_eq!(
+        (active(&grid, &s), selected(&grid, &s), grid.dragging()),
+        ("b2", vec!["b2", "c2", "b3", "c3"], false)
+    );
+    let mut fresh = Grid::multiple();
+    let _ = fresh.start_drag(&s.grid(), &"c3", SHIFT);
+    assert_eq!(
+        (active(&fresh, &s), selected(&fresh, &s), fresh.dragging()),
+        ("c3", vec![], true),
+        "before any cell is active, Shift selects nothing"
+    );
+}
+
+#[test]
+fn no_drag_starts_on_a_disabled_or_missing_cell_or_without_selection() {
+    let s = sheet("a1 b1- / a2 b2");
+    for pressed in ["b1", "z9"] {
+        let mut grid = Grid::multiple();
+        let out = grid.start_drag(&s.grid(), &pressed, Mods::NONE);
+        assert_eq!((out.handled, grid.dragging()), (false, false), "{pressed}");
+    }
+    let mut grid = Grid::none();
+    let out = grid.start_drag(&s.grid(), &"b2", Mods::NONE);
+    assert_eq!(
+        (out.handled, active(&grid, &s), grid.dragging()),
+        (true, "b2", false)
+    );
+}

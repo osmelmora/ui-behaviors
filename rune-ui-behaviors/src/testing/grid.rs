@@ -9,10 +9,10 @@ use super::{PatternError, PatternReport, actions, bounds, middle, new_words, sta
 /// WAI-ARIA grid pattern, with vercel's keys for the rectangle selection; never from
 /// `ui-behaviors`.
 ///
-/// After every key press and release, and every pointer press and release, the check reads the
-/// whole grid: its role, name, counts and `multiselectable`, which element has focus, each row's
-/// role and row index, its cells laid out in the layout direction, and each cell's role, name,
-/// row and column index, disabled state, selected state, Click action, that it reads as one
+/// After every key press and release, and every pointer press, drag and release, the check reads
+/// the whole grid: its role, name, counts and `multiselectable`, which element has focus, each
+/// row's role and row index, its cells laid out in the layout direction, and each cell's role,
+/// name, row and column index, disabled state, selected state, Click action, that it reads as one
 /// node, and whether it is the active descendant. After a key that moves the active cell or the
 /// range's far corner, that cell shows inside the grid's view.
 #[derive(Clone, Debug)]
@@ -28,7 +28,8 @@ pub struct GridPattern {
     /// The control after the grid, where Tab out of it lands.
     pub after_key: String,
     /// The cells at first, row by row. Every row has the same number of cells, at least two
-    /// rows of at least two. Names are unique, and nothing starts selected. The check needs at
+    /// rows of at least two. Names are unique, and nothing starts selected. Cells are at least 10
+    /// points wide and tall. The check needs at
     /// least two enabled cells, at least one disabled cell, a column with no disabled cell for
     /// the Page keys, and an enabled cell with a cell after it in its row and one below it in
     /// its column for the selection.
@@ -74,7 +75,8 @@ impl ExpectedCell {
 pub enum ExpectedGridSelection {
     /// Cells carry no selected state, and Shift with a key moves as the key alone does.
     None,
-    /// A rectangle by Shift with the keys and a press, and the grid says `multiselectable`.
+    /// A rectangle by Shift with the keys and a press, and by dragging, and the grid says
+    /// `multiselectable`.
     Rectangle,
 }
 
@@ -111,6 +113,10 @@ const SHIFT_CONTROL: Mods = Mods {
 };
 const EDGE_SLACK: f32 = 1.0;
 const WHEEL_TURNS: usize = 12;
+/// How far a drag starts and ends from the border between its two rows.
+const BESIDE_BORDER: f32 = 4.0;
+/// Too far for a click, and short enough to stay in a cell.
+const SLIDE: f32 = 6.0;
 
 type Step<T = ()> = Result<T, PatternError>;
 type At = (usize, usize);
@@ -124,7 +130,10 @@ pub(super) fn check<S: 'static>(rt: &mut Runtime<S>, p: &GridPattern) -> Step<Pa
     c.pointer()?;
     c.pages()?;
     match p.selection {
-        ExpectedGridSelection::Rectangle => c.rectangle()?,
+        ExpectedGridSelection::Rectangle => {
+            c.rectangle()?;
+            c.drag()?;
+        }
         ExpectedGridSelection::None => c.no_selection()?,
     }
     c.passes()?;
@@ -215,6 +224,14 @@ impl Model {
             .rev()
             .find(|&at| self.enabled(at))
             .expect("an enabled cell")
+    }
+
+    /// An enabled cell with a cell after it in its row and one below it in its column.
+    fn start(&self) -> At {
+        self.all()
+            .into_iter()
+            .find(|&(r, c)| self.enabled((r, c)) && r + 1 < self.rows() && c + 1 < self.columns())
+            .expect("an enabled cell with a cell after it and one below it")
     }
 
     fn toward(&self, key: &Key) -> Toward {
@@ -936,12 +953,7 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
 
     fn rectangle(&mut self) -> Step {
         let step = "rectangle";
-        let m = &self.model;
-        let start = m
-            .all()
-            .into_iter()
-            .find(|&(r, c)| m.enabled((r, c)) && r + 1 < m.rows() && c + 1 < m.columns())
-            .expect("an enabled cell with a cell after it and one below it");
+        let start = self.model.start();
         self.click(
             &format!("{step}: press the start"),
             start,
@@ -1129,6 +1141,111 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
         Ok(())
     }
 
+    /// Turns the wheel until the point `part` of the way down the cell at `at` is in the middle
+    /// of the grid's view, or as near as the rows go, and gives that point's height. A grid that
+    /// scrolls under a drag near its edge holds still there.
+    fn wheel_to_middle(&mut self, step: &str, at: At, part: f32) -> Step<f32> {
+        let mut last = None;
+        for _ in 0..WHEEL_TURNS {
+            let (_, view, [_, top, _, height]) = self.view_and_cell(step, at)?;
+            let (x, y) = middle(view);
+            let aim = top + height * part;
+            if (aim - y).abs() <= EDGE_SLACK || last == Some(aim) {
+                break;
+            }
+            last = Some(aim);
+            self.run.rt.wheel(x, y, y - aim);
+            self.run.rt.frame(FRAME);
+        }
+        let (_, _, [_, top, _, height]) = self.view_and_cell(step, at)?;
+        Ok(top + height * part)
+    }
+
+    /// Where a drag from `from` to `to` in the next row starts and ends.
+    fn across_the_border(&mut self, step: &str, from: At, to: At) -> Step<[(f32, f32); 2]> {
+        let border = self.wheel_to_middle(step, to, 0.0)?;
+        let (_, _, pressed) = self.view_and_cell(step, from)?;
+        let (_, _, reached) = self.view_and_cell(step, to)?;
+        Ok([
+            (middle(pressed).0, border - BESIDE_BORDER),
+            (middle(reached).0, border + BESIDE_BORDER),
+        ])
+    }
+
+    /// Runs the pointer's `input` and reads the whole grid, which has focus and says nothing.
+    fn pointer_input(&mut self, step: &str, input: impl FnOnce(&mut Runtime<S>)) -> Step {
+        let before = self.said_now(step)?;
+        input(&mut *self.run.rt);
+        self.run.rt.frame(FRAME);
+        let tree = self.run.settle(step)?;
+        let grid = self.p.grid_key.clone();
+        self.check_whole_grid_returning_said(step, &tree, &grid, None, &before)?;
+        Ok(())
+    }
+
+    fn drag(&mut self) -> Step {
+        let step = "drag";
+        let from = self.model.start();
+        let to = (from.0 + 1, from.1 + 1);
+        let to_next = Some(Corners {
+            anchor: from,
+            far_corner: to,
+        });
+        let [on, over] = self.across_the_border(step, from, to)?;
+        self.pointer_input(&format!("{step}: pointer down changes no cell"), |rt| {
+            press_at(rt, on);
+        })?;
+        self.model.active = from;
+        for (name, (x, y), range) in [
+            ("over the next row and column", over, to_next),
+            ("back over the pressed cell", on, None),
+            ("over the next row and column again", over, to_next),
+        ] {
+            self.model.range = range;
+            self.pointer_input(&format!("{step}: {name}"), |rt| rt.pointer_move(x, y))?;
+        }
+        self.pointer_input(&format!("{step}: release"), |rt| {
+            rt.pointer_up(over.0, over.1);
+        })?;
+
+        let other = (self.model.all().into_iter())
+            .find(|&at| self.model.enabled(at) && at != from)
+            .expect("two enabled cells");
+        let y = self.wheel_to_middle(step, other, 0.5)?;
+        let (_, _, cell) = self.view_and_cell(step, other)?;
+        let x = middle(cell).0;
+        self.model.active = other;
+        self.model.range = None;
+        self.pointer_input(&format!("{step}: a slide within a cell presses it"), |rt| {
+            press_at(rt, (x - SLIDE / 2.0, y));
+            rt.pointer_move(x + SLIDE / 2.0, y);
+            rt.frame(FRAME);
+            rt.pointer_up(x + SLIDE / 2.0, y);
+        })?;
+
+        let [on, over] = self.across_the_border(step, from, to)?;
+        self.model.range = Some(Corners {
+            anchor: other,
+            far_corner: from,
+        });
+        self.pointer_input(
+            &format!("{step}: with Shift it selects from the active cell to the pressed one"),
+            |rt| {
+                rt.physical_input(PhysicalInput::Modifiers(SHIFT));
+                press_at(rt, on);
+                rt.pointer_move(over.0, over.1);
+            },
+        )?;
+        self.pointer_input(&format!("{step}: release with Shift"), |rt| {
+            rt.pointer_up(over.0, over.1);
+            rt.frame(FRAME);
+            rt.physical_input(PhysicalInput::Modifiers(PLAIN));
+        })?;
+        let grid = self.p.grid_key.clone();
+        self.run
+            .focused(&format!("{step}: a drag shows no ring"), &grid, false)
+    }
+
     fn no_selection(&mut self) -> Step {
         let step = "no_selection";
         let (ahead, back) = if self.p.rtl {
@@ -1192,4 +1309,11 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
         }
         Ok(())
     }
+}
+
+fn press_at<S: 'static>(rt: &mut Runtime<S>, (x, y): (f32, f32)) {
+    rt.pointer_move(x, y);
+    rt.frame(FRAME);
+    rt.pointer_down(x, y);
+    rt.frame(FRAME);
 }

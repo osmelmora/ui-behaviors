@@ -5,11 +5,17 @@ use std::collections::HashSet;
 use common::drive::{FRAME, SHIFT, center, focused, node, plain, rect, states};
 use rune::accesskit::Action as Ak;
 use rune::{
-    Cx, El, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime, ScrollSpec, Tx, col, el, row, text,
+    Cx, Drag, El, Env, Key, KeyEvent, Mods, Phase, PhysicalInput, Runtime, ScrollSpec, TouchPhase,
+    Tx, col, el, row, text,
 };
 
 const W: f32 = 40.0;
 const H: f32 = 20.0;
+const CLICK_SLOP: f32 = 3.0;
+
+/// What a drag reads of the cell under its pointer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct At(usize, usize);
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Group {
@@ -40,6 +46,7 @@ struct Rig {
     consume: bool,
     scrolls: bool,
     look: Look,
+    drags: bool,
     log: Vec<String>,
 }
 
@@ -55,6 +62,7 @@ fn cell(s: &Rig, at: (usize, usize)) -> El {
         .label(key.clone())
         .row_index(at.0 + 1)
         .column_index(at.1 + 1)
+        .data(At(at.0, at.1))
         .size(W, H);
     cell = match s.look {
         Look::Text => cell.child(text(key.clone())),
@@ -74,13 +82,35 @@ fn cell(s: &Rig, at: (usize, usize)) -> El {
     if s.disabled.contains(&at) {
         return cell.disabled(true);
     }
-    cell.on_press(move |s: &mut Rig, tx: &mut Tx| {
+    let pressed = key.clone();
+    let cell = cell.on_press(move |s: &mut Rig, tx: &mut Tx| {
         s.log.push(format!(
-            "press {key} shift={} focused={:?}",
+            "press {pressed} shift={} focused={:?}",
             tx.mods().shift,
             tx.focused()
         ));
-    })
+    });
+    if !s.drags {
+        return cell;
+    }
+    cell.click_slop(CLICK_SLOP).touch_drag_axis(true).on_drag(
+        move |s: &mut Rig, d: &mut Drag, tx: &mut Tx| {
+            let phase = match (d.phase, d.cancelled()) {
+                (Phase::Down, _) => "down",
+                (Phase::Move, _) => "move",
+                (Phase::Up, false) => "up",
+                (Phase::Up, true) => "cancelled",
+            };
+            s.log.push(format!("{phase} {key}"));
+            if d.phase == Phase::Move {
+                let [x, y] = d.window_point();
+                tx.element_at_in("grid", x, y, |s: &mut Rig, hit, _| {
+                    let over = hit.as_ref().and_then(|hit| hit.data::<At>());
+                    s.log.push(format!("over {over:?}"));
+                });
+            }
+        },
+    )
 }
 
 fn grid_row(s: &Rig, r: usize) -> El {
@@ -136,11 +166,13 @@ fn view(s: &Rig, _: &mut Cx<Rig>) -> El {
     if s.group == Group::Grid {
         host = host.focus_group();
     }
-    col().children([
-        el().key("before").focusable(true).size(40.0, 20.0),
-        host,
-        el().key("after").focusable(true).size(40.0, 20.0),
-    ])
+    col()
+        .on_secondary_press(|s: &mut Rig, _, _| s.log.push("menu".into()))
+        .children([
+            el().key("before").focusable(true).size(40.0, 20.0),
+            host,
+            el().key("after").focusable(true).size(40.0, 20.0),
+        ])
 }
 
 fn rig(setup: impl FnOnce(&mut Rig)) -> Runtime<Rig> {
@@ -465,4 +497,159 @@ fn pointer_down_focuses_the_grid_and_the_cells_press_runs_on_release() {
         drain(&mut rt),
         ["press c1-1 shift=false focused=Some(\"grid\")"]
     );
+}
+
+/// Presses the middle of `from` and moves the pointer by each of `steps` from there.
+fn drag(rt: &mut Runtime<Rig>, from: &str, steps: &[(f32, f32)]) -> (f32, f32) {
+    let (x, y) = center(rt, from);
+    rt.pointer_move(x, y);
+    rt.frame(FRAME);
+    rt.pointer_down(x, y);
+    rt.frame(FRAME);
+    let mut at = (x, y);
+    for (dx, dy) in steps {
+        at = (x + dx, y + dy);
+        rt.pointer_move(at.0, at.1);
+        rt.frame(FRAME);
+    }
+    at
+}
+
+#[test]
+fn a_drag_reads_the_cell_under_its_pointer_through_an_inert_look_and_none_outside_the_grid() {
+    let mut rt = rig(|s| {
+        s.look = Look::Focusable { inert: true };
+        s.drags = true;
+        s.disabled.insert((1, 2));
+    });
+    let steps = [(0.0, H), (2.0 * W, H), (0.0, 3.0 * H), (-W, 0.0)];
+    let (x, y) = drag(&mut rt, "c0-0", &steps);
+    rt.pointer_up(x, y);
+    rt.frame(FRAME);
+    assert_eq!(
+        drain(&mut rt),
+        [
+            "down c0-0",
+            "move c0-0",
+            "over Some(At(1, 0))",
+            "move c0-0",
+            "over Some(At(1, 2))",
+            "move c0-0",
+            "over None",
+            "move c0-0",
+            "over None",
+            "up c0-0",
+        ],
+        "the pressed cell hears every move, one over a disabled cell too"
+    );
+}
+
+#[test]
+fn a_press_that_travels_past_the_cells_click_slop_along_either_axis_runs_no_press() {
+    for (travel, presses) in [
+        ((CLICK_SLOP, CLICK_SLOP), true),
+        ((CLICK_SLOP + 0.5, 0.0), false),
+        ((0.0, -CLICK_SLOP - 0.5), false),
+    ] {
+        let mut rt = rig(|s| s.drags = true);
+        let (x, y) = drag(&mut rt, "c1-1", &[travel, (0.0, 0.0)]);
+        rt.pointer_up(x, y);
+        rt.frame(FRAME);
+        let log = drain(&mut rt);
+        assert_eq!(
+            log.iter().any(|said| said.starts_with("press")),
+            presses,
+            "{travel:?}, though the pointer came back: {log:?}"
+        );
+    }
+}
+
+#[test]
+fn escape_cancels_a_drag_and_reaches_no_key_handler_until_the_next_one() {
+    let mut rt = rig(|s| s.drags = true);
+    tab_in(&mut rt);
+    drain(&mut rt);
+    drag(&mut rt, "c1-1", &[(W, 0.0)]);
+    drain(&mut rt);
+    plain(&mut rt, Key::Escape);
+    assert_eq!(drain(&mut rt), ["cancelled c1-1"]);
+    plain(&mut rt, Key::Escape);
+    assert_eq!(drain(&mut rt), ["key Escape shift=false"]);
+}
+
+#[test]
+fn a_pressed_cell_that_turns_disabled_or_leaves_hears_one_cancelled_up() {
+    let disable: fn(&mut Rig) = |s| {
+        s.disabled.insert((2, 2));
+    };
+    let remove: fn(&mut Rig) = |s| s.rows = 2;
+    for (name, change) in [("disabled", disable), ("gone", remove)] {
+        let mut rt = rig(|s| s.drags = true);
+        let (x, y) = drag(&mut rt, "c2-2", &[(-W, 0.0)]);
+        drain(&mut rt);
+        rt.update(|s, _| change(s));
+        rt.frame(FRAME);
+        rt.pointer_move(x - W, y);
+        rt.frame(FRAME);
+        rt.pointer_up(x - W, y);
+        rt.frame(FRAME);
+        assert_eq!(drain(&mut rt), ["cancelled c2-2"], "{name}");
+    }
+}
+
+/// Puts a finger on the middle of `on`, moves it by `(dx, dy)` in ten steps and lifts it.
+fn swipe(rt: &mut Runtime<Rig>, on: &str, (dx, dy): (f32, f32)) {
+    let (x, y) = center(rt, on);
+    rt.touch(1, TouchPhase::Started, x, y, 0.0);
+    for i in 1..=10 {
+        let part = i as f32 / 10.0;
+        let time = f64::from(i) * FRAME;
+        rt.touch(1, TouchPhase::Moved, x + dx * part, y + dy * part, time);
+        rt.frame(FRAME);
+    }
+    rt.touch(1, TouchPhase::Ended, x + dx, y + dy, 11.0 * FRAME);
+    rt.frame(FRAME);
+}
+
+#[test]
+fn a_finger_that_first_moves_sideways_drags_and_one_that_moves_up_scrolls_the_grid() {
+    let scrolls = |s: &mut Rig| {
+        s.rows = 30;
+        s.scrolls = true;
+        s.drags = true;
+    };
+    let mut rt = rig(scrolls);
+    let top = rect(&rt, "c0-0")[1];
+    swipe(&mut rt, "c2-0", (2.0 * W, 0.0));
+    let log = drain(&mut rt);
+    assert_eq!(log.first().unwrap(), "down c2-0");
+    assert!(log.contains(&"over Some(At(2, 2))".into()), "{log:?}");
+    assert_eq!(log.last().unwrap(), "up c2-0");
+    assert_eq!(rect(&rt, "c0-0")[1], top, "the grid holds still");
+
+    let mut rt = rig(scrolls);
+    swipe(&mut rt, "c4-0", (0.0, -3.0 * H));
+    assert_eq!(drain(&mut rt), ["down c4-0", "cancelled c4-0"]);
+    assert!(top - rect(&rt, "c0-0")[1] >= 2.0 * H, "the grid scrolls");
+}
+
+#[test]
+fn a_finger_held_on_a_cell_that_drags_opens_no_menu_around_the_grid_and_a_right_click_does() {
+    for drags in [false, true] {
+        let mut rt = rig(|s| s.drags = drags);
+        let (x, y) = center(&rt, "c1-1");
+        rt.touch(1, TouchPhase::Started, x, y, 0.0);
+        for _ in 0..60 {
+            rt.frame(FRAME);
+        }
+        let held = drain(&mut rt).contains(&"menu".into());
+        assert_eq!(held, !drags, "held, the cell's drag is {drags}");
+        let mut rt = rig(|s| s.drags = drags);
+        rt.pointer_move(x, y);
+        rt.frame(FRAME);
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(FRAME);
+        assert_eq!(drain(&mut rt), ["menu"], "the cell's drag is {drags}");
+    }
 }

@@ -41,6 +41,13 @@
 //! a key the grid handles or a press, selects the range from the anchor to the pressed cell and
 //! leaves the active cell where it was.
 //!
+//! In multiple selection a pointer drag selects from the cell it pressed to each cell it
+//! reaches, and nothing while it is back on the pressed cell. The host calls
+//! [`Grid::start_drag`] once the pointer has moved too far for a click, [`Grid::select`] for
+//! each cell the pointer reaches, and [`Grid::end_drag`] when the drag ends in any way. The
+//! range stays then. Outside the grid the pointer reaches no cell, so the range stays as it
+//! was. A drag says nothing.
+//!
 //! Disabled cells take no focus. The keys pass over them, as vercel's do. With no enabled cell,
 //! every key passes.
 //!
@@ -65,11 +72,13 @@
 //! - Shift+press selects a range after any key the grid handles or a press. Vercel's
 //!   Shift+press needs a move or a press first, so after Shift keys alone it moves focus and
 //!   drops the range.
-//! - A press on a disabled cell changes no cell state. Vercel drops the range.
+//! - A press on a disabled cell changes no cell state, and a drag from one selects nothing.
+//!   Vercel drops the range at the press and selects from that cell.
+//! - A press and a drag act once the pointer is known to click or to drag. Vercel makes the
+//!   cell active and drops the range on pointer down, and drags from the first move.
 //! - Every press focuses the grid, Shift+press included. Vercel's Shift+press leaves focus where
 //!   it was.
-//! - Dragging across cells to paint a range, and copying or pasting a range as tab-separated
-//!   text, are not here.
+//! - Copying or pasting a range as tab-separated text is not here.
 //!
 //! The APG pattern's cell editing (Enter and F2), sorting, column resizing and reordering, and
 //! merged cells are not here either.
@@ -153,8 +162,8 @@ pub struct Outcome<K> {
     /// Scroll this cell into view: the active cell after a move or a press, or the far corner
     /// after a Shift move.
     pub reveal: Option<K>,
-    /// Say how many rows and columns are selected now: a key changed the range. It is the
-    /// active cell alone when nothing is selected.
+    /// Say how many rows and columns are selected now: a key or [`Grid::select`] changed the
+    /// range. It is the active cell alone when nothing is selected.
     pub announce: Option<Bounds>,
 }
 
@@ -177,6 +186,7 @@ pub struct Grid<K> {
     active: Option<Cursor<K>>,
     selects: bool,
     range: Option<Corners<K>>,
+    dragging: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -221,6 +231,7 @@ impl<K: Clone + Eq + Hash + Debug> Grid<K> {
             active: None,
             selects,
             range: None,
+            dragging: false,
         }
     }
 
@@ -230,7 +241,7 @@ impl<K: Clone + Eq + Hash + Debug> Grid<K> {
         Grid::new(false)
     }
 
-    /// A rectangle selection by Shift with the keys and a press.
+    /// A rectangle selection by Shift with the keys and a press, and by dragging.
     pub fn multiple() -> Self {
         Grid::new(true)
     }
@@ -400,6 +411,81 @@ impl<K: Clone + Eq + Hash + Debug> Grid<K> {
             focus: true,
             reveal,
             announce: None,
+        }
+    }
+
+    /// The pointer that pressed the cell holding `pressed` has moved too far for a click, with
+    /// `mods` held since the press. It does what [`Grid::press`] does, with nothing to reveal.
+    /// In multiple selection a drag then goes on from that cell until [`Grid::end_drag`],
+    /// unless Shift selected to it.
+    pub fn start_drag<C: Collection<Key = K> + ?Sized>(
+        &mut self,
+        cells: &Rectangular<'_, C>,
+        pressed: &K,
+        mods: Mods,
+    ) -> Outcome<K> {
+        let out = self.press(cells, pressed, mods);
+        self.dragging = out.handled && self.selects && self.range.is_none();
+        Outcome {
+            reveal: None,
+            ..out
+        }
+    }
+
+    /// The drag ended, by a release or by anything that takes the pointer away. The range stays.
+    pub fn end_drag(&mut self) {
+        self.dragging = false;
+    }
+
+    /// Whether a pointer drag is selecting: the time to scroll the grid at its edges.
+    pub fn dragging(&self) -> bool {
+        self.dragging
+    }
+
+    /// Makes `from` active and selects the range from it to `to`, or nothing when they are one
+    /// cell: what a drag over the cells selects, or the app's own row or column header.
+    /// [`Grid::none`] selects nothing and makes `from` active.
+    ///
+    /// A disabled `from` leaves the active cell where it was and still starts the range, and
+    /// `to` can be disabled too, as a Shift key's far corner can. A key no cell holds changes
+    /// nothing and is unhandled, and so is every call while no cell is enabled. It moves no
+    /// focus and reveals nothing.
+    ///
+    /// One [`Collection::index_of`] finds each cell. The range before and the size
+    /// [`Outcome::announce`] carries cost what they do in [`Grid::on_key`].
+    pub fn select<C: Collection<Key = K> + ?Sized>(
+        &mut self,
+        cells: &Rectangular<'_, C>,
+        from: &K,
+        to: &K,
+    ) -> Outcome<K> {
+        let (Some(anchor), Some(far_corner)) = (cells.index_of(from), cells.index_of(to)) else {
+            return Outcome::unhandled();
+        };
+        self.store_resolved_range(cells);
+        let Some(at) = self.store_resolved_active(cells) else {
+            return Outcome::unhandled();
+        };
+        let before = self.stamp();
+        let active = match nav::pickable(cells, anchor) {
+            true => anchor,
+            false => at,
+        };
+        self.active = Some(Cursor::from_trusted_index(cells, active));
+        let corners = (self.selects && anchor != far_corner).then_some((anchor, far_corner));
+        self.range = corners.map(|_| Corners {
+            anchor: from.clone(),
+            far_corner: to.clone(),
+        });
+        let changes = self.changes(&before);
+        Outcome {
+            handled: true,
+            changes,
+            focus: false,
+            reveal: None,
+            announce: changes
+                .selection
+                .then(|| selected_or_active(cells, corners, active)),
         }
     }
 

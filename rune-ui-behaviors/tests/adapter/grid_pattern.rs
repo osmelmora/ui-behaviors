@@ -4,12 +4,12 @@ use std::cell::Cell;
 use std::num::NonZeroUsize;
 
 use common::drive::FRAME;
-use rune::{Cx, El, Env, KeyEvent, Runtime, ScrollSpec, Tx, col, el, text};
+use rune::{Cx, El, Env, KeyEvent, LiveRegion, Runtime, ScrollSpec, Tx, col, el, text};
 use rune_ui_behaviors::testing::{
     ExpectedCell, ExpectedGridSelection, GridPattern, Pattern, PatternReport, check_pattern,
 };
 use rune_ui_behaviors::{Grid, lens};
-use ui_behaviors::{Grid as Pure, Item, LayoutDirection};
+use ui_behaviors::{Collection, Grid as Pure, Item, LayoutDirection, Rectangular};
 
 const SEATS: [&str; 4] = [
     "A1 A2 A3- A4 A5",
@@ -57,6 +57,79 @@ struct App {
     /// The count the view last showed. A key the app's handler counts and lets through commits
     /// no new view, so the poll asks for one when the two differ.
     shown_keys: Cell<usize>,
+    wrong: Option<Wrong>,
+}
+
+/// What a grid does wrong with a drag.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fault {
+    SelectsNothing,
+    KeepsTheRangeOnTheWayBack,
+    DropsTheRangeOnRelease,
+    MovesTheActiveCell,
+    SaysTheSize,
+    IgnoresASlide,
+    StartsOverWithShift,
+}
+
+/// A fault and what it has seen of the drags so far.
+struct Wrong {
+    fault: Fault,
+    dragging: bool,
+    dragged: bool,
+    /// The active cell when no drag is on.
+    rested: &'static str,
+    /// The cell this drag last selected to.
+    reached: Option<&'static str>,
+}
+
+/// Undoes or adds to what the grid did since the last frame, as the fault says.
+fn go_wrong(s: &mut App, tx: &mut Tx) -> bool {
+    let Some(wrong) = &mut s.wrong else {
+        return false;
+    };
+    let columns = five(&s.seats);
+    let cells = Rectangular::new(&s.seats, columns).unwrap();
+    let dragging = s.grid.dragging();
+    let ended = wrong.dragging && !dragging;
+    if dragging && !wrong.dragging {
+        wrong.reached = None;
+    }
+    (wrong.dragging, wrong.dragged) = (dragging, wrong.dragged || dragging);
+    let at = s.grid.active(&cells).unwrap();
+    let active = cells.key(at);
+    let far = s.grid.range(&cells).map(|b| {
+        let opposite = |here, start, end| if here == start { end } else { start };
+        let row = opposite(at / columns, b.top, b.bottom);
+        cells.key(row * columns.get() + opposite(at % columns, b.left, b.right))
+    });
+    let select = match (wrong.fault, far) {
+        (Fault::SelectsNothing, Some(_)) if dragging => Some((active, active)),
+        (Fault::KeepsTheRangeOnTheWayBack, None) if dragging => {
+            wrong.reached.map(|reached| (active, reached))
+        }
+        (Fault::DropsTheRangeOnRelease, Some(_)) if ended => Some((active, active)),
+        (Fault::MovesTheActiveCell, Some(far)) if dragging && active < far => Some((far, active)),
+        (Fault::SaysTheSize, Some(_)) if dragging && far != wrong.reached => {
+            tx.announce("2 rows by 2 columns selected", LiveRegion::Polite);
+            None
+        }
+        (Fault::IgnoresASlide, None) if ended && wrong.reached.is_none() => {
+            Some((wrong.rested, wrong.rested))
+        }
+        (Fault::StartsOverWithShift, Some(far))
+            if wrong.dragged && !dragging && tx.mods().shift =>
+        {
+            Some((far, far))
+        }
+        _ => None,
+    };
+    if dragging {
+        wrong.reached = far.or(wrong.reached);
+    } else {
+        wrong.rested = active;
+    }
+    select.is_some_and(|(from, to)| s.grid.select(&cells, &from, &to).handled)
 }
 
 fn five(_: &Vec<Seat>) -> NonZeroUsize {
@@ -110,9 +183,11 @@ fn runtime_of(
         dir,
         app_keys: 0,
         shown_keys: Cell::new(0),
+        wrong: None,
     };
     let mut rt = Runtime::new(state, view, (320.0, 400.0), Env::default());
-    rt.poll = Some(|s: &mut App, _, _: &mut Tx| s.app_keys != s.shown_keys.get());
+    rt.poll =
+        Some(|s: &mut App, _, tx: &mut Tx| go_wrong(s, tx) || s.app_keys != s.shown_keys.get());
     rt.frame(0.0);
     rt.frame(FRAME);
     rt
@@ -236,4 +311,57 @@ fn the_check_reads_cells_in_its_own_grid_only() {
     );
     check_pattern(&mut rt, pattern(ExpectedGridSelection::Rectangle, false))
         .unwrap_or_else(|e| panic!("the other grid's D1 is no cell of this one: {e:?}"));
+}
+
+#[test]
+fn the_check_fails_on_each_thing_a_grid_can_do_wrong_with_a_drag() {
+    for (fault, step, what) in [
+        (
+            Fault::SelectsNothing,
+            "drag: over the next row and column:",
+            "selected",
+        ),
+        (
+            Fault::KeepsTheRangeOnTheWayBack,
+            "drag: back over the pressed cell:",
+            "selected",
+        ),
+        (Fault::DropsTheRangeOnRelease, "drag: release:", "selected"),
+        (
+            Fault::MovesTheActiveCell,
+            "drag: over the next row and column:",
+            "the active descendant is A1",
+        ),
+        (
+            Fault::SaysTheSize,
+            "drag: over the next row and column:",
+            "what was said",
+        ),
+        (
+            Fault::IgnoresASlide,
+            "drag: a slide within a cell presses it:",
+            "the active descendant is A2",
+        ),
+        (
+            Fault::StartsOverWithShift,
+            "drag: with Shift it selects from the active cell to the pressed one:",
+            "selected",
+        ),
+    ] {
+        let mut rt = runtime(Pure::multiple(), LayoutDirection::LeftToRight);
+        rt.state.wrong = Some(Wrong {
+            fault,
+            dragging: false,
+            dragged: false,
+            rested: "A1",
+            reached: None,
+        });
+        let err = check_pattern(&mut rt, pattern(ExpectedGridSelection::Rectangle, false))
+            .expect_err(&format!("{fault:?}"));
+        let said = format!("{err:?}");
+        assert!(
+            said.contains(step) && said.contains(what),
+            "{fault:?}: {said}"
+        );
+    }
 }
