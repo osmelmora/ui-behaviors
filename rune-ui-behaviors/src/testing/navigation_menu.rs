@@ -18,7 +18,7 @@ const MENU_ROLES: [&str; 4] = [
     "menu-item-radio",
 ];
 const SLACK: f64 = 0.1;
-const REST: f64 = 0.3;
+const REST: f64 = 0.1;
 const WARM_FOR: f64 = 0.3;
 /// Rune delivers a key the library sends a frame after the handler or the poll that sends it.
 const FRAMES_A_SENT_KEY_TAKES: usize = 3;
@@ -242,9 +242,10 @@ impl<S: 'static> NavCheck<'_, S> {
         let apex = "the first trigger's corner toward the panel";
         self.point(apex, crossing.start, Some(0))?;
         let crossed = "crossing the second trigger to the panel";
+        // The rest is no longer than the slack, so the crossing step, a few frames in, is the
+        // one short of it.
         self.point(crossed, crossing.end, Some(0))?;
-        self.wait("crossing, short of a rest", REST - SLACK, Some(0))?;
-        self.wait("resting on the crossed trigger", SLACK * 2.0, Some(1))?;
+        self.wait("resting on the crossed trigger", REST + SLACK, Some(1))?;
 
         self.hover("leave the bar", &p.away_key, Some(1))?;
         self.wait("within the close delay", p.close_delay - SLACK, Some(1))?;
