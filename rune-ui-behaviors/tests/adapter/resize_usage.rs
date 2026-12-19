@@ -372,6 +372,45 @@ fn arrows_on_a_handle_move_its_edges_and_an_edge_passes_the_arrows_across_it_on(
 }
 
 #[test]
+fn home_end_and_the_page_keys_size_the_frame_from_an_edge_and_a_corner_leaves_them_to_the_app() {
+    let mut rt = run(Setup::Frame);
+    focus(&mut rt, "area/row/Frame/e");
+    plain(&mut rt, Key::End);
+    assert_eq!(held(&rt, "Frame"), Rect::new(68.0, 40.0, 204.0, 96.0));
+    assert_eq!(said(&rt), "Frame resized to 204 by 96.");
+    assert_eq!(rt.state.heard[0].2, Reason::Key);
+    plain(&mut rt, Key::PageDown);
+    assert_eq!(
+        held(&rt, "Frame"),
+        Rect::new(68.0, 40.0, 164.0, 96.0),
+        "ten steps of 4"
+    );
+    plain(&mut rt, Key::Home);
+    assert_eq!(held(&rt, "Frame"), Rect::new(68.0, 40.0, 60.0, 96.0));
+    focus(&mut rt, "area/row/Frame/n");
+    plain(&mut rt, Key::PageUp);
+    assert_eq!(held(&rt, "Frame"), Rect::new(68.0, 0.0, 60.0, 136.0));
+    assert_eq!(rt.state.keys_past_the_area, 0);
+    focus(&mut rt, "area/row/Frame/se");
+    plain(&mut rt, Key::Home);
+    assert_eq!(
+        rt.state.keys_past_the_area, 1,
+        "a corner leaves Home to the app"
+    );
+    rt.update(|s, _| s.boxes[0].limits.bounds = None);
+    tick(&mut rt);
+    focus(&mut rt, "area/row/Frame/e");
+    plain(&mut rt, Key::End);
+    assert_eq!(
+        rt.state.keys_past_the_area, 2,
+        "with no bounds and no greatest size, End reaches the app"
+    );
+    assert_eq!(rt.state.heard.len(), 4);
+    plain(&mut rt, Key::PageUp);
+    assert_eq!(held(&rt, "Frame"), Rect::new(68.0, 0.0, 100.0, 136.0));
+}
+
+#[test]
 fn a_drop_lands_on_the_steps_grid_and_the_frame_moves_whole() {
     let mut rt = run(Setup::Frame);
     drop(&mut rt, "area/row/Frame/nw", (-41.0, -21.0));

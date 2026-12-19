@@ -11,6 +11,12 @@
 //!   box. An edge handle takes only the arrows along its own axis, so Left on the top edge isn't
 //!   the resize's. Alt, ⌘ or Control with an arrow isn't the resize's either. The arrows move
 //!   along the box's axes whatever the layout direction, since boxes are physical.
+//! - On an edge handle, Home gives the box its least size and End its greatest, within its
+//!   [`Limits`], as on a slider. Page Up and Page Down move the edge by the large step: the top
+//!   and bottom edges the way the key points, and the side edges out for Page Up and in for Page
+//!   Down. Shift changes none of them. End on a box with no greatest size and no bounds isn't the
+//!   resize's, so the page keeps it. These keys aren't a corner's or [`Handle::Move`]'s, and with
+//!   Alt, ⌘ or Control they aren't the resize's either.
 //! - A press drags a handle once the pointer travels [`THRESHOLD`] points, so a click stays a
 //!   click. The offset counts from the press, divided by the scale the host draws the boxes at.
 //!   Shift during a drag keeps the ratio the box had at the press, unless the box has its own
@@ -54,6 +60,8 @@
 //! - [`Resize::press_scaled`] keeps the handle under the pointer when the scale changes during a
 //!   drag. Vercel divides all of the travel by the scale now.
 //! - A box's name is its [`Collection::label`]. Vercel reads its `label` option, else the key.
+//! - Home, End and the Page keys on a disabled box are the resize's and change nothing, as its
+//!   arrows are. Vercel passes them on.
 //!
 //! A key, a press, a drop, [`Resize::resize_by`] and [`Resize::resize_to`] each cost O(n) in the
 //! boxes, to find the key. A drag's pointer moves cost O(1). A resize is `Send` and `Sync`
@@ -64,7 +72,7 @@ use std::hash::Hash;
 use crate::drag::{DragEnd, DragId, DragMove, DragOutcome, DragSession, THRESHOLD, scale_or_1};
 use crate::geometry::{Point, Rect};
 use crate::moving::{arrow, snap_half_up};
-use crate::{Collection, Item, KeyPress};
+use crate::{Collection, Item, KeyName, KeyPress};
 
 /// The edge or corner a handle drags, by compass point, or the whole box, as vercel's
 /// `ResizeHandle`.
@@ -441,10 +449,12 @@ impl<K: Clone + Eq + Hash> Resize<K> {
     }
 
     /// A key pressed on `handle` of box `on`. An arrow moves the handle's edges by the step, and
-    /// Shift with an arrow by the large step, within the box's limits. The arrow is the resize's
-    /// even when nothing changes, as at a limit or on a disabled box. An arrow across an edge
-    /// handle's axis, an arrow with Alt, ⌘ or Control, and any other key aren't. O(n) in the
-    /// boxes.
+    /// Shift with an arrow by the large step, within the box's limits. On an edge handle, Home
+    /// and End give the box its least and greatest size, and Page Up and Page Down move the edge
+    /// by the large step, as the [module](self) says. The key is the resize's even when nothing
+    /// changes, as at a limit or on a disabled box. An arrow across an edge handle's axis, End
+    /// with no greatest size and no bounds, a key with Alt, ⌘ or Control, and any other key
+    /// aren't. O(n) in the boxes.
     pub fn on_key<B: Boxes<Key = K> + ?Sized>(
         &self,
         boxes: &B,
@@ -452,13 +462,16 @@ impl<K: Clone + Eq + Hash> Resize<K> {
         handle: Handle,
         press: &KeyPress<'_>,
     ) -> Outcome<K> {
-        let Some((x, y)) = arrow(press.key) else {
-            return Outcome::default();
-        };
         let mods = press.mods;
         if mods.alt || mods.primary || mods.secondary {
             return Outcome::default();
         }
+        if let Some(pages) = size_key(press.key, handle) {
+            return self.size(boxes, on, handle, pages * self.large_step());
+        }
+        let Some((x, y)) = arrow(press.key) else {
+            return Outcome::default();
+        };
         let vertical_edge = matches!(handle, Handle::East | Handle::West);
         let horizontal_edge = matches!(handle, Handle::North | Handle::South);
         if (x != 0.0 && horizontal_edge) || (y != 0.0 && vertical_edge) {
@@ -630,6 +643,34 @@ impl<K: Clone + Eq + Hash> Resize<K> {
         commit(boxes, i, key.clone(), handle, to, reason)
     }
 
+    /// Home, End or a Page key moved edge `handle` of box `on` by `by` along its axis. A box that
+    /// takes no largest size from its limits, so End has nowhere to go, leaves the key to the page.
+    fn size<B: Boxes<Key = K> + ?Sized>(
+        &self,
+        boxes: &B,
+        on: &K,
+        handle: Handle,
+        by: f64,
+    ) -> Outcome<K> {
+        let handled = |commit| Outcome {
+            handled: true,
+            commit,
+        };
+        let Some(i) = boxes.index_of(on) else {
+            return handled(None);
+        };
+        let by = match handle {
+            Handle::North | Handle::South => Point::new(0.0, by),
+            _ => Point::new(by, 0.0),
+        };
+        let to = resize_box(boxes.rect(i), handle, by, &boxes.limits(i));
+        match (to.is_finite(), boxes.disabled(i)) {
+            (false, _) => Outcome::default(),
+            (true, true) => handled(None),
+            (true, false) => handled(commit(boxes, i, on.clone(), handle, to, Reason::Key)),
+        }
+    }
+
     /// A press made with [`Resize::press_scaled`] stays on its point of the content as the scale
     /// changes.
     fn follow_scale(&mut self, id: DragId, scale: f64) {
@@ -660,6 +701,28 @@ impl<K: Clone + Eq + Hash> Resize<K> {
     }
 }
 
+/// How far Home, End, Page Up or Page Down moves an edge handle's edge along its axis, in large
+/// steps: infinite for Home and End, so the limits stop it at the least or greatest size. `None`
+/// for any other key, and on a corner or [`Handle::Move`].
+fn size_key(key: KeyName<'_>, handle: Handle) -> Option<f64> {
+    let (outward, vertical) = match handle {
+        Handle::North => (-1.0, true),
+        Handle::South => (1.0, true),
+        Handle::West => (-1.0, false),
+        Handle::East => (1.0, false),
+        _ => return None,
+    };
+    Some(match (key, vertical) {
+        (KeyName::Home, _) => -outward * f64::INFINITY,
+        (KeyName::End, _) => outward * f64::INFINITY,
+        (KeyName::PageUp, true) => -1.0,
+        (KeyName::PageDown, true) => 1.0,
+        (KeyName::PageUp, false) => outward,
+        (KeyName::PageDown, false) => -outward,
+        _ => return None,
+    })
+}
+
 fn commit<B: Boxes + ?Sized>(
     boxes: &B,
     i: usize,
@@ -679,7 +742,7 @@ fn commit<B: Boxes + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{KeyName, Mods};
+    use crate::Mods;
 
     #[derive(Clone, Copy, Debug)]
     struct Frame {
@@ -1350,6 +1413,162 @@ mod tests {
         }
     }
 
+    const SIZE_KEYS: [KeyName<'static>; 4] = [
+        KeyName::PageUp,
+        KeyName::PageDown,
+        KeyName::Home,
+        KeyName::End,
+    ];
+
+    #[test]
+    fn home_end_and_the_page_keys_on_each_edge_size_the_box_within_its_bounds() {
+        let frame = one("Frame", FRAME, frame_limits());
+        let r = step(4.0);
+        let cases = [
+            (
+                Handle::East,
+                [(68.0, 40.0, 176.0, 96.0), (68.0, 40.0, 96.0, 96.0)],
+                [(68.0, 40.0, 60.0, 96.0), (68.0, 40.0, 204.0, 96.0)],
+            ),
+            (
+                Handle::West,
+                [(28.0, 40.0, 176.0, 96.0), (108.0, 40.0, 96.0, 96.0)],
+                [(144.0, 40.0, 60.0, 96.0), (0.0, 40.0, 204.0, 96.0)],
+            ),
+            (
+                Handle::North,
+                [(68.0, 0.0, 136.0, 136.0), (68.0, 80.0, 136.0, 56.0)],
+                [(68.0, 96.0, 136.0, 40.0), (68.0, 0.0, 136.0, 136.0)],
+            ),
+            (
+                Handle::South,
+                [(68.0, 40.0, 136.0, 56.0), (68.0, 40.0, 136.0, 136.0)],
+                [(68.0, 40.0, 136.0, 40.0), (68.0, 40.0, 136.0, 136.0)],
+            ),
+        ];
+        for (handle, pages, ends) in cases {
+            let [up, down] = pages;
+            let [home, end] = ends;
+            for (key, (x, y, w, h)) in SIZE_KEYS.into_iter().zip([up, down, home, end]) {
+                let out = r.on_key(&frame, &"Frame", handle, &plain(key));
+                let commit = out.commit.expect("a change");
+                assert_eq!(commit.rect, Rect::new(x, y, w, h), "{key:?} on {handle:?}");
+                assert_eq!((commit.handle, commit.reason), (handle, Reason::Key));
+                assert!(out.handled);
+                let out = r.on_key(&frame, &"Frame", handle, &shift(key));
+                assert_eq!(
+                    out.commit.unwrap().rect,
+                    commit.rect,
+                    "Shift changes nothing"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_page_keys_move_the_large_step_and_stop_at_the_least_size() {
+        let frame = one("Frame", FRAME, frame_limits());
+        let r = Resize::new(Options {
+            step: 4.0,
+            large_step: Some(16.0),
+        });
+        let out = r.on_key(&frame, &"Frame", Handle::East, &plain(KeyName::PageUp));
+        assert_eq!(out.commit.unwrap().rect, Rect::new(68.0, 40.0, 152.0, 96.0));
+        let least = one("Frame", Rect::new(68.0, 40.0, 60.0, 96.0), frame_limits());
+        let out = r.on_key(&least, &"Frame", Handle::East, &plain(KeyName::PageDown));
+        assert_eq!(
+            out,
+            Outcome {
+                handled: true,
+                commit: None,
+            }
+        );
+    }
+
+    #[test]
+    fn end_reaches_the_greatest_size_where_there_is_one_and_else_is_the_pages() {
+        let limits = Limits {
+            max: Some(Size::new(150.0, 100.0)),
+            ..Limits::default()
+        };
+        let capped = one("Frame", FRAME, limits);
+        let r = Resize::default();
+        let end = |boxes: &[Frame], handle| r.on_key(boxes, &"Frame", handle, &plain(KeyName::End));
+        let out = end(&capped, Handle::West);
+        assert_eq!(out.commit.unwrap().rect, Rect::new(54.0, 40.0, 150.0, 96.0));
+        let out = end(&capped, Handle::South);
+        assert_eq!(
+            out.commit.unwrap().rect,
+            Rect::new(68.0, 40.0, 136.0, 100.0)
+        );
+        let free = one("Frame", FRAME, Limits::default());
+        for handle in [Handle::North, Handle::East, Handle::South, Handle::West] {
+            assert_eq!(end(&free, handle), Outcome::default(), "{handle:?}");
+        }
+        let out = r.on_key(&free, &"Frame", Handle::East, &plain(KeyName::Home));
+        assert_eq!(out.commit.unwrap().rect, Rect::new(68.0, 40.0, 1.0, 96.0));
+        let out = r.on_key(&free, &"Frame", Handle::North, &plain(KeyName::PageUp));
+        assert_eq!(
+            out.commit.unwrap().rect,
+            Rect::new(68.0, 30.0, 136.0, 106.0)
+        );
+    }
+
+    #[test]
+    fn home_and_end_on_an_edge_with_a_ratio_set_the_other_side_about_the_middle() {
+        let video = one(
+            "Video",
+            Rect::new(56.0, 43.0, 160.0, 90.0),
+            video_limits(Some(16.0 / 9.0)),
+        );
+        let r = Resize::default();
+        let keyed = |key| {
+            let out = r.on_key(&video, &"Video", Handle::East, &plain(key));
+            out.commit.unwrap().rect
+        };
+        assert_eq!(
+            keyed(KeyName::End),
+            Rect::new(56.0, 27.25, 216.0, 121.5),
+            "216 points of room right of it, and 144 high fits about its middle"
+        );
+        assert_eq!(keyed(KeyName::Home), Rect::new(56.0, 61.0, 96.0, 54.0));
+        let out = r.on_key(&video, &"Video", Handle::South, &plain(KeyName::End));
+        let rect = out.commit.unwrap().rect;
+        assert_eq!((rect.y, rect.h), (43.0, 133.0), "down to the bounds");
+    }
+
+    #[test]
+    fn a_corner_and_the_move_handle_leave_home_end_and_the_page_keys_to_the_page() {
+        let frame = one("Frame", FRAME, frame_limits());
+        let r = Resize::default();
+        for handle in [Handle::NorthWest, Handle::SouthEast, Handle::Move] {
+            for key in SIZE_KEYS {
+                let out = r.on_key(&frame, &"Frame", handle, &plain(key));
+                assert_eq!(out, Outcome::default(), "{key:?} on {handle:?}");
+            }
+        }
+        let held = [
+            Mods {
+                alt: true,
+                ..Mods::NONE
+            },
+            Mods {
+                primary: true,
+                ..Mods::NONE
+            },
+            Mods {
+                secondary: true,
+                ..Mods::NONE
+            },
+        ];
+        for mods in held {
+            for k in SIZE_KEYS {
+                let out = r.on_key(&frame, &"Frame", Handle::East, &key(k, mods));
+                assert_eq!(out, Outcome::default(), "{k:?} with {mods:?}");
+            }
+        }
+    }
+
     #[test]
     fn an_arrow_at_a_limit_is_handled_and_commits_nothing() {
         let frame = one("Frame", Rect::new(68.0, 40.0, 204.0, 136.0), frame_limits());
@@ -1377,6 +1596,14 @@ mod tests {
                 commit: None,
             }
         );
+        for key in [KeyName::PageUp, KeyName::Home] {
+            let out = r.on_key(&frame, &"Frame", Handle::West, &plain(key));
+            let held = Outcome {
+                handled: true,
+                commit: None,
+            };
+            assert_eq!(out, held, "{key:?}, unlike vercel, which passes it on");
+        }
         assert_eq!(
             r.press(&frame, &"Frame", Handle::SouthEast, Point::default()),
             None

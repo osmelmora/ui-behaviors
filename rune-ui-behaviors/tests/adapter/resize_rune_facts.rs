@@ -2,7 +2,9 @@ use crate::common;
 
 use common::drive::{FRAME, focus, focused, node, rect};
 use rune::accesskit::Action;
-use rune::{Cx, Drag, El, Env, Mods, Phase, PhysicalInput, Runtime, Tx, col, el};
+use rune::{
+    Cx, Drag, El, Env, Key, KeyEvent, Mods, Phase, PhysicalInput, Runtime, ScrollSpec, Tx, col, el,
+};
 use serde_json::Value;
 
 #[derive(Default)]
@@ -123,4 +125,60 @@ fn a_focusable_button_with_no_press_offers_focus_and_no_click() {
     assert_eq!(handle["role"], "button");
     assert_eq!(actions(&handle), ["focus"]);
     assert!(!rt.accessibility_action("handle", Action::Click, None));
+}
+
+#[derive(Default)]
+struct Paged {
+    heard: Vec<Key>,
+}
+
+fn paged(_: &Paged, _: &mut Cx<Paged>) -> El {
+    let handle = el()
+        .key("handle")
+        .role("button")
+        .label("Resize bottom")
+        .focusable(true)
+        .size(20.0, 20.0)
+        .on_key(|s: &mut Paged, ev: &KeyEvent, _: &mut Tx| {
+            s.heard.push(ev.key.clone());
+            matches!(ev.key, Key::PageUp | Key::PageDown | Key::Home)
+        });
+    col()
+        .key("scroll")
+        .size(200.0, 100.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(handle)
+        .child(el().key("tall").size(200.0, 1000.0))
+}
+
+#[test]
+fn a_focused_handle_in_a_scroll_area_hears_the_page_keys_first_and_one_it_leaves_pages_it() {
+    let mut rt = Runtime::new(Paged::default(), paged, (300.0, 200.0), Env::default());
+    rt.frame(FRAME);
+    focus(&mut rt, "handle");
+    let top = rect(&rt, "handle")[1];
+    let press = |rt: &mut Runtime<Paged>, key: Key| {
+        rt.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+        for _ in 0..30 {
+            rt.frame(FRAME);
+        }
+    };
+    press(&mut rt, Key::PageDown);
+    press(&mut rt, Key::Home);
+    press(&mut rt, Key::PageUp);
+    assert_eq!(rect(&rt, "handle")[1], top, "the handle took them");
+    press(&mut rt, Key::End);
+    assert_eq!(
+        rt.state.heard,
+        [Key::PageDown, Key::Home, Key::PageUp, Key::End]
+    );
+    assert!(
+        rect(&rt, "handle")[1] < top - 800.0,
+        "End, which it left, scrolled the area to its end"
+    );
 }

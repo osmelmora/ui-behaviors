@@ -292,9 +292,10 @@ fn view(s: &ResizeStory, cx: &mut Cx<ResizeStory>) -> El {
     let large = s.layout.large_step.unwrap_or(s.layout.step * 10.0);
     let note = format!(
         "Drag a handle to resize a box, or drag the box to move it. Focus a handle and press \
-         an arrow to move its edge {} points, or {large} with Shift. Hold Shift while dragging a \
-         corner to keep the box's shape. Escape during a drag puts it back. {} keeps its ratio, \
-         and {} is locked.",
+         an arrow to move its edge {} points, or {large} with Shift. On an edge, Home and End \
+         give the box its least and greatest size, and Page Up and Page Down move the edge \
+         {large} points. Hold Shift while dragging a corner to keep the box's shape. Escape \
+         during a drag puts it back. {} keeps its ratio, and {} is locked.",
         s.layout.step, s.layout.panels[1].name, s.layout.panels[2].name,
     );
     let held = held(s);
@@ -399,6 +400,7 @@ const FRAME_KEYS: &[Step] = &[
     Step::key(Press::Tab, "Tab onto the right edge"),
     Step::key(Press::Right, "Shift with Right widens the frame 40 points").shift(),
     Step::key(Press::Right, "Shift with Right stops at its greatest width").shift(),
+    Step::key(Press::Home, "Home gives the frame its least width"),
 ];
 
 const WINDOW_KEYS: &[Step] = &[

@@ -30,9 +30,10 @@ const EIGHT: [Handle; 8] = [
 
 /// Boxes resized by handles on their edges and corners, between two focusable sentinels, by
 /// vercel's `createResize` and `resizeBox` and its `resize`, `resize ratio` and `resize windows`
-/// docs specs. The check drives the arrows on every handle, a pointer drag of handles and boxes,
-/// and an assistive Click, and reads what a reader hears after each, said assertively in vercel's
-/// English ("Frame resized to 176 by 116.", "Frame moved to 72, 40.").
+/// docs specs. The check drives the arrows on every handle, Home, End, Page Up and Page Down on
+/// every handle, a pointer drag of handles and boxes, and an assistive Click, and reads what a
+/// reader hears after each, said assertively in vercel's English ("Frame resized to 176 by
+/// 116.", "Frame moved to 72, 40.").
 ///
 /// The fixture shows the boxes the app holds in the tree, as the name of an element. Only a
 /// change the app takes changes them. The app takes every change while its refusal is off
@@ -131,6 +132,7 @@ pub(super) fn check<S: 'static>(
     c.move_drag()?;
     c.zoomed_drag()?;
     c.refused()?;
+    c.size_keys()?;
     c.run.report.result()
 }
 
@@ -215,6 +217,32 @@ fn arrow(key: &Key) -> (f64, f64) {
         Key::Right => (1.0, 0.0),
         _ => (0.0, 0.0),
     }
+}
+
+/// How far Home, End, Page Up or Page Down moves an edge handle's edges, as vercel's `sizeKey`:
+/// Home and End by an infinite offset toward the least and the greatest size, the Page keys by the
+/// large step, up and down on the top and bottom edges, out and in on the side edges. `None` on a
+/// corner, and for any other key.
+fn size_key(key: &Key, handle: Handle, large_step: f64) -> Option<(f64, f64)> {
+    let amount = match key {
+        Key::Home => f64::NEG_INFINITY,
+        Key::End => f64::INFINITY,
+        Key::PageUp => 1.0,
+        Key::PageDown => -1.0,
+        _ => return None,
+    };
+    let vertical = matches!(handle, Handle::North | Handle::South);
+    if !vertical && !matches!(handle, Handle::East | Handle::West) {
+        return None;
+    }
+    let by = match amount.is_finite() {
+        true if vertical => -amount * large_step,
+        true if handle == Handle::East => amount * large_step,
+        true => -amount * large_step,
+        false if matches!(handle, Handle::South | Handle::East) => amount,
+        false => -amount,
+    };
+    Some(if vertical { (0.0, by) } else { (by, 0.0) })
 }
 
 fn clamp_greatest_wins(v: f64, least: f64, greatest: f64) -> f64 {
@@ -657,6 +685,24 @@ impl<'a, 'p, S: 'static> ResizeCheck<'a, 'p, S> {
         self.key_with(&step, key, mods, heard)
     }
 
+    fn size_key_on(&mut self, at: usize, handle: usize, key: Key) -> Result<(), PatternError> {
+        let p = self.p;
+        let b = &p.boxes[at];
+        let h = &b.handles[handle];
+        let step = format!("{:?} on {} of {}", key, h.name, b.name);
+        let heard = match size_key(&key, h.handle, p.large_step) {
+            Some(by) if b.enabled => {
+                let to = vercel_resize_box(self.rects[at], h.handle, by, b, b.aspect);
+                match to.iter().all(|v| v.is_finite()) {
+                    true => self.changed(at, h.handle, to),
+                    false => None,
+                }
+            }
+            _ => None,
+        };
+        self.key_with(&step, key, PLAIN, heard)
+    }
+
     fn focus_handle(&mut self, at: usize, handle: usize) -> Result<(), PatternError> {
         let p = self.p;
         let h = &p.boxes[at].handles[handle];
@@ -720,6 +766,33 @@ impl<'a, 'p, S: 'static> ResizeCheck<'a, 'p, S> {
             }
             for mods in [ALT, CMD, CTRL] {
                 self.arrow_on(at, corner, Key::Right, mods)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Home, End and the Page keys on every handle: an edge of an enabled box takes them, and a
+    /// corner and a disabled box's handle change nothing. Last, since the box ends at a limit.
+    fn size_keys(&mut self) -> Result<(), PatternError> {
+        for at in 0..self.p.boxes.len() {
+            for handle in 0..self.p.boxes[at].handles.len() {
+                self.focus_handle(at, handle)?;
+                for key in [
+                    Key::PageUp,
+                    Key::PageDown,
+                    Key::Home,
+                    Key::End,
+                    Key::PageDown,
+                ] {
+                    self.size_key_on(at, handle, key)?;
+                }
+                let which = self.p.boxes[at].handles[handle].handle;
+                if sides(which).edge() {
+                    for mods in [ALT, CMD, CTRL] {
+                        let step = format!("Home{} on an edge changes nothing", words_for(mods));
+                        self.key_with(&step, Key::Home, mods, None)?;
+                    }
+                }
             }
         }
         Ok(())
