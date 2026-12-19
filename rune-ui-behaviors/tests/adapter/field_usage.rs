@@ -32,7 +32,7 @@ use ui_behaviors::{LayoutDirection, Overlays};
 const WINDOW: Window<App> = window!(App => overlays);
 
 /// Each field in reading order: its control's key, its name, and the widget's own description.
-const FIELDS: [(&str, &str, &str); 9] = [
+const FIELDS: [(&str, &str, &str); 10] = [
     ("email", "Email", ""),
     ("quantity", "Quantity", ""),
     ("due/input", "Start date", "YYYY-MM-DD"),
