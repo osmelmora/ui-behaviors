@@ -1,7 +1,7 @@
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use ui_behaviors::grid::{Bounds, Changes, Outcome};
+use ui_behaviors::grid::{Bounds, Changes, Landing, Outcome};
 use ui_behaviors::{Grid, Item, KeyName, KeyPress, LayoutDirection, Mods, Rectangular, RowKind};
 
 use KeyName::*;
@@ -937,4 +937,104 @@ fn no_drag_starts_on_a_disabled_or_missing_cell_or_without_selection() {
         (out.handled, active(&grid, &s), grid.dragging()),
         (true, "b2", false)
     );
+}
+
+#[test]
+fn a_target_is_the_active_cell_or_the_rows_and_columns_the_selected_cells_fill() {
+    let s = sheet("a1- b1 c1 / a2- b2- c2 / a3- b3 c3");
+    let mut grid = Grid::multiple();
+    assert_eq!(grid.target(&s.grid()), Some(bounds(0, 1, 0, 1)), "b1 alone");
+    let _ = select(&mut grid, &s, "b3", "a1");
+    assert_eq!(
+        grid.target(&s.grid()),
+        Some(bounds(0, 1, 2, 1)),
+        "column a holds no enabled cell, and b2 is between two"
+    );
+    let mut grid = Grid::none();
+    press(&mut grid, &s, "c2");
+    assert_eq!(grid.target(&s.grid()), Some(bounds(1, 2, 1, 2)));
+    let none = sheet("a1- b1-");
+    assert_eq!(Grid::multiple().target(&none.grid()), None);
+}
+
+fn landing(s: &Sheet, at: &'static str, rows: &[&[&str]]) -> Option<Landing<&'static str>> {
+    let rows = (rows.iter())
+        .map(|row| row.iter().map(|text| (*text).to_owned()).collect())
+        .collect();
+    Landing::at(&s.grid(), &at, rows)
+}
+
+fn lands(
+    cells: &[(&'static str, &str)],
+    from: &'static str,
+    to: &'static str,
+) -> Option<Landing<&'static str>> {
+    let cells = (cells.iter())
+        .map(|&(key, text)| (key, text.to_owned()))
+        .collect();
+    Some(Landing { cells, from, to })
+}
+
+#[test]
+fn a_paste_lands_from_its_cell_on_and_stops_at_the_grids_last_row_and_column() {
+    let s = sheet(THREE_BY_THREE);
+    let block: &[&[&str]] = &[&["1", "2"], &["3", "4"]];
+    for (at, expected) in [
+        (
+            "a1",
+            lands(
+                &[("a1", "1"), ("b1", "2"), ("a2", "3"), ("b2", "4")],
+                "a1",
+                "b2",
+            ),
+        ),
+        ("c1", lands(&[("c1", "1"), ("c2", "3")], "c1", "c2")),
+        ("b3", lands(&[("b3", "1"), ("c3", "2")], "b3", "c3")),
+        ("c3", lands(&[("c3", "1")], "c3", "c3")),
+    ] {
+        assert_eq!(landing(&s, at, block), expected, "at {at}");
+    }
+}
+
+#[test]
+fn a_paste_passes_over_disabled_cells_without_shifting_the_rest() {
+    let s = sheet("a1- b1 c1 / a2 b2- c2");
+    assert_eq!(
+        landing(&s, "a1", &[&["1", "2", "3"], &["4", "5", "6"]]),
+        lands(
+            &[("b1", "2"), ("c1", "3"), ("a2", "4"), ("c2", "6")],
+            "a1",
+            "c2"
+        )
+    );
+    assert_eq!(landing(&s, "b2", &[&["1"]]), lands(&[], "b2", "b2"));
+}
+
+#[test]
+fn a_paste_of_uneven_rows_covers_the_widest_and_writes_only_the_texts_it_has() {
+    let s = sheet(THREE_BY_THREE);
+    assert_eq!(
+        landing(&s, "a1", &[&["1"], &[], &["2", ""]]),
+        lands(&[("a1", "1"), ("a3", "2"), ("b3", "")], "a1", "b3"),
+        "an empty text is a text"
+    );
+}
+
+#[test]
+fn a_paste_of_nothing_or_on_a_cell_the_app_removed_lands_nowhere() {
+    let s = sheet(THREE_BY_THREE);
+    assert_eq!(landing(&s, "a1", &[]), None);
+    assert_eq!(landing(&s, "a1", &[&[], &[]]), None);
+    assert_eq!(landing(&s, "z9", &[&["1"]]), None);
+}
+
+#[test]
+fn a_paste_is_as_wide_as_the_rows_that_fit() {
+    let s = sheet(THREE_BY_THREE);
+    assert_eq!(
+        landing(&s, "b3", &[&["1"], &["2", "3", "4"]]),
+        lands(&[("b3", "1")], "b3", "b3"),
+        "the wide row is past the last row"
+    );
+    assert_eq!(landing(&s, "a3", &[&[], &["1", "2"]]), None);
 }

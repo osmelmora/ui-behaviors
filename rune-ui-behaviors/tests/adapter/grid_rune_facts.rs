@@ -653,3 +653,111 @@ fn a_finger_held_on_a_cell_that_drags_opens_no_menu_around_the_grid_and_a_right_
         assert_eq!(drain(&mut rt), ["menu"], "the cell's drag is {drags}");
     }
 }
+
+/// A grid's host beside selectable text, in a root that takes pastes.
+#[derive(Default)]
+struct Board {
+    consumes: bool,
+    log: Vec<String>,
+}
+
+fn board_view(_: &Board, _: &mut Cx<Board>) -> El {
+    let host = el()
+        .key("grid")
+        .role("grid")
+        .label("Seats")
+        .focusable(true)
+        .size(W, H)
+        .on_key(|s: &mut Board, ev: &KeyEvent, tx: &mut Tx| {
+            let Key::Command(c) = ev.key else {
+                return false;
+            };
+            s.log.push(format!("key {c}"));
+            if s.consumes && c == 'v' {
+                tx.read_clipboard(|s: &mut Board, content, _| {
+                    s.log.push(format!("read {:?}", content.text()));
+                });
+            }
+            s.consumes
+        });
+    let locked = el()
+        .key("locked")
+        .role("gridcell")
+        .label("Total")
+        .read_only(true)
+        .size(W, H)
+        .on_press(|_: &mut Board| {});
+    col()
+        .on_paste(|s: &mut Board, text, _| s.log.push(format!("root paste {text:?}")))
+        .children([host, locked, text("Some words").selectable(true)])
+}
+
+fn board() -> (Runtime<Board>, rune::clipboard::MemoryClipboard) {
+    let mut rt = Runtime::new(Board::default(), board_view, (320.0, 200.0), Env::default());
+    let clipboard = rune::clipboard::memory();
+    clipboard.set_text("1\t2");
+    rt.use_clipboard(&clipboard);
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.focus("grid", true));
+    rt.frame(FRAME);
+    (rt, clipboard)
+}
+
+const PRIMARY: Mods = Mods {
+    cmd: true,
+    logo: cfg!(target_os = "macos"),
+    ctrl: !cfg!(target_os = "macos"),
+    shift: false,
+    alt: false,
+};
+
+#[test]
+fn the_grids_on_key_hears_the_clipboard_keys_before_runes_own_copy_and_the_roots_paste() {
+    for consumes in [false, true] {
+        let (mut rt, clipboard) = board();
+        // ⌘A, which the grid passes, selects the words, so that Rune has text of its own to copy.
+        common::drive::key(&mut rt, Key::Command('a'), PRIMARY);
+        rt.state.consumes = consumes;
+        for c in ['c', 'x', 'v'] {
+            common::drive::key(&mut rt, Key::Command(c), PRIMARY);
+        }
+        rt.frame(FRAME);
+        let copied = clipboard.text().map(|text| text.to_string());
+        let log = std::mem::take(&mut rt.state.log);
+        let (copied_want, last) = match consumes {
+            false => ("Some words", "root paste \"Some words\""),
+            true => ("1\t2", "read \"1\\t2\""),
+        };
+        assert_eq!(copied.as_deref(), Some(copied_want), "consumes: {consumes}");
+        assert_eq!(
+            log,
+            ["key a", "key c", "key x", "key v", last],
+            "consumes: {consumes}"
+        );
+    }
+}
+
+#[test]
+fn the_clipboard_answers_a_key_handler_after_the_keys_of_the_same_frame() {
+    let (mut rt, _clipboard) = board();
+    rt.state.consumes = true;
+    for c in ['v', 'c'] {
+        rt.key(KeyEvent {
+            key: Key::Command(c),
+            mods: PRIMARY,
+        });
+    }
+    rt.frame(FRAME);
+    assert_eq!(rt.state.log, ["key v", "key c"]);
+    rt.frame(FRAME);
+    assert_eq!(rt.state.log, ["key v", "key c", "read \"1\\t2\""]);
+}
+
+#[test]
+fn a_read_only_cell_reads_read_only_and_takes_a_press() {
+    let (rt, _clipboard) = board();
+    let cell = node(&rt, "locked");
+    assert_eq!(states(&cell), ["read-only"]);
+    let actions = cell["actions"].as_array().unwrap();
+    assert!(actions.contains(&"click".into()), "{actions:?}");
+}

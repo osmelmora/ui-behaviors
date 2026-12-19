@@ -1,6 +1,6 @@
 use std::fmt::Display;
 
-use rune::{Direction, Key, KeyEvent, Tx};
+use rune::{Direction, Key, KeyEvent, KeyPlatform, Tx};
 use ui_behaviors::overlay::{Edge, FocusAt, Part, PopupId};
 use ui_behaviors::{KeyName, KeyPress, KeyRelease, LayoutDirection, Mods};
 
@@ -45,7 +45,7 @@ fn key_name(key: &Key) -> Option<KeyName<'_>> {
 pub(crate) fn press<'a>(ev: &'a KeyEvent, tx: &Tx) -> Option<KeyPress<'a>> {
     Some(KeyPress {
         key: key_name(&ev.key)?,
-        mods: mods(ev.mods),
+        mods: mods(ev.mods, tx),
         repeat: tx.key_repeat(),
         now: tx.clock(),
     })
@@ -55,7 +55,7 @@ pub(crate) fn press<'a>(ev: &'a KeyEvent, tx: &Tx) -> Option<KeyPress<'a>> {
 pub(crate) fn release<'a>(ev: &'a KeyEvent, tx: &Tx) -> Option<KeyRelease<'a>> {
     Some(KeyRelease {
         key: key_name(&ev.key)?,
-        mods: mods(ev.mods),
+        mods: mods(ev.mods, tx),
         now: tx.clock(),
     })
 }
@@ -84,7 +84,7 @@ pub(crate) fn press_with_control<'a>(ev: &'a KeyEvent, tx: &Tx) -> Option<KeyPre
         mods: Mods {
             primary: true,
             secondary: false,
-            ..mods(ev.mods)
+            ..mods(ev.mods, tx)
         },
         repeat: tx.key_repeat(),
         now: tx.clock(),
@@ -98,8 +98,11 @@ pub(crate) fn rune_dir(dir: LayoutDirection) -> Direction {
     }
 }
 
-pub(crate) fn mods(m: rune::Mods) -> Mods {
-    mods_for(m, cfg!(target_os = "macos"))
+/// Rune's modifiers as `ui-behaviors` reads them, on the key platform of `tx`'s runtime: ⌘ is the
+/// primary modifier on a Mac, in a browser too, and Ctrl elsewhere. The other of the two is
+/// [`Mods::secondary`].
+pub(crate) fn mods(m: rune::Mods, tx: &Tx) -> Mods {
+    mods_for(m, tx.key_platform() == KeyPlatform::Mac)
 }
 
 fn mods_for(m: rune::Mods, macos: bool) -> Mods {
@@ -272,7 +275,7 @@ pub(crate) fn focus_at(focused: Option<&str>) -> FocusAt<'_> {
 
 #[cfg(test)]
 mod tests {
-    use rune::{Cx, Env, Key, KeyEvent, Mods as RuneMods, Runtime, Tx, el};
+    use rune::{Cx, Env, Key, KeyEvent, KeyPlatform, Mods as RuneMods, Runtime, Tx, el};
     use ui_behaviors::{KeyName, Mods};
 
     use super::{mods, mods_for, press, press_with_control, release};
@@ -382,26 +385,27 @@ mod tests {
         assert_eq!(mods_for(cmd_ctrl, false), primary);
         assert_eq!(mods_for(cmd_ctrl, true), primary_and_secondary);
 
-        // Host `mods` delegates to `mods_for` with `cfg!(target_os = "macos")`.
-        assert_eq!(mods(PLAIN), Mods::NONE);
-        assert_eq!(
-            mods(RuneMods {
-                cmd: true,
-                logo: cfg!(target_os = "macos"),
-                ctrl: !cfg!(target_os = "macos"),
-                ..PLAIN
-            }),
-            primary
+        // Host `mods` reads the runtime's key platform, which a browser on a Mac sets to `Mac`
+        // although the build is no macOS one.
+        let mut rt = Runtime::new(
+            (),
+            |_: &(), _: &mut Cx<()>| el().size(10.0, 10.0),
+            (20.0, 20.0),
+            Env::default(),
         );
-        assert_eq!(
-            mods(RuneMods {
-                cmd: true,
-                logo: !cfg!(target_os = "macos"),
-                ctrl: cfg!(target_os = "macos"),
-                ..PLAIN
-            }),
-            primary_and_secondary
-        );
+        rt.frame(0.0);
+        for (platform, macos) in [
+            (KeyPlatform::Mac, true),
+            (KeyPlatform::Windows, false),
+            (KeyPlatform::Linux, false),
+        ] {
+            rt.set_key_platform(platform);
+            rt.update(|_, tx: &mut Tx| {
+                for m in [PLAIN, cmd_logo, cmd_ctrl] {
+                    assert_eq!(mods(m, tx), mods_for(m, macos), "{platform:?}, {m:?}");
+                }
+            });
+        }
     }
 
     #[test]
