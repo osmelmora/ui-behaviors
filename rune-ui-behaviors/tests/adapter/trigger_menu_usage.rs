@@ -1398,3 +1398,79 @@ fn a_token_a_length_limit_cant_take_whole_stays_out_and_its_space_goes_in_only_i
     state.insert_token(0..2, "ada", "@Ada");
     assert_eq!(state.text(), "@Ada ");
 }
+
+#[test]
+fn a_draft_loaded_as_the_app_opens_the_menu_says_nothing() {
+    let mut rt = with_trigger(
+        token_field(""),
+        Trigger::new("@", Items::Data(friends())),
+        false,
+    );
+    let mut reader = listening(&mut rt);
+    read_out(&mut rt, &mut reader);
+    rt.update(|s, tx| {
+        s.composer.editor_mut().insert_pill("draft:ada", "@Ada");
+        menu().open(s, None, tx);
+    });
+    rt.frame(FRAME);
+    assert_eq!(text(&rt), "@Ada@");
+    assert_eq!(pills(&mut rt), [token(0..4, "draft:ada")]);
+    assert!(open(&rt));
+    assert!(read_out(&mut rt, &mut reader).is_empty());
+}
+
+#[test]
+fn a_choice_that_takes_a_token_out_and_puts_one_in_says_both_at_once() {
+    let ask = Item {
+        arguments: vec![Argument {
+            required: true,
+            items: Some(Items::Data(vec![item("alan", "Alan").into()])),
+            ..Argument::new("who")
+        }],
+        ..item("ask", "ask")
+    };
+    let trigger = Trigger {
+        filter: Filter::Off,
+        ..Trigger::new("/", Items::Data(vec![ask.into()]))
+    };
+    let mut draft = token_field("");
+    draft.insert_pill("id:ada", "Ada");
+    draft.set_selection(0, 3);
+    let mut rt = with_trigger(draft, trigger, true);
+    rt.use_clipboard(&rune::clipboard::memory());
+    key(&mut rt, Key::Command('x'), PRIMARY);
+    typed(&mut rt, "/a");
+    plain(&mut rt, Key::Enter);
+    paste(&mut rt);
+    assert_eq!(text(&rt), "/ask Ada");
+    assert_eq!(pills(&mut rt), [token(5..8, "id:ada")]);
+    let mut reader = listening(&mut rt);
+    read_out(&mut rt, &mut reader);
+    plain(&mut rt, Key::Enter);
+    assert_eq!(text(&rt), "/ask ");
+    assert_eq!(pills(&mut rt), [token(0..4, "id:ask")]);
+    let heard = read_out(&mut rt, &mut reader);
+    assert_eq!(heard, ["Removed Ada. Inserted /ask"]);
+}
+
+#[test]
+fn a_token_pasted_over_one_with_the_same_label_says_nothing_as_rune_reports_no_input() {
+    let mut draft = token_field("");
+    draft.insert_pill("person:ada", "@Ada");
+    draft.insert(" and ");
+    draft.insert_pill("team:ada", "@Ada");
+    let mut rt = with_tokens_in(draft, "@", friends());
+    rt.use_clipboard(&rune::clipboard::memory());
+    let mut reader = listening(&mut rt);
+    read_out(&mut rt, &mut reader);
+    select(&mut rt, 9..13);
+    key(&mut rt, Key::Command('c'), PRIMARY);
+    select(&mut rt, 0..4);
+    paste(&mut rt);
+    assert_eq!(text(&rt), "@Ada and @Ada");
+    assert_eq!(
+        pills(&mut rt),
+        [token(0..4, "team:ada"), token(9..13, "team:ada")]
+    );
+    assert!(read_out(&mut rt, &mut reader).is_empty());
+}

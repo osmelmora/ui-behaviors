@@ -328,9 +328,11 @@ pub struct TriggerMenuParts {
 /// place: U+FFFC, and NUL for the bytes left over.
 ///
 /// A screen reader hears each token the user's edit or a choice puts in or takes out, as
-/// [`TriggerMenu::token_message`] words it. Several changes at once are one message. An edit the
-/// app makes through [`TriggerMenuState::editor_mut`], such as loading a draft, says nothing
-/// outside `on_select`.
+/// [`TriggerMenu::token_message`] words it. Several changes at once are one message, a choice's
+/// write and what `on_select` does included. An edit the app makes through
+/// [`TriggerMenuState::editor_mut`], such as loading a draft, says nothing outside `on_select`.
+/// Nor does an edit that leaves the text as it was, such as a token pasted over another with the
+/// same label, since Rune reports no input then.
 ///
 /// What a screen reader says as the caret crosses a token is untested. Rune gives it the label
 /// as plain text in the field's value, with no role.
@@ -872,6 +874,7 @@ where
         let wiring = &self.wiring;
         tx.focus(wiring.keys.owner(), false);
         let within = wiring.level(s);
+        wiring.tell_unseen_edit(s, tx, within, Author::App);
         let _ = wiring.transact(s, tx, within, Input::Open { trigger }, true);
     }
 
@@ -974,6 +977,11 @@ where
                 let _ = (self.lens.split)(s).1.unseen_tokens();
             }
         }
+        self.tell_edit(s, tx, within, by)
+    }
+
+    /// Tells the menu of the edit it hasn't seen, and leaves the tokens it changed unsaid.
+    fn tell_edit(&self, s: &mut S, tx: &mut Tx, within: Within, by: Author) -> bool {
         let Some(edit) = (self.lens.split)(s).1.unseen_edit() else {
             return false;
         };
@@ -1059,7 +1067,10 @@ where
         } = out;
         if let Some(write) = write {
             (self.lens.split)(s).1.write(write.range, &write.text);
-            self.say_tokens(s, tx);
+            // A choice says what its write and `on_select` did to the tokens as one message.
+            if selection.is_none() {
+                self.say_tokens(s, tx);
+            }
         }
         if let (Some(change), Some(heard)) = (query, &self.query_change) {
             heard(s, &change, tx);
@@ -1081,12 +1092,15 @@ where
                 Some(select) => select(s, &selection, tx),
                 None => Insertion::Default,
             };
-            self.say_tokens(s, tx);
-            self.tell_unseen_edit(s, tx, within, Author::App);
+            self.tell_edit(s, tx, within, Author::App);
             let _ = self.transact(s, tx, within, Input::Selected(insertion), focused);
+            self.say_tokens(s, tx);
         }
         if let (true, Some(submit)) = (submit, &self.submit) {
+            // The choice is said before the app sends it, and what the app's send does is unsaid.
+            self.say_tokens(s, tx);
             submit(s, tx);
+            let _ = (self.lens.split)(s).1.unseen_tokens();
         }
         self.mirror_open_in_overlays(s, tx, within);
         if let Some(wake) = (self.lens.read)(s).1.machine.next_wake() {
