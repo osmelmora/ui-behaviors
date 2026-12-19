@@ -84,6 +84,12 @@ The docs of `ui_behaviors::color_picker` say what each part takes and how to kee
 color. The gallery's [color picker story](gallery/src/stories/color_picker.rs) is a whole one to
 start from.
 
+There is no image cropper widget either. An app builds one from `Resize` with
+`Resize::move_handle`, which holds the crop as its one box, and `ui_behaviors::crop`, the pure math
+that keeps the crop on the photo, in whole pixels, as people zoom, turn and flip it. The docs of
+`ui_behaviors::crop` say how the two fit. The gallery's
+[image cropper story](gallery/src/stories/image_cropper.rs) is a whole one to start from.
+
 Group fields with `.role("group").label("Shipping address")` on the element around them, and
 disable each field inside to disable the group.
 
@@ -100,6 +106,7 @@ revision as `rune`.
 | One toggle or a switch | `rune_headless::Toggle` or `Switch`. Enter flips a switch, so call `.press_on_return(false)` on it if Enter should submit your form instead, as on the web. |
 | A group of toggles | `Toolbar`, above. Call `.checked(on)` on the look you return from `.row(..)`, as the example in its docs does. |
 | A picture or a drawing that pans and zooms, with nothing in it to focus | `rune_headless::ZoomPan`. For a canvas of controls, use `Viewport`, above. |
+| A photo that moves under a fixed frame, as for an avatar | `rune_headless::ZoomPan`, with `min_scale` in the `ZoomPanGeom` it measures set so the photo covers the frame. Read the crop with `to_content`. It doesn't move the photo by the arrows, so add them with `pan_by`. For a crop that moves over the photo, build an image cropper, above. |
 | A wheel that scrolls to a value | `WheelPicker`, `DateWheel` or `TimeWheel` from `rune-kit`. To choose from a list without a wheel, use `Select` or a listbox. |
 | A row that swipes to show its actions | `SwipeRow` from `rune-kit`. Only touch swipes it, so mount its `swipe_context_menu` for the mouse and the keyboard. The menu's keys need focus in the row, so call `.focusable(true)` on a row with nothing to focus. Or `rune_headless::swipe_row` for the gesture's state alone, which you feed from the row's `on_drag`. It has no keys, so put the same actions in a `ContextMenu` on the row. |
 | A waterfall of requests or trace spans | `Tree`, above. Draw each row's bar with `time_axis` from `ui-behaviors`, and put the times in the row's label after its name. If a screen reader should read each column as a cell, use `Table` from `rune-kit` with `.row_nesting(..)`. Its arrows move by row too. |
