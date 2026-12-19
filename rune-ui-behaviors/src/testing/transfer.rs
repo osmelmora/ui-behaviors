@@ -93,6 +93,7 @@ pub(super) fn check<S: 'static>(
     c.past_a_full_list_into_an_empty_one()?;
     c.refused()?;
     c.tab_out()?;
+    c.focus_elsewhere()?;
     c.assistive_click()?;
     c.drag()?;
     c.drag_over_the_gaps()?;
@@ -603,9 +604,11 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
         self.ax_click("turn the app's refusal off", &refuse, None)
     }
 
-    fn tab_out(&mut self) -> Result<(), PatternError> {
+    /// Leaves an item up and moved to the last list, and says what a reader hears once it goes
+    /// back.
+    fn hold_one_in_the_last_list(&mut self) -> Result<Option<String>, PatternError> {
         let id = self.first_enabled(0)?;
-        self.focus_handle("focus an item to Tab away from", id)?;
+        self.focus_handle("focus an item to move away from", id)?;
         self.pick_up("Space picks it up", id, space())?;
         let on = self.on();
         for _ in 1..self.p.lists.len() {
@@ -621,10 +624,23 @@ impl<'a, 'p, S: 'static> TransferCheck<'a, 'p, S> {
         }
         self.key_move("End moves it last in the last list", id, Key::End, PLAIN)?;
         self.put_back();
+        Ok(self.words(Words::Back, id, &self.app))
+    }
+
+    fn tab_out(&mut self) -> Result<(), PatternError> {
+        let heard = self.hold_one_in_the_last_list()?;
         let after = self.p.after_key.clone();
         self.focus_on(&after, true);
-        let heard = self.words(Words::Back, id, &self.app);
         self.key("Tab puts it back and moves on", Key::Tab, heard)
+    }
+
+    fn focus_elsewhere(&mut self) -> Result<(), PatternError> {
+        let heard = self.hold_one_in_the_last_list()?;
+        let before = self.p.before_key.clone();
+        let step = "focus on another control puts it back and stays there";
+        self.run.focus_at_once(step, &before)?;
+        self.focus_on(&before, true);
+        self.expect(step, heard)
     }
 
     fn assistive_click(&mut self) -> Result<(), PatternError> {

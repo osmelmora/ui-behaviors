@@ -1,8 +1,13 @@
 use std::num::NonZeroUsize;
+use std::time::Duration;
 
 use rune::{Cx, El, Tx, col, el, row, text};
-use rune_ui_behaviors::testing::{CarouselPattern, ExpectedEdge, ExpectedOrientation, Pattern};
-use rune_ui_behaviors::{Carousel, CarouselState, IndicatorView, SlideView, StepButtonView, lens};
+use rune_ui_behaviors::testing::{
+    CarouselPattern, ExpectedEdge, ExpectedOrientation, Pattern, RotatingCarouselPattern,
+};
+use rune_ui_behaviors::{
+    Carousel, CarouselState, IndicatorView, PlayButtonView, SlideView, StepButtonView, lens,
+};
 use ui_behaviors::{Carousel as Model, Edge, Item, LayoutDirection, Orientation};
 
 use crate::look::{self, Pal};
@@ -30,6 +35,8 @@ struct Setup {
     per_page: usize,
     edge: Edge,
     orientation: Orientation,
+    /// How long each page shows before the next one comes by itself, in seconds.
+    interval: Option<u32>,
 }
 
 const ONE: Setup = Setup {
@@ -37,6 +44,7 @@ const ONE: Setup = Setup {
     per_page: 1,
     edge: Edge::Wrap,
     orientation: Orientation::Horizontal,
+    interval: None,
 };
 
 const THREE: Setup = Setup {
@@ -44,11 +52,17 @@ const THREE: Setup = Setup {
     per_page: 3,
     edge: Edge::Clamp,
     orientation: Orientation::Horizontal,
+    interval: None,
 };
 
 const VERTICAL: Setup = Setup {
     edge: Edge::Clamp,
     orientation: Orientation::Vertical,
+    ..ONE
+};
+
+const ROTATING: Setup = Setup {
+    interval: Some(4),
     ..ONE
 };
 
@@ -64,10 +78,15 @@ staged!(CarouselStory);
 
 fn with(setup: Setup) -> CarouselStory {
     let per_page = NonZeroUsize::new(setup.per_page).expect("slides to a page");
+    let model = Model::new(per_page, setup.edge);
+    let model = match setup.interval {
+        Some(seconds) => model.rotating(Duration::from_secs(seconds.into())),
+        None => model,
+    };
     CarouselStory {
         setup,
         photos: setup.photos.iter().copied().map(Photo).collect(),
-        carousel: CarouselState::new(Model::new(per_page, setup.edge)),
+        carousel: CarouselState::new(model),
         turns: 0,
         slot: Slot::default(),
     }
@@ -129,29 +148,44 @@ fn indicator(p: Pal) -> impl Fn(&CarouselStory, &IndicatorView) -> El {
     }
 }
 
-fn carousel(s: &CarouselStory, p: Pal) -> Carousel<CarouselStory, Vec<Photo>> {
+fn play_button(p: Pal) -> impl Fn(&CarouselStory, &PlayButtonView) -> El {
+    move |_, button| look::button(p, if button.playing { "Stop" } else { "Start" })
+}
+
+fn wiring(s: &CarouselStory) -> Carousel<CarouselStory, Vec<Photo>> {
     Carousel::new("photos", lens!(CarouselStory => photos, carousel))
         .orientation(s.setup.orientation)
-        .slide(slide(p))
-        .button(button(p))
-        .indicator(indicator(p))
         .on_page(|s: &mut CarouselStory, _, _: &mut Tx| s.turns += 1)
+}
+
+fn poll(s: &mut CarouselStory, now: f64, tx: &mut Tx) -> bool {
+    wiring(s).poll(s, now, tx)
 }
 
 fn view(s: &CarouselStory, cx: &mut Cx<CarouselStory>) -> El {
     let p = look::pal(cx);
-    let carousel = carousel(s, p);
+    let carousel = wiring(s)
+        .slide(slide(p))
+        .button(button(p))
+        .indicator(indicator(p))
+        .play_button(play_button(p));
     let parts = carousel.view(s, cx, LTR);
-    let viewport = parts.viewport.h(200.0).radius(look::RADIUS);
+    let height = if parts.play.is_some() { 160.0 } else { 200.0 };
+    let viewport = parts.viewport.h(height).radius(look::RADIUS);
     let body = match s.setup.orientation {
-        Orientation::Horizontal => col().w(520.0).gap(10.0).child(viewport.w_full()).child(
-            row()
-                .gap(10.0)
-                .items_center()
-                .child(parts.previous)
-                .child(parts.indicators)
-                .child(parts.next),
-        ),
+        Orientation::Horizontal => col()
+            .w(520.0)
+            .gap(10.0)
+            .children(parts.play.map(|play| row().child(play)))
+            .child(viewport.w_full())
+            .child(
+                row()
+                    .gap(10.0)
+                    .items_center()
+                    .child(parts.previous)
+                    .child(parts.indicators)
+                    .child(parts.next),
+            ),
         Orientation::Vertical => row()
             .gap(10.0)
             .items_center()
@@ -165,7 +199,15 @@ fn view(s: &CarouselStory, cx: &mut Cx<CarouselStory>) -> El {
                     .child(parts.next),
             ),
     };
-    look::page(p, "Carousel", "Swipe, turn a wheel along the slides, press a button or a dot, or use the arrows, Home and End. The slides rest on a page, and Tab and a screen reader meet only the slides it shows.")
+    let note = match s.setup.interval {
+        Some(_) => {
+            "The slides turn by themselves, and say nothing. They wait while the pointer is over them, and stop when you turn one yourself, tab into them or press Stop. They don't start by themselves if you asked the system for less motion."
+        }
+        None => {
+            "Swipe, turn a wheel along the slides, press a button or a dot, or use the arrows, Home and End. The slides rest on a page, and Tab and a screen reader meet only the slides it shows."
+        }
+    };
+    look::page(p, "Carousel", note)
         .child(row().child(look::stop::<CarouselStory>(p, "before", "Before")))
         .child(row().child(carousel.root(s, "Photos", LTR, body)))
         .child(row().child(look::stop::<CarouselStory>(p, "after", "After")))
@@ -176,7 +218,7 @@ fn pattern(s: &CarouselStory) -> Pattern {
     let setup = &s.setup;
     let count = setup.photos.len();
     let pages = count.div_ceil(setup.per_page);
-    Pattern::Carousel(Box::new(CarouselPattern {
+    let carousel = CarouselPattern {
         root_key: "photos".into(),
         name: "Photos".into(),
         description: "carousel".into(),
@@ -203,7 +245,18 @@ fn pattern(s: &CarouselStory) -> Pattern {
         said: (1..=pages)
             .map(|page| format!("Page {page} of {pages}"))
             .collect(),
-    }))
+    };
+    match setup.interval {
+        Some(seconds) => Pattern::RotatingCarousel(Box::new(RotatingCarouselPattern {
+            carousel,
+            interval: seconds.into(),
+            before_key: "before".into(),
+            play_key: "photos/play".into(),
+            stop_name: "Stop slide rotation".into(),
+            start_name: "Start slide rotation".into(),
+        })),
+        None => Pattern::Carousel(Box::new(carousel)),
+    }
 }
 
 const ONE_SCRIPT: &[Step] = &[
@@ -237,11 +290,21 @@ const VERTICAL_SCRIPT: &[Step] = &[
     Step::key(Press::Home, "Home goes to the first page"),
 ];
 
+const ROTATING_SCRIPT: &[Step] = &[
+    Step::key(Press::Tab, "Tab into it stops the slides"),
+    Step::key(Press::Space, "Space starts them again, and soon one turns").hold(5.5),
+    Step::key(Press::Right, "Right turns the page and stops them"),
+    Step::key(Press::Tab, "Tab to Previous"),
+    Step::key(Press::Tab, "Tab to the page's dot"),
+    Step::key(Press::Tab, "Tab to Next"),
+    Step::key(Press::Tab, "Tab leaves"),
+];
+
 pub static DEF: Def<CarouselStory> = Def {
     path: "Layout/Carousel",
     init: || with(ONE),
     view,
-    poll: None,
+    poll: Some(poll),
     size: (720.0, 520.0),
     widget: "photos",
     variants: &[
@@ -264,6 +327,13 @@ pub static DEF: Def<CarouselStory> = Def {
             apply: |s| *s = with(VERTICAL),
             start: "before",
             script: VERTICAL_SCRIPT,
+            pattern: Some(pattern),
+        },
+        Variant {
+            name: "Rotating",
+            apply: |s| *s = with(ROTATING),
+            start: "before",
+            script: ROTATING_SCRIPT,
             pattern: Some(pattern),
         },
     ],
