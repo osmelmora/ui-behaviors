@@ -3,6 +3,7 @@
 mod accordion;
 mod area;
 mod async_combobox;
+mod autocomplete;
 mod calendar;
 mod carousel;
 mod color_picker;
@@ -67,6 +68,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &field::DEF,
         &inline_edit::DEF,
         &combobox::DEF,
+        &autocomplete::DEF,
         &async_combobox::DEF,
         &command::DEF,
         &trigger_menu::DEF,

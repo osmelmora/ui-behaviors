@@ -15,6 +15,7 @@ const STORIES_WITH_FIELDS: &[&str] = &[
     "Inputs/Field",
     "Inputs/Inline edit",
     "Inputs/Combobox",
+    "Inputs/Autocomplete",
     "Inputs/Async combobox",
     "Inputs/Command",
     "Pickers/DatePicker",
