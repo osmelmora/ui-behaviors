@@ -86,8 +86,10 @@
 //! - [`Grid::target`] leaves out a range's outer rows and columns that hold no selected cell, and
 //!   [`Landing::at`] every disabled cell. Vercel copies and writes the whole rectangle.
 //!
-//! The APG pattern's cell editing (Enter and F2), sorting, column resizing and reordering, and
-//! merged cells are not here either.
+//! The host edits a cell's text in place, as the APG pattern's Enter and F2 do, and moves on
+//! with [`Grid::step`] once a save by Enter or Tab ends it. The grid stores nothing about it.
+//!
+//! Sorting, column resizing and reordering, and merged cells are not here.
 
 use std::borrow::Cow;
 use std::fmt::Debug;
@@ -201,11 +203,17 @@ struct Corners<K> {
     far_corner: K,
 }
 
+/// Which way [`Grid::step`] moves: by row, or by column order, which is not a side of the
+/// screen. The next column is to the left in a grid laid out right to left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Way {
+pub enum Way {
+    /// The row above.
     Up,
+    /// The row below.
     Down,
+    /// The column before.
     PreviousColumn,
+    /// The column after.
     NextColumn,
 }
 
@@ -503,6 +511,47 @@ impl<K: Clone + Eq + Hash + Debug> Grid<K> {
             announce: changes
                 .selection
                 .then(|| selected_or_active(cells, corners, active)),
+        }
+    }
+
+    /// Makes active the cell one move `way` from the cell holding `from`, as an arrow key moves
+    /// from the active cell: past disabled cells, and at the grid's edge `from` itself. It drops
+    /// the range and reveals the cell. A spreadsheet's Enter and Tab move this way once they save
+    /// a cell's text: Enter down, Shift+Enter up, Tab to the next column and Shift+Tab to the one
+    /// before.
+    ///
+    /// A key no cell holds changes nothing and is unhandled, and so is every call while no cell is
+    /// enabled. When `from` is disabled now and no enabled cell lies that way, the active cell
+    /// stays where it was. It moves no focus and says nothing.
+    ///
+    /// One [`Collection::index_of`] finds the cell, and the move costs what an arrow's does in
+    /// [`Grid::on_key`].
+    pub fn step<C: Collection<Key = K> + ?Sized>(
+        &mut self,
+        cells: &Rectangular<'_, C>,
+        from: &K,
+        way: Way,
+    ) -> Outcome<K> {
+        let Some(from) = cells.index_of(from) else {
+            return Outcome::unhandled();
+        };
+        self.store_resolved_range(cells);
+        let Some(at) = self.store_resolved_active(cells) else {
+            return Outcome::unhandled();
+        };
+        let before = self.stamp();
+        let one = NonZeroUsize::MIN;
+        let to = land(cells, Shape::of(cells), from, Goal::One(way), one)
+            .filter(|&to| nav::pickable(cells, to))
+            .unwrap_or(at);
+        self.active = Some(Cursor::from_trusted_index(cells, to));
+        self.range = None;
+        Outcome {
+            handled: true,
+            changes: self.changes(&before),
+            focus: false,
+            reveal: Some(cells.key(to)),
+            announce: None,
         }
     }
 
