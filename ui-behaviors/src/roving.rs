@@ -1,4 +1,65 @@
-use crate::{Direction, KeyName, LayoutDirection, Navigation};
+use std::fmt::Debug;
+use std::hash::Hash;
+
+use crate::nav::{self, Disabled};
+use crate::toolbar::DisabledItems;
+use crate::{Collection, Direction, KeyName, LayoutDirection, Navigation};
+
+/// The one Tab stop of a group whose items each take real focus, on the item focused last. It
+/// stores a key, never rows.
+#[derive(Clone, Debug)]
+pub(crate) struct TabStop<K> {
+    last: Option<K>,
+    pub(crate) disabled: DisabledItems,
+}
+
+impl<K> Default for TabStop<K> {
+    fn default() -> Self {
+        TabStop {
+            last: None,
+            disabled: DisabledItems::default(),
+        }
+    }
+}
+
+impl<K: Clone + Eq + Hash + Debug> TabStop<K> {
+    pub(crate) fn rule(&self) -> Disabled {
+        match self.disabled {
+            DisabledItems::Focusable => Disabled::Focus,
+            DisabledItems::Skipped => Disabled::Skip,
+        }
+    }
+
+    pub(crate) fn takes_focus<C: Collection<Key = K> + ?Sized>(
+        &self,
+        rows: &C,
+        index: usize,
+    ) -> bool {
+        nav::takes(self.rule(), rows, index)
+    }
+
+    /// The item focused last, while it is listed and takes focus, else the first enabled item,
+    /// else the first item that takes focus.
+    pub(crate) fn index<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Option<usize> {
+        let last = self.last.as_ref().and_then(|key| rows.index_of(key));
+        last.filter(|&i| self.takes_focus(rows, i))
+            .or_else(|| (0..rows.len()).find(|&i| nav::pickable(rows, i)))
+            .or_else(|| (0..rows.len()).find(|&i| self.takes_focus(rows, i)))
+    }
+
+    pub(crate) fn focused<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C, key: &K) {
+        if rows
+            .index_of(key)
+            .is_some_and(|i| self.takes_focus(rows, i))
+        {
+            self.last = Some(key.clone());
+        }
+    }
+
+    pub(crate) fn moved_to(&mut self, key: K) {
+        self.last = Some(key);
+    }
+}
 
 /// The axis a group's items run along. Only the arrows along it move; a widget decides what
 /// the other two do.

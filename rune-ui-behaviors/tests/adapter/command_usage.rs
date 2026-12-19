@@ -4,7 +4,7 @@ use common::command::{
     App, EMPTY, FIELD_NAME, Row, WINDOW, app, command_row, inline, palette, runtime,
 };
 use common::drive::{FRAME, click, focus, focused, hover, key, node, plain, typed};
-use rune::{Cx, Env, Key, KeyEvent, Keybind, Mods, Runtime, col};
+use rune::{Cx, Env, Key, KeyEvent, Keybind, Mods, PhysicalInput, PhysicalKeyCode, Runtime, col};
 use rune_ui_behaviors::{Command, CommandParts, Layer};
 use serde_json::Value;
 use ui_behaviors::command::{Action, Config, Filter};
@@ -261,6 +261,81 @@ fn a_shortcut_reads_on_its_command_and_runs_it_while_the_text_hides_it() {
         rt.state.last_action, "action:billing",
         "from anywhere on the page"
     );
+}
+
+/// The page with focus in its field, Calendar highlighted, and `shortcut` on the command keyed
+/// `command`.
+fn with_shortcut(command: &str, shortcut: &'static str) -> Runtime<App> {
+    let mut app = app(Config::default());
+    let mut rows = app.rows.iter_mut();
+    let row = rows.find(|row| row.key == command).expect("the command");
+    row.shortcut = Some(shortcut);
+    let mut rt = runtime(app);
+    focus(&mut rt, "inline");
+    assert_eq!(highlighted(&rt, "inline").as_deref(), Some("Calendar"));
+    rt
+}
+
+#[test]
+fn an_enter_shortcut_pressed_in_the_field_runs_its_own_command_not_the_highlighted_one() {
+    let alt = Mods {
+        alt: true,
+        ..Mods::default()
+    };
+    for (shortcut, mods) in [("mod+enter", PRIMARY), ("alt+enter", alt)] {
+        let mut rt = with_shortcut("billing", shortcut);
+        key(&mut rt, Key::Enter, mods);
+        assert_eq!(rt.state.log, ["action:billing"], "{shortcut}");
+        plain(&mut rt, Key::Enter);
+        assert_eq!(rt.state.last_action, "action:calendar", "plain Enter");
+    }
+}
+
+#[test]
+fn an_enter_shortcut_held_down_in_the_field_runs_its_command_once() {
+    let mut rt = with_shortcut("billing", "mod+enter");
+    for repeat in [false, true] {
+        let physical = PhysicalInput::Key {
+            key: PhysicalKeyCode::Enter,
+            mods: PRIMARY,
+            pressed: true,
+            repeat,
+            text: None,
+            consumed_mods: Mods::default(),
+        };
+        let pressed = KeyEvent {
+            key: Key::Enter,
+            mods: PRIMARY,
+        };
+        rt.physical_key_input(physical, pressed, None);
+        rt.frame(FRAME);
+    }
+    assert_eq!(rt.state.log, ["action:billing"]);
+}
+
+#[test]
+fn a_modified_enter_that_no_enabled_command_claims_runs_the_highlighted_one() {
+    let mut rt = command_runtime();
+    key(&mut rt, Key::Enter, PRIMARY);
+    assert_eq!(rt.state.log, ["action:calendar"], "unclaimed");
+
+    let mut rt = with_shortcut("calculator", "mod+enter");
+    key(&mut rt, Key::Enter, PRIMARY);
+    assert_eq!(
+        rt.state.log,
+        ["action:calendar"],
+        "claimed by a disabled one"
+    );
+}
+
+#[test]
+fn an_enter_shortcut_pressed_in_the_palettes_field_runs_its_own_command() {
+    let mut rt = with_shortcut("billing", "mod+enter");
+    key(&mut rt, Key::Text("k".into()), PRIMARY);
+    assert_eq!(focused(&rt).trim_end_matches("(ring)"), "in-palette");
+    key(&mut rt, Key::Enter, PRIMARY);
+    assert_eq!(rt.state.last_action, "action:billing");
+    assert!(common::drive::find(&rt.accessibility_json(), "palette-popup").is_none());
 }
 
 #[test]

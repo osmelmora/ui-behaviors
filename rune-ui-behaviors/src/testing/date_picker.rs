@@ -38,6 +38,8 @@ const TEXT_INPUT: &str = "text-input";
 /// - A date typed in the fixture's format commits on Enter and as focus leaves the field.
 ///   In range mode a lone start changes nothing, and an end before the start reads invalid.
 /// - Text that reads as no date, and the refused date typed, keep their text and read invalid.
+///   A value that holds the refused date reads invalid too, in the field of that end, even while
+///   a new range waits for its end.
 /// - A press on the refused date picks nothing and keeps the dialog open. A press on today
 ///   picks it as Enter does, focus back on the trigger without the ring; in range mode a press
 ///   on the next day ends the range.
@@ -65,7 +67,8 @@ pub struct DatePickerPattern {
     pub hint: String,
     /// Today's date, which the calendar shows at the start.
     pub today: CalendarDate,
-    /// The value at the start: none or one date, or none or a range's start and end.
+    /// The value at the start: none or one date, or none or a range's start and end. It can hold
+    /// the refused date, whose field then reads invalid until the value leaves it.
     pub value: Vec<CalendarDate>,
     /// A date in today's month that can't be typed or picked: unavailable, or past min or max.
     pub refused: CalendarDate,
@@ -108,7 +111,7 @@ struct Check<'a, 'p, S: 'static> {
     value: Vec<CalendarDate>,
     /// What each field shows.
     texts: Vec<String>,
-    /// Each field reads invalid.
+    /// Each field's text was committed and is no date that can be picked.
     invalid: Vec<bool>,
     changes: u64,
 }
@@ -174,9 +177,24 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
         }
     }
 
-    /// The date the calendar's Tab stop holds as it opens: the value's first, else today.
-    fn stop(&self) -> CalendarDate {
-        self.value.first().copied().unwrap_or(self.p.today)
+    /// The date the calendar's Tab stop holds as it opens: the value's first that can be picked
+    /// in the months it shows, else today. A day of the months around them reads no selected
+    /// state and takes no focus.
+    fn stop(&self, tree: &Value) -> CalendarDate {
+        let shown = |date: CalendarDate| {
+            let day = name(self.p, date);
+            let cells = all(tree, |n| n["role"] == CELL && n["name"] == day.as_str());
+            let of_its_month = |state: &&str| matches!(*state, "selected" | "unselected");
+            (cells.into_iter()).any(|cell| states(cell).iter().any(of_its_month))
+        };
+        let mut held = self.value.iter().copied();
+        held.find(|&date| date != self.p.refused && shown(date))
+            .unwrap_or(self.p.today)
+    }
+
+    /// The value's own date for the field `i` can't be picked.
+    fn holds_refused(&self, i: usize) -> bool {
+        self.value.get(i) == Some(&self.p.refused)
     }
 
     fn expect(&mut self, step: &str) -> Step<Value> {
@@ -198,7 +216,7 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
                     p.field_names[i].as_str(),
                     self.texts[i].as_str(),
                     p.hint.as_str(),
-                    self.invalid[i],
+                    self.invalid[i] || self.holds_refused(i),
                 ),
                 read,
             )?;
@@ -290,7 +308,7 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
         let step = "a press on the trigger opens";
         let tree = self.run.click(step, &p.trigger_key)?;
         self.dialogs(step, &tree, true)?;
-        let stop = self.stop();
+        let stop = self.stop(&tree);
         self.on_day(step, &tree, stop, false)?;
         let tree = self.run.key("Escape", Key::Escape, PLAIN)?;
         self.dialogs("Escape", &tree, false)?;
@@ -302,7 +320,7 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
         self.run.focus(step, &self.p.trigger_key)?;
         let tree = self.run.key(step, Key::Enter, PLAIN)?;
         self.dialogs(step, &tree, true)?;
-        let stop = self.stop();
+        let stop = self.stop(&tree);
         self.on_day(step, &tree, stop, true)?;
         Ok(tree)
     }
@@ -364,7 +382,7 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
         self.run.focus(step, &p.input_key)?;
         let tree = self.run.key(step, Key::Down, ALT)?;
         self.dialogs(step, &tree, true)?;
-        let stop = self.stop();
+        let stop = self.stop(&tree);
         self.on_day(step, &tree, stop, true)?;
         let tree = self.run.key("Escape after Alt+Down", Key::Escape, PLAIN)?;
         self.dialogs("Escape after Alt+Down", &tree, false)?;

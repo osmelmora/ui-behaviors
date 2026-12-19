@@ -21,6 +21,9 @@ type Model<L, K> = ui_behaviors::Transfer<L, K>;
 pub struct TransferState<L, K> {
     model: Model<L, K>,
     capture: Option<Capture<L, K>>,
+    /// When focus left the item the keys held. The press that moved focus reaches its own handle
+    /// next, at the same time, and starts no drag, as in vercel: the list moves under it.
+    left_at: Option<f64>,
 }
 
 impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> TransferState<L, K> {
@@ -29,6 +32,7 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> TransferState<L, K> {
         TransferState {
             model,
             capture: None,
+            left_at: None,
         }
     }
 
@@ -114,6 +118,11 @@ struct Rects<L, K> {
 /// also when Escape puts it back. Left or Right with Alt, ⌘ or Control moves nothing, and before a
 /// pickup a key with one of them reaches the app.
 ///
+/// Focus that reaches anything outside the picked-up item, as a press on a field or another
+/// item's handle takes it, puts the item back and stays where it went. The press on that
+/// handle drags nothing, and an assistive Click on it picks up its own item. A pointer's drag
+/// goes on wherever focus goes.
+///
 /// A press on the handle drags the item once the pointer travels 3 points, and focuses the
 /// handle, without the ring, as a browser's press focuses a button. The item goes to the list
 /// under the pointer, else the nearest one, painting [`TransferItemView::dragging`], and a copy
@@ -157,7 +166,8 @@ struct Rects<L, K> {
 /// Tab stop.
 ///
 /// The handle takes `on_key`, `on_drag`, `on_press`, `aria_disabled`, `focus_return` and the
-/// grab cursor. The item takes `position_in_set`. The kit's looks set none of those.
+/// grab cursor. The item takes `position_in_set`. The kit's looks set none of those. The item also
+/// adds to `on_focus_within_change`, after a handler the kit's look gave it.
 ///
 /// Where this differs from vercel:
 ///
@@ -172,6 +182,12 @@ struct Rects<L, K> {
 ///   that on.
 /// - A key that moves the item scrolls it into view, and so does Escape. Vercel's code scrolls
 ///   for a drag only.
+/// - A press on blank space takes focus from the handle and leaves the item up, as in vercel.
+///   Vercel then puts it back once focus reaches any control. Rune tells an element where focus
+///   went only as focus leaves it or enters it, so here the item waits for focus to reach
+///   another item of the lists.
+/// - An item that focus left glides back with Rune's layout motion, where Escape and Tab put it
+///   back at once, as vercel does each time. Rune lets no focus handler ask for that.
 /// - A release away from the last move reaches the drag as a move to that point, then the
 ///   release, as in the [`Reorder`](crate::Reorder) adapter. So the release drops where that
 ///   point lands.
@@ -463,11 +479,15 @@ where
                 })
             }
         };
+        let wiring = self.wiring.clone();
         (self.item)(s, view, handle)
             .key(keys.row(view.key))
             .role("listitem")
             .label(view.label.to_string())
             .position_in_set(view.position + 1, total)
+            .chain_on_focus_within_change(move |s: &mut S, _, tx: &mut Tx| {
+                wiring.focus_moved(s, tx)
+            })
     }
 
     fn preview(
@@ -531,6 +551,11 @@ where
 
     fn assistive_click(&self, s: &mut S, on: &ItemKey<C>, tx: &mut Tx, dir: LayoutDirection) {
         tx.focus(handle_key(self.keys, on), true);
+        let (lists, state) = (self.lens.split)(s);
+        if state.model.moving(lists).is_some_and(|m| m.key != *on) {
+            let out = state.model.focus_left(lists);
+            self.carry(s, out, tx);
+        }
         let space = KeyPress {
             key: KeyName::Space,
             mods: Mods::NONE,
@@ -538,6 +563,22 @@ where
             now: tx.clock(),
         };
         self.key_press(s, on, &space, tx, dir);
+    }
+
+    /// Puts the item the keys hold back once focus is on an element outside it. Focus that went
+    /// nowhere leaves it up, and so does a step that moves the item to another place in the view,
+    /// whose handle has focus again by the time Rune says focus left.
+    fn focus_moved(&self, s: &mut S, tx: &mut Tx) {
+        let (lists, state) = (self.lens.split)(s);
+        let held = state.model.moving(lists).filter(|m| !m.pointer);
+        let left = held
+            .is_some_and(|m| tx.focused().is_some() && !tx.focus_within(&self.keys.row(&m.key)));
+        if !left {
+            return tx.live_only();
+        }
+        state.left_at = Some(tx.clock());
+        let out = state.model.focus_left(lists);
+        self.carry(s, out, tx);
     }
 
     fn key_press(
@@ -563,6 +604,7 @@ where
         let at = Point::from_f32(d.window_point());
         let (lists, state) = (self.lens.split)(s);
         match d.phase {
+            Phase::Down if state.left_at.take() == Some(tx.clock()) => {}
             Phase::Down => {
                 let pressed = self.with_model(s, |model, lists| model.press(lists, on, at));
                 (self.lens.split)(s).1.capture = pressed.id.map(|id| Capture {

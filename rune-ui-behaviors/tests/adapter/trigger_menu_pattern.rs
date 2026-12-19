@@ -1,8 +1,8 @@
-use rune::{Cx, El, Env, Runtime, Tx, col, el, text};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col, el, text};
 use rune_ui_behaviors::testing::{
     AppEdit, Composition, ExpectedAfter, ExpectedArgument, ExpectedArguments, ExpectedLoader,
-    ExpectedSubmit, ExpectedSuggestion, ExpectedTrigger, LateLoads, Pattern, TriggerMenuPattern,
-    TypedCase, check_pattern,
+    ExpectedSubmit, ExpectedSuggestion, ExpectedTrigger, LateLoads, Pattern, PatternError,
+    TriggerMenuPattern, TypedCase, check_pattern,
 };
 use rune_ui_behaviors::{Layer, TriggerMenu, TriggerMenuState, Window, lens, window};
 use ui_behaviors::Overlays;
@@ -27,6 +27,18 @@ struct App {
     submitted: String,
     refusing: bool,
     loads: LateLoads,
+    flaw: Option<Flaw>,
+}
+
+/// A mistake of the app or its kit that the check must catch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Flaw {
+    /// No mistake, so the check must let it pass: a highlighted row grows.
+    HighlightedRowGrows,
+    /// The app scrolls the highlighted row into view, whatever highlighted it.
+    RevealsUnderThePointer,
+    /// The app's own ⌘Enter or Ctrl+Enter sends before the field hears the key.
+    SendsOverTheList,
 }
 
 fn item(key: &str, label: &str) -> Item<String> {
@@ -117,8 +129,17 @@ fn reason(reason: OpenReason) -> &'static str {
 
 fn menu() -> TriggerMenu<App, String> {
     TriggerMenu::new("composer", WINDOW, lens!(App => composer))
-        .surface(|_| col().w(200.0))
-        .row(|_, row| text(row.label.to_string()).h(20.0).w_full())
+        // A single-line fixture's short list cuts its last row, whose middle still shows.
+        .surface(|s: &App| match s.single_line {
+            true => col().w(200.0).h(112.0),
+            false => col().w(200.0),
+        })
+        .group_label(|_, label| text(label.to_owned()).h(16.0))
+        .row(|s: &App, row| {
+            let grows = s.flaw == Some(Flaw::HighlightedRowGrows) && row.active;
+            let height = if grows { 24.0 } else { 20.0 };
+            text(row.label.to_string()).h(height).w_full()
+        })
         .on_select(|s: &mut App, selection, _: &mut Tx| {
             let arguments: Vec<String> = (selection.arguments.iter())
                 .map(|(name, value)| format!("{name}={value}"))
@@ -131,7 +152,19 @@ fn menu() -> TriggerMenu<App, String> {
             !(change.open && s.refusing)
         })
         .on_load(|s: &mut App, load, _: &mut Tx| s.loads.push(load))
-        .on_submit(|s: &mut App, _: &mut Tx| s.submitted = s.composer.text().to_owned())
+        .on_submit(submit)
+}
+
+fn submit(s: &mut App, _: &mut Tx) {
+    s.submitted = s.composer.text().to_owned();
+}
+
+fn sends_first(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let sends = ev.key == Key::Enter && ev.mods != Mods::default() && !ev.mods.shift;
+    if sends {
+        submit(s, tx);
+    }
+    sends
 }
 
 fn answer(s: &mut App, now: f64, tx: &mut Tx) -> bool {
@@ -163,9 +196,12 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         false => menu,
     };
     let composer = menu.view(s, cx, NAME, &mut layer, |parts| {
-        col()
-            .child(parts.field.w(300.0).h(60.0))
-            .child(parts.status)
+        let field = parts.field.on_submit(submit).w(300.0).h(60.0);
+        let composer = col().child(field).child(parts.status);
+        match s.flaw {
+            Some(Flaw::SendsOverTheList) => composer.on_key_preview(sends_first),
+            _ => composer,
+        }
     });
     let before = el()
         .key("before")
@@ -199,7 +235,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     layer.mount(page).expect("one composer")
 }
 
-fn runtime(config: Config, single_line: bool) -> Runtime<App> {
+fn runtime(config: Config, single_line: bool, flaw: Option<Flaw>) -> Runtime<App> {
     let app = App {
         overlays: Overlays::new(),
         composer: TriggerMenuState::new(Machine::new(triggers(), config), ""),
@@ -210,10 +246,16 @@ fn runtime(config: Config, single_line: bool) -> Runtime<App> {
         submitted: String::new(),
         refusing: false,
         loads: LateLoads::new(ANSWER),
+        flaw,
     };
     let mut rt = Runtime::new(app, view, (480.0, 480.0), Env::default());
     rt.poll = Some(|s: &mut App, now, tx| {
         let changed = WINDOW.poll_with(s, now, tx, &[&|s, now, tx| menu().poll(s, now, tx)]);
+        if s.flaw == Some(Flaw::RevealsUnderThePointer)
+            && let Some(key) = s.composer.menu().highlighted()
+        {
+            tx.scroll_into_view_in("composer-popup", format!("composer/row/{key}"));
+        }
         answer(s, now, tx) | changed
     });
     rt.set_full_keyboard_access(true);
@@ -396,7 +438,7 @@ fn pattern(single_line: bool, config: Config) -> TriggerMenuPattern {
 }
 
 fn check(single_line: bool, config: Config) -> usize {
-    let mut rt = runtime(config, single_line);
+    let mut rt = runtime(config, single_line, None);
     let pattern = Pattern::TriggerMenu(Box::new(pattern(single_line, config)));
     let report = check_pattern(&mut rt, pattern);
     report
@@ -423,4 +465,37 @@ fn a_single_line_menu_without_auto_highlight_or_loop_meets_them_too() {
     };
     let assertions = check(true, config);
     assert!(assertions > 5000, "{assertions} assertions");
+}
+
+#[test]
+fn a_highlighted_row_that_grows_is_no_scroll() {
+    let config = Config::default();
+    let mut rt = runtime(config, false, Some(Flaw::HighlightedRowGrows));
+    let pattern = Pattern::TriggerMenu(Box::new(pattern(false, config)));
+    check_pattern(&mut rt, pattern).unwrap_or_else(|error| panic!("{error:#?}"));
+}
+
+#[test]
+fn the_pattern_fails_an_app_that_scrolls_under_the_pointer_or_sends_over_the_list() {
+    let flaws = [
+        (
+            Flaw::RevealsUnderThePointer,
+            "the list doesn't scroll under the pointer",
+        ),
+        (
+            Flaw::SendsOverTheList,
+            "a command Enter while the list is open chooses and submits nothing: what the app \
+             submitted",
+        ),
+    ];
+    for (flaw, failed) in flaws {
+        let config = Config::default();
+        let mut rt = runtime(config, true, Some(flaw));
+        let pattern = Pattern::TriggerMenu(Box::new(pattern(true, config)));
+        let error = check_pattern(&mut rt, pattern).unwrap_err();
+        assert!(
+            matches!(&error, PatternError::Assertion { step, .. } if step.ends_with(failed)),
+            "{flaw:?}: {error:?}"
+        );
+    }
 }

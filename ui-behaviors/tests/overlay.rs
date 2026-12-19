@@ -5,8 +5,8 @@ use ui_behaviors::overlay::{
     PopupId, Site, Within,
 };
 use ui_behaviors::popup::{
-    CloseReason, Input, Opener, OpeningKey, OutsideTarget, PopupKind, PopupPolicy, ReturnPlan,
-    ReturnTarget, Scoped,
+    CloseReason, Escape, Input, Opener, OpeningKey, OutsideTarget, PopupKind, PopupPolicy,
+    ReturnPlan, ReturnTarget, Scoped,
 };
 
 const PAGE: Within = Within::PAGE;
@@ -824,6 +824,71 @@ fn escape_beneath_a_non_modal_drawer_leaves_it_open_and_from_inside_is_its_own()
         "a popover open above it still closes"
     );
     assert_eq!(tree(&overlays), [("sheet", None)]);
+}
+
+#[test]
+fn escape_passes_a_non_modal_drawer_on_top_and_closes_the_popup_opened_before_it() {
+    let mut overlays = Overlays::new();
+    let sheet = drawer::policy(false);
+    open(&mut overlays, "card", PAGE, popover(), Opener::Press);
+    open(&mut overlays, "sheet", PAGE, sheet, Opener::Programmatic);
+    assert_eq!(
+        overlays.escape(PAGE, 0.0),
+        Escaped::Closed(vec![gone("card", Opener::Press, CloseReason::Escape)])
+    );
+    assert_eq!(overlays.escape(PAGE, 0.0), Escaped::Nothing);
+    assert_eq!(tree(&overlays), [("sheet", None)]);
+
+    open(&mut overlays, "card", PAGE, popover(), Opener::Press);
+    open(&mut overlays, "filters", within("sheet"), popover(), ENTER);
+    assert_eq!(
+        overlays.escape(PAGE, 0.0),
+        Escaped::Closed(vec![gone("filters", ENTER, CloseReason::Escape)]),
+        "a popover in the drawer opened last"
+    );
+    assert_eq!(
+        overlays.escape(within("sheet"), 0.0),
+        Escaped::Own,
+        "the drawer's own, from inside it"
+    );
+
+    open(&mut overlays, "settings", PAGE, dialog(), ENTER);
+    assert_eq!(
+        overlays.escape(PAGE, 0.0),
+        Escaped::Nothing,
+        "a modal on top keeps the key"
+    );
+}
+
+#[test]
+fn a_modal_that_escape_closes_only_from_inside_keeps_the_key_from_what_is_under_it() {
+    let mut policy = dialog();
+    let PopupPolicy::Modal { dismiss, .. } = &mut policy else {
+        panic!("a dialog is modal");
+    };
+    dismiss.escape = Escape::DismissFromInside;
+    let mut overlays = Overlays::new();
+    open(&mut overlays, "card", PAGE, popover(), Opener::Press);
+    open(&mut overlays, "settings", PAGE, policy, ENTER);
+    assert_eq!(overlays.escape(PAGE, 0.0), Escaped::Nothing);
+    assert!(overlays.is_open(PopupId("card")));
+    assert_eq!(overlays.escape(within("settings"), 0.0), Escaped::Own);
+}
+
+#[test]
+fn escape_on_the_page_passes_two_drawers_and_takes_the_popover_in_one_before_the_one_beneath() {
+    let mut overlays = Overlays::new();
+    let sheet = drawer::policy(false);
+    open(&mut overlays, "card", PAGE, popover(), Opener::Press);
+    open(&mut overlays, "left", PAGE, sheet, Opener::Programmatic);
+    open(&mut overlays, "filters", within("left"), popover(), ENTER);
+    open(&mut overlays, "right", PAGE, sheet, Opener::Programmatic);
+    for (id, by) in [("filters", ENTER), ("card", Opener::Press)] {
+        let closed = Escaped::Closed(vec![gone(id, by, CloseReason::Escape)]);
+        assert_eq!(overlays.escape(PAGE, 0.0), closed);
+    }
+    assert_eq!(overlays.escape(PAGE, 0.0), Escaped::Nothing);
+    assert_eq!(tree(&overlays), [("left", None), ("right", None)]);
 }
 
 #[test]

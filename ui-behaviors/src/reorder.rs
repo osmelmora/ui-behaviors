@@ -12,7 +12,8 @@
 //! - While an item is up, the arrows along the list move it one place, Home and End move it to
 //!   either end, and in a grid Up and Down move it a row. A row up from the first row or down
 //!   from the last stays put. Space or Enter drops it, Escape puts it back, and Tab puts it back
-//!   and lets focus move on. Every other key is swallowed while an item is up.
+//!   and lets focus move on, as does focus that goes anywhere else ([`Reorder::focus_left`]).
+//!   Every other key is swallowed while an item is up.
 //! - A press drags an item once the pointer travels [`THRESHOLD`] points, so a click stays a
 //!   click. The item goes after every other item whose middle the pointer passed
 //!   ([`drop_index`], [`grid_drop_index`]). A release drops it, and a cancel puts it back.
@@ -58,6 +59,8 @@
 //!   of the element and auto-scrolling are the host's ([`crate::drag::edge_velocity`]).
 //! - [`Outcome::said`] is the last message of a call. A press that starts a drag and moves the
 //!   item in one call says the move, as vercel's announcer keeps the latest of one turn.
+//! - The host says when focus leaves the picked-up item ([`Reorder::focus_left`]). Vercel
+//!   listens for it, and only once a key picked an item up, not code.
 //! - [`Outcome::focus`] names the item a keyboard step leaves focus on. Vercel's `keepFocus`
 //!   also finds which element inside the item had focus, such as its handle. The host knows
 //!   which of its elements that is.
@@ -465,6 +468,18 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
         self.rebase(rows);
         self.end_pointer();
         self.put_back(rows, true)
+    }
+
+    /// Focus went to something outside the picked-up item, so a move the keys made is put back
+    /// and said, as Tab does, and asks for no focus. A pointer's move, or no move, is left
+    /// alone. The host calls it when focus reaches another element, not when the window blurs or
+    /// focus goes nowhere. O(n) in the rows.
+    pub fn focus_left<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C) -> Outcome<K> {
+        self.rebase(rows);
+        match &self.draft {
+            Some(draft) if !draft.shown.pointer => self.put_back(rows, false),
+            _ => Outcome::default(),
+        }
     }
 
     /// Moves `key` to `index` among the other items at once, like a "Move to top" menu item.

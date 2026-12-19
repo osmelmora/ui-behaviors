@@ -1,7 +1,8 @@
 //! Suggestions at the caret after a trigger such as `@`, `/` or `#`. Typing a trigger opens a
 //! list of suggestions, the text between the trigger and the caret (the query) narrows it, the
 //! arrows move a highlight, and Enter or Tab replaces the trigger and the query with the
-//! choice. Escape dismisses a match, and the shortcut reopens it.
+//! choice. ⌘Enter and Control+Enter do nothing while the list is open, so an app's submit waits
+//! until it closes. Escape dismisses a match, and the shortcut reopens it.
 //!
 //! The machine follows a text field it doesn't own. The host passes the field's text, caret and
 //! composition ([`Field`]) with every input, and carries out what the [`Outcome`] asks,
@@ -1403,6 +1404,10 @@ impl<K: Clone + Eq + Hash + Debug + Display> TriggerMenu<K> {
             return;
         }
         match press.key {
+            // An app's ⌘Enter or Control+Enter, such as a submit, waits until the list closes.
+            KeyName::Enter if self.open && (primary || secondary) && !(shift || alt) => {
+                step.out.handled = true;
+            }
             KeyName::Enter if !modified && (self.open || in_arguments) => {
                 step.out.handled = true;
                 if in_arguments {
@@ -2697,6 +2702,46 @@ mod tests {
         assert!(!ed.press_with(KeyName::Down, command));
         assert_eq!(ed.menu.highlighted(), Some(&"alice"));
         assert!(!ed.press_with(KeyName::Enter, alt));
+    }
+
+    #[test]
+    fn a_command_or_control_enter_waits_for_the_list_to_close_and_chooses_nothing() {
+        let command = Mods {
+            primary: true,
+            ..Mods::NONE
+        };
+        let control = Mods {
+            secondary: true,
+            ..Mods::NONE
+        };
+        for mods in [command, control] {
+            let mut ed = ed();
+            ed.type_("@al");
+            assert!(ed.press_with(KeyName::Enter, mods), "held: {mods:?}");
+            assert!(ed.menu.is_open());
+            assert!(ed.selections.is_empty());
+            assert_eq!(ed.text, "@al");
+
+            ed.press(KeyName::Escape);
+            assert!(!ed.press_with(KeyName::Enter, mods), "let go: {mods:?}");
+        }
+        for also in [
+            Mods {
+                shift: true,
+                ..command
+            },
+            Mods {
+                alt: true,
+                ..command
+            },
+        ] {
+            let mut ed = ed();
+            ed.type_("@al");
+            assert!(
+                !ed.press_with(KeyName::Enter, also),
+                "the field's: {also:?}"
+            );
+        }
     }
 
     #[test]

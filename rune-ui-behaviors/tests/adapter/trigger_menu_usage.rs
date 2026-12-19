@@ -278,23 +278,105 @@ fn every_highlight_move_keeps_the_highlighted_option_in_view() {
     typed(&mut rt, "R");
     assert_eq!(highlighted(&rt), Some("row-0"));
     assert!(highlight_in_view(&rt), "typing");
+}
+
+#[test]
+fn the_pointer_highlights_a_row_the_lists_edge_cuts_and_the_list_stays_where_it_is() {
+    let rows = (0..100).map(|n| item(&format!("row-{n}"), &format!("Row {n}")).into());
+    let mut rt = configured("@", rows.collect());
+    typed(&mut rt, "@");
+    wait(&mut rt, 1.0);
     let list = rect(&rt, "composer-popup");
     let bottom = list[1] + list[3];
     let cut = (0..100)
-        .map(|n| format!("composer/row/row-{n}"))
+        .map(|n| format!("row-{n}"))
         .find(|key| {
-            let row = rect(&rt, key);
+            let row = rect(&rt, &format!("composer/row/{key}"));
             row[1] < bottom - 1.0 && row[1] + row[3] > bottom + 1.0
-        });
-    let row = rect(&rt, &cut.expect("a row the list's edge cuts"));
-    rt.pointer_move(row[0] + 4.0, bottom - 1.0);
-    rt.frame(FRAME);
-    rt.frame(FRAME);
-    assert!(
-        highlight_in_view(&rt),
-        "the pointer to {:?}",
-        highlighted(&rt)
+        })
+        .expect("a row the list's edge cuts");
+    let first = rect(&rt, "composer/row/row-0");
+
+    rt.pointer_move(first[0] + 4.0, bottom - 1.0);
+    wait(&mut rt, 1.0);
+    assert_eq!(highlighted(&rt), Some(cut.as_str()));
+    assert_eq!(
+        rect(&rt, "composer/row/row-0"),
+        first,
+        "the list doesn't scroll under the pointer"
     );
+    plain(&mut rt, Key::Down);
+    assert!(highlight_in_view(&rt), "the arrows still bring theirs in");
+}
+
+#[test]
+fn a_key_that_takes_over_the_last_row_the_pointer_highlighted_brings_it_into_view() {
+    let rows = (0..100).map(|n| item(&format!("row-{n}"), &format!("Row {n}")).into());
+    let mut rt = configured("@", rows.collect());
+    typed(&mut rt, "@");
+    let list = rect(&rt, "composer-popup");
+    let (x, bottom) = (list[0] + list[2] / 2.0, list[1] + list[3]);
+    rt.pointer_move(x, list[1] + list[3] / 2.0);
+    // To the end, then back up by half a row.
+    for by in [-1e6, 10.0] {
+        rt.wheel(x, list[1] + list[3] / 2.0, by);
+        wait(&mut rt, 1.0);
+    }
+    let cut = rect(&rt, "composer/row/row-99");
+    assert!(cut[1] < bottom - 1.0 && cut[1] + cut[3] > bottom + 1.0);
+    rt.pointer_move(x, bottom - 1.0);
+    wait(&mut rt, 1.0);
+    assert_eq!(highlighted(&rt), Some("row-99"));
+    assert!(!highlight_in_view(&rt), "the pointer scrolls nothing");
+
+    plain(&mut rt, Key::PageDown);
+    assert_eq!(highlighted(&rt), Some("row-99"));
+    assert!(highlight_in_view(&rt));
+}
+
+#[test]
+fn the_apps_command_enter_waits_while_the_list_is_open_and_sends_once_it_closes() {
+    let mut rt = runtime(App {
+        return_inserts_newline: true,
+        ..app("", Config::default())
+    });
+    focus(&mut rt, "composer");
+    typed(&mut rt, "@al");
+    key(&mut rt, Key::Enter, PRIMARY);
+    assert_eq!(rt.state.sent, 0, "a half-typed mention isn't sent");
+    assert!(open(&rt));
+    assert_eq!(text(&rt), "@al", "and nothing is chosen");
+
+    plain(&mut rt, Key::Escape);
+    assert!(!open(&rt));
+    key(&mut rt, Key::Enter, PRIMARY);
+    assert_eq!(rt.state.sent, 1);
+    assert_eq!(text(&rt), "@al");
+}
+
+#[test]
+fn the_apps_command_enter_waits_on_an_empty_list_a_loading_one_and_an_arguments_values() {
+    for (input, is_text) in [("@zzzz", "@zzzz"), ("#d", "#d"), ("/mo", "/model ")] {
+        let config = Config {
+            empty_part: true,
+            ..Config::default()
+        };
+        let mut rt = runtime(App {
+            return_inserts_newline: true,
+            ..app("", config)
+        });
+        focus(&mut rt, "composer");
+        typed(&mut rt, input);
+        match input {
+            "#d" => wait(&mut rt, 0.2),
+            "/mo" => plain(&mut rt, Key::Tab),
+            _ => {}
+        }
+        assert!(open(&rt), "{input}");
+        key(&mut rt, Key::Enter, PRIMARY);
+        assert_eq!((rt.state.sent, text(&rt)), (0, is_text), "{input}");
+        assert!(open(&rt), "{input}");
+    }
 }
 
 #[test]
