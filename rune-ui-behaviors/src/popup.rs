@@ -374,6 +374,14 @@ pub(crate) fn flow_surface<S: 'static>(
     // pass an edge stop the window's poll knows.
     surface
         .focus_return(returns_to)
+        // A Tab that bubbles up unheard by the preview is one Rune replays once a key sequence
+        // it began runs out (`Keymap::chord_timeout`), which skips every preview.
+        .chain_on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+            if ev.key == Key::Tab {
+                (window.write)(s).heard_tab_inside(id, tx.clock());
+            }
+            false
+        })
         .child(edge(keys, Edge::Start))
         .child(body)
         .child(edge(keys, Edge::End))

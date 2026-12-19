@@ -1,10 +1,12 @@
+use std::time::Duration;
+
 use crate::common;
 
 use common::drive::*;
 use common::{FRUIT, Fruit};
 use rune::{
-    Cx, El, Env, Key, KeyEvent, Runtime, TextEdit, TextStyle, Transition, Tx, col, el, text,
-    text_input,
+    Cx, El, Env, Key, KeyEvent, Keymap, Runtime, TextEdit, TextStyle, Transition, Tx, col, el,
+    text, text_input,
 };
 use rune_ui_behaviors::{Dialog, Layer, Popover, Select as RuneSelect, Window, lens, window};
 use ui_behaviors::popup::{CloseReason, Input, Opener};
@@ -185,7 +187,10 @@ fn filters_content(s: &App, cx: &mut Cx<App>, inner: &mut Layer<App>) -> El {
 
 fn resend(s: &App, inner: &Layer<App>, resent: Resent) -> El {
     let button = |name: &str| button(&inner.key(name));
-    let resend = button("resend").on_press(|s: &mut App| s.resent = true);
+    let resend = button("resend")
+        .on_press(|s: &mut App| s.resent = true)
+        .key_context("Resend")
+        .on_action_id("resend.later", |_: &mut App, _: &mut Tx| true);
     let resend = match (s.resent, resent) {
         (false, _) => resend,
         (true, Resent::Disabled) => resend.disabled(true),
@@ -655,6 +660,22 @@ fn a_tab_the_apps_surface_preview_takes_to_remove_the_one_control_keeps_it_open(
     assert!(rt.state.resent);
     assert!(open(&rt), "the Tab never moved focus");
     assert_eq!(focused(&rt), "filters-popup(ring)");
+}
+
+#[test]
+fn a_tab_rune_replays_after_a_key_sequence_runs_out_leaves_the_popover() {
+    let mut rt = opened(Content::Resend(Resent::Replaced));
+    let keymap = Keymap::new().chord_timeout(Duration::from_millis(150));
+    rt.set_keymap(keymap.bind_when("tab x", "Resend", "resend.later"));
+    plain(&mut rt, Key::Tab);
+    assert!(rt.pending_key_sequence().is_some(), "Tab began `tab x`");
+    assert_eq!(focused(&rt), "filters/resend(ring)");
+
+    rt.frame(0.2);
+    settle(&mut rt);
+    assert!(rt.pending_key_sequence().is_none(), "the sequence ran out");
+    assert!(!open(&rt), "Rune replayed the Tab past the last stop");
+    assert_eq!(focused(&rt), "after(ring)");
 }
 
 #[test]
