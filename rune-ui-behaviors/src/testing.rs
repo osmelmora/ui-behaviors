@@ -54,7 +54,7 @@ mod viewport;
 pub use accordion::{AccordionPattern, ExpectedExpansion, ExpectedSection};
 pub use area::{AreaPattern, ExpectedAreaAxis};
 pub use calendar::{CalendarDate, CalendarPattern, ExpectedCalendarMode};
-pub use carousel::CarouselPattern;
+pub use carousel::{CarouselPattern, RotatingCarouselPattern};
 pub use combobox::{
     AsyncComboboxPattern, ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase,
     MultipleCombobox,
@@ -651,6 +651,16 @@ pub enum Pattern {
     /// disabled and still takes focus, one tab per page with only the page's selected, and the
     /// page said once, but for a step on an indicator, where focus says it.
     Carousel(Box<CarouselPattern>),
+    /// A carousel that also turns by itself, by the APG's auto-rotating carousel and vercel's. Each
+    /// page shows for the interval, through every page and from the last to the first, and nothing
+    /// is said, the first page's time counted from the opening. The pointer over Next and over a
+    /// slide holds the page, which keeps the time it had left. Tab into the carousel lands on its
+    /// button with the ring and stops the rotation, as keyboard focus on Next does. Space and
+    /// assistive technology's Click on the button start and stop it, and Next or Previous stops
+    /// it. The button is named by what a press on it does. Then all that [`Pattern::Carousel`] checks, with the rotation stopped. What it
+    /// can't check: that a hidden window and scrolling out of view hold the page, and that it
+    /// opens stopped for a user who asked for less motion.
+    RotatingCarousel(Box<RotatingCarouselPattern>),
     /// A date picker's fields, trigger, dialog and Clear, by the APG date picker dialog and
     /// vercel's date picker specs, for one date or a range. Tab through the fields, the trigger
     /// and Clear. A press or Enter on the trigger, and Alt+Down in a field, open a dialog named
@@ -819,6 +829,7 @@ pub fn check_pattern<S: 'static>(
         Pattern::TriggerMenu(p) => trigger_menu::check(rt, &p),
         Pattern::Calendar(p) => calendar::check(rt, &p),
         Pattern::Carousel(p) => carousel::check(rt, &p),
+        Pattern::RotatingCarousel(p) => carousel::check_rotation(rt, &p),
         Pattern::DatePicker(p) => date_picker::check(rt, &p),
         Pattern::Field(p) => field::check(rt, &p),
         Pattern::Pagination(p) => pagination::check(rt, &p),

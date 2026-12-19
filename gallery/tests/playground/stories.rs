@@ -142,6 +142,7 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Layout/Carousel", "One to a page", Pass),
     ("Layout/Carousel", "Three to a page", Pass),
     ("Layout/Carousel", "Vertical", Pass),
+    ("Layout/Carousel", "Rotating", Pass),
     ("Direct manipulation/Move", "Stickers", Pass),
     ("Direct manipulation/Move", "Notes on a grid", Pass),
     ("Direct manipulation/Resize", "Frames", Pass),
