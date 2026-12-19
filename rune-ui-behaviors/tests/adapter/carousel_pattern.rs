@@ -111,6 +111,14 @@ enum Broken {
     StepGoesOn,
     /// Space on the button that starts it takes focus to Previous.
     PlayLosesFocus,
+    /// The button that stops it is out of the Tab order.
+    PlayUntabbable,
+    /// Keyboard focus that comes in on Next starts the rotation again.
+    NextFocusGoesOn,
+    /// Only the pointer over Next holds the page, not the pointer over the slides.
+    HoverOnNextOnly,
+    /// The first page shows for a second less than the app says, the others for as long.
+    FirstPageShort,
 }
 
 struct App {
@@ -199,6 +207,10 @@ fn carousel(s: &App) -> Carousel<App, Vec<Photo>> {
         })
 }
 
+fn starts(s: &mut App, tx: &mut Tx) {
+    carousel(s).set_playing(s, true, tx);
+}
+
 fn starts_over(s: &mut App, tx: &mut Tx) {
     for playing in [false, true] {
         carousel(s).set_playing(s, playing, tx);
@@ -254,13 +266,23 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 false
             })
         }),
+        Some(Broken::PlayUntabbable) => parts.play.map(|play| play.tab_index(-1)),
         _ => parts.play,
+    };
+    // A second root around Next holds the page under the pointer there, as the first no longer
+    // does.
+    let next = match s.broken {
+        Some(Broken::HoverOnNextOnly) => Carousel::new("hover", lens!(App => photos, carousel))
+            .root(s, "Next", dir, row().child(parts.next))
+            .on_key(|_: &mut App, _, _| false)
+            .on_focus_within_change(|_: &mut App, _, _| {}),
+        _ => parts.next,
     };
     let body = col()
         .w_full()
         .children(play)
         .child(parts.viewport.w_full().h(120.0))
-        .child(row().child(parts.previous).child(parts.next))
+        .child(row().child(parts.previous).child(next))
         .child(row().child(indicators).children(cover))
         .children(leaked)
         .children(strange);
@@ -276,13 +298,45 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             }))
         }
         Some(Broken::FocusUnheard) => root.on_focus_within_change(|_: &mut App, _, _| {}),
+        Some(Broken::NextFocusGoesOn) => {
+            let was_playing = s.carousel.model().playing();
+            root.chain_on_focus_within_change(move |s: &mut App, within, tx: &mut Tx| {
+                if was_playing && within && tx.focus_within("photos/next") {
+                    starts(s, tx);
+                }
+            })
+        }
+        Some(Broken::HoverOnNextOnly) => root.on_hover_change(|_: &mut App, _, _| {}),
         _ => root,
     };
     let namesake = s.namesake.then(|| {
         let name = format!("{}, 1 of {}", PHOTOS[0], s.photos.len());
         el().role("group").label(name).size(40.0, 20.0)
     });
-    col().size(300.0, 300.0).children(namesake).child(root)
+    let before = el()
+        .key("before")
+        .role("button")
+        .label("Before")
+        .focusable(true)
+        .size(40.0, 10.0);
+    col()
+        .size(300.0, 300.0)
+        .children(namesake)
+        .child(before)
+        .child(root)
+}
+
+fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
+    // The app sets the interval it says in place, after the first page's time began.
+    let says = s.config.interval.map(Duration::from_secs_f64);
+    if s.broken == Some(Broken::FirstPageShort)
+        && now > 0.5
+        && s.carousel.model().interval() != says
+    {
+        let model = s.carousel.model().clone().rotating(says.unwrap());
+        s.carousel = CarouselState::new(model);
+    }
+    carousel(s).poll(s, now, tx)
 }
 
 fn run(config: Config, broken: Option<Broken>) -> Runtime<App> {
@@ -296,7 +350,7 @@ fn run(config: Config, broken: Option<Broken>) -> Runtime<App> {
         Some(seconds) => {
             let seconds = match broken {
                 Some(Broken::Slow) => seconds + 1.0,
-                Some(Broken::Hasty) => seconds - 1.0,
+                Some(Broken::Hasty | Broken::FirstPageShort) => seconds - 1.0,
                 _ => seconds,
             };
             model.rotating(Duration::from_secs_f64(seconds))
@@ -312,7 +366,7 @@ fn run(config: Config, broken: Option<Broken>) -> Runtime<App> {
     };
     let mut rt = Runtime::new(app, view, (300.0, 300.0), Env::default());
     if broken != Some(Broken::Unpolled) {
-        rt.poll = Some(|s: &mut App, now, tx: &mut Tx| carousel(s).poll(s, now, tx));
+        rt.poll = Some(poll);
     }
     rt.frame(0.0);
     rt
@@ -356,6 +410,7 @@ fn expected(c: &Config) -> Pattern {
         Some(interval) => Pattern::RotatingCarousel(Box::new(RotatingCarouselPattern {
             carousel,
             interval,
+            before_key: "before".into(),
             play_key: "photos/play".into(),
             stop_name: "Stop slide rotation".into(),
             start_name: "Start slide rotation".into(),
@@ -560,9 +615,10 @@ fn seven_slides_three_to_a_page_that_turn_by_themselves() {
 fn a_rotation_that_comes_at_another_time_or_never_fails() {
     let turn = "the page turns by itself when its time is up";
     for (broken, step) in [
+        (Broken::FirstPageShort, "page 1"),
         (Broken::Unpolled, "page 1"),
         (Broken::Slow, "page 1"),
-        (Broken::Hasty, "page 2"),
+        (Broken::Hasty, "page 1"),
     ] {
         assert_eq!(fails(ROTATING, broken), format!("{step}: {turn}"));
     }
@@ -588,7 +644,7 @@ fn a_button_that_is_missing_or_never_changes_its_name_fails() {
     );
     assert_eq!(
         fails(ROTATING, Broken::PlayNameStuck),
-        "keyboard focus in the carousel: photos/play's role and name, and whether it takes focus"
+        "Tab into the carousel: photos/play's role and name, and whether it takes focus"
     );
 }
 
@@ -604,11 +660,27 @@ fn a_rotation_the_reader_cannot_hold_or_stop_fails() {
     );
     assert_eq!(
         fails(ROTATING, Broken::FocusUnheard),
-        "keyboard focus in the carousel: whether the page turns by itself"
+        "Tab into the carousel: whether the page turns by itself"
+    );
+    assert_eq!(
+        fails(ROTATING, Broken::NextFocusGoesOn),
+        "keyboard focus on Next: whether the page turns by itself"
+    );
+    assert_eq!(
+        fails(ROTATING, Broken::HoverOnNextOnly),
+        "the pointer over a slide: whether the page turns by itself"
     );
     assert_eq!(
         fails(ROTATING, Broken::StepGoesOn),
-        "Previous while it turns by itself: photos/play's role and name, and whether it takes focus"
+        "Next while it turns by itself: photos/play's role and name, and whether it takes focus"
+    );
+}
+
+#[test]
+fn a_button_tab_skips_fails() {
+    assert_eq!(
+        fails(ROTATING, Broken::PlayUntabbable),
+        "Tab into the carousel: focus and its ring"
     );
 }
 
@@ -621,16 +693,20 @@ fn a_button_that_gives_its_focus_away_fails() {
 }
 
 #[test]
-fn a_fixture_whose_pages_turn_faster_than_the_check_can_read_them_fails() {
-    let mut rt = run(ROTATING, None);
+fn a_fixture_whose_interval_is_too_short_to_read_or_not_finite_fails() {
     let Pattern::RotatingCarousel(mut p) = expected(&ROTATING) else {
         unreachable!("it rotates");
     };
-    p.interval = 2.0;
-    match check_pattern(&mut rt, Pattern::RotatingCarousel(p)) {
-        Err(PatternError::Assertion { step, .. }) => {
-            assert_eq!(step, "fixture: an interval of 3 seconds or more");
+    for interval in [2.0, f64::INFINITY, f64::NAN] {
+        let mut rt = run(ROTATING, None);
+        p.interval = interval;
+        let start = rt.clock();
+        match check_pattern(&mut rt, Pattern::RotatingCarousel(p.clone())) {
+            Err(PatternError::Assertion { step, .. }) => {
+                assert_eq!(step, "fixture: a finite interval of 3 seconds or more");
+            }
+            other => panic!("the checker missed {interval}: {other:?}"),
         }
-        other => panic!("the checker missed it: {other:?}"),
+        assert_eq!(rt.clock(), start, "it drove nothing for {interval}");
     }
 }

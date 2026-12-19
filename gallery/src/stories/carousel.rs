@@ -250,6 +250,7 @@ fn pattern(s: &CarouselStory) -> Pattern {
         Some(seconds) => Pattern::RotatingCarousel(Box::new(RotatingCarouselPattern {
             carousel,
             interval: seconds.into(),
+            before_key: "before".into(),
             play_key: "photos/play".into(),
             stop_name: "Stop slide rotation".into(),
             start_name: "Start slide rotation".into(),

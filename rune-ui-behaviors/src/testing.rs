@@ -607,10 +607,11 @@ pub enum Pattern {
     Carousel(Box<CarouselPattern>),
     /// A carousel that also turns by itself, by the APG's auto-rotating carousel and vercel's. Each
     /// page shows for the interval, through every page and from the last to the first, and nothing
-    /// is said. The pointer over the carousel holds the page, which keeps the time it had left.
-    /// Keyboard focus in the carousel stops the rotation, Space and assistive technology's Click
-    /// on its button start and stop it, and Next or Previous stops it. The button is named by what a press on
-    /// it does. Then all that [`Pattern::Carousel`] checks, with the rotation stopped. What it
+    /// is said, the first page's time counted from the opening. The pointer over Next and over a
+    /// slide holds the page, which keeps the time it had left. Tab into the carousel lands on its
+    /// button with the ring and stops the rotation, as keyboard focus on Next does. Space and
+    /// assistive technology's Click on the button start and stop it, and Next or Previous stops
+    /// it. The button is named by what a press on it does. Then all that [`Pattern::Carousel`] checks, with the rotation stopped. What it
     /// can't check: that a hidden window and scrolling out of view hold the page, and that it
     /// opens stopped for a user who asked for less motion.
     RotatingCarousel(Box<RotatingCarouselPattern>),
