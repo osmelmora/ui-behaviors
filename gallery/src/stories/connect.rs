@@ -81,6 +81,8 @@ pub struct ConnectStory {
     /// Each foreign key and the key it points at.
     relations: Vec<(&'static str, &'static str)>,
     made: usize,
+    /// The last relation made, as its readout names it.
+    last: String,
     slot: Slot,
 }
 
@@ -109,6 +111,7 @@ fn init() -> ConnectStory {
         connect: ui_behaviors::Connect::new(),
         relations: vec![("orders.customer_id", "customers.id")],
         made: 0,
+        last: String::new(),
         slot: Slot::default(),
     }
 }
@@ -133,6 +136,7 @@ fn relate(s: &mut ConnectStory, from: &'static str, to: &'static str, _: &mut Tx
     s.relations.retain(|r| r.0 != foreign);
     s.relations.push((foreign, key));
     s.made += 1;
+    s.last = format!("{foreign} to {key}");
     true
 }
 
@@ -247,6 +251,13 @@ fn view(s: &ConnectStory, cx: &mut Cx<ConnectStory>) -> El {
     .child(
         look::readouts()
             .child(look::readout(p, "made", "Relations made", s.made))
+            .child(
+                // A readout as wide as its words, which name the last relation for the check.
+                el().key("last")
+                    .role("status")
+                    .label(s.last.clone())
+                    .child(text(s.last.clone()).font(look::SMALL).color(p.muted)),
+            )
             .child(look::caption(p, &relations.collect::<Vec<_>>().join(", "))),
     )
 }
@@ -258,7 +269,8 @@ fn pattern(s: &ConnectStory) -> Pattern {
         works: ExpectedConnection {
             from: "orders.product_id".into(),
             to: "products.id".into(),
-            arrows: vec![Key::Right],
+            arrows: vec![(Key::Right, "To products.id.".into())],
+            shown: "orders.product_id to products.id".into(),
         },
         refused: "customers.name".into(),
         alone: "orders.quantity".into(),
@@ -266,11 +278,11 @@ fn pattern(s: &ConnectStory) -> Pattern {
             start: "Connecting from orders.product_id. Arrows choose a port, Enter connects, \
                     Escape cancels."
                 .into(),
-            target: "To products.id.".into(),
             connect: "Connected orders.product_id to products.id.".into(),
             cancel: "Canceled.".into(),
         },
         connections_key: "made".into(),
+        last_connection_key: "last".into(),
         outside_key: "after".into(),
     }))
 }

@@ -6,22 +6,27 @@ use super::{FRAME, PatternError, PatternReport, all, said, states};
 
 const BUTTON: &str = "button";
 const ASSERTIVE: &str = "live-assertive";
+/// How far a drag goes from its source before it heads for the target, in window points.
+const DETOUR: f32 = 48.0;
 
 /// Ports on a board that the user joins with a line, by vercel's `createConnect` and its docs,
 /// with the press that starts and ends a line that this crate adds. The APG has no pattern for
 /// one, so this checks what the crate's docs promise through what a reader and the keyboard meet.
 ///
 /// Each port is a `button` named as the fixture says. Enter and Space on a port start a line and
-/// say so, the arrows point it at a port and say which, and Enter there connects once and says so,
-/// with focus on the port throughout. Escape lets go, says so, connects nothing and keeps focus.
-/// Focus leaving the board lets go and says so. A port no other port takes a line from starts
-/// nothing and says nothing. A port the line can't end on makes no connection. A press on a port
-/// and then on a port that can take the line connects. A pointer drag from a port onto one that
-/// can take it connects on its release, saying nothing before, and Escape during a drag says
-/// nothing and connects nothing. Every word is said assertively.
+/// say so, each arrow points it at a port and says which, and Enter there connects once and says
+/// so, with focus on the port throughout. Escape lets go, says so, connects nothing and keeps
+/// focus. Focus leaving the board lets go and says so. A port no other port takes a line from
+/// starts nothing and says nothing. A port the line can't end on makes no connection. A press on a
+/// port and then on a port that can take the line connects. A pointer drag from a port onto one
+/// that can take it connects on its release, saying nothing before, and Escape during a drag says
+/// nothing and connects nothing. The drag goes 48 points up from the source, or down when there is
+/// no room, before it heads for the target, so two ports closer than the click slop still drag.
+/// Every word is said assertively, and words the fixture leaves empty mean nothing is said.
 ///
-/// The fixture shows how many connections the app made as the name of an element, and its words
-/// come from the app's description, never from this crate.
+/// The fixture shows how many connections the app made as the name of an element, and the last
+/// one as the name of another. Its words come from the app's description, never from this
+/// crate.
 #[derive(Clone, Debug)]
 pub struct ConnectPattern {
     /// The board's element.
@@ -31,7 +36,7 @@ pub struct ConnectPattern {
     /// A connection the app takes.
     pub works: ExpectedConnection,
     /// A port the line from [`ExpectedConnection::from`] of [`ConnectPattern::works`] can't end
-    /// on.
+    /// on. It may be that port itself.
     pub refused: String,
     /// A port no other port takes a line from.
     pub alone: String,
@@ -39,6 +44,8 @@ pub struct ConnectPattern {
     pub words: ExpectedConnectWords,
     /// Named by how many connections the app made.
     pub connections_key: String,
+    /// Named by the last connection the app made, as [`ExpectedConnection::shown`] says.
+    pub last_connection_key: String,
     /// A focusable control outside the board.
     pub outside_key: String,
 }
@@ -50,17 +57,20 @@ pub struct ExpectedConnection {
     pub from: String,
     /// The port it ends on.
     pub to: String,
-    /// The arrows that point a line from `from` at `to`, the last one landing there.
-    pub arrows: Vec<Key>,
+    /// The arrows that point a line from `from` at `to`, the last one landing there, each with
+    /// what a reader hears after it.
+    pub arrows: Vec<(Key, String)>,
+    /// What the element at [`ConnectPattern::last_connection_key`] is named once the app makes
+    /// this connection.
+    pub shown: String,
 }
 
-/// The words a reader hears for each step of the connection that works.
+/// The words a reader hears for each step of the connection that works. The arrows' words are in
+/// [`ExpectedConnection::arrows`].
 #[derive(Clone, Debug)]
 pub struct ExpectedConnectWords {
     /// When a press starts the line.
     pub start: String,
-    /// When the arrows point it at the port it ends on.
-    pub target: String,
     /// When the app takes the connection.
     pub connect: String,
     /// When the line ends with none.
@@ -86,6 +96,8 @@ struct ConnectCheck<'a, 'p, S: 'static> {
     run: PatternRun<'a, S>,
     p: &'p ConnectPattern,
     connections: u64,
+    /// What the element at `last_connection_key` is named.
+    last: String,
     /// What the announcer read last, repeat marker and all.
     heard: String,
 }
@@ -107,15 +119,21 @@ impl<'a, 'p, S: 'static> ConnectCheck<'a, 'p, S> {
             true,
             !w.arrows.is_empty(),
         )?;
-        let distinct = w.from != w.to && w.from != p.refused && w.to != p.refused;
-        run.check("fixture: three ports in the connections", true, distinct)?;
+        let distinct = w.from != w.to && w.to != p.refused;
+        run.check(
+            "fixture: the connection's ends, and not the refused port",
+            true,
+            distinct,
+        )?;
         let tree = run.focus("start: focus outside", &p.outside_key)?;
         let connections = run.presses("start", &tree, &p.connections_key)?;
+        let last = name(&mut run, "start", &tree, &p.last_connection_key)?;
         let heard = said(&tree);
         let mut c = ConnectCheck {
             run,
             p,
             connections,
+            last,
             heard,
         };
         c.expect("start", &tree)?;
@@ -139,6 +157,12 @@ impl<'a, 'p, S: 'static> ConnectCheck<'a, 'p, S> {
             self.connections,
             connections,
         )?;
+        let last = name(&mut self.run, step, tree, &self.p.last_connection_key)?;
+        self.run.check(
+            &format!("{step}: the last connection"),
+            self.last.as_str(),
+            last.as_str(),
+        )?;
         let heard = said(tree);
         self.run.check(
             &format!("{step}: nothing said"),
@@ -147,7 +171,8 @@ impl<'a, 'p, S: 'static> ConnectCheck<'a, 'p, S> {
         )
     }
 
-    /// `tree` after a step that says `words`, assertively, and connects `connected` more times.
+    /// `tree` after a step that says `words`, assertively, or nothing when they are empty, and
+    /// connects `connected` more times, the last as the fixture shows it.
     fn heard(
         &mut self,
         step: &str,
@@ -156,18 +181,30 @@ impl<'a, 'p, S: 'static> ConnectCheck<'a, 'p, S> {
         connected: u64,
     ) -> Result<(), PatternError> {
         let now = said(tree);
-        let fresh = now != self.heard;
-        let words_now = now.trim_end_matches('\u{200B}').to_owned();
-        self.run.check(
-            &format!("{step}: what a reader hears"),
-            (true, words),
-            (fresh, words_now.as_str()),
-        )?;
-        let status = all(tree, |n| n["role"] == "status" && n.get("key").is_none());
-        let how = status.first().map(|n| states(n).contains(&ASSERTIVE));
-        self.run
-            .check(&format!("{step}: said assertively"), Some(true), how)?;
-        self.heard = now;
+        if !words.is_empty() {
+            let fresh = now != self.heard;
+            let words_now = now.trim_end_matches('\u{200B}').to_owned();
+            self.run.check(
+                &format!("{step}: what a reader hears"),
+                (true, words),
+                (fresh, words_now.as_str()),
+            )?;
+            let status = all(tree, |n| n["role"] == "status" && n.get("key").is_none());
+            let how = status.first().map(|n| states(n).contains(&ASSERTIVE));
+            self.run
+                .check(&format!("{step}: said assertively"), Some(true), how)?;
+            self.heard = now;
+        }
+        if connected > 0 {
+            let last = name(&mut self.run, step, tree, &self.p.last_connection_key)?;
+            let shown = self.p.works.shown.as_str();
+            self.run.check(
+                &format!("{step}: the last connection"),
+                shown,
+                last.as_str(),
+            )?;
+            self.last = last;
+        }
         self.connections += connected;
         self.expect(step, tree)
     }
@@ -205,16 +242,10 @@ impl<'a, 'p, S: 'static> ConnectCheck<'a, 'p, S> {
         let w = self.p.works.clone();
         let from = self.focus_port(&format!("focus {}", w.from), &w.from)?;
         self.start(&format!("Enter on {}", w.from), &from, Key::Enter)?;
-        let last = w.arrows.len() - 1;
-        for (i, arrow) in w.arrows.iter().enumerate() {
+        for (arrow, words) in &w.arrows {
             let step = format!("{arrow:?} toward {}", w.to);
             let tree = self.key_on(&step, &from, arrow.clone())?;
-            if i == last {
-                let words = self.p.words.target.clone();
-                self.heard(&step, &tree, &words, 0)?;
-            } else {
-                self.heard = said(&tree);
-            }
+            self.heard(&step, &tree, words, 0)?;
         }
         let step = format!("Enter on {} connects to {}", w.from, w.to);
         let tree = self.key_on(&step, &from, Key::Enter)?;
@@ -230,9 +261,10 @@ impl<'a, 'p, S: 'static> ConnectCheck<'a, 'p, S> {
             &from,
             Key::Text(" ".into()),
         )?;
-        for arrow in &w.arrows {
-            let tree = self.key_on(&format!("{arrow:?} again"), &from, arrow.clone())?;
-            self.heard = said(&tree);
+        for (arrow, words) in &w.arrows {
+            let step = format!("{arrow:?} again");
+            let tree = self.key_on(&step, &from, arrow.clone())?;
+            self.heard(&step, &tree, words, 0)?;
         }
         let step = "Escape lets go";
         let tree = self.key_on(step, &from, Key::Escape)?;
@@ -316,16 +348,27 @@ impl<'a, 'p, S: 'static> ConnectCheck<'a, 'p, S> {
         let to = self.port_key("drag", &w.to)?;
         let (fx, fy) = self.run.point("drag", &from)?;
         let (tx, ty) = self.run.point("drag", &to)?;
+        // Out of the click slop first, so ports close together still drag.
+        let (dx, dy) = (
+            fx,
+            if fy >= DETOUR {
+                fy - DETOUR
+            } else {
+                fy + DETOUR
+            },
+        );
         for escape in [true, false] {
             let step = format!("a drag from {} to {}", w.from, w.to);
             self.run.hover_at((fx, fy));
             self.run.rt.pointer_down(fx, fy);
             self.run.rt.frame(FRAME);
+            self.run.rt.pointer_move(dx, dy);
+            self.run.rt.frame(FRAME);
             for i in 1..=4 {
                 let t = i as f32 / 4.0;
                 self.run
                     .rt
-                    .pointer_move(fx + (tx - fx) * t, fy + (ty - fy) * t);
+                    .pointer_move(dx + (tx - dx) * t, dy + (ty - dy) * t);
                 self.run.rt.frame(FRAME);
             }
             let tree = self.run.settle(&step)?;
@@ -349,4 +392,15 @@ impl<'a, 'p, S: 'static> ConnectCheck<'a, 'p, S> {
         }
         Ok(())
     }
+}
+
+/// The name of the node keyed `key`, empty for none.
+fn name<S: 'static>(
+    run: &mut PatternRun<'_, S>,
+    step: &str,
+    tree: &Value,
+    key: &str,
+) -> Result<String, PatternError> {
+    let node = run.keyed(step, tree, key)?;
+    Ok(node["name"].as_str().unwrap_or_default().to_owned())
 }
