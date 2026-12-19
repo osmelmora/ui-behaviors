@@ -320,6 +320,7 @@ fn pattern(s: &GridStory) -> Pattern {
         app_keys_key: "app-keys".into(),
         copies: s.is_budget().then(|| expected_copies(s)),
         writes: s.is_budget().then(expected_writes),
+        editing: None,
     }))
 }
 
