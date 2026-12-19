@@ -772,19 +772,15 @@ impl<K: Clone + Eq + Hash + Debug> Presentation<K> {
         &self.listed[index].matched
     }
 
-    /// Lists at most `options` options, with the group headers and separators before the last.
-    pub(crate) fn list_at_most(&mut self, options: usize) {
-        let choices = self.listed.iter().enumerate();
-        let mut choices = choices.filter(|(_, row)| row.kind == RowKind::Choice);
-        let end = match options.checked_sub(1) {
-            None => 0,
-            Some(last) => match choices.nth(last) {
-                Some((at, _)) => at + 1,
-                None => return,
-            },
-        };
-        self.listed.truncate(end);
-        self.by_key.retain(|_, index| *index < end);
+    /// Keeps the listed rows whose index `keep` holds.
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(usize) -> bool) {
+        let mut index = 0;
+        self.listed.retain(|_| {
+            index += 1;
+            keep(index - 1)
+        });
+        let keys = self.listed.iter().enumerate();
+        self.by_key = keys.map(|(index, row)| (row.key.clone(), index)).collect();
     }
 
     /// Where the row holding `key` is listed.
