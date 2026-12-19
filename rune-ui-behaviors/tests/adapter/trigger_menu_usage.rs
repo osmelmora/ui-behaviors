@@ -1,10 +1,10 @@
 use crate::common;
 
 use common::drive::{FRAME, center, click, drawn, find, focus, focused, key, node, plain, rect};
-use common::drive::{mounted, states, typed};
+use common::drive::{listening, mounted, read_out, states, typed};
 use common::trigger_menu::{App, NAME, app, item, menu, runtime, token_field};
 use rune::{Ime, Key, Mods, Pick, Runtime, TextEdit};
-use rune_ui_behaviors::TriggerMenuState;
+use rune_ui_behaviors::{TokenChange, TriggerMenuState};
 use std::ops::Range;
 use ui_behaviors::trigger_menu::{
     After, Argument, Config, Entry, Insertion, Item, Items, Trigger, TriggerMenu as Machine,
@@ -953,6 +953,20 @@ fn friends() -> Vec<Entry<String>> {
     vec![item("ada", "Ada").into(), item("bob", "Bob").into()]
 }
 
+/// Pastes what the clipboard holds, as the Paste command does.
+fn paste(rt: &mut Runtime<App>) {
+    rt.update(|_, tx| tx.request_paste());
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+}
+
+fn select(rt: &mut Runtime<App>, at: Range<usize>) {
+    rt.state
+        .composer
+        .editor_mut()
+        .set_selection(at.start, at.end);
+}
+
 fn token(at: Range<usize>, id: &str) -> (Range<usize>, String) {
     (at, id.to_owned())
 }
@@ -1071,10 +1085,10 @@ fn a_draft_loaded_with_tokens_opens_nothing_and_keeps_them() {
     assert_eq!(pills(&mut rt), [token(3..7, "id:ada")]);
 }
 
-/// `/ask `, which takes an argument, with a token labelled `label` pasted after it.
-fn asking(argument: Argument<String>, label: &str) -> Runtime<App> {
+/// `/ask `, which takes `arguments`, with a token labelled `label` pasted after it.
+fn asking(arguments: Vec<Argument<String>>, label: &str) -> Runtime<App> {
     let ask = Item {
-        arguments: vec![argument],
+        arguments,
         ..item("ask", "ask")
     };
     let mut draft = token_field("");
@@ -1088,9 +1102,7 @@ fn asking(argument: Argument<String>, label: &str) -> Runtime<App> {
     typed(&mut rt, "/a");
     plain(&mut rt, Key::Enter);
     assert_eq!(text(&rt), "/ask ");
-    rt.update(|_, tx| tx.request_paste());
-    rt.frame(FRAME);
-    rt.frame(FRAME);
+    paste(&mut rt);
     assert_eq!(text(&rt), format!("/ask {label}"));
     assert_eq!(pills(&mut rt), [token(5..5 + label.len(), "id:ada")]);
     rt
@@ -1103,7 +1115,7 @@ fn a_token_pasted_into_a_free_text_argument_is_its_value_and_stays_a_token() {
             required: true,
             ..Argument::new("who")
         };
-        let mut rt = asking(required, label);
+        let mut rt = asking(vec![required], label);
         plain(&mut rt, Key::Enter);
         assert_eq!(text(&rt), format!("/ask {label} "));
         assert_eq!(pills(&mut rt), [token(5..5 + label.len(), "id:ada")]);
@@ -1114,13 +1126,18 @@ fn a_token_pasted_into_a_free_text_argument_is_its_value_and_stays_a_token() {
 
 #[test]
 fn a_suggestion_that_continues_or_changes_a_tokens_label_replaces_the_token() {
-    // `Adam` continues `Ada`, and changes `Adz` after two letters.
+    // `Adam` continues `Ada`, and changes `Adz` after two letters. A second argument, required,
+    // keeps `on_select` from running, so the choice's write alone says what it took out.
     for label in ["Ada", "Adz"] {
         let loaded = Argument {
             items: Some(Items::Loader),
             ..Argument::new("who")
         };
-        let mut rt = asking(loaded, label);
+        let why = Argument {
+            required: true,
+            ..Argument::new("why")
+        };
+        let mut rt = asking(vec![loaded, why], label);
         wait(&mut rt, 0.2);
         let load = rt.state.loads.pop().expect("a load");
         rt.update(move |s, tx| {
@@ -1129,9 +1146,15 @@ fn a_suggestion_that_continues_or_changes_a_tokens_label_replaces_the_token() {
         });
         rt.frame(FRAME);
         assert_eq!(options(&rt), ["Adam"]);
+        let mut reader = listening(&mut rt);
+        read_out(&mut rt, &mut reader);
         plain(&mut rt, Key::Enter);
         assert_eq!(text(&rt), "/ask Adam ", "{label}");
         assert!(pills(&mut rt).is_empty(), "{label}");
+        let selected = rt.state.log.iter().any(|heard| heard.starts_with("select"));
+        assert!(!selected, "{:?}", rt.state.log);
+        let removed = format!("Removed {label}");
+        assert_eq!(read_out(&mut rt, &mut reader), [removed]);
     }
 }
 
@@ -1169,4 +1192,119 @@ fn an_item_that_submits_goes_in_as_a_token_before_the_app_hears_it() {
     assert_eq!(rt.state.submitted, 1);
     assert_eq!(text(&rt), "/send ");
     assert_eq!(pills(&mut rt), [token(0..5, "id:send")]);
+}
+
+#[test]
+fn a_reader_hears_each_token_the_user_puts_in_or_takes_out() {
+    let mut rt = with_tokens("@", friends());
+    let mut reader = listening(&mut rt);
+    typed(&mut rt, "@a");
+    assert!(read_out(&mut rt, &mut reader).is_empty());
+    plain(&mut rt, Key::Enter);
+    assert_eq!(read_out(&mut rt, &mut reader), ["Inserted @Ada"]);
+    plain(&mut rt, Key::Backspace);
+    assert!(read_out(&mut rt, &mut reader).is_empty(), "the space");
+    plain(&mut rt, Key::Backspace);
+    assert_eq!(read_out(&mut rt, &mut reader), ["Removed @Ada"]);
+    undo(&mut rt);
+    assert_eq!(read_out(&mut rt, &mut reader), ["Inserted @Ada"]);
+    redo(&mut rt);
+    assert_eq!(read_out(&mut rt, &mut reader), ["Removed @Ada"]);
+}
+
+#[test]
+fn one_edit_says_the_tokens_it_takes_out_then_those_it_puts_in_as_one_message() {
+    let mut draft = token_field("");
+    draft.insert_pill("id:ada", "@Ada");
+    draft.insert(" and ");
+    draft.insert_pill("id:bob", "@Bob");
+    let end = draft.text.len();
+    draft.set_selection(0, end);
+    let mut rt = with_tokens_in(draft, "@", friends());
+    rt.use_clipboard(&rune::clipboard::memory());
+    let mut reader = listening(&mut rt);
+    assert!(read_out(&mut rt, &mut reader).is_empty(), "a loaded draft");
+    key(&mut rt, Key::Command('x'), PRIMARY);
+    let heard = read_out(&mut rt, &mut reader);
+    assert_eq!(heard, ["Removed @Ada. Removed @Bob"]);
+    paste(&mut rt);
+    let heard = read_out(&mut rt, &mut reader);
+    assert_eq!(heard, ["Inserted @Ada. Inserted @Bob"]);
+    select(&mut rt, 9..13);
+    key(&mut rt, Key::Command('c'), PRIMARY);
+    select(&mut rt, 0..4);
+    paste(&mut rt);
+    assert_eq!(text(&rt), "@Bob and @Bob");
+    let heard = read_out(&mut rt, &mut reader);
+    assert_eq!(heard, ["Removed @Ada. Inserted @Bob"]);
+}
+
+#[test]
+fn the_apps_own_edits_to_tokens_are_unheard_even_where_the_text_keeps_its_length() {
+    let mut rt = with_tokens("@", friends());
+    typed(&mut rt, "@a");
+    plain(&mut rt, Key::Enter);
+    let mut reader = listening(&mut rt);
+    read_out(&mut rt, &mut reader);
+    rt.update(|s, _| (s.composer.editor_mut()).replace_with_pill(0..4, "id:bob", "@Bob"));
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    assert_eq!(pills(&mut rt), [token(0..4, "id:bob")]);
+    assert!(read_out(&mut rt, &mut reader).is_empty());
+    plain(&mut rt, Key::Backspace);
+    assert_eq!(read_out(&mut rt, &mut reader), ["Removed @Bob"]);
+}
+
+#[test]
+fn the_app_words_what_a_reader_hears_by_id_and_empty_words_say_nothing() {
+    let mut rt = with_tokens("@", friends());
+    rt.use_clipboard(&rune::clipboard::memory());
+    rt.state.token_words = Some(|change| match change {
+        TokenChange::Inserted { id, label } => format!("Inserted {id} as {label}"),
+        _ => String::new(),
+    });
+    let mut reader = listening(&mut rt);
+    typed(&mut rt, "@a");
+    plain(&mut rt, Key::Enter);
+    let heard = read_out(&mut rt, &mut reader);
+    assert_eq!(heard, ["Inserted id:ada as @Ada"]);
+    typed(&mut rt, "@b");
+    plain(&mut rt, Key::Enter);
+    read_out(&mut rt, &mut reader);
+    select(&mut rt, 0..10);
+    key(&mut rt, Key::Command('x'), PRIMARY);
+    assert_eq!(text(&rt), "");
+    assert!(read_out(&mut rt, &mut reader).is_empty(), "two removals");
+}
+
+#[test]
+fn an_input_method_that_writes_over_a_token_says_so_once_it_commits() {
+    let mut rt = with_tokens("@", friends());
+    typed(&mut rt, "@a");
+    plain(&mut rt, Key::Enter);
+    let mut reader = listening(&mut rt);
+    read_out(&mut rt, &mut reader);
+    select(&mut rt, 0..4);
+    rt.ime(Ime::Preedit("か".into(), None, Vec::new()));
+    rt.frame(FRAME);
+    assert!(read_out(&mut rt, &mut reader).is_empty(), "composing");
+    rt.ime(Ime::Commit("か".into()));
+    rt.frame(FRAME);
+    assert_eq!(text(&rt), "か ");
+    assert_eq!(read_out(&mut rt, &mut reader), ["Removed @Ada"]);
+}
+
+#[test]
+fn a_submit_that_clears_the_draft_says_only_the_token_it_chose() {
+    let send = Item {
+        after: After::Submit,
+        ..item("send", "send")
+    };
+    let mut rt = with_tokens("/", vec![send.into()]);
+    rt.state.clear_on_submit = true;
+    let mut reader = listening(&mut rt);
+    typed(&mut rt, "/s");
+    plain(&mut rt, Key::Enter);
+    assert_eq!((rt.state.submitted, text(&rt)), (1, ""));
+    assert_eq!(read_out(&mut rt, &mut reader), ["Inserted /send"]);
 }

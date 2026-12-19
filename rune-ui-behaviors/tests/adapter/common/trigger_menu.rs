@@ -1,5 +1,7 @@
 use rune::{Cx, El, Env, Runtime, TextEdit, Transition, Tx, col, el, text};
-use rune_ui_behaviors::{Dialog, Layer, TriggerMenu, TriggerMenuState, Window, lens, window};
+use rune_ui_behaviors::{
+    Dialog, Layer, TokenChange, TriggerMenu, TriggerMenuState, Window, lens, window,
+};
 use ui_behaviors::Overlays;
 use ui_behaviors::trigger_menu::{
     After, Argument, Boundary, Config, Entry, Insertion, Item, Items, Load, Trigger,
@@ -18,6 +20,8 @@ pub struct App {
     pub edit_on_select: fn(&mut TextEdit),
     /// A choice goes in as a token labelled with its trigger, whatever `answer` says.
     pub tokens: bool,
+    /// The app's words for a token that comes or goes, `None` for the default.
+    pub token_words: Option<fn(&TokenChange) -> String>,
     pub refuse_closes: bool,
     pub submitted: usize,
     /// How often the field itself submitted, which is how Rune tells an app to send.
@@ -141,6 +145,10 @@ fn composer(s: &App, cx: &mut Cx<App>, layer: &mut Layer<App>) -> El {
         true => menu().single_line(),
         false => menu(),
     };
+    let menu = match s.token_words {
+        Some(words) => menu.token_message(move |_, change| words(change)),
+        None => menu,
+    };
     menu.view(s, cx, NAME, layer, |parts| {
         let field = (parts.field)
             .return_inserts_newline(s.return_inserts_newline)
@@ -172,6 +180,7 @@ pub fn app(text: &str, config: Config) -> App {
         answer: Insertion::Default,
         edit_on_select: |_| {},
         tokens: false,
+        token_words: None,
         refuse_closes: false,
         submitted: 0,
         sent: 0,

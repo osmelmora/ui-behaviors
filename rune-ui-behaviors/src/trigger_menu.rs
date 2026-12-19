@@ -33,15 +33,19 @@ type OnQueryChange<S> = Rc<dyn Fn(&mut S, &QueryChange, &mut Tx)>;
 type OnLoad<S> = Rc<dyn Fn(&mut S, Load, &mut Tx)>;
 type OnAbort<S> = Rc<dyn Fn(&mut S, RequestId, &mut Tx)>;
 type OnSubmit<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
+type TokenMessage<S> = Rc<dyn Fn(&S, &TokenChange) -> String>;
 
 /// What the app stores for one trigger menu. It holds the pure
 /// [`ui_behaviors::TriggerMenu`](ui_behaviors::trigger_menu::TriggerMenu), the field's editor,
-/// and the text the menu last saw, with each token's label hidden.
+/// and what the menu last saw of it, which is the text with each token's label hidden, and the
+/// tokens.
 #[derive(Clone, Debug)]
 pub struct TriggerMenuState<K> {
     machine: Machine<K>,
     editor: TextEdit,
     last_seen_text: String,
+    /// Each token's id and label.
+    last_seen_tokens: Vec<(String, String)>,
     pressed_outside: bool,
 }
 
@@ -58,6 +62,7 @@ impl<K: Clone + Eq + Hash + Debug + Display> TriggerMenuState<K> {
         TriggerMenuState {
             machine,
             last_seen_text: masked(&editor).into_owned(),
+            last_seen_tokens: owned(tokens(&editor)),
             editor,
             pressed_outside: false,
         }
@@ -137,6 +142,63 @@ impl<K: Clone + Eq + Hash + Debug + Display> TriggerMenuState<K> {
         self.last_seen_text = text.into_owned();
         Some(edit)
     }
+
+    /// The tokens that went and came since this was last asked. One that moved did neither.
+    fn unseen_tokens(&mut self) -> Vec<TokenChange> {
+        let seen = self.last_seen_tokens.iter();
+        let same = seen.map(|(id, label)| (id.as_str(), label.as_str()));
+        if tokens(&self.editor).eq(same) {
+            return Vec::new();
+        }
+        let mut inserted = owned(tokens(&self.editor));
+        let mut removed = std::mem::replace(&mut self.last_seen_tokens, inserted.clone());
+        inserted.retain(
+            |token| match removed.iter().position(|held| held == token) {
+                Some(at) => {
+                    removed.remove(at);
+                    false
+                }
+                None => true,
+            },
+        );
+        let removed = removed
+            .into_iter()
+            .map(|(id, label)| TokenChange::Removed { id, label });
+        let inserted = inserted.into_iter();
+        let inserted = inserted.map(|(id, label)| TokenChange::Inserted { id, label });
+        removed.chain(inserted).collect()
+    }
+}
+
+/// A token the user's edit, or a choice, put into the text or took out of it, for
+/// [`TriggerMenu::token_message`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TokenChange {
+    /// The token came into the text.
+    Inserted {
+        /// The app's id for it.
+        id: String,
+        /// What it reads in the text.
+        label: String,
+    },
+    /// The token went out of the text.
+    Removed {
+        /// The app's id for it.
+        id: String,
+        /// What it read in the text.
+        label: String,
+    },
+}
+
+fn tokens(editor: &TextEdit) -> impl Iterator<Item = (&str, &str)> {
+    (editor.pills()).map(|(at, id)| (id, &editor.text[at]))
+}
+
+fn owned<'a>(tokens: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<(String, String)> {
+    tokens
+        .map(|(id, label)| (id.to_owned(), label.to_owned()))
+        .collect()
 }
 
 /// The text with each token's label hidden, so the menu finds no trigger and no query in it.
@@ -233,6 +295,11 @@ pub struct TriggerMenuParts {
 /// value is the label, unless spaces come before it in the argument, which turn it into text.
 /// The argument's query holds filler in the token's place, U+FFFC for the most part.
 ///
+/// A screen reader hears each token the user's edit or a choice puts in or takes out, as
+/// [`TriggerMenu::token_message`] words it. Several changes at once are one message. An edit the
+/// app makes through [`TriggerMenuState::editor_mut`], such as loading a draft, says nothing
+/// outside `on_select`.
+///
 /// What a screen reader says as the caret crosses a token is untested. Rune gives it the label
 /// as plain text in the field's value, with no role.
 ///
@@ -252,6 +319,11 @@ pub struct TriggerMenuParts {
 ///   outside the history.
 /// - A length limit counts a token's label, and text pasted into a field that has one loses
 ///   its tokens. Vercel counts a token as one.
+/// - The default message names no kind, such as vercel's "Inserted mention Ada", since only the
+///   app knows a token's kind from its id.
+/// - An Undo or a Redo that brings a token back says so. Vercel says only what they take out.
+///   One that turns a token into the same text, or back, says nothing, since Rune reports no
+///   change of the text.
 ///
 /// Differences from vercel's `TriggerMenu` at `35162ea`, past the machine's:
 ///
@@ -294,6 +366,7 @@ struct Wiring<S, K> {
     load: Option<OnLoad<S>>,
     abort: Option<OnAbort<S>>,
     submit: Option<OnSubmit<S>>,
+    token_message: TokenMessage<S>,
 }
 
 impl<S, K> Clone for Wiring<S, K> {
@@ -309,6 +382,7 @@ impl<S, K> Clone for Wiring<S, K> {
             load: self.load.clone(),
             abort: self.abort.clone(),
             submit: self.submit.clone(),
+            token_message: self.token_message.clone(),
         }
     }
 }
@@ -341,6 +415,10 @@ where
                 load: None,
                 abort: None,
                 submit: None,
+                token_message: Rc::new(|_, change| match change {
+                    TokenChange::Inserted { label, .. } => format!("Inserted {label}"),
+                    TokenChange::Removed { label, .. } => format!("Removed {label}"),
+                }),
             },
             style: TextStyle::new(14.0, 400.0),
             single_line: false,
@@ -508,6 +586,15 @@ where
     /// Enter chose, as vercel submits the form.
     pub fn on_submit(mut self, submit: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
         self.wiring.submit = Some(Rc::new(submit));
+        self
+    }
+
+    /// What a screen reader hears as a [token](TriggerMenu#tokens) comes or goes. Defaults to
+    /// "Inserted Ada" and "Removed Ada" for a token labelled `Ada`. An app with several kinds
+    /// says the kind too, as vercel does, such as "Inserted mention Ada". An empty string says
+    /// nothing.
+    pub fn token_message(mut self, words: impl Fn(&S, &TokenChange) -> String + 'static) -> Self {
+        self.wiring.token_message = Rc::new(words);
         self
     }
 
@@ -847,14 +934,27 @@ where
 
     /// Rune runs the field's `on_input_change` after each edit the user makes in it, an input
     /// method's commit included, and never after an edit the app makes. So that handler alone
-    /// passes [`Author::User`].
+    /// passes [`Author::User`], and only the user's edit says which tokens it changed.
     fn tell_unseen_edit(&self, s: &mut S, tx: &mut Tx, within: Within, by: Author) -> bool {
+        match by {
+            Author::User => self.say_tokens(s, tx),
+            Author::App => {
+                let _ = (self.lens.split)(s).1.unseen_tokens();
+            }
+        }
         let Some(edit) = (self.lens.split)(s).1.unseen_edit() else {
             return false;
         };
         let focused = self.focused(tx);
         let edited = Input::Edited { edit, by };
         self.transact(s, tx, within, edited, focused).changed
+    }
+
+    fn say_tokens(&self, s: &mut S, tx: &mut Tx) {
+        let changes = (self.lens.split)(s).1.unseen_tokens();
+        let words = changes.iter().map(|change| (self.token_message)(s, change));
+        let words: Vec<String> = words.filter(|words| !words.is_empty()).collect();
+        tx.announce(words.join(". "), LiveRegion::Polite);
     }
 
     fn run(&self, s: &mut S, tx: &mut Tx, within: Within, input: Input<'_, K>) -> Told {
@@ -927,6 +1027,7 @@ where
         } = out;
         if let Some(write) = write {
             (self.lens.split)(s).1.write(write.range, &write.text);
+            self.say_tokens(s, tx);
         }
         if let (Some(change), Some(heard)) = (query, &self.query_change) {
             heard(s, &change, tx);
@@ -948,6 +1049,7 @@ where
                 Some(select) => select(s, &selection, tx),
                 None => Insertion::Default,
             };
+            self.say_tokens(s, tx);
             self.tell_unseen_edit(s, tx, within, Author::App);
             let _ = self.transact(s, tx, within, Input::Selected(insertion), focused);
         }
