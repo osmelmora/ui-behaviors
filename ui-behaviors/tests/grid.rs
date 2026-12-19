@@ -1,7 +1,7 @@
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use ui_behaviors::grid::{Bounds, Changes, Outcome};
+use ui_behaviors::grid::{Bounds, Changes, Landing, Outcome, Way};
 use ui_behaviors::{Grid, Item, KeyName, KeyPress, LayoutDirection, Mods, Rectangular, RowKind};
 
 use KeyName::*;
@@ -937,4 +937,211 @@ fn no_drag_starts_on_a_disabled_or_missing_cell_or_without_selection() {
         (out.handled, active(&grid, &s), grid.dragging()),
         (true, "b2", false)
     );
+}
+
+#[test]
+fn a_target_is_the_active_cell_or_the_rows_and_columns_the_selected_cells_fill() {
+    let s = sheet("a1- b1 c1 / a2- b2- c2 / a3- b3 c3");
+    let mut grid = Grid::multiple();
+    assert_eq!(grid.target(&s.grid()), Some(bounds(0, 1, 0, 1)), "b1 alone");
+    let _ = select(&mut grid, &s, "b3", "a1");
+    assert_eq!(
+        grid.target(&s.grid()),
+        Some(bounds(0, 1, 2, 1)),
+        "column a holds no enabled cell, and b2 is between two"
+    );
+    let mut grid = Grid::none();
+    press(&mut grid, &s, "c2");
+    assert_eq!(grid.target(&s.grid()), Some(bounds(1, 2, 1, 2)));
+    let none = sheet("a1- b1-");
+    assert_eq!(Grid::multiple().target(&none.grid()), None);
+}
+
+fn landing(s: &Sheet, at: &'static str, rows: &[&[&str]]) -> Option<Landing<&'static str>> {
+    let rows = (rows.iter())
+        .map(|row| row.iter().map(|text| (*text).to_owned()).collect())
+        .collect();
+    Landing::at(&s.grid(), &at, rows)
+}
+
+fn lands(
+    cells: &[(&'static str, &str)],
+    from: &'static str,
+    to: &'static str,
+) -> Option<Landing<&'static str>> {
+    let cells = (cells.iter())
+        .map(|&(key, text)| (key, text.to_owned()))
+        .collect();
+    Some(Landing { cells, from, to })
+}
+
+#[test]
+fn a_paste_lands_from_its_cell_on_and_stops_at_the_grids_last_row_and_column() {
+    let s = sheet(THREE_BY_THREE);
+    let block: &[&[&str]] = &[&["1", "2"], &["3", "4"]];
+    for (at, expected) in [
+        (
+            "a1",
+            lands(
+                &[("a1", "1"), ("b1", "2"), ("a2", "3"), ("b2", "4")],
+                "a1",
+                "b2",
+            ),
+        ),
+        ("c1", lands(&[("c1", "1"), ("c2", "3")], "c1", "c2")),
+        ("b3", lands(&[("b3", "1"), ("c3", "2")], "b3", "c3")),
+        ("c3", lands(&[("c3", "1")], "c3", "c3")),
+    ] {
+        assert_eq!(landing(&s, at, block), expected, "at {at}");
+    }
+}
+
+#[test]
+fn a_paste_passes_over_disabled_cells_without_shifting_the_rest() {
+    let s = sheet("a1- b1 c1 / a2 b2- c2");
+    assert_eq!(
+        landing(&s, "a1", &[&["1", "2", "3"], &["4", "5", "6"]]),
+        lands(
+            &[("b1", "2"), ("c1", "3"), ("a2", "4"), ("c2", "6")],
+            "a1",
+            "c2"
+        )
+    );
+    assert_eq!(landing(&s, "b2", &[&["1"]]), lands(&[], "b2", "b2"));
+}
+
+#[test]
+fn a_paste_of_uneven_rows_covers_the_widest_and_writes_only_the_texts_it_has() {
+    let s = sheet(THREE_BY_THREE);
+    assert_eq!(
+        landing(&s, "a1", &[&["1"], &[], &["2", ""]]),
+        lands(&[("a1", "1"), ("a3", "2"), ("b3", "")], "a1", "b3"),
+        "an empty text is a text"
+    );
+}
+
+#[test]
+fn a_paste_of_nothing_or_on_a_cell_the_app_removed_lands_nowhere() {
+    let s = sheet(THREE_BY_THREE);
+    assert_eq!(landing(&s, "a1", &[]), None);
+    assert_eq!(landing(&s, "a1", &[&[], &[]]), None);
+    assert_eq!(landing(&s, "z9", &[&["1"]]), None);
+}
+
+#[test]
+fn a_paste_is_as_wide_as_the_rows_that_fit() {
+    let s = sheet(THREE_BY_THREE);
+    assert_eq!(
+        landing(&s, "b3", &[&["1"], &["2", "3", "4"]]),
+        lands(&[("b3", "1")], "b3", "b3"),
+        "the wide row is past the last row"
+    );
+    assert_eq!(landing(&s, "a3", &[&[], &["1", "2"]]), None);
+}
+
+fn step(
+    grid: &mut Grid<&'static str>,
+    s: &Sheet,
+    from: &'static str,
+    way: Way,
+) -> Outcome<&'static str> {
+    grid.step(&s.grid(), &from, way)
+}
+
+#[test]
+fn a_step_makes_the_next_cell_that_way_from_a_cell_active_and_drops_the_range() {
+    let (mut grid, s) = a1_to_b2(THREE_BY_THREE);
+    assert_eq!(
+        step(&mut grid, &s, "b2", Way::Down),
+        Outcome {
+            handled: true,
+            changes: changed(true, true),
+            focus: false,
+            reveal: Some("b3"),
+            announce: None,
+        }
+    );
+    assert_eq!(
+        (active(&grid, &s), range_of(&grid, &s)),
+        ("b3", (None, vec![]))
+    );
+    for (way, lands) in [
+        (Way::Up, "b1"),
+        (Way::NextColumn, "c2"),
+        (Way::PreviousColumn, "a2"),
+    ] {
+        let _ = step(&mut grid, &s, "b2", way);
+        assert_eq!(active(&grid, &s), lands, "{way:?} from b2");
+    }
+}
+
+#[test]
+fn a_step_goes_by_column_order_whatever_the_layout_direction() {
+    let s = sheet(THREE_BY_THREE);
+    let mut grid = Grid::none();
+    let _ = on(&mut grid, &s, Left, NO, Rtl);
+    assert_eq!(
+        active(&grid, &s),
+        "b1",
+        "Left goes to the next column right to left"
+    );
+    let _ = step(&mut grid, &s, "b1", Way::NextColumn);
+    assert_eq!(active(&grid, &s), "c1");
+}
+
+#[test]
+fn a_step_passes_over_disabled_cells_and_stays_at_the_grids_edge() {
+    let s = sheet("a1 b1- c1 / a2- b2 c2 / a3 b3- c3-");
+    let mut grid = Grid::none();
+    for (from, way, lands) in [
+        ("a1", Way::NextColumn, "c1"),
+        ("a1", Way::Down, "a3"),
+        ("c1", Way::NextColumn, "c1"),
+        ("b2", Way::Down, "b2"),
+        ("c2", Way::PreviousColumn, "b2"),
+    ] {
+        let out = step(&mut grid, &s, from, way);
+        assert_eq!(
+            (out.handled, active(&grid, &s), out.reveal),
+            (true, lands, Some(lands)),
+            "{way:?} from {from}"
+        );
+    }
+    let out = step(&mut grid, &s, "b2", Way::Down);
+    assert_eq!(
+        out.changes,
+        Changes::default(),
+        "at the edge the step changes nothing"
+    );
+}
+
+#[test]
+fn a_step_from_a_disabled_cell_with_nothing_that_way_leaves_the_active_cell() {
+    let s = sheet("a1 b1 / a2 b2-");
+    let mut grid = Grid::multiple();
+    press(&mut grid, &s, "a1");
+    let _ = key(&mut grid, &s, Right, SHIFT);
+    let out = step(&mut grid, &s, "b2", Way::NextColumn);
+    assert_eq!(
+        (out.handled, out.changes, out.reveal),
+        (true, changed(false, true), Some("a1"))
+    );
+    assert_eq!(
+        (active(&grid, &s), range_of(&grid, &s)),
+        ("a1", (None, vec![]))
+    );
+    let _ = step(&mut grid, &s, "b2", Way::Up);
+    assert_eq!(active(&grid, &s), "b1");
+}
+
+#[test]
+fn a_step_from_a_missing_cell_or_in_a_grid_with_no_enabled_cell_changes_nothing() {
+    let (mut grid, s) = a1_to_b2(THREE_BY_THREE);
+    let before = range_of(&grid, &s);
+    let out = step(&mut grid, &s, "z9", Way::Down);
+    assert_eq!((out.handled, out.changes), (false, Changes::default()));
+    assert_eq!((active(&grid, &s), range_of(&grid, &s)), ("a1", before));
+    let s = sheet("a1- b1-");
+    let mut grid = Grid::none();
+    assert!(!step(&mut grid, &s, "a1", Way::NextColumn).handled);
 }

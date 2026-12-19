@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+
+use rune::clipboard::{MemoryClipboard, memory};
 use rune::{Key, Mods, PhysicalInput, Runtime};
 use serde_json::Value;
 
@@ -12,9 +15,14 @@ use super::{PatternError, PatternReport, actions, bounds, middle, new_words, sta
 /// After every key press and release, and every pointer press, drag and release, the check reads
 /// the whole grid: its role, name, counts and `multiselectable`, which element has focus, each
 /// row's role and row index, its cells laid out in the layout direction, and each cell's role,
-/// name, row and column index, disabled state, selected state, Click action, that it reads as one
-/// node, and whether it is the active descendant. After a key that moves the active cell or the
-/// range's far corner, that cell shows inside the grid's view.
+/// name, row and column index, disabled, read-only and selected state, Click action, that it reads
+/// as one node, and whether it is the active descendant. After a key that moves the active cell or
+/// the range's far corner, that cell shows inside the grid's view. While a cell is edited, its one
+/// child is the text field, with its role, key, name and text, and its selection while it has
+/// focus, and the cell offers no Click.
+///
+/// The check gives the runtime a clipboard in memory and leaves it there, so it never touches the
+/// machine's.
 #[derive(Clone, Debug)]
 pub struct GridPattern {
     /// The `grid` element, the one Tab stop. It scrolls and shows fewer rows than it has, with
@@ -43,6 +51,69 @@ pub struct GridPattern {
     /// Named by how many keys reached the app's key handler around the grid: the keys the grid
     /// passed on.
     pub app_keys_key: String,
+    /// What each cell copies at first, laid out as [`GridPattern::rows`]. The check doesn't read
+    /// a disabled cell's, which copies as an empty one. `None` for a grid that passes ⌘C on.
+    pub copies: Option<Vec<Vec<String>>>,
+    /// What paste, Delete and Backspace write. `None` for a grid that passes those keys on. ⌘X
+    /// cuts in a grid with both this and [`GridPattern::copies`], and passes on in any other.
+    pub writes: Option<ExpectedWrites>,
+    /// How a cell's text is edited in place. `None` for a grid that passes Enter, F2 and
+    /// characters on.
+    pub editing: Option<ExpectedCellEditing>,
+}
+
+/// A grid whose cells a text field edits in place, as a spreadsheet's do. Enter, F2, a double
+/// click and a character open the field in the active cell, with focus. Enter, Shift+Enter, Tab
+/// and Shift+Tab save and make the cell below, above, in the next column or in the one before
+/// active, as an arrow would, with focus on the grid and nothing selected. Escape puts the text
+/// back. A press on another cell saves too. At the grid's edge, Enter and Tab save and the cell
+/// stays active. A cell that reads read-only edits nothing, and those keys reach the app. The grid
+/// has a cell that can change.
+///
+/// A save the app writes twice leaves the same text as one written once, so the check can't tell
+/// them apart. An app that must write each save once counts its writes in a test of its own.
+#[derive(Clone, Debug)]
+pub struct ExpectedCellEditing {
+    /// The text field's key.
+    pub input_key: String,
+    /// The field's accessible name while it edits the cell at a row and a column, both from 0.
+    pub input_name: fn(usize, usize) -> String,
+    /// The text each cell's field opens with at first, laid out as [`GridPattern::rows`]. The
+    /// check doesn't read a disabled or read-only cell's. What a cell copies,
+    /// [`GridPattern::copies`], may differ, such as an amount with its currency.
+    pub texts: Vec<Vec<String>>,
+    /// The accessible name of the cell at a row and a column, both from 0, once it holds a text,
+    /// as [`ExpectedWrites::name`] says in a grid that has both.
+    pub name: fn(usize, usize, &str) -> String,
+    /// Two texts every cell that can change takes, unlike each other, of one line each, each
+    /// starting with a character other than a space.
+    pub typed: [String; 2],
+    /// A text the app refuses, and what it says then. `None` when the cells take any text.
+    pub refused: Option<ExpectedRefusal>,
+}
+
+/// A grid whose cells take new texts. It has an enabled cell in its last column, above its last
+/// row.
+#[derive(Clone, Debug)]
+pub struct ExpectedWrites {
+    /// The accessible name of the cell at a row and a column, both from 0, once it holds a text. An
+    /// empty text is a cleared cell's. No two cells ever share a name, whatever they hold.
+    pub name: fn(usize, usize, &str) -> String,
+    /// Two rows of two texts that every cell takes, unless it is disabled or read-only. All four
+    /// differ, and none is empty.
+    pub pasted: [[String; 2]; 2],
+    /// A paste the app refuses. `None` when the cells take any text. With it, the grid has two
+    /// cells side by side that can change.
+    pub refused: Option<ExpectedRefusal>,
+}
+
+/// A paste the app refuses. It changes no cell, not even those whose own text it would take.
+#[derive(Clone, Debug)]
+pub struct ExpectedRefusal {
+    /// A text no cell takes.
+    pub text: String,
+    /// What the app says then.
+    pub said: String,
 }
 
 /// One cell as the user should meet it.
@@ -52,6 +123,8 @@ pub struct ExpectedCell {
     pub name: String,
     /// `false` for a cell that reads as disabled, takes no focus and is never selected.
     pub enabled: bool,
+    /// An enabled cell that reads as read-only. Paste, cut, Delete and editing leave it as it is.
+    pub read_only: bool,
 }
 
 impl ExpectedCell {
@@ -60,12 +133,19 @@ impl ExpectedCell {
         ExpectedCell {
             name: name.to_owned(),
             enabled: true,
+            read_only: false,
         }
     }
 
     /// The same cell, disabled.
     pub fn disabled(mut self) -> Self {
         self.enabled = false;
+        self
+    }
+
+    /// The same cell, read-only.
+    pub fn read_only(mut self) -> Self {
+        self.read_only = true;
         self
     }
 }
@@ -136,6 +216,15 @@ pub(super) fn check<S: 'static>(rt: &mut Runtime<S>, p: &GridPattern) -> Step<Pa
         }
         ExpectedGridSelection::None => c.no_selection()?,
     }
+    if p.copies.is_some() {
+        c.copies()?;
+    }
+    if let Some(writes) = &p.writes {
+        c.writes(writes)?;
+    }
+    if let Some(editing) = &p.editing {
+        c.edits(editing)?;
+    }
     c.passes()?;
     c.run.report.result()
 }
@@ -183,9 +272,25 @@ enum AppHandler {
 
 struct Model {
     cells: Vec<Vec<ExpectedCell>>,
+    /// What each cell copies. Nothing at all in a grid that doesn't copy. A paste writes the
+    /// text the cell then copies. After a save the check copies no more.
+    copies: Vec<Vec<String>>,
+    /// What each cell's field opens with. Nothing at all in a grid that doesn't edit.
+    edits: Vec<Vec<String>>,
     rtl: bool,
     active: At,
     range: Option<Corners>,
+    editing: Option<Editing>,
+}
+
+/// The cell being edited, as its field should read.
+#[derive(Clone, Debug)]
+struct Editing {
+    at: At,
+    text: String,
+    /// The selection's anchor and focus, in bytes, while the field has focus. `None` once focus
+    /// left it.
+    selection: Option<[usize; 2]>,
 }
 
 impl Model {
@@ -199,6 +304,10 @@ impl Model {
 
     fn enabled(&self, (r, c): At) -> bool {
         self.cells[r][c].enabled
+    }
+
+    fn editable(&self, (r, c): At) -> bool {
+        self.cells[r][c].enabled && !self.cells[r][c].read_only
     }
 
     fn name(&self, (r, c): At) -> &str {
@@ -246,9 +355,13 @@ impl Model {
     }
 
     fn moved(&self, goal: Goal) -> At {
-        let (r, c) = self.active;
-        let row_ends = |from: isize, step: isize| {
-            let mut at = from;
+        self.moved_from(self.active, goal)
+    }
+
+    fn moved_from(&self, from: At, goal: Goal) -> At {
+        let (r, c) = from;
+        let row_ends = |start: isize, step: isize| {
+            let mut at = start;
             let mut found = None;
             while (0..self.columns() as isize).contains(&at) {
                 if self.enabled((r, at as usize)) {
@@ -257,7 +370,7 @@ impl Model {
                 }
                 at += step;
             }
-            found.unwrap_or(self.active)
+            found.unwrap_or(from)
         };
         match goal {
             Goal::Step(toward) | Goal::Edge(toward) => {
@@ -270,13 +383,39 @@ impl Model {
                     nr += dr;
                     nc += dc;
                 }
-                self.active
+                from
             }
             Goal::RowStart => row_ends(0, 1),
             Goal::RowEnd => row_ends(self.columns() as isize - 1, -1),
             Goal::First => self.first(),
             Goal::Last => self.last(),
         }
+    }
+
+    /// The arrow key that goes `toward`.
+    fn arrow(&self, toward: Toward) -> Key {
+        match (toward, self.rtl) {
+            (Toward::Up, _) => Key::Up,
+            (Toward::Down, _) => Key::Down,
+            (Toward::NextColumn, false) | (Toward::PreviousColumn, true) => Key::Right,
+            _ => Key::Left,
+        }
+    }
+
+    /// The first cell that can change from which a step `toward` stays put, at the grid's edge,
+    /// or moves.
+    fn cell_that_can_change(&self, toward: Toward, at_the_edge: bool) -> Option<At> {
+        let stays = |at: At| self.moved_from(at, Goal::Step(toward)) == at;
+        (self.all().into_iter()).find(|&at| self.editable(at) && stays(at) == at_the_edge)
+    }
+
+    /// One of the typed texts, unlike what the cell at `at` holds.
+    fn new_text<'e>(&self, editing: &'e ExpectedCellEditing, (r, c): At) -> &'e str {
+        let held = &self.edits[r][c];
+        let mut typed = editing.typed.iter();
+        typed
+            .find(|&text| text != held)
+            .expect("two typed texts that differ")
     }
 
     fn by_place_including_disabled(&self, goal: Goal) -> At {
@@ -335,6 +474,60 @@ impl Model {
         )
     }
 
+    /// The first enabled cell to paste two rows of two at so that they cover a cell `wanted`
+    /// takes.
+    fn block_over(&self, wanted: impl Fn(At) -> bool) -> Option<At> {
+        self.all().into_iter().find(|&(r, c)| {
+            let block = [(r, c), (r, c + 1), (r + 1, c), (r + 1, c + 1)];
+            let mut inside =
+                (block.into_iter()).filter(|&(r, c)| r < self.rows() && c < self.columns());
+            self.enabled((r, c)) && inside.any(&wanted)
+        })
+    }
+
+    /// The selected cells' texts, or the active cell's, with none for a disabled cell.
+    fn copied(&self) -> String {
+        let (top, left, bottom, right) = self.rows_and_columns_selected_or_active_cell();
+        let text = |r: usize, c: usize| match self.enabled((r, c)) {
+            true => self.copies[r][c].clone(),
+            false => String::new(),
+        };
+        let rows: Vec<Vec<String>> = (top..=bottom)
+            .map(|r| (left..=right).map(|c| text(r, c)).collect())
+            .collect();
+        tab_separated(&rows)
+    }
+
+    /// Whether the cell took the text: a disabled or a read-only one takes none.
+    fn write(&mut self, writes: &ExpectedWrites, at: At, text: &str) -> bool {
+        let editable = self.editable(at);
+        if editable {
+            let (r, c) = at;
+            self.cells[r][c].name = (writes.name)(r, c, text);
+            for texts in [&mut self.copies, &mut self.edits] {
+                if let Some(texts) = texts.get_mut(r) {
+                    texts[c] = text.to_owned();
+                }
+            }
+        }
+        editable
+    }
+
+    /// The cell holding `text` from now on.
+    fn save(&mut self, editing: &ExpectedCellEditing, (r, c): At, text: &str) {
+        self.cells[r][c].name = (editing.name)(r, c, text);
+        self.edits[r][c] = text.to_owned();
+    }
+
+    fn clear(&mut self, writes: &ExpectedWrites) {
+        let (top, left, bottom, right) = self.rows_and_columns_selected_or_active_cell();
+        for r in top..=bottom {
+            for c in left..=right {
+                self.write(writes, (r, c), "");
+            }
+        }
+    }
+
     fn words(&self) -> String {
         let (top, left, bottom, right) = self.rows_and_columns_selected_or_active_cell();
         let (rows, columns) = (bottom - top + 1, right - left + 1);
@@ -358,6 +551,7 @@ struct GridCheck<'a, 'p, S: 'static> {
     p: &'p GridPattern,
     model: Model,
     app_keys: u64,
+    board: MemoryClipboard,
 }
 
 impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
@@ -371,7 +565,7 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
             p.rows.iter().all(|r| r.len() == columns),
             "every row of the fixture has {columns} cells"
         );
-        let mut names = std::collections::HashSet::new();
+        let mut names = HashSet::new();
         for cell in p.rows.iter().flatten() {
             assert!(
                 names.insert(&cell.name),
@@ -380,11 +574,18 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
             );
         }
         assert!(p.page_rows >= 1, "the fixture's page is at least one row");
+        check_texts(p);
+        let board = memory();
+        rt.use_clipboard(&board);
+        let edits = p.editing.as_ref().map(|editing| editing.texts.clone());
         let mut model = Model {
             cells: p.rows.clone(),
+            copies: p.copies.clone().unwrap_or_default(),
+            edits: edits.unwrap_or_default(),
             rtl: p.rtl,
             active: (0, 0),
             range: None,
+            editing: None,
         };
         model.active = model.first();
         GridCheck {
@@ -392,6 +593,7 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
             p,
             model,
             app_keys: 0,
+            board,
         }
     }
 
@@ -486,6 +688,7 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
             for (c, cell) in cells.iter().enumerate() {
                 let m = &self.model;
                 let at = (r, c);
+                let edited = m.editing.clone().filter(|editing| editing.at == at);
                 let st = states(cell);
                 let selected = match self.p.selection {
                     ExpectedGridSelection::None => (false, false),
@@ -496,30 +699,33 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
                     m.name(at).to_owned(),
                     Some(r as u64 + 1),
                     Some(c as u64 + 1),
-                    !m.enabled(at),
+                    (!m.enabled(at), m.cells[r][c].read_only),
                     selected,
-                    m.enabled(at),
-                    0,
+                    m.enabled(at) && edited.is_none(),
+                    usize::from(edited.is_some()),
                 );
                 let seen = (
                     cell["role"].as_str().unwrap_or_default().to_owned(),
                     cell["name"].as_str().unwrap_or_default().to_owned(),
                     cell["rowIndex"].as_u64(),
                     cell["columnIndex"].as_u64(),
-                    st.contains(&"disabled"),
+                    (st.contains(&"disabled"), st.contains(&"read-only")),
                     (st.contains(&"selected"), st.contains(&"unselected")),
                     actions(cell).contains(&"click"),
                     cell["children"].as_array().map_or(0, Vec::len),
                 );
                 self.run.check(
                     &format!(
-                        "{step}: {}: role, name, row and column index, disabled, selected and \
-                         unselected, Click, no child nodes",
+                        "{step}: {}: role, name, row and column index, disabled and read-only, \
+                         selected and unselected, Click, child nodes",
                         m.name(at)
                     ),
                     want,
                     seen,
                 )?;
+                if let Some(edited) = edited {
+                    self.field(step, &cell["children"][0], &edited)?;
+                }
                 if at == self.model.active {
                     active_key = cell["key"].as_str().map(str::to_owned);
                 }
@@ -544,6 +750,36 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
         self.run
             .check(&format!("{step}: what was said"), said, new)?;
         Ok(now)
+    }
+
+    /// The text field in the cell being edited, and its selection while it has focus.
+    fn field(&mut self, step: &str, node: &Value, edited: &Editing) -> Step {
+        let Some(e) = &self.p.editing else {
+            return Ok(());
+        };
+        let (r, c) = edited.at;
+        let read = |at: &str| node[at].as_str().unwrap_or_default().to_owned();
+        self.run.check(
+            &format!("{step}: the field's role, key, name and text"),
+            (
+                "text-input".to_owned(),
+                e.input_key.clone(),
+                (e.input_name)(r, c),
+                edited.text.clone(),
+            ),
+            (read("role"), read("key"), read("name"), read("value")),
+        )?;
+        let Some(selection) = edited.selection else {
+            return Ok(());
+        };
+        let mut elements = self.run.rt.elements().into_iter();
+        let focused = elements.find(|e| e.focused);
+        let held = focused.filter(|f| f.key.as_deref() == Some(e.input_key.as_str()));
+        self.run.check(
+            &format!("{step}: the field's selection, in bytes"),
+            Some(selection),
+            held.and_then(|f| f.edit_range),
+        )
     }
 
     fn said_now(&mut self, step: &str) -> Step<String> {
@@ -593,8 +829,21 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
             .unwrap_or_default()
     }
 
+    /// Where focus is after `key`, which moved it `from` there. The model has taken in what the
+    /// key did to editing.
     fn focus_after(&self, from: &str, key: &Key, mods: Mods) -> String {
         let grid = self.p.grid_key.as_str();
+        let field = self.p.editing.as_ref().map(|e| e.input_key.as_str());
+        let editing = self.model.editing.as_ref();
+        if let (Some(field), Some(editing)) = (field, editing) {
+            return match editing.selection {
+                Some(_) => field.to_owned(),
+                None => from.to_owned(),
+            };
+        }
+        if field == Some(from) {
+            return grid.to_owned();
+        }
         match (key, from, mods.shift) {
             (Key::Tab, f, false) if f == self.p.before_key => grid.to_owned(),
             (Key::Tab, f, false) if f == grid => self.p.after_key.clone(),
@@ -684,7 +933,8 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
     }
 
     /// Pointer down focuses the grid, and the press runs on release, so the active cell and the
-    /// range change only then, to `active` and `range`.
+    /// range change only then, to `active` and `range`. No press before it is near enough in time
+    /// to make it a double click.
     fn click(
         &mut self,
         step: &str,
@@ -693,6 +943,7 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
         active: At,
         range: Option<Corners>,
     ) -> Step {
+        wait_out_a_double_click(&mut *self.run.rt);
         let (tree, cell) = self.wheel_into_view(step, at)?;
         let (x, y) = middle(cell);
         let before = super::said(&tree);
@@ -1288,9 +1539,447 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
         Ok(())
     }
 
+    fn press(&mut self, step: &str, at: At) -> Step {
+        self.click(&format!("{step}: press a cell"), at, PLAIN, at, None)
+    }
+
+    fn select_every_cell(&mut self, step: &str) -> Step {
+        let last = (self.model.rows() - 1, self.model.columns() - 1);
+        self.span(
+            &format!("{step}: ⌘A"),
+            Key::Command('a'),
+            PRIMARY,
+            Corners {
+                anchor: (0, 0),
+                far_corner: last,
+            },
+        )
+    }
+
+    /// A key that copies `texts` over what was on the clipboard, and says nothing.
+    fn puts_on_the_clipboard(&mut self, step: &str, key: char, texts: String) -> Step {
+        self.board.set_text("copied before");
+        self.key(
+            step,
+            Key::Command(key),
+            PRIMARY,
+            None,
+            AppHandler::SeesNothing,
+        )?;
+        let now = self.board.text().map(|text| text.to_string());
+        (self.run).check(&format!("{step}: the clipboard"), Some(texts), now)
+    }
+
+    fn copy(&mut self, step: &str) -> Step {
+        let texts = self.model.copied();
+        self.puts_on_the_clipboard(step, 'c', texts)
+    }
+
+    fn cut(&mut self, step: &str, writes: &ExpectedWrites) -> Step {
+        let texts = self.model.copied();
+        self.model.clear(writes);
+        self.puts_on_the_clipboard(step, 'x', texts)
+    }
+
+    fn clear(&mut self, step: &str, key: Key, writes: &ExpectedWrites) -> Step {
+        self.model.clear(writes);
+        self.key(step, key, PLAIN, None, AppHandler::SeesNothing)
+    }
+
+    /// Pastes the fixture's block from the top left one of the selected cells on, or from the
+    /// active cell. A grid that selects then has the cells the block covers selected, and says how
+    /// many, unless none of them takes a text.
+    fn paste(&mut self, step: &str, writes: &ExpectedWrites) -> Step {
+        let (top, left, ..) = self.model.rows_and_columns_selected_or_active_cell();
+        let last = (
+            (top + 1).min(self.model.rows() - 1),
+            (left + 1).min(self.model.columns() - 1),
+        );
+        let mut written = false;
+        for (r, texts) in (top..=last.0).zip(&writes.pasted) {
+            for (c, text) in (left..=last.1).zip(texts) {
+                written |= self.model.write(writes, (r, c), text);
+            }
+        }
+        let first = (top, left);
+        let selects = written && self.rectangle_mode();
+        if selects {
+            if self.model.enabled(first) {
+                self.model.active = first;
+            }
+            self.model.range = (first != last).then_some(Corners {
+                anchor: first,
+                far_corner: last,
+            });
+        }
+        let said = selects.then(|| self.model.words());
+        self.board
+            .set_text(&tab_separated(&writes.pasted.clone().map(Vec::from)));
+        self.key(
+            step,
+            Key::Command('v'),
+            PRIMARY,
+            said,
+            AppHandler::SeesNothing,
+        )
+    }
+
+    fn copies(&mut self) -> Step {
+        let step = "copies";
+        let start = self.model.start();
+        self.press(step, start)?;
+        self.copy(&format!("{step}: ⌘C copies the active cell"))?;
+        if self.rectangle_mode() {
+            self.select_every_cell(step)?;
+            self.copy(&format!("{step}: ⌘C copies every cell"))?;
+        }
+        Ok(())
+    }
+
+    fn writes(&mut self, writes: &ExpectedWrites) -> Step {
+        let step = "writes";
+        let m = &self.model;
+        let last_column = m.columns() - 1;
+        let edge = (m.all().into_iter())
+            .find(|&(r, c)| c == last_column && r + 1 < m.rows() && m.enabled((r, c)))
+            .expect("the fixture has an enabled cell in its last column, above its last row");
+        let over_disabled = m.block_over(|at| !m.enabled(at));
+        let over_read_only = m.block_over(|at| m.enabled(at) && !m.editable(at));
+        let places = [
+            ("at the first cell", Some(m.first())),
+            ("over a disabled cell", over_disabled),
+            ("over a read-only cell", over_read_only),
+            ("in the last column", Some(edge)),
+            ("at the last cell", Some(m.last())),
+        ];
+        for (name, at) in places {
+            if let Some(at) = at {
+                self.press(step, at)?;
+                self.paste(&format!("{step}: ⌘V {name}"), writes)?;
+            }
+        }
+        if self.rectangle_mode() {
+            self.press(step, self.model.last())?;
+            let back = if self.p.rtl { Key::Right } else { Key::Left };
+            for (key, toward) in [(Key::Up, Toward::Up), (back, Toward::PreviousColumn)] {
+                let step = format!("{step}: Shift+{key:?}");
+                self.extend(&step, key, SHIFT, Goal::Step(toward))?;
+            }
+            self.paste(
+                &format!("{step}: ⌘V over cells selected up and back"),
+                writes,
+            )?;
+        }
+        let copies = self.p.copies.is_some();
+        if copies {
+            self.cut(&format!("{step}: ⌘X"), writes)?;
+        }
+
+        let editable = (self.model.all().into_iter())
+            .find(|&at| self.model.editable(at))
+            .expect("the fixture has a cell that can change");
+        self.press(step, editable)?;
+        if self.rectangle_mode() {
+            self.extend(
+                &format!("{step}: Shift+Down"),
+                Key::Down,
+                SHIFT,
+                Goal::Step(Toward::Down),
+            )?;
+        }
+        self.clear(&format!("{step}: Backspace"), Key::Backspace, writes)?;
+        let m = &self.model;
+        if let Some(read_only) = (m.all().into_iter()).find(|&at| m.enabled(at) && !m.editable(at))
+        {
+            self.press(step, read_only)?;
+            let step = format!("{step}: Delete on a read-only cell");
+            self.clear(&step, Key::Delete, writes)?;
+        }
+        if let Some(refusal) = &writes.refused {
+            self.refused(step, writes, refusal)?;
+        }
+        match self.rectangle_mode() {
+            true => self.select_every_cell(step)?,
+            false => self.press(step, edge)?,
+        }
+        if copies {
+            self.copy(&format!("{step}: ⌘C copies the new texts"))?;
+        }
+        self.clear(&format!("{step}: Delete"), Key::Delete, writes)
+    }
+
+    /// Pastes a text a cell would take beside one no cell takes.
+    fn refused(&mut self, step: &str, writes: &ExpectedWrites, refusal: &ExpectedRefusal) -> Step {
+        let m = &self.model;
+        let (r, c) = (m.all().into_iter())
+            .find(|&(r, c)| c + 1 < m.columns() && m.editable((r, c)) && m.editable((r, c + 1)))
+            .expect("the fixture has two cells side by side that can change");
+        let new = (writes.pasted.iter().flatten())
+            .find(|&text| (writes.name)(r, c, text) != m.name((r, c)))
+            .expect("the four pasted texts differ");
+        let block = [vec![new.clone(), refusal.text.clone()]];
+        self.press(step, (r, c))?;
+        self.board.set_text(&tab_separated(&block));
+        self.key(
+            &format!("{step}: ⌘V of a text the app refuses"),
+            Key::Command('v'),
+            PRIMARY,
+            Some(refusal.said.clone()),
+            AppHandler::SeesNothing,
+        )
+    }
+
+    /// A key that opens the field in the active cell with `text`, and `selection` in it.
+    fn opens(&mut self, step: &str, key: Key, text: &str, selection: [usize; 2]) -> Step {
+        self.model.editing = Some(Editing {
+            at: self.model.active,
+            text: text.to_owned(),
+            selection: Some(selection),
+        });
+        self.key(step, key, PLAIN, None, AppHandler::SeesNothing)
+    }
+
+    /// Enter opens the field in the active cell, with its whole text selected.
+    fn opens_by_enter(&mut self, step: &str) -> Step {
+        let (r, c) = self.model.active;
+        let text = self.model.edits[r][c].clone();
+        let step = format!("{step}: Enter opens the field with its text selected");
+        self.opens(&step, Key::Enter, &text, [0, text.len()])
+    }
+
+    /// Types `text` over the field's text, all of it selected.
+    fn types_over(&mut self, step: &str, text: &str) -> Step {
+        let editing = self.model.editing.as_mut().expect("a cell being edited");
+        editing.text = text.to_owned();
+        editing.selection = Some([text.len(); 2]);
+        let step = format!("{step}: type {text:?}");
+        self.key(
+            &step,
+            Key::Text(text.into()),
+            PLAIN,
+            None,
+            AppHandler::SeesNothing,
+        )
+    }
+
+    /// A key that ends editing, after the model has: focus goes back to the grid, with its ring.
+    fn ends(&mut self, step: &str, key: Key, mods: Mods) -> Step {
+        self.key(step, key, mods, None, AppHandler::SeesNothing)?;
+        let grid = self.p.grid_key.clone();
+        (self.run).focused(&format!("{step}: back on the grid"), &grid, true)
+    }
+
+    fn escape(&mut self, step: &str) -> Step {
+        self.model.editing = None;
+        let step = format!("{step}: Escape puts the text back");
+        self.ends(&step, Key::Escape, PLAIN)
+    }
+
+    /// Two presses on `at`, a double click. The first makes it active, and the second opens
+    /// `editing`.
+    fn double_click(&mut self, step: &str, at: At, editing: Option<Editing>) -> Step {
+        wait_out_a_double_click(&mut *self.run.rt);
+        let (tree, cell) = self.wheel_into_view(step, at)?;
+        let (x, y) = middle(cell);
+        let before = super::said(&tree);
+        let rt = &mut *self.run.rt;
+        rt.pointer_move(x, y);
+        rt.frame(FRAME);
+        for _ in 0..2 {
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(FRAME);
+        }
+        let focus = match (&editing, &self.p.editing) {
+            (Some(_), Some(e)) => e.input_key.clone(),
+            _ => self.p.grid_key.clone(),
+        };
+        self.model.active = at;
+        self.model.range = None;
+        self.model.editing = editing;
+        let tree = self.run.settle(step)?;
+        self.check_whole_grid_returning_said(step, &tree, &focus, None, &before)?;
+        Ok(())
+    }
+
+    fn edits(&mut self, e: &ExpectedCellEditing) -> Step {
+        let step = "edits";
+        let m = &self.model;
+        let at = (m.all().into_iter())
+            .find(|&at| m.editable(at))
+            .expect("the fixture has a cell that can change");
+        self.press(step, at)?;
+        if self.rectangle_mode() && at.0 + 1 < self.model.rows() {
+            let shift_down = format!("{step}: Shift+Down");
+            self.extend(&shift_down, Key::Down, SHIFT, Goal::Step(Toward::Down))?;
+        }
+        let (r, c) = at;
+        let text = self.model.edits[r][c].clone();
+        let all = [0, text.len()];
+        for (name, key) in [("Enter", Key::Enter), ("F2", Key::Function(2))] {
+            let step = format!("{step}: {name}");
+            let opens = format!("{step} opens the field with its text selected");
+            self.opens(&opens, key, &text, all)?;
+            let typed = self.model.new_text(e, at).to_owned();
+            self.types_over(&step, &typed)?;
+            self.escape(&step)?;
+        }
+        let first = e.typed[0].chars().next().expect("a typed text").to_string();
+        let step_first = format!("{step}: {first:?}");
+        let caret = [first.len(); 2];
+        let opens = format!("{step_first} opens the field with it");
+        self.opens(&opens, Key::Text(first.clone()), &first, caret)?;
+        self.escape(&step_first)?;
+        let opened = Editing {
+            at,
+            text: text.clone(),
+            selection: Some(all),
+        };
+        let step_double = format!("{step}: a double click");
+        let opens = format!("{step_double} opens the field with its text selected");
+        self.double_click(&opens, at, Some(opened))?;
+        self.escape(&step_double)?;
+
+        for (name, key, mods, toward) in [
+            ("Enter", Key::Enter, PLAIN, Toward::Down),
+            ("Shift+Enter", Key::Enter, SHIFT, Toward::Up),
+            ("Tab", Key::Tab, PLAIN, Toward::NextColumn),
+            ("Shift+Tab", Key::Tab, SHIFT, Toward::PreviousColumn),
+        ] {
+            let m = &self.model;
+            let moves = m.cell_that_can_change(toward, false);
+            let edge = m.cell_that_can_change(toward, true);
+            let from = moves
+                .or(edge)
+                .expect("the fixture has a cell that can change");
+            self.saves(
+                &format!("{step}: {name}"),
+                e,
+                key.clone(),
+                mods,
+                toward,
+                from,
+            )?;
+            if let (Some(_), Some(edge)) = (moves, edge) {
+                let step = format!("{step}: {name} at the edge");
+                self.saves(&step, e, key, mods, toward, edge)?;
+            }
+        }
+        self.saves_on_a_press(&format!("{step}: a press"), e)?;
+        if let Some(refusal) = &e.refused {
+            self.edit_refused(&format!("{step}: a refused text"), refusal)?;
+        }
+        let m = &self.model;
+        let read_only = (m.all().into_iter()).find(|&at| m.enabled(at) && !m.editable(at));
+        if let Some(read_only) = read_only {
+            let step = format!("{step}: a read-only cell");
+            self.press(&step, read_only)?;
+            for (name, key, mods) in edit_keys() {
+                let passes = format!("{step}: {name} reaches the app");
+                self.key(&passes, key, mods, None, AppHandler::SeesKey)?;
+            }
+            let opens = format!("{step}: a double click opens nothing");
+            self.double_click(&opens, read_only, None)?;
+            self.other_read_only_cells(read_only)?;
+        }
+        Ok(())
+    }
+
+    /// Enter on every read-only cell but `first` reaches the app. Down goes to the next one where
+    /// it is the cell below.
+    fn other_read_only_cells(&mut self, first: At) -> Step {
+        let m = &self.model;
+        let others: Vec<At> = (m.all().into_iter())
+            .filter(|&at| at != first && m.enabled(at) && !m.editable(at))
+            .collect();
+        for at in others {
+            let step = format!("edits: another read-only cell, {}", self.model.name(at));
+            match self.model.moved(Goal::Step(Toward::Down)) == at {
+                true => self.go(
+                    &format!("{step}: Down"),
+                    Key::Down,
+                    PLAIN,
+                    Goal::Step(Toward::Down),
+                )?,
+                false => self.press(&step, at)?,
+            }
+            let passes = format!("{step}: Enter reaches the app");
+            self.key(&passes, Key::Enter, PLAIN, None, AppHandler::SeesKey)?;
+        }
+        Ok(())
+    }
+
+    /// Enter opens the field of `from`, a new text goes in, and `key` saves it and makes the cell
+    /// one step `toward` from it active, or keeps `from` active at the grid's edge. In a grid that
+    /// selects, it drops the range Shift and an arrow made first.
+    fn saves(
+        &mut self,
+        step: &str,
+        e: &ExpectedCellEditing,
+        key: Key,
+        mods: Mods,
+        toward: Toward,
+        from: At,
+    ) -> Step {
+        self.press(step, from)?;
+        if self.rectangle_mode() {
+            let arrow = self.model.arrow(toward);
+            let extend = format!("{step}: Shift+{arrow:?}");
+            self.extend(&extend, arrow, SHIFT, Goal::Step(toward))?;
+        }
+        self.opens_by_enter(step)?;
+        let typed = self.model.new_text(e, from).to_owned();
+        self.types_over(step, &typed)?;
+        self.model.save(e, from, &typed);
+        self.model.editing = None;
+        self.model.active = self.model.moved_from(from, Goal::Step(toward));
+        self.model.range = None;
+        let does = match self.model.active == from {
+            true => "saves and stays",
+            false => "saves and moves on",
+        };
+        self.ends(&format!("{step} {does}"), key, mods)?;
+        self.shows(step, self.model.active)
+    }
+
+    /// A press on another cell saves the text and makes that cell active.
+    fn saves_on_a_press(&mut self, step: &str, e: &ExpectedCellEditing) -> Step {
+        let m = &self.model;
+        let from = (m.all().into_iter())
+            .find(|&at| m.editable(at))
+            .expect("the fixture has a cell that can change");
+        let other = (m.all().into_iter())
+            .rev()
+            .find(|&at| m.enabled(at) && at != from)
+            .expect("two enabled cells");
+        self.press(step, from)?;
+        self.opens_by_enter(step)?;
+        let typed = self.model.new_text(e, from).to_owned();
+        self.types_over(step, &typed)?;
+        self.model.save(e, from, &typed);
+        self.model.editing = None;
+        let saves = format!("{step} on another cell saves");
+        self.click(&saves, other, PLAIN, other, None)
+    }
+
+    /// Enter on a text the app refuses keeps the field, and Escape then puts the text back.
+    fn edit_refused(&mut self, step: &str, refusal: &ExpectedRefusal) -> Step {
+        let m = &self.model;
+        let at = (m.all().into_iter())
+            .find(|&at| m.editable(at))
+            .expect("the fixture has a cell that can change");
+        self.press(step, at)?;
+        self.opens_by_enter(step)?;
+        self.types_over(step, &refusal.text)?;
+        let said = Some(refusal.said.clone());
+        let keeps = format!("{step}: Enter keeps the field");
+        self.key(&keeps, Key::Enter, PLAIN, said, AppHandler::SeesNothing)?;
+        self.escape(step)
+    }
+
     fn passes(&mut self) -> Step {
         let step = "passes";
-        for (name, key, mods) in [
+        let mut keys = vec![
             ("Enter", Key::Enter, PLAIN),
             ("Space", Key::Text(" ".into()), PLAIN),
             ("F2", Key::Function(2), PLAIN),
@@ -1298,7 +1987,26 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
             ("⌘+Right", Key::Right, PRIMARY),
             ("⌘+Page Down", Key::PageDown, PRIMARY),
             ("Alt+Down", Key::Down, ALT),
-        ] {
+        ];
+        if self.p.editing.is_some() {
+            let edits: Vec<&str> = edit_keys().iter().map(|&(name, ..)| name).collect();
+            keys.retain(|(name, ..)| !edits.contains(name));
+        }
+        let (copies, writes) = (self.p.copies.is_some(), self.p.writes.is_some());
+        if !copies {
+            keys.push(("⌘C", Key::Command('c'), PRIMARY));
+        }
+        if !(copies && writes) {
+            keys.push(("⌘X", Key::Command('x'), PRIMARY));
+        }
+        if !writes {
+            keys.extend([
+                ("⌘V", Key::Command('v'), PRIMARY),
+                ("Delete", Key::Delete, PLAIN),
+                ("Backspace", Key::Backspace, PLAIN),
+            ]);
+        }
+        for (name, key, mods) in keys {
             self.key(
                 &format!("{step}: {name} reaches the app"),
                 key,
@@ -1311,9 +2019,106 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
     }
 }
 
+/// The keys that edit a cell, which a grid without editing, and a cell that can't be edited, leave
+/// to the app.
+fn edit_keys() -> [(&'static str, Key, Mods); 3] {
+    [
+        ("Enter", Key::Enter, PLAIN),
+        ("F2", Key::Function(2), PLAIN),
+        ("a letter", Key::Text("x".into()), PLAIN),
+    ]
+}
+
+/// Lets the double-click interval pass, so the next press is a click on its own.
+fn wait_out_a_double_click<S: 'static>(rt: &mut Runtime<S>) {
+    let apart = rt.double_click_interval + FRAME;
+    rt.frame(apart);
+}
+
 fn press_at<S: 'static>(rt: &mut Runtime<S>, (x, y): (f32, f32)) {
+    wait_out_a_double_click(rt);
     rt.pointer_move(x, y);
     rt.frame(FRAME);
     rt.pointer_down(x, y);
     rt.frame(FRAME);
+}
+
+fn check_texts(p: &GridPattern) {
+    let rows = &p.rows;
+    let shaped = |texts: &Vec<Vec<String>>| {
+        texts.len() == rows.len() && texts.iter().zip(rows).all(|(t, row)| t.len() == row.len())
+    };
+    if let Some(texts) = &p.copies {
+        assert!(shaped(texts), "the fixture has a text for each cell");
+    }
+    if let Some(editing) = &p.editing {
+        check_editing(p, editing, shaped(&editing.texts));
+    }
+    let Some(writes) = &p.writes else {
+        return;
+    };
+    let mut pasted = HashSet::new();
+    assert!(
+        (writes.pasted.iter().flatten()).all(|text| !text.is_empty() && pasted.insert(text)),
+        "the four pasted texts differ, and none is empty"
+    );
+    let Some(texts) = &p.copies else {
+        return;
+    };
+    for (r, row) in rows.iter().enumerate() {
+        for (c, cell) in row.iter().enumerate() {
+            if cell.enabled && !cell.read_only {
+                let name = (writes.name)(r, c, &texts[r][c]);
+                assert_eq!(cell.name, name, "the fixture names a cell by its text");
+            }
+        }
+    }
+}
+
+fn check_editing(p: &GridPattern, editing: &ExpectedCellEditing, shaped: bool) {
+    assert!(shaped, "the fixture has a text for each cell to edit");
+    let [one, two] = &editing.typed;
+    let one_line = |text: &String| {
+        let starts = text.chars().next().is_some_and(|c| !c.is_whitespace());
+        starts && !text.contains(['\n', '\r'])
+    };
+    assert!(
+        one != two && one_line(one) && one_line(two),
+        "the two typed texts differ, and each is one line that starts with a character other \
+         than a space"
+    );
+    for (r, row) in p.rows.iter().enumerate() {
+        for (c, cell) in row.iter().enumerate() {
+            let text = &editing.texts[r][c];
+            if !cell.enabled || cell.read_only {
+                continue;
+            }
+            let name = (editing.name)(r, c, text);
+            assert_eq!(cell.name, name, "the fixture names a cell by its text");
+            let Some(writes) = &p.writes else {
+                continue;
+            };
+            for typed in &editing.typed {
+                assert_eq!(
+                    (writes.name)(r, c, typed),
+                    (editing.name)(r, c, typed),
+                    "a cell's name is the same after a paste and an edit"
+                );
+            }
+        }
+    }
+}
+
+/// `rows` as a spreadsheet copies them.
+fn tab_separated(rows: &[Vec<String>]) -> String {
+    let quoted = |text: &String| match text.contains(['\t', '\n', '\r', '"']) {
+        true => format!("\"{}\"", text.replace('"', "\"\"")),
+        false => text.clone(),
+    };
+    let lines: Vec<String> = rows
+        .iter()
+        .map(|row| row.iter().map(quoted).collect::<Vec<_>>().join("\t"))
+        .collect();
+    let last_is_one_empty_cell = lines.last().is_some_and(String::is_empty);
+    lines.join("\n") + if last_is_one_empty_cell { "\n" } else { "" }
 }

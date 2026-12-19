@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use common::drive::{FRAME, SHIFT, center, focused, node, plain, rect, states};
 use rune::accesskit::Action as Ak;
 use rune::{
-    Cx, Drag, El, Env, Key, KeyEvent, Mods, Phase, PhysicalInput, Runtime, ScrollSpec, TouchPhase,
-    Tx, col, el, row, text,
+    Cx, Drag, El, Env, Key, KeyEvent, Mods, Phase, PhysicalInput, Runtime, ScrollSpec, TextEdit,
+    TextStyle, TouchPhase, Tx, col, el, row, text, text_input,
 };
 
 const W: f32 = 40.0;
@@ -47,6 +47,12 @@ struct Rig {
     scrolls: bool,
     look: Look,
     drags: bool,
+    /// The cell that holds a text field in place of its look, as the cell being edited does.
+    field: Option<(usize, usize)>,
+    edit: TextEdit,
+    /// The cell with the field keeps focus in it at a press.
+    preserve: bool,
+    doubles: bool,
     log: Vec<String>,
 }
 
@@ -64,6 +70,18 @@ fn cell(s: &Rig, at: (usize, usize)) -> El {
         .column_index(at.1 + 1)
         .data(At(at.0, at.1))
         .size(W, H);
+    if s.field == Some(at) {
+        let field = text_input(&s.edit, TextStyle::new(14.0, 400.0))
+            .single_line()
+            .key("field")
+            .label("Edit")
+            .size(W / 2.0, H)
+            .on_edit(|s: &mut Rig| &mut s.edit)
+            .on_focus_change(|s: &mut Rig, focused, _: &mut Tx| {
+                s.log.push(format!("field focused={focused}"));
+            });
+        return cell.child(field).preserve_focus_on_press(s.preserve);
+    }
     cell = match s.look {
         Look::Text => cell.child(text(key.clone())),
         Look::Hidden => cell.child(el().a11y_hidden().size(W, H).child(text(key.clone()))),
@@ -83,13 +101,20 @@ fn cell(s: &Rig, at: (usize, usize)) -> El {
         return cell.disabled(true);
     }
     let pressed = key.clone();
-    let cell = cell.on_press(move |s: &mut Rig, tx: &mut Tx| {
+    let mut cell = cell.on_press(move |s: &mut Rig, tx: &mut Tx| {
         s.log.push(format!(
             "press {pressed} shift={} focused={:?}",
             tx.mods().shift,
             tx.focused()
         ));
     });
+    if s.doubles {
+        let pressed = key.clone();
+        cell = cell.on_double_press(move |s: &mut Rig, tx: &mut Tx| {
+            s.log
+                .push(format!("double {pressed} focused={:?}", tx.focused()));
+        });
+    }
     if !s.drags {
         return cell;
     }
@@ -652,4 +677,227 @@ fn a_finger_held_on_a_cell_that_drags_opens_no_menu_around_the_grid_and_a_right_
         rt.frame(FRAME);
         assert_eq!(drain(&mut rt), ["menu"], "the cell's drag is {drags}");
     }
+}
+
+/// A grid's host beside selectable text, in a root that takes pastes.
+#[derive(Default)]
+struct Board {
+    consumes: bool,
+    log: Vec<String>,
+}
+
+fn board_view(_: &Board, _: &mut Cx<Board>) -> El {
+    let host = el()
+        .key("grid")
+        .role("grid")
+        .label("Seats")
+        .focusable(true)
+        .size(W, H)
+        .on_key(|s: &mut Board, ev: &KeyEvent, tx: &mut Tx| {
+            let Key::Command(c) = ev.key else {
+                return false;
+            };
+            s.log.push(format!("key {c}"));
+            if s.consumes && c == 'v' {
+                tx.read_clipboard(|s: &mut Board, content, _| {
+                    s.log.push(format!("read {:?}", content.text()));
+                });
+            }
+            s.consumes
+        });
+    let locked = el()
+        .key("locked")
+        .role("gridcell")
+        .label("Total")
+        .read_only(true)
+        .size(W, H)
+        .on_press(|_: &mut Board| {});
+    col()
+        .on_paste(|s: &mut Board, text, _| s.log.push(format!("root paste {text:?}")))
+        .children([host, locked, text("Some words").selectable(true)])
+}
+
+fn board() -> (Runtime<Board>, rune::clipboard::MemoryClipboard) {
+    let mut rt = Runtime::new(Board::default(), board_view, (320.0, 200.0), Env::default());
+    let clipboard = rune::clipboard::memory();
+    clipboard.set_text("1\t2");
+    rt.use_clipboard(&clipboard);
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.focus("grid", true));
+    rt.frame(FRAME);
+    (rt, clipboard)
+}
+
+const PRIMARY: Mods = Mods {
+    cmd: true,
+    logo: cfg!(target_os = "macos"),
+    ctrl: !cfg!(target_os = "macos"),
+    shift: false,
+    alt: false,
+};
+
+#[test]
+fn the_grids_on_key_hears_the_clipboard_keys_before_runes_own_copy_and_the_roots_paste() {
+    for consumes in [false, true] {
+        let (mut rt, clipboard) = board();
+        // ⌘A, which the grid passes, selects the words, so that Rune has text of its own to copy.
+        common::drive::key(&mut rt, Key::Command('a'), PRIMARY);
+        rt.state.consumes = consumes;
+        for c in ['c', 'x', 'v'] {
+            common::drive::key(&mut rt, Key::Command(c), PRIMARY);
+        }
+        rt.frame(FRAME);
+        let copied = clipboard.text().map(|text| text.to_string());
+        let log = std::mem::take(&mut rt.state.log);
+        let (copied_want, last) = match consumes {
+            false => ("Some words", "root paste \"Some words\""),
+            true => ("1\t2", "read \"1\\t2\""),
+        };
+        assert_eq!(copied.as_deref(), Some(copied_want), "consumes: {consumes}");
+        assert_eq!(
+            log,
+            ["key a", "key c", "key x", "key v", last],
+            "consumes: {consumes}"
+        );
+    }
+}
+
+#[test]
+fn the_clipboard_answers_a_key_handler_after_the_keys_of_the_same_frame() {
+    let (mut rt, _clipboard) = board();
+    rt.state.consumes = true;
+    for c in ['v', 'c'] {
+        rt.key(KeyEvent {
+            key: Key::Command(c),
+            mods: PRIMARY,
+        });
+    }
+    rt.frame(FRAME);
+    assert_eq!(rt.state.log, ["key v", "key c"]);
+    rt.frame(FRAME);
+    assert_eq!(rt.state.log, ["key v", "key c", "read \"1\\t2\""]);
+}
+
+#[test]
+fn a_read_only_cell_reads_read_only_and_takes_a_press() {
+    let (rt, _clipboard) = board();
+    let cell = node(&rt, "locked");
+    assert_eq!(states(&cell), ["read-only"]);
+    let actions = cell["actions"].as_array().unwrap();
+    assert!(actions.contains(&"click".into()), "{actions:?}");
+}
+
+/// A grid whose middle cell holds a focused field, as the cell being edited does, with the log
+/// empty.
+fn editing_a_cell(preserve: bool) -> Runtime<Rig> {
+    let mut rt = rig(|s| {
+        s.look = Look::Text;
+        s.field = Some((1, 1));
+        s.edit = TextEdit::new("Ada");
+        s.preserve = preserve;
+    });
+    rt.update(|_, tx| tx.focus("field", true));
+    rt.frame(FRAME);
+    assert_eq!(focused(&rt), "field(ring)");
+    drain(&mut rt);
+    rt
+}
+
+#[test]
+fn a_field_in_a_cell_reads_as_its_own_node_inside_it_and_is_the_tab_stop_after_the_grid() {
+    let mut rt = rig(|s| {
+        s.look = Look::Text;
+        s.field = Some((1, 1));
+    });
+    let cell = node(&rt, "c1-1");
+    assert_eq!(
+        (&cell["role"], &cell["name"]),
+        (&"grid-cell".into(), &"c1-1".into())
+    );
+    assert_eq!(children(&cell), ["text-input field"]);
+    assert_eq!(node(&rt, "field")["name"], "Edit");
+    tab_in(&mut rt);
+    assert_eq!(focused(&rt), "grid(ring)");
+    plain(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), "field(ring)");
+}
+
+#[test]
+fn a_focused_fields_keys_never_reach_the_grids_on_key() {
+    let mut rt = editing_a_cell(false);
+    for key in [
+        Key::Left,
+        Key::Down,
+        Key::Function(2),
+        Key::Backspace,
+        Key::Text("x".into()),
+    ] {
+        plain(&mut rt, key);
+    }
+    assert_eq!(drain(&mut rt), Vec::<String>::new());
+    assert!(rt.state.edit.text.contains('x'), "the field took them");
+}
+
+/// The cell has no handler, so the press lands on the grid, and the cell's
+/// `preserve_focus_on_press` never applies.
+#[test]
+fn a_press_on_a_cell_beside_its_field_focuses_the_grid_even_where_the_cell_preserves_focus() {
+    for (preserve, lands) in [(true, "grid"), (false, "grid")] {
+        let mut rt = editing_a_cell(preserve);
+        let [x, y, w, h] = rect(&rt, "c1-1");
+        let beside = (x + w * 0.75, y + h / 2.0);
+        let field = rect(&rt, "field");
+        assert!(
+            beside.0 > field[0] + field[2],
+            "{beside:?} is beside {field:?}"
+        );
+        rt.pointer_move(beside.0, beside.1);
+        rt.frame(FRAME);
+        rt.pointer_down(beside.0, beside.1);
+        rt.pointer_up(beside.0, beside.1);
+        rt.frame(FRAME);
+        rt.frame(FRAME);
+        assert_eq!(
+            focused(&rt).trim_end_matches("(ring)"),
+            lands,
+            "preserve={preserve}"
+        );
+    }
+}
+
+#[test]
+fn a_press_on_another_cell_takes_focus_from_a_field_before_that_cells_press_runs() {
+    let mut rt = editing_a_cell(false);
+    click(&mut rt, "c2-2", Mods::default());
+    assert_eq!(
+        drain(&mut rt),
+        [
+            "field focused=false",
+            "press c2-2 shift=false focused=Some(\"grid\")",
+        ],
+        "pointer down and up in one frame"
+    );
+}
+
+#[test]
+fn a_double_press_on_a_cell_runs_its_press_each_time_and_its_double_press_last() {
+    let mut rt = rig(|s| s.doubles = true);
+    rt.update(|_, tx| tx.focus("before", true));
+    rt.frame(FRAME);
+    let (x, y) = center(&rt, "c0-1");
+    rt.pointer_move(x, y);
+    rt.frame(FRAME);
+    for _ in 0..2 {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(FRAME);
+    }
+    assert_eq!(
+        drain(&mut rt),
+        [
+            "press c0-1 shift=false focused=Some(\"grid\")",
+            "press c0-1 shift=false focused=Some(\"grid\")",
+            "double c0-1 focused=Some(\"grid\")",
+        ]
+    );
 }

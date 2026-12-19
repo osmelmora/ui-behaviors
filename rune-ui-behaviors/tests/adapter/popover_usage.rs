@@ -1,10 +1,12 @@
+use std::time::Duration;
+
 use crate::common;
 
 use common::drive::*;
 use common::{FRUIT, Fruit};
 use rune::{
-    Cx, El, Env, Key, KeyEvent, Runtime, TextEdit, TextStyle, Transition, Tx, col, el, text,
-    text_input,
+    Cx, El, Env, Key, KeyEvent, Keymap, Runtime, TextEdit, TextStyle, Transition, Tx, col, el,
+    text, text_input,
 };
 use rune_ui_behaviors::{Dialog, Layer, Popover, Select as RuneSelect, Window, lens, window};
 use ui_behaviors::popup::{CloseReason, Input, Opener};
@@ -20,8 +22,18 @@ enum Content {
     RawField,
     /// A popover open inside it.
     Nested,
-    /// A button that resends a message, above Done. A press on it leaves "Sent" in its place.
-    Resend,
+    /// A button that resends a message, and what its press leaves of it.
+    Resend(Resent),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Resent {
+    /// The word "Sent" takes its place.
+    Replaced,
+    /// It stays, disabled.
+    Disabled,
+    /// "Sent" takes its place, and a Done button below it stays.
+    ReplacedAboveDone,
 }
 
 struct App {
@@ -47,6 +59,8 @@ struct App {
     aims: usize,
     /// The popover's own name.
     dialog_label: Option<&'static str>,
+    /// The app's key preview on the surface takes Tab and resends, as a press on Resend does.
+    tab_resends: bool,
 }
 
 impl Default for App {
@@ -69,6 +83,7 @@ impl Default for App {
             aim_fills: false,
             aims: 0,
             dialog_label: None,
+            tab_resends: false,
         }
     }
 }
@@ -77,7 +92,15 @@ fn filters(modal: bool) -> Popover<App> {
     Popover::new("filters", WINDOW)
         .modal(modal)
         .transition(Transition::none())
-        .surface(|_| col().size(200.0, 200.0))
+        .surface(|_| {
+            col()
+                .size(200.0, 200.0)
+                .on_key_preview(|s: &mut App, ev: &KeyEvent, _: &mut Tx| {
+                    let takes = ev.key == Key::Tab && s.tab_resends;
+                    s.resent |= takes;
+                    takes
+                })
+        })
 }
 
 /// The app's choices for the popover: where focus opens and its own name.
@@ -148,7 +171,7 @@ fn filters_content(s: &App, cx: &mut Cx<App>, inner: &mut Layer<App>) -> El {
             inner,
             |s, _, inner| col().child(kept(inner.key("held"), s)),
         )),
-        Content::Resend => resend(s, inner),
+        Content::Resend(resent) => resend(s, inner, resent),
         Content::RawField => col()
             .child(button(&inner.key("ripe")))
             .child(field("mail", &s.mail).on_edit(|s: &mut App| &mut s.mail))
@@ -162,13 +185,19 @@ fn filters_content(s: &App, cx: &mut Cx<App>, inner: &mut Layer<App>) -> El {
     }
 }
 
-fn resend(s: &App, inner: &Layer<App>) -> El {
+fn resend(s: &App, inner: &Layer<App>, resent: Resent) -> El {
     let button = |name: &str| button(&inner.key(name));
-    let resend = match s.resent {
-        false => button("resend").on_press(|s: &mut App| s.resent = true),
-        true => text("Sent"),
+    let resend = button("resend")
+        .on_press(|s: &mut App| s.resent = true)
+        .key_context("Resend")
+        .on_action_id("resend.later", |_: &mut App, _: &mut Tx| true);
+    let resend = match (s.resent, resent) {
+        (false, _) => resend,
+        (true, Resent::Disabled) => resend.disabled(true),
+        (true, Resent::Replaced | Resent::ReplacedAboveDone) => text("Sent"),
     };
-    col().child(resend).child(button("done"))
+    let done = (resent == Resent::ReplacedAboveDone).then(|| button("done"));
+    col().child(resend).children(done)
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -602,13 +631,99 @@ fn escape_in_a_raw_field_blurs_it_and_the_popover_closes_without_returning_focus
     );
 }
 
-#[test]
-fn a_popover_whose_focused_control_leaves_stays_open_with_focus_on_the_one_it_keeps() {
-    let mut rt = opened(Content::Resend);
+/// The popover with its Resend button pressed from the keyboard.
+fn resent(resent: Resent) -> Runtime<App> {
+    let mut rt = opened(Content::Resend(resent));
     assert_eq!(focused(&rt), "filters/resend(ring)");
     space(&mut rt);
     assert!(rt.state.resent);
     settle(&mut rt);
+    rt
+}
+
+#[test]
+fn a_popover_whose_one_control_leaves_or_is_disabled_stays_open_with_focus_on_itself() {
+    for left in [Resent::Replaced, Resent::Disabled] {
+        let rt = resent(left);
+        assert!(open(&rt), "{left:?}");
+        assert_eq!(focused(&rt), "filters-popup(ring)", "{left:?}");
+    }
+}
+
+/// The popover with focus on its surface: opened with no Tab stop, or its one control gone.
+fn resting_on_itself(content: Content) -> Runtime<App> {
+    let rt = match content {
+        Content::Resend(left) => resent(left),
+        content => opened(content),
+    };
+    assert_eq!(focused(&rt), "filters-popup(ring)");
+    rt
+}
+
+#[test]
+fn tab_from_a_popover_resting_on_itself_closes_it_and_moves_past_the_trigger() {
+    for content in [Content::Empty, Content::Resend(Resent::Replaced)] {
+        let mut rt = resting_on_itself(content);
+        plain(&mut rt, Key::Tab);
+        settle(&mut rt);
+        assert!(!open(&rt));
+        assert_eq!(focused(&rt), "after(ring)");
+    }
+}
+
+#[test]
+fn shift_tab_from_a_popover_resting_on_itself_goes_back_to_the_trigger_and_keeps_it_open() {
+    for content in [Content::Empty, Content::Resend(Resent::Replaced)] {
+        let mut rt = resting_on_itself(content);
+        key(&mut rt, Key::Tab, SHIFT);
+        settle(&mut rt);
+        assert!(open(&rt));
+        assert_eq!(focused(&rt), "filters(ring)");
+    }
+}
+
+#[test]
+fn tab_from_the_surface_of_a_popover_with_tab_stops_goes_to_its_first() {
+    let mut rt = opened(Content::Full);
+    focus(&mut rt, "filters-popup");
+    assert_eq!(focused(&rt), "filters-popup(ring)");
+    plain(&mut rt, Key::Tab);
+    settle(&mut rt);
+    assert!(open(&rt));
+    assert_eq!(focused(&rt), "filters/ripe(ring)");
+}
+
+#[test]
+fn a_tab_the_apps_surface_preview_takes_to_remove_the_one_control_keeps_it_open() {
+    let mut rt = opened(Content::Resend(Resent::Replaced));
+    assert_eq!(focused(&rt), "filters/resend(ring)");
+    rt.state.tab_resends = true;
+    plain(&mut rt, Key::Tab);
+    settle(&mut rt);
+    assert!(rt.state.resent);
+    assert!(open(&rt), "the Tab never moved focus");
+    assert_eq!(focused(&rt), "filters-popup(ring)");
+}
+
+#[test]
+fn a_tab_rune_replays_after_a_key_sequence_runs_out_leaves_the_popover() {
+    let mut rt = opened(Content::Resend(Resent::Replaced));
+    let keymap = Keymap::new().chord_timeout(Duration::from_millis(150));
+    rt.set_keymap(keymap.bind_when("tab x", "Resend", "resend.later"));
+    plain(&mut rt, Key::Tab);
+    assert!(rt.pending_key_sequence().is_some(), "Tab began `tab x`");
+    assert_eq!(focused(&rt), "filters/resend(ring)");
+
+    rt.frame(0.2);
+    settle(&mut rt);
+    assert!(rt.pending_key_sequence().is_none(), "the sequence ran out");
+    assert!(!open(&rt), "Rune replayed the Tab past the last stop");
+    assert_eq!(focused(&rt), "after(ring)");
+}
+
+#[test]
+fn a_popover_that_keeps_a_second_control_stays_open_with_focus_on_it() {
+    let mut rt = resent(Resent::ReplacedAboveDone);
     assert!(open(&rt));
     assert_eq!(focused(&rt), "filters/done(ring)");
     plain(&mut rt, Key::Tab);

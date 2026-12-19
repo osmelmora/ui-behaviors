@@ -25,11 +25,22 @@ use crate::tooltip::{self, Tooltip};
 ///   `preserve_focus_on_press` control) closes it too, and focus goes back to the trigger.
 /// - Window blur leaves it open.
 ///
-/// **Keep one Tab stop in it while its content changes.** When the control with focus leaves or
-/// turns disabled and no other Tab stop is left in the popover, Rune moves focus to its end edge,
-/// as Tab past the last stop does. So the popover closes, and focus goes on to what follows the
-/// trigger. Vercel's stays open with focus on itself. Keep another control there, such as Done
-/// beside a Resend that turns into "Sent".
+/// **When its content changes.** When the control with focus leaves or turns disabled, focus goes
+/// to the next Tab stop left in the popover, else to the popover itself, which stays open. From
+/// the popover itself, Tab goes on past the trigger and closes it, and Shift-Tab goes back to the
+/// trigger, as vercel's do. Where this reads wrong:
+///
+/// - A key handler in the content, on a control or on the content itself, that takes Tab and
+///   removes the control with focus closes the popover: the library hears that Tab before the
+///   handler, and reads the move it makes as Tab leaving, since Rune can't tell what moved
+///   focus. The app's key preview on the surface ([`Popover::surface`]) may take it, and the
+///   popover stays open.
+/// - Rune drops focus, and the popover closes, when the control is made hidden or inert, or with
+///   [`Cx::no_focus_rescue`](rune::Cx::no_focus_rescue) in the view.
+/// - A Tab that begins a key sequence of the app's keymap, such as `tab x`, waits in Rune's keymap.
+///   When the sequence runs out, Rune replays it past every key preview, and the library hears it
+///   only as it bubbles to the surface. Replayed from a text field, which keeps Tab from its
+///   ancestors, it moves focus to the popover itself, which stays open.
 ///
 /// **What counts as inside.** Rune tells the library when focus is anywhere in the popover's
 /// surface, keyed or not. That is inside, and so are its trigger and any popup open inside it
@@ -246,7 +257,7 @@ impl<S: 'static> Popover<S> {
             (window.write)(s).pointer_over(id, over, tx.clock());
             tx.live_only();
         });
-        popup::flow_surface(surface, keys, body, keys.owner())
+        popup::flow_surface(surface, window, keys, body, keys.owner())
     }
 }
 

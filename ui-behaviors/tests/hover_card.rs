@@ -632,6 +632,7 @@ fn focus_escape_sends_back_to_the_trigger_opens_nothing_until_it_leaves_and_come
 fn tab_out_of_the_card_onto_another_of_its_triggers_moves_it_there_with_no_close() {
     let mut overlays = opened_by_focus("ada");
     let _ = overlays.poll(2.0, in_card("ada", "ada/posts"), true);
+    overlays.heard_tab_inside(PopupId("ada"), 2.1);
     let out = overlays.poll(2.1, end_edge("ada"), true);
     assert_eq!(out.closed, [], "the card waits for the Tab on to land");
     assert_eq!(out.moves, TAB_ON_FROM_ADA);
@@ -660,6 +661,7 @@ fn the_ask_to_tab_on_lasts_until_the_next_poll_or_a_tab() {
     let mut overlays = opened_by_focus("ada");
     let _ = overlays.poll(2.0, in_card("ada", "ada/posts"), true);
     assert!(!overlays.tab_asked());
+    overlays.heard_tab_inside(PopupId("ada"), 2.1);
     let _ = overlays.poll(2.1, end_edge("ada"), true);
     assert!(overlays.tab_asked(), "the poll that saw the end edge asked");
     let _ = overlays.poll(2.15, el("ada"), true);
@@ -667,6 +669,7 @@ fn the_ask_to_tab_on_lasts_until_the_next_poll_or_a_tab() {
 
     let mut overlays = opened_by_focus("ada");
     let _ = overlays.poll(2.0, in_card("ada", "ada/posts"), true);
+    overlays.heard_tab_inside(PopupId("ada"), 2.1);
     let _ = overlays.poll(2.1, end_edge("ada"), true);
     let _ = overlays.heard_tab(Some(PopupId("ada")));
     assert!(!overlays.tab_asked(), "a handler heard the Tab");
@@ -676,6 +679,7 @@ fn the_ask_to_tab_on_lasts_until_the_next_poll_or_a_tab() {
 fn tab_out_of_the_card_onto_anything_else_closes_it_where_focus_lands() {
     let mut overlays = opened_by_focus("ada");
     let _ = overlays.poll(2.0, in_card("ada", "ada/posts"), true);
+    overlays.heard_tab_inside(PopupId("ada"), 2.1);
     let _ = overlays.poll(2.1, end_edge("ada"), true);
     let _ = overlays.poll(2.15, el("ada"), true);
     let landed = overlays.poll(2.2, el("after"), true);
@@ -690,6 +694,7 @@ fn tab_out_of_the_card_onto_anything_else_closes_it_where_focus_lands() {
 fn a_tab_on_from_the_trigger_that_wraps_into_the_card_closes_it_and_goes_on() {
     let mut overlays = opened_by_focus("ada");
     let _ = overlays.poll(2.0, in_card("ada", "ada/posts"), true);
+    overlays.heard_tab_inside(PopupId("ada"), 2.1);
     let _ = overlays.poll(2.1, end_edge("ada"), true);
     let _ = overlays.poll(2.15, el("ada"), true);
     let wrapped = overlays.poll(2.2, edge("ada", Edge::Start), true);
@@ -708,6 +713,7 @@ fn a_tab_on_from_the_trigger_that_wraps_into_the_card_closes_it_and_goes_on() {
 fn a_tab_on_that_leaves_focus_on_the_trigger_lets_the_next_tab_into_the_card() {
     let mut overlays = opened_by_focus("ada");
     let _ = overlays.poll(2.0, in_card("ada", "ada/posts"), true);
+    overlays.heard_tab_inside(PopupId("ada"), 2.1);
     let _ = overlays.poll(2.1, end_edge("ada"), true);
     let _ = overlays.poll(2.15, el("ada"), true);
     let stayed = overlays.poll(2.2, el("ada"), true);
@@ -912,6 +918,7 @@ fn focus_the_apps_close_sends_back_after_a_move_the_view_missed_opens_nothing() 
 fn tab_on_from_ada() -> Overlays {
     let mut overlays = opened_by_focus("ada");
     let _ = overlays.poll(2.0, in_card("ada", "ada/posts"), true);
+    overlays.heard_tab_inside(PopupId("ada"), 2.1);
     let out = overlays.poll(2.1, end_edge("ada"), true);
     assert_eq!(out.moves, TAB_ON_FROM_ADA);
     overlays

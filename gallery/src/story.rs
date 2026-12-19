@@ -75,10 +75,12 @@ impl<P: Staged + 'static> Def<P> {
         p
     }
 
-    /// A headless runtime on `variant`, with the story's poll, after its first frame.
+    /// A headless runtime on `variant`, with the story's poll and a clipboard in memory, after its
+    /// first frame.
     pub fn runtime(&self, variant: usize) -> Runtime<P> {
         let mut rt = Runtime::new(self.state(variant), self.view, self.size, Env::default());
         rt.poll = self.poll;
+        rt.use_clipboard(&rune::clipboard::memory());
         rt.frame(0.0);
         rt
     }

@@ -48,6 +48,11 @@
 //! range stays then. Outside the grid the pointer reaches no cell, so the range stays as it
 //! was. A drag says nothing.
 //!
+//! Copy, cut, paste and Delete act on [`Grid::target`]. The app owns the cells' texts, so the host
+//! binds those keys, and reads and writes the clipboard's text with [`tsv`](crate::tsv).
+//! [`Landing::at`] says which cell takes which pasted text, and [`Grid::select`] then selects the
+//! cells the paste covers.
+//!
 //! Disabled cells take no focus. The keys pass over them, as vercel's do. With no enabled cell,
 //! every key passes.
 //!
@@ -78,10 +83,13 @@
 //!   cell active and drops the range on pointer down, and drags from the first move.
 //! - Every press focuses the grid, Shift+press included. Vercel's Shift+press leaves focus where
 //!   it was.
-//! - Copying or pasting a range as tab-separated text is not here.
+//! - [`Grid::target`] leaves out a range's outer rows and columns that hold no selected cell, and
+//!   [`Landing::at`] every disabled cell. Vercel copies and writes the whole rectangle.
 //!
-//! The APG pattern's cell editing (Enter and F2), sorting, column resizing and reordering, and
-//! merged cells are not here either.
+//! The host edits a cell's text in place, as the APG pattern's Enter and F2 do, and moves on
+//! with [`Grid::step`] once a save by Enter or Tab ends it. The grid stores nothing about it.
+//!
+//! Sorting, column resizing and reordering, and merged cells are not here.
 
 use std::borrow::Cow;
 use std::fmt::Debug;
@@ -195,11 +203,17 @@ struct Corners<K> {
     far_corner: K,
 }
 
+/// Which way [`Grid::step`] moves: by row, or by column order, which is not a side of the
+/// screen. The next column is to the left in a grid laid out right to left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Way {
+pub enum Way {
+    /// The row above.
     Up,
+    /// The row below.
     Down,
+    /// The column before.
     PreviousColumn,
+    /// The column after.
     NextColumn,
 }
 
@@ -295,6 +309,17 @@ impl<K: Clone + Eq + Hash + Debug> Grid<K> {
         cells: &Rectangular<'_, C>,
     ) -> Option<Bounds> {
         selected_bounds(cells, self.corners(cells)?)
+    }
+
+    /// What copy, cut, paste and Delete act on: [`Grid::range`], else the active cell alone. It can
+    /// hold disabled cells between enabled ones. `None` when no cell is enabled. Finds the active
+    /// cell as [`Grid::active`] does, and costs what [`Grid::range`] does.
+    pub fn target<C: Collection<Key = K> + ?Sized>(
+        &self,
+        cells: &Rectangular<'_, C>,
+    ) -> Option<Bounds> {
+        let active = self.active(cells)?;
+        Some(selected_or_active(cells, self.corners(cells), active))
     }
 
     /// One key press on the grid, which has focus, in a window laid out in `dir`. `page` is how
@@ -489,6 +514,47 @@ impl<K: Clone + Eq + Hash + Debug> Grid<K> {
         }
     }
 
+    /// Makes active the cell one move `way` from the cell holding `from`, as an arrow key moves
+    /// from the active cell: past disabled cells, and at the grid's edge `from` itself. It drops
+    /// the range and reveals the cell. A spreadsheet's Enter and Tab move this way once they save
+    /// a cell's text: Enter down, Shift+Enter up, Tab to the next column and Shift+Tab to the one
+    /// before.
+    ///
+    /// A key no cell holds changes nothing and is unhandled, and so is every call while no cell is
+    /// enabled. When `from` is disabled now and no enabled cell lies that way, the active cell
+    /// stays where it was. It moves no focus and says nothing.
+    ///
+    /// One [`Collection::index_of`] finds the cell, and the move costs what an arrow's does in
+    /// [`Grid::on_key`].
+    pub fn step<C: Collection<Key = K> + ?Sized>(
+        &mut self,
+        cells: &Rectangular<'_, C>,
+        from: &K,
+        way: Way,
+    ) -> Outcome<K> {
+        let Some(from) = cells.index_of(from) else {
+            return Outcome::unhandled();
+        };
+        self.store_resolved_range(cells);
+        let Some(at) = self.store_resolved_active(cells) else {
+            return Outcome::unhandled();
+        };
+        let before = self.stamp();
+        let one = NonZeroUsize::MIN;
+        let to = land(cells, Shape::of(cells), from, Goal::One(way), one)
+            .filter(|&to| nav::pickable(cells, to))
+            .unwrap_or(at);
+        self.active = Some(Cursor::from_trusted_index(cells, to));
+        self.range = None;
+        Outcome {
+            handled: true,
+            changes: self.changes(&before),
+            focus: false,
+            reveal: Some(cells.key(to)),
+            announce: None,
+        }
+    }
+
     fn store_resolved_active<C: Collection<Key = K> + ?Sized>(
         &mut self,
         cells: &Rectangular<'_, C>,
@@ -536,6 +602,65 @@ impl<K: Clone + Eq + Hash + Debug> Grid<K> {
     }
 }
 
+/// Whether the cell at `index` of `cells` takes part in a selection, a paste, a copy, a cut and
+/// Delete: an enabled cell of [`RowKind::Choice`]. Any other, a group header or a separator
+/// included, copies as an empty cell, takes no pasted text and never changes. `false` past the
+/// last cell. O(1).
+pub fn takes_part<C: Collection + ?Sized>(cells: &C, index: usize) -> bool {
+    index < cells.len() && nav::pickable(cells, index)
+}
+
+/// Where a paste lands: the texts with the cells that take them, and the corners of the rectangle
+/// they cover, for [`Grid::select`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Landing<K> {
+    /// Each cell a text lands on that [`takes_part`], with that text, row by row. Empty when every
+    /// text lands on a cell that takes no part.
+    pub cells: Vec<(K, String)>,
+    /// The cell the first text lands on, which can be disabled.
+    pub from: K,
+    /// The rectangle's opposite corner, in the last row that fits and as many columns along as
+    /// the longest of the rows that fit reaches. It can be disabled too.
+    pub to: K,
+}
+
+impl<K: Clone + Eq + Hash + Debug> Landing<K> {
+    /// Lays `rows`, such as [`from_text`](crate::tsv::from_text) reads, over `cells` with the first
+    /// text on the cell holding `key`. It drops a text past the last row or column, and one on a
+    /// disabled cell, which shifts no other. A row shorter than the rest leaves the cells after
+    /// its end out.
+    ///
+    /// `None` when no cell holds `key` or the rows that fit hold no text. One
+    /// [`Collection::index_of`], plus O(texts).
+    pub fn at<C: Collection<Key = K> + ?Sized>(
+        cells: &Rectangular<'_, C>,
+        key: &K,
+        rows: Vec<Vec<String>>,
+    ) -> Option<Self> {
+        let from = cells.index_of(key)?;
+        let shape = Shape::of(cells);
+        let (top, left) = shape.place(from);
+        let fit = rows.iter().take(shape.rows - top);
+        let widest = fit.map(Vec::len).max().filter(|&widest| widest > 0)?;
+        let bottom = (top + rows.len()).min(shape.rows) - 1;
+        let right = (left + widest).min(shape.columns) - 1;
+        let mut landed = Vec::new();
+        for (row, texts) in (top..=bottom).zip(rows) {
+            for (column, text) in (left..=right).zip(texts) {
+                let i = shape.at(row, column);
+                if takes_part(cells, i) {
+                    landed.push((cells.key(i), text));
+                }
+            }
+        }
+        Some(Landing {
+            cells: landed,
+            from: key.clone(),
+            to: cells.key(shape.at(bottom, right).min(cells.len() - 1)),
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Stamp<K> {
     active: Option<K>,
@@ -547,10 +672,7 @@ fn selected_bounds<C: Collection + ?Sized>(
     (anchor, far_corner): (usize, usize),
 ) -> Option<Bounds> {
     let shape = Shape::of(cells);
-    let enabled = |row: usize, column: usize| {
-        let i = shape.at(row, column);
-        i < cells.len() && nav::pickable(cells, i)
-    };
+    let enabled = |row: usize, column: usize| takes_part(cells, shape.at(row, column));
     let mut b = Bounds::around(shape.place(anchor), shape.place(far_corner));
     let row_holds = |b: &Bounds, row: usize| (b.left..=b.right).any(|c| enabled(row, c));
     let column_holds = |b: &Bounds, column: usize| (b.top..=b.bottom).any(|r| enabled(r, column));

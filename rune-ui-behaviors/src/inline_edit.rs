@@ -16,6 +16,8 @@ use crate::lens::Lens;
 pub struct InlineEditState<K> {
     model: Model<K>,
     editor: TextEdit,
+    /// How many edits started or saved, so that a host can tell whether one did since a moment.
+    changes: u64,
 }
 
 impl<K: Clone + PartialEq> InlineEditState<K> {
@@ -45,6 +47,7 @@ impl<K> Default for InlineEditState<K> {
         InlineEditState {
             model: Model::default(),
             editor: TextEdit::default(),
+            changes: 0,
         }
     }
 }
@@ -167,7 +170,8 @@ type Target<K> = Rc<dyn Fn(&K) -> String>;
 /// asks [`InlineEdit::on_shown_key`] about each key for the active cell, starts a double click
 /// with [`InlineEdit::start`], and draws [`InlineEdit::input`] in the cell. It sends focus to
 /// itself with [`InlineEdit::focus_return`], and moves on in [`InlineEdit::on_end`], whose
-/// reason says which way an Enter or a Tab went.
+/// reason says which way an Enter or a Tab went. [`Grid::editing`](crate::Grid::editing) does all
+/// of that for a [`Grid`](crate::Grid).
 ///
 /// # Where this differs from vercel
 ///
@@ -441,6 +445,7 @@ impl<S: 'static, K: Clone + PartialEq + Display + 'static> InlineEdit<S, K> {
         if !state.model.start(key.clone(), &value, start, Some(origin)) {
             return false;
         }
+        state.changes = state.changes.wrapping_add(1);
         state.fill();
         tx.focus(self.input_key(), tx.by_keys());
         for listener in &self.started {
@@ -461,7 +466,11 @@ impl<S: 'static, K: Clone + PartialEq + Display + 'static> InlineEdit<S, K> {
         let mut outcome = state.model.end(&state.editor.text, reason);
         if let Outcome::Save { key, text, reason } = outcome {
             let saved = (self.commit)(s, &key, &text, reason, tx);
-            outcome = self.state(s).model.answer(saved);
+            let state = self.state(s);
+            if saved {
+                state.changes = state.changes.wrapping_add(1);
+            }
+            outcome = state.model.answer(saved);
         }
         match outcome {
             Outcome::Ended { key, reason, focus } => {
@@ -499,6 +508,25 @@ impl<S: 'static, K: Clone + PartialEq + Display + 'static> InlineEdit<S, K> {
             InputKey::Consume => true,
             InputKey::Pass => false,
         }
+    }
+
+    /// Whether the editor's own rule lets the value of `key` be edited.
+    pub(crate) fn can_edit(&self, s: &S, key: &K) -> bool {
+        (self.editable)(s, key)
+    }
+
+    /// The same editor, refusing a save without asking the app's commit where `allows` says no.
+    pub(crate) fn refusing_unless(mut self, allows: impl Fn(&S, &K) -> bool + 'static) -> Self {
+        let commit = self.commit.clone();
+        self.commit = Rc::new(move |s, key, text, reason, tx| {
+            allows(s, key) && commit(s, key, text, reason, tx)
+        });
+        self
+    }
+
+    /// A count that grows whenever an edit starts or saves.
+    pub(crate) fn changes(&self, s: &S) -> u64 {
+        (self.lens.read)(s).1.changes
     }
 
     fn state<'s>(&self, s: &'s mut S) -> &'s mut InlineEditState<K> {

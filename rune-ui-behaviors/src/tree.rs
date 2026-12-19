@@ -440,7 +440,7 @@ where
             .h(height)
             .a11y_hidden()
             .on_press(move |s: &mut S, tx: &mut Tx| {
-                let by = PressedBy::Pointer(keys::mods(tx.mods()));
+                let by = PressedBy::Pointer(keys::mods(tx.mods(), tx));
                 let key = key.clone();
                 wiring.apply(s, Input::Press { key, by }, tx);
             })

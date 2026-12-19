@@ -822,12 +822,12 @@ fn a_pointer_crossing_a_sibling_toward_the_open_submenu_changes_nothing() {
     for side in [Side::Right, Side::FlippedLeft] {
         for reported in [Reported::SurfaceThenRow, Reported::RowThenSurface] {
             let mut menu = crossing(side, reported);
-            assert_eq!(menu.wake(), Some(2.3), "the rest timer is armed");
+            assert_eq!(menu.wake(), Some(2.1), "the rest timer is armed");
 
-            let out = menu.over("Export", side.x(80.0), 50.0, 2.1);
+            let out = menu.over("Export", side.x(80.0), 50.0, 2.05);
             assert!(!out.changed && out.effects.is_empty());
             assert_eq!(menu.shape(), "root:Share> | Share:-");
-            assert_eq!(menu.wake(), Some(2.4), "each move that holds re-arms it");
+            assert_eq!(menu.wake(), Some(2.15), "each move that holds re-arms it");
         }
     }
 }
@@ -857,21 +857,21 @@ fn a_move_out_of_the_triangle_hands_the_highlight_to_the_row_under_the_pointer()
 #[test]
 fn a_move_off_the_rows_never_ends_a_crossing_nor_rearms_its_rest_timer() {
     let mut menu = crossing(Side::Right, Reported::SurfaceThenRow);
-    let _ = menu.left("Export", 2.1);
-    let out = menu.moved(62.0, 300.0, 2.1);
+    let _ = menu.left("Export", 2.04);
+    let out = menu.moved(62.0, 300.0, 2.04);
     assert!(!out.changed && out.effects.is_empty());
-    assert_eq!(menu.wake(), Some(2.3), "the rest timer runs on");
+    assert_eq!(menu.wake(), Some(2.1), "the rest timer runs on");
     assert_eq!(menu.shape(), "root:Share> | Share:-");
 
-    let back = menu.over("Export", 80.0, 50.0, 2.2);
+    let back = menu.over("Export", 80.0, 50.0, 2.05);
     assert!(
         !back.changed && back.effects.is_empty(),
         "inside the triangle, and closer than the last move over a row"
     );
     assert_eq!(menu.shape(), "root:Share> | Share:-");
-    assert_eq!(menu.wake(), Some(2.5));
+    assert_eq!(menu.wake(), Some(2.15));
 
-    let out = menu.over("Quit", 62.0, 110.0, 2.25);
+    let out = menu.over("Quit", 62.0, 110.0, 2.1);
     assert_eq!(
         effects(&out),
         ["focus Quit"],
@@ -883,20 +883,20 @@ fn a_move_off_the_rows_never_ends_a_crossing_nor_rearms_its_rest_timer() {
 #[test]
 fn a_crossing_that_rests_for_the_rest_time_gives_up_to_the_row_under_the_pointer() {
     let mut menu = crossing(Side::Right, Reported::SurfaceThenRow);
-    let _ = menu.over("Export", 80.0, 50.0, 2.1);
-    assert_eq!(menu.wake(), Some(2.4));
+    let _ = menu.over("Export", 80.0, 50.0, 2.05);
+    assert_eq!(menu.wake(), Some(2.15));
 
-    let early = menu.tick(2.399);
+    let early = menu.tick(2.149);
     assert!(!early.changed);
-    assert_eq!(menu.shape(), "root:Share> | Share:-", "held at 299 ms");
+    assert_eq!(menu.shape(), "root:Share> | Share:-", "held at 99 ms");
 
-    let due = menu.tick(2.4);
+    let due = menu.tick(2.15);
     assert!(due.changed);
     assert_eq!(effects(&due), ["focus Export"]);
-    assert_eq!(menu.shape(), "root:Export", "given up at 300 ms");
-    assert_eq!(menu.wake(), Some(2.5));
+    assert_eq!(menu.shape(), "root:Export", "given up at 100 ms");
+    assert_eq!(menu.wake(), Some(2.25));
 
-    let again = menu.tick(2.4);
+    let again = menu.tick(2.15);
     assert!(!again.changed && again.effects.is_empty());
 }
 
@@ -914,11 +914,11 @@ fn a_crossing_that_rests_out_between_rows_ends_and_the_submenu_stays() {
 fn a_move_into_the_submenu_ends_the_crossing_without_a_switch() {
     for reported in [Reported::SurfaceThenRow, Reported::RowThenSurface] {
         let mut menu = crossing(Side::Right, reported);
-        let _ = menu.over("Export", 80.0, 50.0, 2.1);
+        let _ = menu.over("Export", 80.0, 50.0, 2.05);
 
-        let focus = menu.moves_over("Mail", (110.0, 50.0), 2.2, reported);
+        let focus = menu.moves_over("Mail", (110.0, 50.0), 2.1, reported);
         assert_eq!(focus, ["focus Mail"], "{reported:?}");
-        let _ = menu.left("Export", 2.2);
+        let _ = menu.left("Export", 2.1);
         assert_eq!(menu.shape(), "root:Share> | Share:Mail");
         assert_eq!(menu.wake(), None, "no rest timer survives the arrival");
 
@@ -941,10 +941,10 @@ fn a_move_into_the_submenus_own_padding_ends_the_crossing_too() {
 #[test]
 fn a_move_to_where_the_pointer_already_is_does_not_rearm_the_rest_timer() {
     let mut menu = crossing(Side::Right, Reported::SurfaceThenRow);
-    let _ = menu.over("Export", 80.0, 50.0, 2.1);
-    let _ = menu.over("Export", 80.0, 50.0, 2.35);
-    let _ = menu.moved(80.0, 50.0, 2.35);
-    assert_eq!(menu.wake(), Some(2.4));
+    let _ = menu.over("Export", 80.0, 50.0, 2.05);
+    let _ = menu.over("Export", 80.0, 50.0, 2.08);
+    let _ = menu.moved(80.0, 50.0, 2.08);
+    assert_eq!(menu.wake(), Some(2.15));
 }
 
 #[test]
@@ -1193,7 +1193,7 @@ fn laying_a_level_out_is_repeatable_and_a_closed_levels_rect_serves_its_next_ope
         "root:Share> | Share:-",
         "the crossing is to the rect reported before Share opened"
     );
-    assert_eq!(menu.wake(), Some(2.3));
+    assert_eq!(menu.wake(), Some(2.1));
 }
 
 #[test]

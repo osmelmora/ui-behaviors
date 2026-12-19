@@ -155,7 +155,7 @@ fn the_default_policy_is_vercels() {
     assert_eq!(policy.close_delay, 0.05);
     assert!(policy.open_on_hover);
     assert_eq!(WARM_FOR, 0.3);
-    assert_eq!(REST, 0.3);
+    assert_eq!(REST, 0.1);
 }
 
 #[test]
