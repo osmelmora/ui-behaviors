@@ -109,6 +109,8 @@ enum Broken {
     FocusUnheard,
     /// It goes on turning after a press on Next or Previous.
     StepGoesOn,
+    /// Space on the button that starts it takes focus to Previous.
+    PlayLosesFocus,
 }
 
 struct App {
@@ -241,6 +243,17 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     });
     let play = match s.broken {
         Some(Broken::PlayMissing) => None,
+        Some(Broken::PlayLosesFocus) => parts.play.map(|play| {
+            play.on_key_preview(|_: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+                if ev.key == Key::Text(" ".into()) {
+                    // After the press, which still lands on the button.
+                    tx.read_layout("photos/play", |_: &mut App, _, tx: &mut Tx| {
+                        tx.focus("photos/previous", true);
+                    });
+                }
+                false
+            })
+        }),
         _ => parts.play,
     };
     let body = col()
@@ -597,4 +610,27 @@ fn a_rotation_the_reader_cannot_hold_or_stop_fails() {
         fails(ROTATING, Broken::StepGoesOn),
         "Previous while it turns by itself: photos/play's role and name, and whether it takes focus"
     );
+}
+
+#[test]
+fn a_button_that_gives_its_focus_away_fails() {
+    assert_eq!(
+        fails(ROTATING, Broken::PlayLosesFocus),
+        "Space on photos/play: focus and its ring"
+    );
+}
+
+#[test]
+fn a_fixture_whose_pages_turn_faster_than_the_check_can_read_them_fails() {
+    let mut rt = run(ROTATING, None);
+    let Pattern::RotatingCarousel(mut p) = expected(&ROTATING) else {
+        unreachable!("it rotates");
+    };
+    p.interval = 2.0;
+    match check_pattern(&mut rt, Pattern::RotatingCarousel(p)) {
+        Err(PatternError::Assertion { step, .. }) => {
+            assert_eq!(step, "fixture: an interval of 3 seconds or more");
+        }
+        other => panic!("the checker missed it: {other:?}"),
+    }
 }
