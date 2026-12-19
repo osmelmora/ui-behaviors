@@ -831,19 +831,27 @@ impl<'a, 'p, S: 'static> SplitterCheck<'a, 'p, S> {
     }
 
     /// A step moves handle `h`, then a double-click puts it back where it started: the panels
-    /// before it add up to their sizes at the start again. A second double-click changes nothing.
+    /// before it add up to their sizes at the start again, whichever of them gave way. A second
+    /// double-click changes nothing.
     fn reset(&mut self, h: usize) -> Result<(), PatternError> {
         let key = self.p.handles[h].key.clone();
         let sizes = self.observe(&format!("before a step on {key}"))?.sizes;
         self.act(h, "Increment", Ak::Increment, None, sizes[h] + self.p.step)?;
         let started: f64 = self.p.panes[..=h].iter().map(|pane| pane.initial).sum();
-        let lands = started - sizes[..h].iter().sum::<f64>();
         for (label, moves) in [("a double-click", true), ("a double-click again", false)] {
             let step = format!("{label} on {key} puts it back where the layout started");
             self.double_click_on(&step, h)?;
             self.changes += u64::from(moves);
             self.commits += u64::from(moves);
-            self.expect_value(&step, h, lands)?;
+            let seen = self.observe(&step)?;
+            let before: f64 = seen.sizes[..=h].iter().sum();
+            self.run.check(
+                &format!("{step}: the panels before it add up to {started:.2}, read {before:.2}"),
+                true,
+                (before - started).abs() <= seen.slack() * (h + 1) as f64,
+            )?;
+            self.check_ranges(&step, &seen)?;
+            self.count(&step, &seen)?;
         }
         Ok(())
     }

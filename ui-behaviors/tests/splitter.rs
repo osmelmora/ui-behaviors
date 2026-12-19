@@ -291,6 +291,23 @@ fn a_double_click_beside_a_collapsible_panel_collapses_and_restores_it() {
 }
 
 #[test]
+fn a_reset_passes_the_start_where_a_collapsible_panel_on_the_way_collapses() {
+    let fold = Panel::new(20.0, 100.0).unwrap().collapsible(0.0).unwrap();
+    let near = Panel::new(10.0, 100.0).unwrap();
+    let mut s = Splitter::new(
+        [Panel::default(), fold, near, Panel::default()],
+        [25.0, 20.0, 10.0, 45.0],
+    )
+    .unwrap();
+    s.set_layout([35.0, 20.0, 10.0, 35.0]).unwrap();
+    let out = s.double_click(HandleId::new(2));
+    assert_eq!(out.committed, out.changed);
+    let before: f64 = s.sizes()[..3].iter().sum();
+    assert_eq!(before, 45.0, "past the start at 55: {:?}", s.sizes());
+    assert_eq!(s.sizes()[1], 0.0, "the panel on the way collapsed");
+}
+
+#[test]
 fn a_press_commits_held_keys() {
     let mut s = splitter(&[free(), free()], &[30.0, 70.0]);
     let _ = s.on_key(H0, &plain(KeyName::Right), LTR);
