@@ -219,6 +219,9 @@ type CellRender<S, K> = Rc<dyn for<'a> Fn(&S, &CellView<'a, K>) -> El>;
 /// and focus goes back to where it started unless that editor's `focus_return` names the grid's
 /// key, its `scope`.
 ///
+/// A paste reads the clipboard after its key press, a frame later at the soonest. A paste whose
+/// text arrives after an edit started or saved is dropped, so it never writes over that edit.
+///
 /// The first character typed on a cell arrives as a plain key, since no field has focus yet, so
 /// an input method composes only once the field is open: press Enter or F2 first.
 ///
@@ -532,6 +535,11 @@ where
         (self.write.is_some() || self.edit.is_some()) && !(self.editable)(s, key)
     }
 
+    /// A count that grows whenever an edit starts or saves.
+    fn edit_changes(&self, s: &S) -> u64 {
+        (self.edit.as_ref()).map_or(0, |edit| edit.changes(s))
+    }
+
     /// Whether a cell is being edited.
     fn editing(&self, s: &S) -> bool {
         (self.edit.as_ref()).is_some_and(|edit| edit.editing(s).is_some())
@@ -583,7 +591,7 @@ where
             .collect();
         match (key, copied) {
             (TextKey::Copy, Some(copied)) => tx.copy(copied),
-            (TextKey::Paste, _) => self.paste(wiring, target.first, tx),
+            (TextKey::Paste, _) => self.paste(wiring, s, target.first, tx),
             (TextKey::Clear, _) => {
                 self.write(wiring, s, WriteReason::Clear, cleared, tx);
             }
@@ -601,12 +609,18 @@ where
         true
     }
 
-    fn paste<C>(&self, wiring: Wiring<S, C>, first: K, tx: &mut Tx)
+    fn paste<C>(&self, wiring: Wiring<S, C>, s: &S, first: K, tx: &mut Tx)
     where
         C: Collection<Key = K> + ?Sized + 'static,
     {
         let texts = self.clone();
+        let edits = self.edit_changes(s);
         tx.read_clipboard(move |s: &mut S, content, tx| {
+            // The clipboard answers a frame later at the soonest. An edit that started or saved
+            // meanwhile came after the paste, and the paste would write over it.
+            if texts.edit_changes(s) != edits {
+                return;
+            }
             let rows = tsv::from_text(content.text());
             let (cells, _) = (wiring.lens.read)(s);
             let landing = (wiring.shape(cells)).and_then(|grid| Landing::at(&grid, &first, rows));

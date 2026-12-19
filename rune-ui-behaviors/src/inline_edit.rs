@@ -16,6 +16,8 @@ use crate::lens::Lens;
 pub struct InlineEditState<K> {
     model: Model<K>,
     editor: TextEdit,
+    /// How many edits started or saved, so that a host can tell whether one did since a moment.
+    changes: u64,
 }
 
 impl<K: Clone + PartialEq> InlineEditState<K> {
@@ -45,6 +47,7 @@ impl<K> Default for InlineEditState<K> {
         InlineEditState {
             model: Model::default(),
             editor: TextEdit::default(),
+            changes: 0,
         }
     }
 }
@@ -442,6 +445,7 @@ impl<S: 'static, K: Clone + PartialEq + Display + 'static> InlineEdit<S, K> {
         if !state.model.start(key.clone(), &value, start, Some(origin)) {
             return false;
         }
+        state.changes = state.changes.wrapping_add(1);
         state.fill();
         tx.focus(self.input_key(), tx.by_keys());
         for listener in &self.started {
@@ -462,7 +466,11 @@ impl<S: 'static, K: Clone + PartialEq + Display + 'static> InlineEdit<S, K> {
         let mut outcome = state.model.end(&state.editor.text, reason);
         if let Outcome::Save { key, text, reason } = outcome {
             let saved = (self.commit)(s, &key, &text, reason, tx);
-            outcome = self.state(s).model.answer(saved);
+            let state = self.state(s);
+            if saved {
+                state.changes = state.changes.wrapping_add(1);
+            }
+            outcome = state.model.answer(saved);
         }
         match outcome {
             Outcome::Ended { key, reason, focus } => {
@@ -500,6 +508,11 @@ impl<S: 'static, K: Clone + PartialEq + Display + 'static> InlineEdit<S, K> {
             InputKey::Consume => true,
             InputKey::Pass => false,
         }
+    }
+
+    /// A count that grows whenever an edit starts or saves.
+    pub(crate) fn changes(&self, s: &S) -> u64 {
+        (self.lens.read)(s).1.changes
     }
 
     fn state<'s>(&self, s: &'s mut S) -> &'s mut InlineEditState<K> {

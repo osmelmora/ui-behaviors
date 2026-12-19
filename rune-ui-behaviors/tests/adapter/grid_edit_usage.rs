@@ -7,14 +7,21 @@ use std::borrow::Cow;
 use std::num::NonZeroUsize;
 
 use common::combobox::announced;
-use common::drive::{FRAME, SHIFT, center, focused, key, node, plain, rect, states, typed};
+use common::drive::{FRAME, SHIFT, center, focused, key, node, plain, rect, settle, states, typed};
 use rune::{Cx, El, Env, Key, KeyEvent, LiveRegion, Mods, Runtime, Tx, col, el, text};
-use rune_ui_behaviors::{Grid, InlineEdit, InlineEditState, lens};
+use rune_ui_behaviors::{CellWrite, Grid, InlineEdit, InlineEditState, lens};
 use ui_behaviors::inline_edit::{Start, StartReason};
 use ui_behaviors::{Collection, Grid as Pure, LayoutDirection, Rectangular};
 
 const INPUT: &str = "cell/input";
 const REFUSAL: &str = "The sheet takes no \"no\"";
+const PRIMARY: Mods = Mods {
+    shift: false,
+    ctrl: !cfg!(target_os = "macos"),
+    alt: false,
+    cmd: true,
+    logo: cfg!(target_os = "macos"),
+};
 
 /// Three rows of three. Column A names the rows and can't be edited, and B2 is disabled.
 const CELLS: [(&str, &str); 9] = [
@@ -60,6 +67,8 @@ struct App {
     dir: LayoutDirection,
     /// The grid takes the editor.
     edits: bool,
+    /// The grid takes pastes.
+    pastes: bool,
     log: Vec<String>,
     passed: Vec<Key>,
 }
@@ -115,6 +124,16 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.edits {
         grid = grid.editing(editor());
     }
+    if s.pastes {
+        grid = grid.on_write(|s: &mut App, change: &CellWrite<'_, &'static str>, _| {
+            for (key, text) in change.cells {
+                s.log.push(format!("write {key} {text:?}"));
+                let cell = s.sheet.0.iter_mut().find(|cell| cell.name == *key);
+                cell.expect("a cell of the sheet").text.clone_from(text);
+            }
+            true
+        });
+    }
     col()
         .on_key(|s: &mut App, ev: &KeyEvent, _: &mut Tx| {
             s.passed.push(ev.key.clone());
@@ -138,6 +157,7 @@ fn app(change: impl FnOnce(&mut App)) -> Runtime<App> {
         edit: InlineEditState::new(),
         dir: LayoutDirection::LeftToRight,
         edits: true,
+        pastes: false,
         log: Vec::new(),
         passed: Vec::new(),
     };
@@ -476,4 +496,41 @@ fn an_edit_the_app_starts_moves_on_and_goes_back_to_the_grid_only_where_its_edit
         assert_eq!(active(&rt.state), "C2", "to_grid={to_grid}");
         assert_eq!(focused(&rt), lands);
     }
+}
+
+#[test]
+fn a_paste_the_clipboard_answers_after_an_edit_started_writes_nothing() {
+    let mut rt = app(|s| s.pastes = true);
+    let board = rune::clipboard::memory();
+    board.set_text("801");
+    rt.use_clipboard(&board);
+    on(&mut rt, "B1");
+    // The clipboard answers in a later frame than the keys of this one.
+    for (pressed, mods) in [
+        (Key::Command('v'), PRIMARY),
+        (Key::Text("921".into()), Mods::default()),
+        (Key::Enter, Mods::default()),
+    ] {
+        rt.key(KeyEvent { key: pressed, mods });
+    }
+    settle(&mut rt);
+    assert_eq!(
+        (text_of(&rt.state, "B1"), active(&rt.state)),
+        ("921".into(), "B3")
+    );
+    assert_eq!(
+        take(&mut rt),
+        [
+            "commit B1 \"921\" Enter(Forward)",
+            "end B1 Enter(Forward) at B1"
+        ]
+    );
+
+    key(&mut rt, Key::Command('v'), PRIMARY);
+    settle(&mut rt);
+    assert_eq!(
+        take(&mut rt),
+        ["write B3 \"801\""],
+        "a paste with no edit after it writes"
+    );
 }
