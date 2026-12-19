@@ -17,6 +17,8 @@ enum NegativeControl {
     ArrowLandsOutOfView,
     ArrowLandsWithNoRing,
     ShiftArrowStays,
+    ShiftArrowStaysOnTheLastItem,
+    ArrowLandsOnATallCardOutOfView,
     EdgeArrowScrolls,
     EdgeArrowReachesTheApp,
     HomeGoesToTheFirstEnabled,
@@ -62,6 +64,8 @@ impl Item for Card {
     }
 }
 
+const HEIGHT: f32 = 40.0;
+
 /// The places vercel's end-to-end test gives its notes, on a 500 by 400 board, and a disabled
 /// one that comes first in the app's order. The board shows 200 points of its height at a time.
 const CARDS: [(&str, f32, f32, bool); 6] = [
@@ -79,6 +83,7 @@ struct Config {
     dir: LayoutDirection,
     full_keyboard_access: bool,
     above: f32,
+    gym_height: f32,
 }
 
 const DEFAULT: Config = Config {
@@ -86,6 +91,7 @@ const DEFAULT: Config = Config {
     dir: LayoutDirection::LeftToRight,
     full_keyboard_access: true,
     above: 0.0,
+    gym_height: HEIGHT,
 };
 
 struct App {
@@ -93,6 +99,7 @@ struct App {
     focus: ui_behaviors::SpatialFocus<&'static str>,
     dir: LayoutDirection,
     above: f32,
+    gym_height: f32,
     broken: Option<NegativeControl>,
     presses: usize,
     pressed: &'static str,
@@ -147,6 +154,11 @@ fn broken_key(s: &mut App, on: &'static str, ev: &KeyEvent, tx: &mut Tx) -> bool
             true
         }
         (ShiftArrowStays, _) if shift && ev.key != Key::Tab => true,
+        (ShiftArrowStaysOnTheLastItem, Key::Left) if shift && on == "Gym" => true,
+        (ArrowLandsOnATallCardOutOfView, Key::Down) if on == "Ship docs" => {
+            tx.focus("board/row/Gym", true);
+            true
+        }
         (EdgeArrowScrolls, _) if edge => {
             tx.scroll_to_instant("viewport", 0.0, 60.0);
             true
@@ -177,9 +189,11 @@ fn broken_key(s: &mut App, on: &'static str, ev: &KeyEvent, tx: &mut Tx) -> bool
 
 fn card(s: &App, card: &Card) -> El {
     let name = card.name;
+    let height = if name == "Gym" { s.gym_height } else { HEIGHT };
     let look = el()
-        .absolute(card.at.0, card.at.1)
-        .size(90.0, 40.0)
+        // A taller card keeps its center, so every card keeps its neighbors.
+        .absolute(card.at.0, card.at.1 - (height - HEIGHT) / 2.0)
+        .size(90.0, height)
         .role("button")
         .label(name)
         .press_on_return()
@@ -274,6 +288,7 @@ fn runtime(config: Config, broken: Option<NegativeControl>) -> Runtime<App> {
         focus: ui_behaviors::SpatialFocus::new().with_disabled_items(config.disabled),
         dir: config.dir,
         above: config.above,
+        gym_height: config.gym_height,
         broken,
         presses: 0,
         pressed: "",
@@ -380,6 +395,22 @@ fn a_board_between_two_pixels() {
     }
 }
 
+/// A card 20 points taller than the board's view of 200.
+const TALL: Config = Config {
+    gym_height: 220.0,
+    ..DEFAULT
+};
+
+#[test]
+fn a_board_with_a_card_taller_than_its_view() {
+    passes(TALL);
+    let broken = Some(ArrowLandsOnATallCardOutOfView);
+    assert_eq!(
+        failed_step(&mut runtime(TALL, broken), pattern(TALL)),
+        "Down from Ship docs: as much of the item as fits is in view"
+    );
+}
+
 fn failed_step(rt: &mut Runtime<App>, p: SpatialFocusPattern) -> String {
     match check_pattern(rt, Pattern::SpatialFocus(Box::new(p))) {
         Err(PatternError::Assertion { step, .. }) => step,
@@ -404,10 +435,14 @@ fn each_broken_group_fails_the_check_where_it_breaks() {
         (ArrowsFollowTheList, format!("Down from Standup: {ring}")),
         (
             ArrowLandsOutOfView,
-            format!("{hollis_down}: all of the item is in view"),
+            format!("{hollis_down}: as much of the item as fits is in view"),
         ),
         (ArrowLandsWithNoRing, format!("{hollis_down}: {ring}")),
         (ShiftArrowStays, format!("Shift+Up from Standup: {ring}")),
+        (
+            ShiftArrowStaysOnTheLastItem,
+            format!("Shift+Left from Gym: {ring}"),
+        ),
         (
             EdgeArrowScrolls,
             "Up from Ship docs: nothing moved or scrolled".into(),

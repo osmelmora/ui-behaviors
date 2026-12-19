@@ -19,8 +19,9 @@ const A_POINT: f32 = 1.0;
 /// A group of items placed anywhere, between two focusable sentinels. The APG has no pattern
 /// for one, so this is its rules for a composite, with the arrows this crate's docs promise:
 /// one Tab stop, entered on the first enabled item until focus has been inside and then on the
-/// item focused last; an arrow that goes to the neighbor listed here and scrolls it into view; an
-/// arrow with no neighbor that does nothing; Home and End; and every other key left to the app.
+/// item focused last; an arrow that goes to the neighbor listed here and scrolls it into view, or
+/// as much of it as its scrolling element shows; an arrow with no neighbor that does nothing; the
+/// same arrows with Shift; Home and End; and every other key left to the app.
 ///
 /// The items are controls that press on Enter, Space and a click. The fixture shows two counts in
 /// the tree, each as the name of an element: how many times an item was pressed, and how many
@@ -246,19 +247,27 @@ impl<'a, 'p, S: 'static> SpatialFocusCheck<'a, 'p, S> {
         self.stop = on;
     }
 
-    /// Where each item is drawn, and the part of it its scrolling elements leave in view.
+    /// Where each item is drawn, and how much of it is and can be in view.
     fn drawn(&self) -> Vec<Drawn> {
         let elements = self.run.rt.elements();
-        (self.keys.iter())
-            .filter_map(|key| {
-                (elements.iter())
-                    .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
-                    .map(|e| Drawn {
-                        rect: e.rect,
-                        visible: e.visible,
-                    })
+        let item = |key: &String| {
+            let e = (elements.iter()).find(|e| e.key.as_deref() == Some(key) && !e.exiting)?;
+            let scroller = |axis: usize| {
+                std::iter::successors(e.parent, |&i| elements[i].parent)
+                    .map(|i| &elements[i])
+                    .find(|e| e.scroll_axes[axis])
+            };
+            let fits = |axis: usize| {
+                let size = e.rect[axis + 2];
+                scroller(axis).map_or(size, |around| size.min(around.rect[axis + 2]))
+            };
+            Some(Drawn {
+                rect: e.rect,
+                seen: [e.visible[2], e.visible[3]],
+                fits: [fits(0), fits(1)],
             })
-            .collect()
+        };
+        self.keys.iter().filter_map(item).collect()
     }
 
     fn walk_tab_stop_with_tab_and_shift_tab(&mut self, step: &str) -> Result<(), PatternError> {
@@ -313,9 +322,9 @@ impl<'a, 'p, S: 'static> SpatialFocusCheck<'a, 'p, S> {
                 now.iter().map(|d| d.rect).collect(),
             )?,
             (Takes::Group, false) => self.run.check(
-                &format!("{step}: all of the item is in view"),
-                now[to].rect,
-                now[to].seen(),
+                &format!("{step}: as much of the item as fits is in view"),
+                now[to].fits,
+                now[to].seen_within_a_point(),
             )?,
         }
         let released = format!("{step}, released");
@@ -350,20 +359,15 @@ impl<'a, 'p, S: 'static> SpatialFocusCheck<'a, 'p, S> {
     }
 
     fn arrows(&mut self) -> Result<(), PatternError> {
-        let mut shifted = false;
         for from in self.order() {
             let item = &self.p.items[from];
             for (key, to) in item.neighbors.arrows() {
                 let index = to.and_then(|to| self.p.items.iter().position(|i| i.name == to));
-                self.focus_item(from)?;
-                let step = format!("{key:?} from {}", item.name);
                 let to = index.unwrap_or(from);
-                self.press(&step, key.clone(), PLAIN, to, Takes::Group)?;
-                if index.is_some() && !shifted {
-                    shifted = true;
+                for (held, mods) in [("", PLAIN), ("Shift+", SHIFT)] {
                     self.focus_item(from)?;
-                    let step = format!("Shift+{key:?} from {}", item.name);
-                    self.press(&step, key, SHIFT, to, Takes::Group)?;
+                    let step = format!("{held}{key:?} from {}", item.name);
+                    self.press(&step, key.clone(), mods, to, Takes::Group)?;
                 }
             }
         }
@@ -472,16 +476,20 @@ impl<'a, 'p, S: 'static> SpatialFocusCheck<'a, 'p, S> {
 
 struct Drawn {
     rect: [f32; 4],
-    visible: [f32; 4],
+    /// The width and height of the part in view.
+    seen: [f32; 2],
+    /// The most of them that can be: the item's own, or those of the scrolling element around it
+    /// where that is smaller.
+    fits: [f32; 2],
 }
 
 impl Drawn {
-    /// The part in view: all of `rect` when no more than a rounded clip hides any of it.
-    fn seen(&self) -> [f32; 4] {
-        let cut = |(all, seen): (&f32, f32)| (all - seen).abs() < A_POINT;
-        match self.rect.iter().zip(self.visible).all(cut) {
-            true => self.rect,
-            false => self.visible,
+    /// The size in view: `fits` when no more than a rounded clip is missing from it.
+    fn seen_within_a_point(&self) -> [f32; 2] {
+        let near = |(fits, seen): (&f32, f32)| (fits - seen).abs() < A_POINT;
+        match self.fits.iter().zip(self.seen).all(near) {
+            true => self.fits,
+            false => self.seen,
         }
     }
 }
