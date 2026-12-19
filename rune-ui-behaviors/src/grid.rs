@@ -198,9 +198,11 @@ type CellRender<S, K> = Rc<dyn for<'a> Fn(&S, &CellView<'a, K>) -> El>;
 /// press then makes its cell active. Space and keys with ⌘, Control or Alt stay the grid's or the
 /// app's, and Delete and the clipboard keys act on the cells as they do without editing.
 ///
-/// [`Grid::editable`] names the cells that can be edited, and the others read as read-only. On
-/// one of those, Enter, F2 and characters reach the app, and a double click starts nothing. The
-/// editor's own [`editable`](InlineEdit::editable) is asked too.
+/// A cell can be edited where [`Grid::editable`] and the editor's own
+/// [`editable`](InlineEdit::editable) both keep it. On any other, Enter, F2 and characters reach
+/// the app, and a double click starts nothing. Those cells read as read-only, except that with
+/// [`Grid::on_write`] only [`Grid::editable`] counts, since a paste can still change a cell the
+/// editor refuses.
 ///
 /// The app's commit may refuse the text. The field then stays open, with focus after Enter or Tab
 /// and without it after a press elsewhere, and the grid passes every key on until editing ends.
@@ -543,8 +545,15 @@ impl<S: 'static, K> Texts<S, K>
 where
     K: Clone + Eq + Hash + Debug + Display + 'static,
 {
+    /// A cell no write can change. With [`Grid::on_write`], a paste can change any cell
+    /// [`Grid::editable`] keeps, whatever the editor's own rule says.
     fn read_only(&self, s: &S, key: &K) -> bool {
-        (self.write.is_some() || self.edit.is_some()) && !(self.editable)(s, key)
+        let kept = (self.editable)(s, key);
+        match (&self.write, &self.edit) {
+            (Some(_), _) => !kept,
+            (None, Some(edit)) => !kept || !edit.can_edit(s, key),
+            (None, None) => false,
+        }
     }
 
     /// The same, with an editor that saves only into a cell [`Texts::edits`] keeps.

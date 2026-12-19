@@ -71,6 +71,8 @@ struct App {
     pastes: bool,
     /// Cells the app made read-only.
     locked: Vec<&'static str>,
+    /// A cell the editor's own rule refuses.
+    editor_refuses: Option<&'static str>,
     log: Vec<String>,
     passed: Vec<Key>,
 }
@@ -111,6 +113,7 @@ fn editor() -> InlineEdit<App, &'static str> {
             true
         },
     )
+    .editable(|s: &App, key| s.editor_refuses != Some(*key))
     .label(|_, key| format!("Edit {key}"))
     .field(|_, field| field.size(60.0, 20.0))
     .on_end(|s: &mut App, key, reason, _| {
@@ -161,6 +164,7 @@ fn app(change: impl FnOnce(&mut App)) -> Runtime<App> {
         edits: true,
         pastes: false,
         locked: Vec::new(),
+        editor_refuses: None,
         log: Vec::new(),
         passed: Vec::new(),
     };
@@ -611,4 +615,22 @@ fn an_edit_the_app_starts_on_a_cell_the_grid_keeps_read_only_shows_no_field_and_
     assert_eq!(text_of(&rt.state, "A3"), "Food");
     plain(&mut rt, Key::Right);
     assert_eq!(active(&rt.state), "B3");
+}
+
+#[test]
+fn a_cell_the_editors_own_rule_refuses_reads_read_only_in_a_grid_that_only_edits() {
+    for pastes in [false, true] {
+        let mut rt = app(|s| {
+            s.editor_refuses = Some("C2");
+            s.pastes = pastes;
+        });
+        let read_only = states(&node(&rt, "sheet/cell/C2")).contains(&"read-only");
+        assert_eq!(read_only, !pastes, "a paste can still change it: {pastes}");
+        on(&mut rt, "C2");
+        plain(&mut rt, Key::Enter);
+        assert!(!open(&rt));
+        assert_eq!(rt.state.passed, [Key::Enter]);
+        double_click(&mut rt, "sheet/cell/C2");
+        assert!(!open(&rt));
+    }
 }
