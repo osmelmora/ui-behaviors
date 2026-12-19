@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use rune::{Cx, Drag, El, KeyEvent, LiveRegion, Phase, Tx, col, row};
 use ui_behaviors::drag::THRESHOLD;
-use ui_behaviors::grid::{Bounds, Changes, Landing, Outcome};
+use ui_behaviors::grid::{Bounds, Changes, Landing, Outcome, takes_part};
 use ui_behaviors::{Collection, Grid as State, LayoutDirection, Rectangular, Selection};
 use ui_behaviors::{KeyName, KeyPress, Mods, tsv};
 
@@ -49,8 +49,8 @@ pub struct CellView<'a, K> {
 pub struct CellWrite<'a, K> {
     /// Which key asked for it.
     pub reason: WriteReason,
-    /// Each cell with its new text, row by row, at least one. An empty text clears its cell. All
-    /// are enabled, and [`Grid::editable`] lets them change.
+    /// Each cell with its new text, row by row, at least one. An empty text clears its cell. Each
+    /// [`takes_part`], and [`Grid::editable`] lets it change.
     pub cells: &'a [(K, String)],
 }
 
@@ -146,8 +146,9 @@ type CellRender<S, K> = Rc<dyn for<'a> Fn(&S, &CellView<'a, K>) -> El>;
 /// another modifier beside ⌘ the key passes, and so does Delete with ⌘, Control or Alt. A key
 /// held down works once.
 ///
-/// A disabled cell copies as an empty one, and a paste passes over it, so no other text changes
-/// column. [`Grid::editable`] names cells that stay as they are too, and those read as read-only.
+/// A disabled cell, a group header and a separator copy as empty ones and never change, and a
+/// paste passes over them, so no other text changes column. They are the cells a selection
+/// leaves out too: those [`takes_part`] says no to. [`Grid::editable`] names cells that stay as they are too, and those read as read-only.
 /// One pasted text goes to one cell, however many are selected. Copy, cut and Delete say nothing.
 ///
 /// The clipboard answers a paste later. The texts go to the cell that was the top left one at the
@@ -213,7 +214,7 @@ impl<S, K> Clone for Texts<S, K> {
 struct Target<K> {
     /// The top left one, which can be disabled.
     first: K,
-    /// Row by row, `None` for a disabled one.
+    /// Row by row, `None` for one that takes no part.
     rows: Vec<Vec<Option<K>>>,
 }
 
@@ -543,10 +544,10 @@ where
         let grid = self.shape(cells)?;
         let bounds = state.target(&grid)?;
         let at = |row: usize, column: usize| row * grid.columns().get() + column;
-        let enabled = |i: usize| (!grid.disabled(i)).then(|| grid.key(i));
+        let taking_part = |i: usize| takes_part(&grid, i).then(|| grid.key(i));
         let row = |row: usize| {
             (bounds.left..=bounds.right)
-                .map(|column| enabled(at(row, column)))
+                .map(|column| taking_part(at(row, column)))
                 .collect()
         };
         Some(Target {

@@ -11,12 +11,13 @@ use rune::{
     Runtime, Tx, col, el, text,
 };
 use rune_ui_behaviors::{Grid, WriteReason, lens};
-use ui_behaviors::{Collection, Grid as Pure, LayoutDirection, Rectangular};
+use ui_behaviors::{Collection, Grid as Pure, LayoutDirection, Rectangular, RowKind};
 
 struct Cell {
     name: &'static str,
     text: String,
     closed: bool,
+    kind: RowKind,
 }
 
 struct Sheet {
@@ -37,6 +38,9 @@ impl Collection for Sheet {
     }
     fn disabled(&self, index: usize) -> bool {
         self.cells[index].closed
+    }
+    fn row_kind(&self, index: usize) -> RowKind {
+        self.cells[index].kind
     }
 }
 
@@ -121,6 +125,7 @@ fn app(change: impl FnOnce(&mut App)) -> (Runtime<App>, MemoryClipboard) {
         name,
         text: text.into(),
         closed: name == "B2",
+        kind: RowKind::Choice,
     });
     let mut s = App {
         sheet: Sheet {
@@ -597,4 +602,19 @@ fn a_grid_with_no_enabled_cell_passes_the_keys() {
         rt.state.passed,
         [Key::Command('c'), Key::Command('v'), Key::Delete]
     );
+}
+
+#[test]
+fn a_group_header_and_a_separator_copy_as_empty_cells_and_never_change() {
+    let (mut rt, clipboard) = app(|s| {
+        s.sheet.cells[2].kind = RowKind::GroupHeader;
+        s.sheet.cells[6].kind = RowKind::Separator;
+    });
+    command(&mut rt, 'a');
+    command(&mut rt, 'x');
+    assert_eq!(copied(&clipboard), "Item\tJan\t\nRent\t\t1250\n\t420\t385");
+    assert_eq!(writes(&mut rt), ["Cut A1= B1= A2= C2= B3= C3="]);
+    plain(&mut rt, Key::Delete);
+    assert_eq!(writes(&mut rt), ["Clear A1= B1= A2= C2= B3= C3="]);
+    assert_eq!((texts(&rt)[2], texts(&rt)[6]), ("Feb", "Food"));
 }

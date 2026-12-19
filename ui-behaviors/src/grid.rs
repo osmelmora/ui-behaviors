@@ -553,11 +553,19 @@ impl<K: Clone + Eq + Hash + Debug> Grid<K> {
     }
 }
 
+/// Whether the cell at `index` of `cells` takes part in a selection, a paste, a copy, a cut and
+/// Delete: an enabled cell of [`RowKind::Choice`]. Any other, a group header or a separator
+/// included, copies as an empty cell, takes no pasted text and never changes. `false` past the
+/// last cell. O(1).
+pub fn takes_part<C: Collection + ?Sized>(cells: &C, index: usize) -> bool {
+    index < cells.len() && nav::pickable(cells, index)
+}
+
 /// Where a paste lands: the texts with the cells that take them, and the corners of the rectangle
 /// they cover, for [`Grid::select`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Landing<K> {
-    /// Each enabled cell a text lands on with that text, row by row. Empty when every text lands
+    /// Each cell a text lands on that [`takes_part`], with that text, row by row. Empty when every text lands
     /// on a disabled cell.
     pub cells: Vec<(K, String)>,
     /// The cell the first text lands on, which can be disabled.
@@ -591,7 +599,7 @@ impl<K: Clone + Eq + Hash + Debug> Landing<K> {
         for (row, texts) in (top..=bottom).zip(rows) {
             for (column, text) in (left..=right).zip(texts) {
                 let i = shape.at(row, column);
-                if i < cells.len() && nav::pickable(cells, i) {
+                if takes_part(cells, i) {
                     landed.push((cells.key(i), text));
                 }
             }
@@ -615,10 +623,7 @@ fn selected_bounds<C: Collection + ?Sized>(
     (anchor, far_corner): (usize, usize),
 ) -> Option<Bounds> {
     let shape = Shape::of(cells);
-    let enabled = |row: usize, column: usize| {
-        let i = shape.at(row, column);
-        i < cells.len() && nav::pickable(cells, i)
-    };
+    let enabled = |row: usize, column: usize| takes_part(cells, shape.at(row, column));
     let mut b = Bounds::around(shape.place(anchor), shape.place(far_corner));
     let row_holds = |b: &Bounds, row: usize| (b.left..=b.right).any(|c| enabled(row, c));
     let column_holds = |b: &Bounds, column: usize| (b.top..=b.bottom).any(|r| enabled(r, column));
