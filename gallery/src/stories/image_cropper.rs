@@ -89,14 +89,19 @@ pub struct CropStory {
 staged!(CropStory);
 
 impl CropStory {
-    /// Holds `crop`, and moves the arrows' step with the scale, which a turn changes. Whether
-    /// the crop changed.
+    /// Holds `crop`, and moves the arrows' step with the scale, which a turn changes. A drag
+    /// still open drops, as its draft is in the view from before the change: `ResizeState` has
+    /// no cancel, so the resize starts again with no press. Whether the crop changed.
     fn take(&mut self, crop: Crop) -> bool {
         if crop == self.photo.crop {
             return false;
         }
         self.photo.crop = crop;
-        self.resize.set_options(options(&self.photo));
+        let options = options(&self.photo);
+        match self.resize.model().drag_id() {
+            Some(_) => self.resize = ResizeState::new(ui_behaviors::Resize::new(options)),
+            None => self.resize.set_options(options),
+        }
         true
     }
 
@@ -118,7 +123,7 @@ impl CropStory {
             true => "Photo turned a quarter clockwise.",
             false => "Photo turned a quarter back.",
         };
-        self.change(c.turned(crop, clockwise), |_| words.to_owned(), tx);
+        self.change(c.turned(crop, clockwise), |c| placed(words, c), tx);
     }
 
     fn flip(&mut self, axis: Orientation, tx: &mut Tx) {
@@ -127,7 +132,7 @@ impl CropStory {
             Orientation::Horizontal => "Photo flipped left to right.",
             Orientation::Vertical => "Photo flipped top to bottom.",
         };
-        self.change(c.flipped(crop, axis), |_| words.to_owned(), tx);
+        self.change(c.flipped(crop, axis), |c| placed(words, c), tx);
     }
 }
 
@@ -155,14 +160,21 @@ fn resized(crop: &Crop) -> String {
     format!("Crop resized to {} by {}.", crop.rect.w, crop.rect.h)
 }
 
-/// `+` and `-` zoom, and `R` turns the photo, Shift with `R` back. The handles leave them to the
-/// area, as they leave every key but their own.
+/// `words`, then where the crop is now, as a turn and a flip move it.
+fn placed(words: &str, crop: &Crop) -> String {
+    let r = crop.rect;
+    format!("{words} Crop {} by {} at {}, {}.", r.w, r.h, r.x, r.y)
+}
+
+/// `+` and `-` zoom, and `R` turns the photo, Shift with `R` back, with no Alt, ⌘, Control or
+/// Logo, as vercel leaves Meta's. The handles leave them to the area, as they leave every key but
+/// their own.
 fn keys(s: &mut CropStory, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let mods = &ev.mods;
     let Key::Text(typed) = &ev.key else {
         return false;
     };
-    if mods.alt || mods.cmd || mods.ctrl {
+    if mods.alt || mods.cmd || mods.ctrl || mods.logo {
         return false;
     }
     match typed.as_str() {

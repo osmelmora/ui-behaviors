@@ -4,7 +4,7 @@
 //! tenth, so an arrow moves 10 pixels, and its crop keeps 16:9 and at least 1600 by 900.
 
 use rune::accesskit::{Action, Live};
-use rune::{App, Env, Key, KeyEvent, Mods, Runtime};
+use rune::{App, Env, Key, KeyEvent, LiveRegion, Mods, Runtime};
 use serde_json::Value;
 
 const FRAME: f64 = 0.0;
@@ -77,17 +77,19 @@ impl Stage {
         (x + across * w, y + down * h)
     }
 
-    /// The live words a reader has now, with Rune's repeat marker taken off.
+    /// The live labels a reader has now, as Rune sets them, with the marker it adds to say the
+    /// same words again.
     fn live(&self) -> Vec<(Live, String)> {
         (self.0.accessibility_tree().nodes.into_iter())
             .filter_map(|(_, node)| {
                 let live = node.live().filter(|&live| live != Live::Off)?;
-                Some((live, node.label()?.trim_end_matches('\u{200B}').to_owned()))
+                Some((live, node.label()?.to_owned()))
             })
             .collect()
     }
 
-    /// What a reader hears, assertively, while `act` runs.
+    /// What a reader hears, assertively, while `act` runs: each live label that changed, so the
+    /// same words said again count, without Rune's repeat marker.
     fn hears(&mut self, act: impl FnOnce(&mut Stage)) -> Vec<String> {
         let before = self.live();
         act(self);
@@ -95,6 +97,7 @@ impl Stage {
         (now.into_iter())
             .filter(|node| !before.contains(node))
             .map(|(live, words)| {
+                let words = words.trim_end_matches('\u{200B}').to_owned();
                 assert_eq!(live, Live::Assertive, "{words}");
                 words
             })
@@ -219,7 +222,10 @@ fn plus_and_minus_zoom_about_the_middle_and_r_turns_the_photo_and_its_step() {
     assert_eq!(s.held(), "640 by 480 at 80, 60, zoom 1.25, upright");
     assert_eq!(s.focused(), MOVE, "the handle keeps focus");
     let heard = s.hears(|s| s.typed("r", false));
-    assert_eq!(heard, ["Photo turned a quarter clockwise."]);
+    assert_eq!(
+        heard,
+        ["Photo turned a quarter clockwise. Crop 480 by 640 at 60, 80."]
+    );
     assert_eq!(s.held(), "480 by 640 at 60, 80, zoom 1.25, turned 90°");
     // 600 by 800 drawn at 0.375: 225 by 300, and 87.5 points to its left, which the grid of a
     // step, 3 pixels or 1.125 points, takes to 87.75.
@@ -229,7 +235,10 @@ fn plus_and_minus_zoom_about_the_middle_and_r_turns_the_photo_and_its_step() {
     let heard = s.hears(|s| s.key(Key::Right, true));
     assert_eq!(heard, ["Crop moved to 93, 80."], "ten steps of 3 pixels");
     let heard = s.hears(|s| s.typed("R", true));
-    assert_eq!(heard, ["Photo turned a quarter back."]);
+    assert_eq!(
+        heard,
+        ["Photo turned a quarter back. Crop 640 by 480 at 80, 27."]
+    );
     assert_eq!(s.held(), "640 by 480 at 80, 27, zoom 1.25, upright");
     assert_eq!(s.rect("photo"), [0.0, 0.0, 400.0, 300.0]);
 }
@@ -291,13 +300,19 @@ fn the_buttons_zoom_turn_and_flip_the_photo_and_a_reader_hears_each() {
     s.focus(MOVE);
     s.key(Key::Right, false);
     let heard = s.hears(|s| s.click("flip-x"));
-    assert_eq!(heard, ["Photo flipped left to right."]);
+    assert_eq!(
+        heard,
+        ["Photo flipped left to right. Crop 640 by 480 at 78, 60."]
+    );
     assert_eq!(
         s.held(),
         "640 by 480 at 78, 60, zoom 1.25, upright, flipped left to right"
     );
     let heard = s.hears(|s| s.click("turn-right"));
-    assert_eq!(heard, ["Photo turned a quarter clockwise."]);
+    assert_eq!(
+        heard,
+        ["Photo turned a quarter clockwise. Crop 480 by 640 at 60, 78."]
+    );
     assert_eq!(
         s.held(),
         "480 by 640 at 60, 78, zoom 1.25, turned 90°, flipped top to bottom"
@@ -315,4 +330,95 @@ fn the_buttons_zoom_turn_and_flip_the_photo_and_a_reader_hears_each() {
     // two flips undo each other and the crop is back where Right put it.
     s.click("turn-left");
     assert_eq!(s.held(), "640 by 480 at 82, 60, zoom 1.25, upright");
+}
+
+#[test]
+fn a_turn_during_a_drag_drops_the_drag_so_the_release_keeps_the_turned_crop() {
+    let mut s = Stage::open(FREE);
+    s.focus(MOVE);
+    let (x, y) = s.at(MOVE, 0.5, 0.5);
+    s.press((x, y));
+    s.move_to((x + 10.0, y));
+    s.move_to((x + 20.0, y));
+    assert_eq!(
+        s.rect("cropper/row/crop"),
+        [60.0, 30.0, 320.0, 240.0],
+        "the draft"
+    );
+    s.typed("r", false);
+    let turned = "480 by 640 at 60, 80, zoom 1.25, turned 90°";
+    assert_eq!(s.held(), turned);
+    let heard = s.hears(|s| {
+        s.0.pointer_up(x + 20.0, y);
+        s.frames();
+    });
+    assert!(heard.is_empty(), "{heard:?}");
+    assert_eq!(s.held(), turned);
+    // The next drag starts from the turned crop: 18 pixels right of 60. The drop lands on the
+    // grid of a step, 3 pixels from the photo's corner, so 80 down becomes 81.
+    let middle = s.at("cropper/row/crop", 0.5, 0.5);
+    let heard = s.hears(|s| s.drag(middle, (6.75, 0.0)));
+    assert_eq!(heard, ["Crop moved to 78, 81."]);
+}
+
+#[test]
+fn the_same_words_said_twice_are_heard_twice() {
+    let mut s = Stage::open(FREE);
+    let say = |s: &mut Stage| {
+        s.0.update(|_, tx| tx.announce("Crop resized to 640 by 480.", LiveRegion::Assertive));
+        s.frames();
+    };
+    assert_eq!(s.hears(say), ["Crop resized to 640 by 480."]);
+    assert_eq!(s.hears(say), ["Crop resized to 640 by 480."]);
+}
+
+#[test]
+fn a_drag_of_the_corner_past_the_photo_stops_at_its_edge() {
+    let mut s = Stage::open(FREE);
+    let corner = s.at("cropper/row/crop/se", 0.5, 0.5);
+    let heard = s.hears(|s| s.drag(corner, (80.0, 75.0)));
+    assert_eq!(heard, ["Crop resized to 720 by 540."]);
+    assert_eq!(s.held(), "720 by 540 at 80, 60, zoom 1.11, upright");
+}
+
+#[test]
+fn every_handle_leaves_zoom_and_turn_to_the_area_and_a_shortcut_with_a_modifier_does_nothing() {
+    let mut s = Stage::open(FREE);
+    let start = s.held();
+    for handle in ["move", "nw", "n", "ne", "e", "se", "s", "sw", "w"] {
+        let key = format!("cropper/row/crop/{handle}");
+        s.0.update(|_, tx| tx.focus(key.as_str(), true));
+        s.frames();
+        assert_eq!(s.focused(), key);
+        let alone = Mods::default();
+        for mods in [
+            Mods { alt: true, ..alone },
+            Mods { cmd: true, ..alone },
+            Mods {
+                ctrl: true,
+                ..alone
+            },
+            Mods {
+                logo: true,
+                ..alone
+            },
+        ] {
+            for typed in ["+", "-", "r"] {
+                s.0.key(KeyEvent {
+                    key: Key::Text(typed.into()),
+                    mods,
+                });
+                s.frames();
+                assert_eq!(s.held(), start, "{handle} {typed}");
+            }
+        }
+        s.typed("+", true);
+        assert!(s.held().starts_with("512 by 384 at 144, 108, "), "{handle}");
+        s.typed("-", false);
+        assert_eq!(s.held(), start, "{handle}");
+        s.typed("r", false);
+        assert_eq!(s.held(), "480 by 640 at 60, 80, zoom 1.25, turned 90°");
+        s.typed("R", true);
+        assert_eq!(s.held(), start, "{handle}");
+    }
 }
