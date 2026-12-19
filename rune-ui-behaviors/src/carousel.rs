@@ -5,8 +5,9 @@ use std::hash::Hash;
 use std::rc::Rc;
 
 use rune::{
-    BoolHandler, Cx, El, KeyEvent, LiveRegion, PointerButton, PointerEvent, ScrollSnapAlign,
-    ScrollSnapStop, ScrollSnapType, ScrollSpec, Transition, Tx, WheelEvent, col, el, row, text,
+    BoolHandler, Cx, El, IntersectionEntry, IntersectionSpec, KeyEvent, LiveRegion, PointerButton,
+    PointerEvent, ScrollSnapAlign, ScrollSnapStop, ScrollSnapType, ScrollSpec, Transition, Tx,
+    WheelEvent, col, el, row, text,
 };
 use ui_behaviors::carousel::{Moved, Pause, Reason};
 use ui_behaviors::{
@@ -16,6 +17,9 @@ use ui_behaviors::{
 use crate::calendar::StepButtonView;
 use crate::keys::{self, Keys, rune_dir};
 use crate::lens::Lens;
+
+/// The share of the viewport's own area that must show for the rotation to go on.
+const HALF: f32 = 0.5;
 
 /// A carousel's state for the app to store: the [`ui_behaviors::Carousel`], and what is on its
 /// way between it and Rune's scroll. Change the page through [`Carousel::go`], which also
@@ -219,9 +223,9 @@ type OnPage<S, K> = Rc<dyn Fn(&mut S, &Moved<K>, &mut Tx)>;
 /// itself, from the last page to the first. The app calls [`Carousel::poll`] from its own `poll`,
 /// and nothing turns without it. The app also draws [`CarouselParts::play`], the button that
 /// stops and starts it. A page keeps the time it has left while the mouse is over the root, the
-/// window is hidden, or less than half of the viewport is on screen. So a viewport that never
-/// shows half of itself never turns. The rotation stops until the button or
-/// [`Carousel::set_playing`] starts it again when:
+/// window is hidden, or less than half of the viewport's own area is on screen. So a viewport that
+/// never shows half of itself never turns, such as one taller than the window. The rotation stops
+/// until the button or [`Carousel::set_playing`] starts it again when:
 ///
 /// - the user turns the page, or presses Next, a key or an indicator that has nowhere to go
 /// - keyboard focus comes into the root
@@ -232,6 +236,15 @@ type OnPage<S, K> = Rc<dyn Fn(&mut S, &Moved<K>, &mut Tx)>;
 /// A page it turns to by itself is not announced, and [`Carousel::on_page`] hears it with
 /// [`Reason::Rotation`]. Taking the carousel out of the view holds it, and putting it back gives
 /// the page its full time.
+///
+/// With the system's keyboard navigation off, as on a Mac by default, Tab skips the button as it
+/// skips Previous and Next. Keyboard focus in the slides and the mouse over the root still stop or
+/// hold the rotation, and a reader still finds the button.
+///
+/// To change the interval of a carousel on screen, call `rotating` on the model it has:
+/// `CarouselState::new(state.model().clone().rotating(interval))` keeps its pauses and whether it
+/// plays. A model made anew waits until the viewport comes on screen again, so one that already
+/// shows stays still.
 ///
 /// **Width.** The app sizes each slide to its share of the viewport along the carousel:
 /// `.w_frac(1.0)` for one slide to a page, `.w_frac(1.0 / 3.0)` for three, and `h_frac` in a
@@ -261,7 +274,7 @@ type OnPage<S, K> = Rc<dyn Fn(&mut S, &Moved<K>, &mut Tx)>;
 ///   after one the body has (`chain_on_key`). With rotation so are its hover and focus-within
 ///   handlers.
 /// - The viewport: key, scroll, snap type, direction, `on_scroll_snap`, `on_mount`, `on_wheel`,
-///   which lets every wheel through, and `on_any_press`. With rotation also `on_visible` and
+///   which lets every wheel through, and `on_any_press`. With rotation also `on_intersection` and
 ///   `on_focus_within_change`.
 /// - A slide: key, role, role description, label, focus, Tab index, snap align and snap stop,
 ///   and outside the page inert and hidden.
@@ -290,8 +303,8 @@ type OnPage<S, K> = Rc<dyn Fn(&mut S, &Moved<K>, &mut Tx)>;
 /// - Rune cuts a glide over more than two pages to its last two.
 /// - Focus that a pointer brings into the slides stops the rotation too. In vercel only keyboard
 ///   focus does, so a page can turn away under someone who types in it.
-/// - The rotation waits while less than half of the viewport shows. vercel's waits only when
-///   nothing of the root does.
+/// - The rotation waits while less than half of the viewport's area shows. vercel's waits only
+///   when nothing of the root does.
 /// - A finger on the slides gives the page its full time from the press, so the page turns under
 ///   one held for longer than that. vercel's holds the page until the finger lifts.
 /// - A change of layout that leaves the slides on another page counts as a scroll, and stops the
@@ -545,7 +558,12 @@ where
         }
         let (shows, focuses) = (wiring.clone(), wiring.clone());
         viewport
-            .on_visible(move |s: &mut S, on, tx: &mut Tx| shows.hold(s, Pause::Offscreen, !on, tx))
+            .on_intersection(
+                IntersectionSpec::new().threshold(HALF),
+                move |s: &mut S, seen: IntersectionEntry, tx: &mut Tx| {
+                    shows.hold(s, Pause::Offscreen, seen.intersection_ratio < HALF, tx);
+                },
+            )
             .on_focus_within_change(move |s: &mut S, within, tx: &mut Tx| {
                 if within {
                     focuses.set_playing(s, false, tx);

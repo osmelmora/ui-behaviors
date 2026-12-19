@@ -6,7 +6,9 @@ use crate::common;
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
-use common::drive::{FRAME, button, click, focus, has, hover, listening, node, plain, read_out};
+use common::drive::{
+    FRAME, button, click, focus, has, hover, listening, node, plain, read_out, rect,
+};
 use rune::{
     Cx, El, Env, Key, Runtime, ScrollSpec, TextEdit, TextStyle, TouchPhase, Tx, WheelEvent, col,
     el, row, text_input,
@@ -481,4 +483,48 @@ fn a_carousel_that_does_not_rotate_has_no_button_and_never_turns() {
     rt.update(|s, tx| carousel().set_playing(s, true, tx));
     stays(&mut rt);
     assert_eq!(rt.wake_deadline(), None);
+}
+
+#[test]
+fn a_viewport_taller_than_the_window_turns_once_half_of_its_own_area_shows() {
+    let app = App {
+        above: 200.0,
+        ..App::rotating()
+    };
+    let mut rt = Runtime::new(app, view, (300.0, 100.0), Env::default());
+    rt.poll = Some(poll);
+    frames(&mut rt, 3);
+    let top = rect(&rt, "photos/viewport")[1];
+    scroll_page(&mut rt, top - 50.0);
+    let [_, y, _, h] = rect(&rt, "photos/viewport");
+    assert_eq!(
+        (y, h),
+        (50.0, 120.0),
+        "50 of its 120 points show: half the window's 100"
+    );
+    stays(&mut rt);
+    scroll_page(&mut rt, top - 40.0);
+    turns_in(&mut rt, INTERVAL);
+}
+
+#[test]
+fn a_new_interval_on_the_model_it_has_keeps_it_turning() {
+    let mut rt = run(App::rotating());
+    wait(&mut rt, 2.0);
+    rt.update(|s, _| {
+        let model = s.carousel.model().clone().rotating(Duration::from_secs(7));
+        s.carousel = CarouselState::new(model);
+    });
+    turns_in(&mut rt, INTERVAL - 2.0);
+    turns_in(&mut rt, 7.0);
+}
+
+#[test]
+fn a_model_made_anew_waits_for_the_viewport_to_come_on_screen_again() {
+    let mut rt = run(App::rotating());
+    rt.update(|s, _| *s = App::rotating());
+    stays(&mut rt);
+    scroll_page(&mut rt, 400.0);
+    scroll_page(&mut rt, 0.0);
+    turns_in(&mut rt, INTERVAL);
 }

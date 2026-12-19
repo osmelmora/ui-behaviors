@@ -1,15 +1,19 @@
-//! What Rune does where a rotating `Carousel` leans on it: when an element comes on screen and
-//! leaves, what hover and focus tell it, and what an element that a poll added hears as it mounts.
+//! What Rune does where a rotating `Carousel` leans on it: when half of an element comes on screen
+//! and leaves, through `on_intersection` with a 0.5 threshold, what hover and focus tell it, and what an element that a poll added hears as it mounts.
 
-use rune::{Cx, El, Env, Runtime, ScrollSpec, TouchPhase, Tx, col, el};
+use rune::{
+    Cx, El, Env, IntersectionEntry, IntersectionSpec, Runtime, ScrollSpec, TouchPhase, Tx, col, el,
+};
 
 use crate::common::drive::{FRAME, button, click, drawn, focus, hover};
 
 const WINDOW: (f32, f32) = (300.0, 200.0);
 
 struct App {
-    /// The room above the watched box, which is 100 points tall.
+    /// The room above the watched box.
     above: f32,
+    /// The watched box's height.
+    tall: f32,
     shows: bool,
     /// The next poll adds an element to the watched box.
     adds: bool,
@@ -21,6 +25,7 @@ impl Default for App {
     fn default() -> Self {
         App {
             above: 40.0,
+            tall: 100.0,
             shows: true,
             adds: false,
             added: 0,
@@ -38,13 +43,19 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         col()
             .key("watched")
             .w_full()
-            .h(100.0)
+            .h(s.tall)
             .shrink_by(0.0)
             .child(button("one"))
             .child(button("two"))
             .children(added)
             .on_mount(|s: &mut App, _: &mut Tx| s.log.push("mount".into()))
-            .on_visible(|s: &mut App, on, _: &mut Tx| s.log.push(format!("visible {on}")))
+            .on_intersection(
+                IntersectionSpec::new().threshold(0.5),
+                |s: &mut App, seen: IntersectionEntry, _: &mut Tx| {
+                    let half = seen.intersection_ratio >= 0.5;
+                    s.log.push(format!("visible {half}"));
+                },
+            )
             .on_hover_change(|s: &mut App, on, _: &mut Tx| s.log.push(format!("hover {on}")))
             .on_focus_within_change(|s: &mut App, on, tx: &mut Tx| {
                 let ring = tx.focus_visible();
@@ -85,6 +96,20 @@ fn log(rt: &mut Runtime<App>) -> Vec<String> {
 fn scroll(rt: &mut Runtime<App>, to: f32) {
     rt.update(move |_, tx| tx.scroll_to_instant("page", 0.0, to));
     frames(rt, 3);
+}
+
+/// The 0.5 threshold of `on_intersection` counts the element's own area, so a box taller than the
+/// page it scrolls in never reaches it. `on_visible` counts half of what fits in the window.
+#[test]
+fn a_box_taller_than_its_page_never_shows_half_of_itself() {
+    let mut rt = run(App {
+        above: 0.0,
+        tall: 400.0,
+        ..App::default()
+    });
+    assert_eq!(log(&mut rt), ["mount"], "180 of its 400 points show");
+    scroll(&mut rt, 100.0);
+    assert_eq!(log(&mut rt), [""; 0], "180 still do");
 }
 
 #[test]
