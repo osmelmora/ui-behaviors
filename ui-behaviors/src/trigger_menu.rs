@@ -2154,23 +2154,25 @@ fn cap<K: Clone + Eq + Hash + Debug>(
         })
         .collect();
     let last = listed.last().copied();
-    let mut kept = vec![false; rows.len()];
     let mut before = None;
-    for index in 0..rows.len() {
-        kept[index] = match kind(index) {
-            RowKind::Choice => listed.contains(&index),
-            RowKind::GroupHeader => {
-                matches!(path(index), Path::Group(group) if groups.contains(&group))
+    let kept: Vec<bool> = (0..rows.len())
+        .map(|index| {
+            let keep = match kind(index) {
+                RowKind::Choice => listed.contains(&index),
+                RowKind::GroupHeader => {
+                    matches!(path(index), Path::Group(group) if groups.contains(&group))
+                }
+                RowKind::Separator => {
+                    before.is_some_and(|kind| kind != RowKind::Separator)
+                        && last.is_some_and(|last| index < last)
+                }
+            };
+            if keep {
+                before = Some(kind(index));
             }
-            RowKind::Separator => {
-                before.is_some_and(|kind| kind != RowKind::Separator)
-                    && last.is_some_and(|last| index < last)
-            }
-        };
-        if kept[index] {
-            before = Some(kind(index));
-        }
-    }
+            keep
+        })
+        .collect();
     rows.retain(|index| kept[index]);
 }
 
@@ -2673,7 +2675,9 @@ mod tests {
             items: Vec::new(),
         };
         let one = |key: Key, label: &str| -> Entry<Key> { item(key, label).into() };
-        let cases: [(Vec<Entry<Key>>, usize, &[&str]); 3] = [
+        // The entries, the most the list shows, and the rows it lists.
+        type Case = (Vec<Entry<Key>>, usize, &'static [&'static str]);
+        let cases: [Case; 3] = [
             (
                 vec![
                     one("alice", "Alice"),
