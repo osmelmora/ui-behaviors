@@ -2,9 +2,10 @@ use std::borrow::Cow;
 
 use rune::{Cx, El, Env, KeyEvent, Runtime, Tx, col, el, row, text};
 use rune_ui_behaviors::testing::{
-    ExpectedList, ExpectedTransferItem, Pattern, TransferPattern, check_pattern,
+    ExpectedList, ExpectedTransferItem, Pattern, PatternError, TransferPattern, check_pattern,
 };
 use rune_ui_behaviors::{Transfer, TransferState, lens};
+use ui_behaviors::reorder::MessageKind;
 use ui_behaviors::transfer::Lists;
 use ui_behaviors::{Item, LayoutDirection};
 
@@ -61,6 +62,21 @@ impl Lists for Packing {
     }
 }
 
+/// What the fixture gets wrong, for the check to catch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Mistake {
+    /// The app moves each item alone, the selection ignored.
+    NoGroup,
+    /// The app's words name the item picked up, whatever moves with it.
+    CountLeftOut,
+    /// A checkbox never reads as checked.
+    NeverChecked,
+    /// The checkboxes take no focus.
+    BoxesOffTabs,
+    /// The app moves only the item picked up when the block drops.
+    OnlyThePickedUpOneMoves,
+}
+
 fn thing(name: Name, enabled: bool) -> Thing {
     Thing { name, enabled }
 }
@@ -95,20 +111,61 @@ struct App {
     transfer: TransferState<Name, Name>,
     dir: LayoutDirection,
     refuse: bool,
+    /// Each item has a checkbox that selects it.
+    boxes: bool,
+    selected: Vec<Name>,
+    mistake: Option<Mistake>,
 }
 
-fn packing() -> Transfer<App, Packing> {
-    Transfer::new("packing", lens!(App => packing, transfer))
-        .item(|_, item, handle| {
-            row()
-                .size(100.0, 30.0)
-                .child(handle)
-                .child(text(item.label.to_string()))
+fn select(s: &mut App, name: Name) {
+    match s.selected.iter().position(|&n| n == name) {
+        Some(at) => {
+            s.selected.remove(at);
+        }
+        None => s.selected.push(name),
+    }
+}
+
+fn checkbox(s: &App, name: Name) -> El {
+    let checked = s.selected.contains(&name) && s.mistake != Some(Mistake::NeverChecked);
+    el().key(format!("select/{name}"))
+        .size(16.0, 16.0)
+        .role("checkbox")
+        .label(format!("Select {name}"))
+        .checked(checked)
+        .focusable(s.mistake != Some(Mistake::BoxesOffTabs))
+        .on_press(move |s: &mut App| select(s, name))
+}
+
+fn packing(s: &App) -> Transfer<App, Packing> {
+    let transfer = Transfer::new("packing", lens!(App => packing, transfer))
+        .item(|s, item, handle| {
+            let look = row().size(100.0, 30.0);
+            let look = match s.boxes && !item.preview {
+                true => look.child(checkbox(s, item.key)),
+                false => look,
+            };
+            look.child(handle).child(text(item.label.to_string()))
         })
         .list(|_, _, list| col().padding(10.0).child(list.size(100.0, 240.0)))
-        .on_transfer(|s: &mut App, change, _: &mut Tx| {
+        .on_transfer(|s: &mut App, mut change, _: &mut Tx| {
             if s.refuse {
                 return false;
+            }
+            if s.mistake == Some(Mistake::OnlyThePickedUpOneMoves) {
+                let others: Vec<Name> = (change.moved.iter())
+                    .filter(|(name, _)| *name != change.key)
+                    .map(|(name, _)| *name)
+                    .collect();
+                for (_, names) in &mut change.lists {
+                    names.retain(|name| !others.contains(name));
+                }
+                for (name, from) in &change.moved {
+                    if *name != change.key {
+                        let at = change.lists.iter().position(|(l, _)| l == from).unwrap();
+                        change.lists[at].1.push(*name);
+                    }
+                }
             }
             let mut things: Vec<Thing> = (s.packing.0.iter_mut())
                 .flat_map(|p| std::mem::take(&mut p.things))
@@ -120,7 +177,26 @@ fn packing() -> Transfer<App, Packing> {
                 }
             }
             true
-        })
+        });
+    let transfer = match s.mistake {
+        Some(Mistake::NoGroup) => transfer,
+        _ => transfer.group(|s: &App, key| match s.selected.contains(key) {
+            true => s.selected.clone(),
+            false => Vec::new(),
+        }),
+    };
+    match s.mistake {
+        Some(Mistake::CountLeftOut) => transfer.message(|_, message, label, list| {
+            let at = format!("{list}, position {} of {}", message.position, message.total);
+            match message.kind {
+                MessageKind::Grab => format!("Picked up {label}, {at}."),
+                MessageKind::Move => format!("{label}, {at}."),
+                MessageKind::Drop => format!("Dropped {label} in {at}."),
+                MessageKind::Cancel => format!("Moved {label} back to {at}."),
+            }
+        }),
+        _ => transfer,
+    }
 }
 
 fn stop(key: &'static str) -> El {
@@ -145,7 +221,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     col()
         .size(600.0, 400.0)
         .child(stop("before"))
-        .child(packing().view(s, cx, s.dir))
+        .child(packing(s).view(s, cx, s.dir))
         .child(stop("after"))
         .child(el().key("lists").role("status").label(held(s)))
         .child(
@@ -157,11 +233,18 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 fn run(dir: LayoutDirection) -> Runtime<App> {
+    run_with(dir, false, None)
+}
+
+fn run_with(dir: LayoutDirection, boxes: bool, mistake: Option<Mistake>) -> Runtime<App> {
     let app = App {
         packing: Packing(places()),
         transfer: TransferState::default(),
         dir,
         refuse: false,
+        boxes,
+        selected: Vec::new(),
+        mistake,
     };
     let mut rt = Runtime::new(app, view, (600.0, 400.0), Env::default());
     rt.frame(FRAME);
@@ -169,6 +252,10 @@ fn run(dir: LayoutDirection) -> Runtime<App> {
 }
 
 fn pattern(rtl: bool) -> TransferPattern {
+    pattern_with(rtl, false)
+}
+
+fn pattern_with(rtl: bool, boxes: bool) -> TransferPattern {
     TransferPattern {
         board_key: "packing".into(),
         lists: places()
@@ -183,6 +270,7 @@ fn pattern(rtl: bool) -> TransferPattern {
                         handle_key: format!("packing/handle/{}", thing.name),
                         handle_name: format!("Move {}", thing.name),
                         enabled: thing.enabled,
+                        select_key: boxes.then(|| format!("select/{}", thing.name)),
                     })
                     .collect(),
             })
@@ -207,4 +295,61 @@ fn packing_lists_left_to_right_pass() {
 fn packing_lists_right_to_left_pass() {
     let mut rt = run(LayoutDirection::RightToLeft);
     check_pattern(&mut rt, Pattern::Transfer(Box::new(pattern(true)))).unwrap();
+}
+
+fn check_boxes(rtl: bool, mistake: Option<Mistake>) -> Result<usize, PatternError> {
+    let dir = match rtl {
+        false => LayoutDirection::LeftToRight,
+        true => LayoutDirection::RightToLeft,
+    };
+    let mut rt = run_with(dir, true, mistake);
+    let pattern = Pattern::Transfer(Box::new(pattern_with(rtl, true)));
+    check_pattern(&mut rt, pattern).map(|report| report.assertions)
+}
+
+#[test]
+fn packing_lists_with_checkboxes_move_the_selection_as_one_block() {
+    let left_to_right = check_boxes(false, None).unwrap();
+    assert!(left_to_right > 2000, "{left_to_right} assertions");
+    check_boxes(true, None).unwrap();
+}
+
+#[test]
+fn each_mistake_with_the_selection_fails_where_a_user_would_meet_it() {
+    let mistakes = [
+        Mistake::NoGroup,
+        Mistake::CountLeftOut,
+        Mistake::NeverChecked,
+        Mistake::BoxesOffTabs,
+        Mistake::OnlyThePickedUpOneMoves,
+    ];
+    let failed: Vec<(Mistake, String)> = (mistakes.into_iter())
+        .map(|mistake| match check_boxes(false, Some(mistake)) {
+            Err(PatternError::Assertion { step, .. }) => (mistake, step),
+            other => panic!("{mistake:?} passed the check: {other:?}"),
+        })
+        .collect();
+    let gather = "Space gathers the selection from every list into one block";
+    let expected = vec![
+        (
+            Mistake::NoGroup,
+            format!("{gather}: Closet's items in the order shown, with their places"),
+        ),
+        (Mistake::CountLeftOut, format!("{gather}: what a reader hears")),
+        (
+            Mistake::NeverChecked,
+            "Space selects Jacket: Jacket's checkbox inside it, checked".to_owned(),
+        ),
+        (
+            Mistake::BoxesOffTabs,
+            "Tab onto Jacket's checkbox: focus and its ring".to_owned(),
+        ),
+        (
+            Mistake::OnlyThePickedUpOneMoves,
+            "Space drops the block in the last list: Closet's items in the order shown, with their \
+             places"
+                .to_owned(),
+        ),
+    ];
+    assert_eq!(failed, expected);
 }

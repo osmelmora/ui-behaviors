@@ -279,6 +279,7 @@ fn pattern(s: &TransferStory) -> Pattern {
                         handle_key: format!("board/handle/{}", card.name),
                         handle_name: format!("Move {}", card.name),
                         enabled: !card.blocked,
+                        select_key: None,
                     })
                     .collect(),
             })
