@@ -20,6 +20,8 @@ use crate::toolbar::focus_and_reveal;
 ///
 /// - The group is one Tab stop. Tab goes to the item focused last, else to the first enabled
 ///   one. An item focused by the pointer, the app or assistive technology holds the stop too.
+///   While the view doesn't draw that item, as when the app filters it out or a virtual list
+///   scrolls away from it, every item drawn is a Tab stop until one takes focus.
 /// - An arrow goes to the nearest item in its direction, as
 ///   [`nearest_in_direction`](ui_behaviors::spatial::nearest_in_direction) finds it: one within
 ///   45 degrees of the direction first, with distance to the side counted double. Left is left in
@@ -45,6 +47,12 @@ use crate::toolbar::focus_and_reveal;
 /// hidden or inert element: no key lands on it, and Home and End go to the first and last item
 /// that is there.
 ///
+/// Rune scrolls sideways by the layout and not by `El::offset`. In an element that does, place the
+/// items by layout, as `El::absolute` does, or a key can land on one that stays out of view.
+///
+/// Leave an item the app doesn't show out of the view. One in an inert element still counts as
+/// drawn for Tab, so Tab can't enter the group while that item holds the stop.
+///
 /// # What a screen reader hears
 ///
 /// A `group` with the app's name, and in it each item as the app's own control, with its role, name
@@ -61,7 +69,8 @@ use crate::toolbar::focus_and_reveal;
 /// On an item: its `key`, `focusable`, `tab_index`, `aria_disabled` (`disabled` on an item the
 /// state skips) and `focus_return`, so focus stays on an item the app moves to another parent. It
 /// chains onto `on_key` and `on_focus_change`. The app's key handler on an item hears every key
-/// first, and the arrow moves nothing when that handler consumes it. The role, the name, the
+/// first, and the arrow moves nothing when that handler consumes it. One that opens a dialog or
+/// moves focus on an arrow has to consume it, or the arrow moves focus too. The role, the name, the
 /// press and the place are the app's. [`Collection::label`] isn't read. On the group it sets its
 /// `key`, `role` and `label`.
 ///
@@ -71,6 +80,12 @@ use crate::toolbar::focus_and_reveal;
 ///
 /// Each item's element key is `scope/row/` followed by its key's `Display` text, as in every
 /// adapter in this crate. Keys must display uniquely.
+///
+/// A [`Tooltip`](crate::Tooltip) shows for keyboard focus on the element that has its trigger's
+/// key, and an item has a key of its own. So put the item inside the trigger, as
+/// `tooltip.view_without_press(s, layer, "hint", el().child(item))`. The tooltip then shows on
+/// hover, and not on keyboard focus. Say what every user needs in the item's name or its
+/// `El::description`.
 ///
 /// # Controls in an item
 ///
@@ -212,9 +227,11 @@ where
         }
         let (on_key, on_focus) = (*self, *self);
         let (on, focused) = (key.clone(), key.clone());
-        let stop = state.stop(rows) == Some(index);
+        let tab_stop = state
+            .stop(rows)
+            .is_none_or(|stop| stop == index || !is_laid_out(&self.keys.row(&rows.key(stop))));
         el.focusable(true)
-            .tab_index(if stop { 0 } else { -1 })
+            .tab_index(if tab_stop { 0 } else { -1 })
             .aria_disabled(rows.disabled(index))
             // An item moved to another parent is a new element, and Rune hands focus to it by key.
             .focus_return(id)
@@ -228,14 +245,28 @@ where
     }
 
     /// Moves focus to the item that holds the group's Tab stop and scrolls it into view, for the
-    /// app's own code such as a shortcut. Call it from a handler. Returns `false`, moving nothing,
-    /// when no item takes focus.
+    /// app's own code such as a shortcut. Call it from a handler. When that item isn't drawn and
+    /// others are, it goes to the first one drawn. Returns `false`, moving nothing, when no item
+    /// takes focus. Rune can't tell a handler what is drawn, so it returns `true`, and focus stays
+    /// where it was, when items take focus and the view draws none of them.
     pub fn focus(&self, s: &S, tx: &mut Tx) -> bool {
         let (rows, state) = (self.lens.read)(s);
         let Some(stop) = state.stop(rows) else {
             return false;
         };
         focus_and_reveal(tx, self.keys.row(&rows.key(stop)), true);
+        let group = *self;
+        tx.read_elements(move |s: &mut S, elements: &[ElementInfo], tx: &mut Tx| {
+            let drawn = drawn_at(elements);
+            let (rows, state) = (group.lens.read)(s);
+            let takes = (0..rows.len()).filter(|&index| state.takes_focus(rows, index));
+            let mut there = (state.stop(rows).into_iter().chain(takes))
+                .map(|index| group.keys.row(&rows.key(index)))
+                .filter(|row| drawn.contains_key(row.as_str()));
+            if let Some(row) = there.next() {
+                focus_and_reveal(tx, row, true);
+            }
+        });
         true
     }
 
@@ -249,14 +280,23 @@ where
         let on = on.clone();
         tx.read_elements(move |s: &mut S, elements: &[ElementInfo], tx: &mut Tx| {
             let drawn = drawn_at(elements);
-            let (rows, state) = (self.lens.split)(s);
+            let (rows, state) = (self.lens.read)(s);
             let place = |key: &C::Key| drawn.get(self.keys.row(key).as_str()).copied();
-            if let Some(Effect::Focus { target, visible }) = state.step(rows, &on, step, place) {
+            // The app may have removed the target in this key, so the item focus reaches records
+            // the Tab stop itself.
+            let step = state.clone().step(rows, &on, step, place);
+            if let Some(Effect::Focus { target, visible }) = step {
                 focus_and_reveal(tx, self.keys.row(&target), visible);
             }
         });
         true
     }
+}
+
+/// Whether the last layout drew the element keyed `key`, for a view or a virtual list's row
+/// builder. The view runs again when that changes. A hidden element has no size.
+fn is_laid_out(key: &str) -> bool {
+    rune::memo::layout_with(key, |[_, _, w, h]| w > 0.0 || h > 0.0) == Some(true)
 }
 
 /// Where each keyed element Rune can focus is drawn, in the window.

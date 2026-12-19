@@ -1,12 +1,14 @@
 use crate::common;
 
-use common::drive::{FRAME, focus, focused, node, plain, rect, settle};
+use common::drive::{FRAME, SHIFT, focus, focused, hover, mounted, node, plain, rect, settle};
 use rune::{
-    Cx, El, Env, GrowthSpec, Key, KeyEvent, Mods, Runtime, ScrollSpec, TextEdit, TextStyle, Tx,
-    col, el, row, text_input,
+    Cx, El, Env, GrowthSpec, Key, KeyEvent, Mods, Runtime, ScrollSpec, TextEdit, TextStyle,
+    Transition, Tx, col, el, row, text, text_input,
 };
-use rune_ui_behaviors::{SpatialFocus, lens};
-use ui_behaviors::{Item, RowKind};
+use rune_ui_behaviors::{Layer, SpatialFocus, Tooltip, Window, lens, window};
+use ui_behaviors::{Item, Overlays, RowKind};
+
+const WINDOW: Window<App> = window!(App => overlays);
 
 const ALT: Mods = Mods {
     shift: false,
@@ -39,8 +41,20 @@ impl Item for Note {
     }
 }
 
+/// Listed notes the app's view doesn't show.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Away {
+    Nothing,
+    LeftOut(&'static str),
+    Hidden(&'static str),
+    Everything,
+}
+
 struct App {
+    overlays: Overlays,
     notes: Vec<Note>,
+    away: Away,
+    left_out_by_down: Option<&'static str>,
     focus: ui_behaviors::SpatialFocus<&'static str>,
     field: TextEdit,
     steps: i32,
@@ -65,6 +79,9 @@ const NOTES: [(&str, (f32, f32)); 5] = [
 
 fn app(notes: impl IntoIterator<Item = (&'static str, (f32, f32))>) -> App {
     App {
+        overlays: Overlays::new(),
+        away: Away::Nothing,
+        left_out_by_down: None,
         notes: notes
             .into_iter()
             .map(|(name, at)| Note {
@@ -107,6 +124,7 @@ fn page(group: El) -> El {
             el().key("default")
                 .role("button")
                 .label("Default")
+                .focusable(true)
                 .size(60.0, 24.0)
                 .default_button()
                 .on_press(|s: &mut App| s.default_presses += 1),
@@ -119,9 +137,15 @@ fn page(group: El) -> El {
 
 /// Cards where the app puts them, which Alt with an arrow nudges by half a board.
 fn board(s: &App, cx: &mut Cx<App>) -> El {
-    let cards = s.notes.iter().map(|note| {
+    let shown = |note: &&Note| s.away != Away::LeftOut(note.name) && s.away != Away::Everything;
+    let cards = s.notes.iter().filter(shown).map(|note| {
         let name = note.name;
         let nudge = move |s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+            if ev.key == Key::Down
+                && let Some(gone) = s.left_out_by_down
+            {
+                s.away = Away::LeftOut(gone);
+            }
             if !ev.mods.alt || ev.key != Key::Right {
                 return false;
             }
@@ -135,7 +159,9 @@ fn board(s: &App, cx: &mut Cx<App>) -> El {
             true => card(name),
             false => look(name),
         };
-        let card = card.absolute(note.at.0, note.at.1).on_key(nudge);
+        let card = (card.absolute(note.at.0, note.at.1))
+            .hidden(s.away == Away::Hidden(name))
+            .on_key(nudge);
         notes().item(s, &note.name, card)
     });
     page(notes().group(cx, "Notes", el().size(500.0, 400.0).children(cards)))
@@ -386,21 +412,150 @@ fn list(_: &App, cx: &mut Cx<App>) -> El {
         .growth(GrowthSpec::default())
         .virtual_rows(ROWS, 24.0, |_: &App, i| format!("row-{i}").into(), build);
     let list = col()
+        .key("list")
         .size(200.0, 120.0)
         .scroll(ScrollSpec::default())
         .child(rows);
-    notes().group(cx, "Notes", list)
+    page(notes().group(cx, "Notes", row().child(list)))
+}
+
+fn listed() -> Runtime<App> {
+    let names = ["first", "second", "third", "last"].map(|name| (name, (0.0, 0.0)));
+    let mut rt = run(app(names), list);
+    rt.set_full_keyboard_access(true);
+    rt
 }
 
 #[test]
 fn a_row_the_virtual_list_has_not_built_is_no_target() {
-    let mut rt = run(
-        app(["first", "second", "third", "last"].map(|name| (name, (0.0, 0.0)))),
-        list,
-    );
+    let mut rt = listed();
     focus(&mut rt, "notes/row/first");
     assert_eq!(press(&mut rt, Key::End), "third");
     assert_eq!(press(&mut rt, Key::Down), "third");
+}
+
+#[test]
+fn tab_reaches_the_rows_a_virtual_list_has_built_once_it_scrolled_away_from_the_tab_stop() {
+    let built = |rt: &Runtime<App>, name: &str| mounted(rt, &format!("notes/row/{name}"));
+    let mut without_the_stop = 0;
+    for offset in (0..ROWS).map(|row| row as f32 * 24.0) {
+        for mods in [Mods::default(), SHIFT] {
+            let mut rt = listed();
+            focus(&mut rt, "notes/row/first");
+            focus(&mut rt, "default");
+            rt.update(move |_, tx| tx.scroll_to_instant("list", 0.0, offset));
+            settle(&mut rt);
+            if !["first", "second", "third", "last"]
+                .iter()
+                .any(|name| built(&rt, name))
+            {
+                continue;
+            }
+            without_the_stop += usize::from(!built(&rt, "first"));
+            common::drive::key(&mut rt, Key::Tab, mods);
+            let on = focused(&rt);
+            assert!(on.starts_with("notes/row/"), "{on} at {offset}");
+            common::drive::key(&mut rt, Key::Tab, mods);
+            assert_eq!(focused(&rt), "default(ring)", "one Tab stop at {offset}");
+        }
+    }
+    assert!(without_the_stop > 2, "{without_the_stop}");
+}
+
+/// The board with Tab stop on Lunch, focus after the board, and then `away`.
+fn board_with_lunch(away: Away) -> Runtime<App> {
+    let mut rt = run(app(NOTES), board);
+    rt.set_full_keyboard_access(true);
+    focus(&mut rt, "notes/row/Lunch");
+    focus(&mut rt, "default");
+    rt.update(move |s: &mut App, _| s.away = away);
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn tab_and_shift_tab_reach_the_group_while_the_note_with_its_stop_is_not_drawn() {
+    for away in [Away::LeftOut("Lunch"), Away::Hidden("Lunch")] {
+        for (mods, on) in [(Mods::default(), "Call Hollis"), (SHIFT, "Gym")] {
+            let mut rt = board_with_lunch(away);
+            common::drive::key(&mut rt, Key::Tab, mods);
+            assert_eq!(focused(&rt), format!("notes/row/{on}(ring)"));
+            common::drive::key(&mut rt, Key::Tab, mods);
+            assert_eq!(focused(&rt), "default(ring)", "one Tab stop again");
+        }
+        let mut rt = board_with_lunch(away);
+        rt.update(|s: &mut App, _| s.away = Away::Nothing);
+        settle(&mut rt);
+        plain(&mut rt, Key::Tab);
+        assert_eq!(focused(&rt), "notes/row/Lunch(ring)", "drawn again");
+    }
+}
+
+#[test]
+fn a_shortcut_goes_to_the_first_note_drawn_while_the_one_with_the_tab_stop_is_not() {
+    let shortcut = |rt: &mut Runtime<App>, change: fn(&mut App)| {
+        let mut moved = false;
+        rt.update(|s: &mut App, tx| {
+            change(s);
+            moved = notes().focus(s, tx);
+        });
+        settle(rt);
+        (moved, focused(rt))
+    };
+    for away in [Away::LeftOut("Lunch"), Away::Hidden("Lunch")] {
+        let mut rt = board_with_lunch(away);
+        let landed = shortcut(&mut rt, |_| {});
+        assert_eq!(landed, (true, "notes/row/Call Hollis(ring)".into()));
+    }
+    let mut rt = board_with_lunch(Away::Everything);
+    let landed = shortcut(&mut rt, |s| s.away = Away::Nothing);
+    assert_eq!(
+        landed,
+        (true, "notes/row/Lunch(ring)".into()),
+        "a board the same change shows"
+    );
+}
+
+#[test]
+fn an_arrow_to_a_note_the_app_removes_in_that_key_moves_neither_focus_nor_the_tab_stop() {
+    let mut s = app(NOTES);
+    s.left_out_by_down = Some("Review");
+    let mut rt = run(s, board);
+    rt.set_full_keyboard_access(true);
+    focus(&mut rt, "notes/row/Gym");
+    assert_eq!(press(&mut rt, Key::Down), "Gym");
+    assert!(!mounted(&rt, "notes/row/Review"));
+    focus(&mut rt, "default");
+    plain(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt), "notes/row/Gym(ring)");
+}
+
+/// A tooltip's trigger around an item.
+fn hinted(s: &App, cx: &mut Cx<App>) -> El {
+    let mut layer = Layer::new(WINDOW, s);
+    let item = notes().item(s, &"Gym", card("Gym"));
+    let hinted = Tooltip::new(WINDOW)
+        .transition(Transition::none())
+        .content(|_| text("Every Tuesday"))
+        .view_without_press(s, &mut layer, "hint", el().child(item));
+    let group = notes().group(cx, "Notes", col().child(hinted));
+    layer
+        .mount(page(group))
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
+#[test]
+fn a_tooltip_around_a_card_shows_on_hover_and_not_on_keyboard_focus() {
+    let mut rt = run(app([NOTES[4]]), hinted);
+    rt.poll = Some(|s: &mut App, now, tx| WINDOW.poll(s, now, tx));
+    focus(&mut rt, "notes/row/Gym");
+    settle(&mut rt);
+    assert_eq!(focused(&rt), "notes/row/Gym(ring)");
+    assert!(!mounted(&rt, "hint-tooltip"));
+    hover(&mut rt, "notes/row/Gym");
+    rt.frame(1.0);
+    rt.frame(FRAME);
+    assert!(mounted(&rt, "hint-tooltip"));
 }
 
 #[test]

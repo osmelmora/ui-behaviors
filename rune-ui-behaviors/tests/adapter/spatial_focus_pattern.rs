@@ -399,7 +399,7 @@ fn each_broken_group_fails_the_check_where_it_breaks() {
         (StopOnTheFirstItemThoughDisabled, format!("{entry}: {ring}")),
         (
             StopStaysWhenFocusMoves,
-            format!("Down from Standup, then Tab to after: {ring}"),
+            format!("Up from Standup, then Shift+Tab to board/row/Lunch: {ring}"),
         ),
         (ArrowsFollowTheList, format!("Down from Standup: {ring}")),
         (

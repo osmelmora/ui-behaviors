@@ -3,7 +3,7 @@ use crate::common;
 use common::drive::{FRAME, SHIFT, focus, focused, node, plain, rect};
 use rune::{
     Cx, El, ElementInfo, Env, GrowthSpec, Key, KeyEvent, Mods, Runtime, ScrollSpec, TextEdit,
-    TextStyle, Tx, col, el, text_input,
+    TextStyle, Tx, col, el, row, text, text_input,
 };
 
 /// The facts about focus, disabled items, the default button and an item moved to another parent
@@ -302,6 +302,63 @@ fn a_read_lists_no_hidden_item_as_focusable_nor_an_inert_one() {
     assert!(focusable("shown"));
     assert!(!focusable("hidden"));
     assert!(!focusable("inert"));
+}
+
+#[test]
+fn a_layout_read_has_no_size_for_a_hidden_element_and_takes_an_inert_one_for_drawn() {
+    fn view(_: &Rig, _: &mut Cx<Rig>) -> El {
+        let size = |key| rune::memo::layout_with(key, |[_, _, w, h]| [w, h]);
+        let read = ["shown", "hidden", "inside", "inert", "nowhere"].map(size);
+        col()
+            .child(button("shown"))
+            .child(button("hidden").hidden(true))
+            .child(col().hidden(true).child(button("inside")))
+            .child(button("inert").inert())
+            .child(text(format!("{read:?}")).key("read"))
+    }
+    let rt = run(Rig::default(), view);
+    let read = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("read"));
+    let drawn = Some([60.0, 24.0]);
+    let none = Some([0.0, 0.0]);
+    assert_eq!(
+        read.and_then(|e| e.text),
+        Some(format!("{:?}", [drawn, none, none, drawn, None]))
+    );
+}
+
+#[test]
+fn a_reveal_finds_an_element_drawn_away_by_its_offset_down_the_page_and_not_across_it() {
+    fn down(_: &Rig, _: &mut Cx<Rig>) -> El {
+        let scroller = col()
+            .size(100.0, 100.0)
+            .scroll(ScrollSpec::default())
+            .child(button("a").offset(0.0, 300.0))
+            .child(el().size(60.0, 600.0).min_h(600.0));
+        col().child(scroller)
+    }
+    fn across(_: &Rig, _: &mut Cx<Rig>) -> El {
+        let scroller = row()
+            .size(100.0, 100.0)
+            .scroll_x()
+            .child(button("a").offset(300.0, 0.0))
+            .child(el().size(600.0, 60.0).min_w(600.0));
+        col().child(scroller)
+    }
+    let seen = [(down as fn(&Rig, &mut Cx<Rig>) -> El, 3), (across, 2)].map(|(view, size)| {
+        let mut rt = run(Rig::default(), view);
+        read(&mut rt);
+        let before = element(&rt.state, "a").expect("a").visible[size];
+        rt.update(|_, tx| tx.scroll_into_view("a"));
+        for _ in 0..60 {
+            rt.frame(FRAME);
+        }
+        read(&mut rt);
+        (before, element(&rt.state, "a").expect("a").visible[size])
+    });
+    assert_eq!(seen, [(0.0, 24.0), (0.0, 0.0)]);
 }
 
 #[test]
