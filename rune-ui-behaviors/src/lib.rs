@@ -47,6 +47,8 @@
 //!   page-level widget, like [`Tabs`]; the app also runs [`Tree::poll`] from its `poll`.
 //! - [`Accordion`]: headers that expand and collapse their panels. One section is a collapsible.
 //! - [`Toolbar`]: controls with one Tab stop, each taking real focus. A page-level widget.
+//! - [`SpatialFocus`]: the app's own controls, placed anywhere, behind one Tab stop, where an
+//!   arrow goes to the nearest one on screen. A page-level widget.
 //! - [`RadioGroup`]: radios behind one Tab stop, each taking real focus, and a segmented control
 //!   drawn as segments. `ui-behaviors` owns the arrows and Space. A page-level widget.
 //! - [`Calendar`]: a grid of days per month shown, each day taking real focus behind one Tab
@@ -377,6 +379,7 @@ mod segments_input;
 mod select;
 mod slider;
 mod spans;
+mod spatial_focus;
 mod splitter;
 mod stick_to_bottom;
 mod tabs;
@@ -432,6 +435,7 @@ pub use segments_input::{
 pub use select::Select;
 pub use slider::{InvalidThumbSize, Slider, SliderState, ThumbSize, ThumbView};
 pub use spans::{SpanEdgeView, SpanTrackView, SpanView, Spans};
+pub use spatial_focus::SpatialFocus;
 pub use splitter::{HandleView, Splitter, SplitterState};
 pub use stick_to_bottom::{JumpView, StickToBottom, StickToBottomParts, StickToBottomState};
 pub use tabs::{Panel, TabView, Tabs, TabsParts};

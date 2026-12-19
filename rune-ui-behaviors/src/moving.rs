@@ -82,8 +82,10 @@ type OnMove<S, K> = Rc<dyn Fn(&mut S, Vec<(K, Point)>, Reason, &mut Tx) -> bool>
 /// Where this differs from vercel:
 ///
 /// - Each item is its own Tab stop. Vercel's examples rove between items with plain arrows by
-///   spatial focus, which this crate doesn't have yet. An app can rove from an `on_key` around
-///   the board, which hears every key an item passes on.
+///   spatial focus. [`SpatialFocus`](crate::SpatialFocus) wires elements the app builds, and this
+///   adapter builds its own, so the two don't share a board. An app can rove from an `on_key`
+///   around the board, which hears every key an item passes on, with
+///   [`nearest_in_direction`](ui_behaviors::spatial::nearest_in_direction).
 /// - Each item is a `group` named by its label, as a browser exposes vercel's focusable element
 ///   with a name. Vercel's grouped example also makes the board a `listbox` of selectable
 ///   `option`s, which this adapter doesn't build.

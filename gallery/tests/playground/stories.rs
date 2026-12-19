@@ -35,6 +35,8 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Navigation/Toolbar", "Formatting", Pass),
     ("Navigation/Toolbar", "Right to left", Pass),
     ("Navigation/Toolbar", "Vertical", Pass),
+    ("Navigation/Spatial focus", "Board", Pass),
+    ("Navigation/Spatial focus", "Disabled skipped", Pass),
     ("Navigation/Navigation menu", "Site", Pass),
     ("Navigation/Navigation menu", "Vertical", Pass),
     ("Inputs/Slider", "Volume", Pass),

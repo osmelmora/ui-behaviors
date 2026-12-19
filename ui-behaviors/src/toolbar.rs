@@ -40,7 +40,8 @@ use std::fmt::Debug;
 use std::hash::Hash;
 use std::ops::Range;
 
-use crate::nav::{self, Disabled, PageWithNoRow, Policy};
+use crate::nav::{PageWithNoRow, Policy};
+use crate::roving::TabStop;
 use crate::{
     Collection, Edge, Effect, KeyName, KeyPress, LayoutDirection, Mods, Orientation, Step,
 };
@@ -122,10 +123,9 @@ pub struct Outcome<K> {
 /// stores a key, never rows: every method takes the rows as they are now.
 #[derive(Clone, Debug)]
 pub struct Toolbar<K> {
-    last: Option<K>,
+    stop: TabStop<K>,
     orientation: Orientation,
     edge: Edge,
-    disabled: DisabledItems,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,10 +138,9 @@ enum Keyed {
 impl<K> Default for Toolbar<K> {
     fn default() -> Self {
         Toolbar {
-            last: None,
+            stop: TabStop::default(),
             orientation: Orientation::default(),
             edge: Edge::Wrap,
-            disabled: DisabledItems::default(),
         }
     }
 }
@@ -167,7 +166,7 @@ impl<K: Clone + Eq + Hash + Debug> Toolbar<K> {
 
     /// Whether a disabled item takes focus: [`DisabledItems::Focusable`] by default.
     pub fn with_disabled_items(mut self, disabled: DisabledItems) -> Self {
-        self.disabled = disabled;
+        self.stop.disabled = disabled;
         self
     }
 
@@ -179,29 +178,21 @@ impl<K: Clone + Eq + Hash + Debug> Toolbar<K> {
     /// Whether row `index` of `rows` takes focus: an item, enabled or, with
     /// [`DisabledItems::Focusable`], disabled.
     pub fn takes_focus<C: Collection<Key = K> + ?Sized>(&self, rows: &C, index: usize) -> bool {
-        nav::takes(self.rule(), rows, index)
+        self.stop.takes_focus(rows, index)
     }
 
     /// The item that holds the toolbar's one Tab stop in `rows` now: the item focus was on last,
     /// while it is listed and takes focus, else the first enabled item, else the first item that
     /// takes focus. `None` when no item takes focus.
     pub fn stop<C: Collection<Key = K> + ?Sized>(&self, rows: &C) -> Option<usize> {
-        let last = self.last.as_ref().and_then(|key| rows.index_of(key));
-        last.filter(|&i| self.takes_focus(rows, i))
-            .or_else(|| (0..rows.len()).find(|&i| nav::pickable(rows, i)))
-            .or_else(|| (0..rows.len()).find(|&i| self.takes_focus(rows, i)))
+        self.stop.index(rows)
     }
 
     /// Focus landed on the item holding `key`, by any means: Tab, an arrow, the pointer, the app
     /// or assistive technology. The item holds the Tab stop from now on, while it takes focus.
     /// A row that doesn't take focus is ignored.
     pub fn focused<C: Collection<Key = K> + ?Sized>(&mut self, rows: &C, key: &K) {
-        if rows
-            .index_of(key)
-            .is_some_and(|i| self.takes_focus(rows, i))
-        {
-            self.last = Some(key.clone());
-        }
+        self.stop.focused(rows, key);
     }
 
     /// A key that arrived on the focused item `on`, a control that is no field, such as a
@@ -266,7 +257,7 @@ impl<K: Clone + Eq + Hash + Debug> Toolbar<K> {
             return outcome(true);
         };
         let target = rows.key(to);
-        self.last = Some(target.clone());
+        self.stop.moved_to(target.clone());
         Outcome {
             handled: true,
             effects: vec![Effect::Focus {
@@ -280,16 +271,9 @@ impl<K: Clone + Eq + Hash + Debug> Toolbar<K> {
         }
     }
 
-    fn rule(&self) -> Disabled {
-        match self.disabled {
-            DisabledItems::Focusable => Disabled::Focus,
-            DisabledItems::Skipped => Disabled::Skip,
-        }
-    }
-
     fn policy(&self) -> Policy {
         Policy {
-            disabled: self.rule(),
+            disabled: self.stop.rule(),
             edge: self.edge,
             page_with_no_row: PageWithNoRow::ByDirection,
         }
