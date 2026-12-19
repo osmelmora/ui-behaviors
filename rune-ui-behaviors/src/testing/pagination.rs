@@ -15,9 +15,9 @@ const BUTTON: &str = "button";
 /// the app to its route.
 ///
 /// The fixture starts on the first of its `lists`, with nothing disabled as a whole, and draws
-/// every page and gap at one width. Its `lists` must be in reach of each other by presses. Every
-/// control has a key. Expected values come from here and the pattern's rules, never from
-/// `ui-behaviors`.
+/// every page and gap at one width. Its `lists` must be in reach of each other by presses, each
+/// leading nearer, after one press on First or Last where none does. Every control has a key.
+/// Expected values come from here and the pattern's rules, never from `ui-behaviors`.
 #[derive(Clone, Debug)]
 pub struct PaginationPattern {
     /// The `navigation` landmark.
@@ -277,22 +277,35 @@ impl<'a, 'p, S: 'static> PaginationCheck<'a, 'p, S> {
         Ok(keys[0].to_owned())
     }
 
-    /// Presses the control that leads nearest to `page`, until the app shows it.
+    /// Presses the control that leads nearest to `page`, until the app shows it. Where nothing
+    /// leads nearer, as with no Previous and no page shown before the current one, it goes to an
+    /// end once, through First or Last, and on from there.
     fn go_to(&mut self, page: usize) -> Result<(), PatternError> {
+        let ends = [1, self.p.pages.len()];
+        let mut reset = false;
         while self.page != page {
             let away = |control: &Control| control.to.map(|to| to.abs_diff(page));
             let controls = self.controls.iter().filter(|c| away(c).is_some());
             let nearest = controls.min_by_key(|c| away(c)).cloned();
             let nearer = nearest.filter(|c| away(c) < Some(self.page.abs_diff(page)));
+            let to_an_end = || {
+                let steps = self.steps().concat().into_iter();
+                steps
+                    .filter(|c| c.to.is_some_and(|to| ends.contains(&to)))
+                    .min_by_key(away)
+            };
+            let resets = nearer.is_none();
+            let next = nearer.or_else(|| (!reset).then(to_an_end).flatten());
             self.run.check(
                 &format!(
                     "fixture: a press that leads from page {} to {page}",
                     self.page
                 ),
                 true,
-                nearer.is_some(),
+                next.is_some(),
             )?;
-            if let Some(control) = nearer {
+            if let Some(control) = next {
+                reset |= resets;
                 self.press(Press::Pointer, &control)?;
             }
         }

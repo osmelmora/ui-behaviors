@@ -9,7 +9,7 @@ use ui_behaviors::pagination::{PageItem, PageRange, PageStep};
 struct Config {
     pages: usize,
     range: PageRange,
-    first_and_last: bool,
+    steps: &'static [PageStep],
     /// Each page described, and the pages its list holds. The first is where it starts.
     lists: &'static [(usize, &'static [usize])],
 }
@@ -20,7 +20,12 @@ const RESULTS: Config = Config {
         siblings: 1,
         boundaries: 1,
     },
-    first_and_last: true,
+    steps: &[
+        PageStep::First,
+        PageStep::Previous,
+        PageStep::Next,
+        PageStep::Last,
+    ],
     lists: &[
         (1, &[1, 2, 3, 4, 5, 10]),
         (5, &[1, 4, 5, 6, 10]),
@@ -81,9 +86,10 @@ const STEPS: [(PageStep, &str); 4] = [
 ];
 
 fn steps(c: &Config) -> impl Iterator<Item = (PageStep, &'static str)> {
-    let ends = c.first_and_last;
-    let shown = move |step| ends || matches!(step, PageStep::Previous | PageStep::Next);
-    STEPS.into_iter().filter(move |(step, _)| shown(*step))
+    let added = c.steps;
+    STEPS
+        .into_iter()
+        .filter(move |(step, _)| added.contains(step))
 }
 
 fn cell(words: impl Into<String>) -> El {
@@ -303,7 +309,7 @@ fn ten_pages_with_every_step() {
 fn three_pages_with_previous_and_next_alone() {
     let few = Config {
         pages: 3,
-        first_and_last: false,
+        steps: &[PageStep::Previous, PageStep::Next],
         lists: &[(2, &[1, 2, 3]), (1, &[1, 2, 3]), (3, &[1, 2, 3])],
         ..RESULTS
     };
@@ -318,10 +324,25 @@ fn twenty_pages_with_no_page_held_at_the_ends() {
             siblings: 1,
             boundaries: 0,
         },
-        first_and_last: true,
         lists: &[(20, &[17, 18, 19, 20]), (4, &[3, 4, 5]), (3, &[1, 2, 3, 4])],
+        ..RESULTS
     };
     check(many, Kit::Adapter).expect("the adapter passes");
+}
+
+#[test]
+fn a_page_reached_back_only_through_first_passes() {
+    // From page 6, the way back to page 5 is First and then Next four times.
+    let one_at_a_time = Config {
+        range: PageRange {
+            siblings: 0,
+            boundaries: 0,
+        },
+        steps: &[PageStep::First, PageStep::Next],
+        lists: &[(5, &[5])],
+        ..RESULTS
+    };
+    check(one_at_a_time, Kit::Adapter).expect("the adapter passes");
 }
 
 #[test]
