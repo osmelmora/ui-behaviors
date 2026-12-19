@@ -13,7 +13,8 @@
 //!   end. Left and Right move it to the next list before or after its own that takes it, at the
 //!   same place, or that list's end when it is shorter. Right to left swaps Left and Right.
 //!   With Alt, ⌘ or Control, Left and Right move nothing, and Up, Down, Home and End still move,
-//!   as in vercel's transfer. Space or Enter drops it, Escape puts it back, and Tab puts it back and lets focus move on.
+//!   as in vercel's transfer. Space or Enter drops it, Escape puts it back, and Tab puts it back
+//!   and lets focus move on, as does focus that goes anywhere else ([`Transfer::focus_left`]).
 //!   Every other key is swallowed while an item is up.
 //! - A press drags an item once the pointer travels [`THRESHOLD`] points, so a click stays a
 //!   click. The item goes to the list whose rect holds the pointer, else the nearest one, and
@@ -66,6 +67,8 @@
 //!   ([`crate::drag::edge_velocity`]).
 //! - [`Outcome::said`] is the last message of a call. A press that starts a drag and moves the
 //!   item in one call says the move, as vercel's announcer keeps the latest of one turn.
+//! - The host says when focus leaves the picked-up item ([`Transfer::focus_left`]). Vercel
+//!   listens for it, and only once a key picked an item up, not code.
 //! - [`Outcome::focus`] names the item a keyboard step leaves focus on. Vercel also finds which
 //!   element inside the item had focus, and gives it focus again after a pointer drop moved the
 //!   item to another list. The host knows its elements, and keeps focus on the one it rebuilt.
@@ -484,6 +487,22 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
         self.rebase(lists);
         self.end_pointer();
         self.put_back(lists, true)
+    }
+
+    /// Focus went to something outside the picked-up item, so a move the keys made is put back
+    /// and said, as Tab does, and asks for no focus. A pointer's move, or no move, is left
+    /// alone. The host calls it when focus reaches another element, not when the window blurs or
+    /// focus goes nowhere. O(n) in the items of every list.
+    pub fn focus_left<C>(&mut self, lists: &C) -> Outcome<L, K>
+    where
+        C: Lists<List = L> + ?Sized,
+        C::Items: Collection<Key = K>,
+    {
+        self.rebase(lists);
+        match &self.draft {
+            Some(draft) if !draft.shown.pointer => self.put_back(lists, false),
+            _ => Outcome::default(),
+        }
     }
 
     /// Rebases the move on `lists` and keeps it, as every call here that takes `&mut self` does

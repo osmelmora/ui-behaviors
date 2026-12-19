@@ -82,6 +82,7 @@ pub(super) fn check<S: 'static>(
     c.escape()?;
     c.home_and_end()?;
     c.tab_out()?;
+    c.focus_elsewhere()?;
     c.refused()?;
     c.assistive_click()?;
     let landed = c.drag()?;
@@ -425,7 +426,8 @@ impl<'a, 'p, S: 'static> ReorderCheck<'a, 'p, S> {
         self.key("Enter drops it", Key::Enter, dropped(&name, n, n))
     }
 
-    fn tab_out(&mut self) -> Result<(), PatternError> {
+    /// Leaves an item up and moved last, and says what a reader hears once it goes back.
+    fn hold_one_last(&mut self) -> Result<Option<String>, PatternError> {
         let n = self.n();
         let found = (0..n - 1).rev().find(|&at| self.item(at).enabled);
         self.run
@@ -437,13 +439,23 @@ impl<'a, 'p, S: 'static> ReorderCheck<'a, 'p, S> {
         self.show_moved(at, n - 1);
         self.key("End moves it last", Key::End, moved(&name, n, n))?;
         self.put_back();
+        Ok(back(&name, at + 1, n))
+    }
+
+    fn tab_out(&mut self) -> Result<(), PatternError> {
+        let heard = self.hold_one_last()?;
         let after = self.p.after_key.clone();
         self.focus_on(&after, true);
-        self.key(
-            "Tab puts it back and moves on",
-            Key::Tab,
-            back(&name, at + 1, n),
-        )
+        self.key("Tab puts it back and moves on", Key::Tab, heard)
+    }
+
+    fn focus_elsewhere(&mut self) -> Result<(), PatternError> {
+        let heard = self.hold_one_last()?;
+        let before = self.p.before_key.clone();
+        let step = "focus on another control puts it back and stays there";
+        self.run.focus_at_once(step, &before)?;
+        self.focus_on(&before, true);
+        self.expect(step, heard)
     }
 
     fn refused(&mut self) -> Result<(), PatternError> {
