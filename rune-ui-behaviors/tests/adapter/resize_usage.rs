@@ -413,6 +413,23 @@ fn home_end_and_the_page_keys_size_the_frame_from_an_edge_and_a_corner_leaves_th
 }
 
 #[test]
+fn a_disabled_box_with_no_bounds_and_no_greatest_size_keeps_end_and_the_size_keys() {
+    let mut rt = run(Setup::Frame);
+    rt.update(|s, _| {
+        s.boxes[0].locked = true;
+        s.boxes[0].limits.bounds = None;
+    });
+    tick(&mut rt);
+    focus(&mut rt, "area/row/Frame/e");
+    for k in [Key::Home, Key::PageUp, Key::PageDown, Key::End] {
+        plain(&mut rt, k);
+    }
+    assert_eq!(held(&rt, "Frame"), Rect::new(68.0, 40.0, 136.0, 96.0));
+    assert_eq!(rt.state.keys_past_the_area, 0, "the handle takes them all");
+    assert!(rt.state.heard.is_empty());
+}
+
+#[test]
 fn a_move_handle_comes_first_fills_the_frame_and_its_arrows_and_drag_move_it() {
     let mut rt = run(Setup::Moves);
     let mover = "area/row/Frame/move";

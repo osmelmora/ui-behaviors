@@ -97,8 +97,8 @@ const DEFAULT_GRIP_POINTS: f32 = 12.0;
 /// An arrow moves the handle's edges by the step, and Shift with an arrow by the large step. On
 /// the Move handle it moves the box whole. An edge handle takes only the arrows along its axis,
 /// and also Home and End, which give the box its least and greatest size, and Page Up and Page
-/// Down, which move the edge by the large step. End on a box with no greatest size and no
-/// bounds, and every other key, reach the app. A disabled box and its handles read as disabled.
+/// Down, which move the edge by the large step. End on an enabled box with no greatest size and
+/// no bounds, and every other key, reach the app. A disabled box and its handles read as disabled.
 /// Its handles stay Tab stops, and their keys change nothing, as vercel's `keydown` takes its
 /// arrows. While no drag is open, a press on a disabled box or its handles, a touch pan from
 /// them and Escape go on to the app and the page.

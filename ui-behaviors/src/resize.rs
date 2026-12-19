@@ -14,8 +14,10 @@
 //! - On an edge handle, Home gives the box its least size and End its greatest, within its
 //!   [`Limits`], as on a slider. Page Up and Page Down move the edge by the large step: the top
 //!   and bottom edges the way the key points, and the side edges out for Page Up and in for Page
-//!   Down. Shift changes none of them. End on a box with no greatest size and no bounds isn't the
-//!   resize's, so the page keeps it. These keys aren't a corner's or [`Handle::Move`]'s, and with
+//!   Down. Shift changes none of them. End on an enabled box with no greatest size and no bounds
+//!   isn't the resize's, so the page keeps it. A Page key whose large step overflows moves the
+//!   edge as far as the limits let it, and with no limit that way it stays the resize's and
+//!   changes nothing. These keys aren't a corner's or [`Handle::Move`]'s, and with
 //!   Alt, ⌘ or Control they aren't the resize's either.
 //! - A press drags a handle once the pointer travels [`THRESHOLD`] points, so a click stays a
 //!   click. The offset counts from the press, divided by the scale the host draws the boxes at.
@@ -467,7 +469,7 @@ impl<K: Clone + Eq + Hash> Resize<K> {
             return Outcome::default();
         }
         if let Some(pages) = size_key(press.key, handle) {
-            return self.size(boxes, on, handle, pages * self.large_step());
+            return self.size(boxes, on, handle, pages);
         }
         let Some((x, y)) = arrow(press.key) else {
             return Outcome::default();
@@ -643,31 +645,35 @@ impl<K: Clone + Eq + Hash> Resize<K> {
         commit(boxes, i, key.clone(), handle, to, reason)
     }
 
-    /// Home, End or a Page key moved edge `handle` of box `on` by `by` along its axis. A box that
-    /// takes no largest size from its limits, so End has nowhere to go, leaves the key to the page.
+    /// Home, End or a Page key moved edge `handle` of box `on` by `pages` large steps along its
+    /// axis, infinite for Home and End. A disabled box takes the key and changes nothing. On an
+    /// enabled box that takes no largest size from its limits, End has nowhere to go and leaves
+    /// the key to the page. A Page key stays the resize's even where its move overflows with no
+    /// limit to stop it, and changes nothing then.
     fn size<B: Boxes<Key = K> + ?Sized>(
         &self,
         boxes: &B,
         on: &K,
         handle: Handle,
-        by: f64,
+        pages: f64,
     ) -> Outcome<K> {
         let handled = |commit| Outcome {
             handled: true,
             commit,
         };
-        let Some(i) = boxes.index_of(on) else {
+        let Some(i) = boxes.index_of(on).filter(|&i| !boxes.disabled(i)) else {
             return handled(None);
         };
+        let by = pages * self.large_step();
         let by = match handle {
             Handle::North | Handle::South => Point::new(0.0, by),
             _ => Point::new(by, 0.0),
         };
         let to = resize_box(boxes.rect(i), handle, by, &boxes.limits(i));
-        match (to.is_finite(), boxes.disabled(i)) {
-            (false, _) => Outcome::default(),
-            (true, true) => handled(None),
-            (true, false) => handled(commit(boxes, i, on.clone(), handle, to, Reason::Key)),
+        match (to.is_finite(), pages.is_finite()) {
+            (true, _) => handled(commit(boxes, i, on.clone(), handle, to, Reason::Key)),
+            (false, true) => handled(None),
+            (false, false) => Outcome::default(),
         }
     }
 
@@ -1515,6 +1521,21 @@ mod tests {
     }
 
     #[test]
+    fn a_page_key_whose_large_step_overflows_goes_as_far_as_the_limits_and_stays_the_resizes() {
+        let free = one("Frame", FRAME, Limits::default());
+        let r = step(f64::MAX);
+        let page = |key| r.on_key(&free, &"Frame", Handle::East, &plain(key));
+        let held = Outcome {
+            handled: true,
+            commit: None,
+        };
+        assert_eq!(page(KeyName::PageUp), held, "no greatest size to stop at");
+        let down = page(KeyName::PageDown);
+        assert!(down.handled);
+        assert_eq!(down.commit.unwrap().rect, Rect::new(68.0, 40.0, 1.0, 96.0));
+    }
+
+    #[test]
     fn home_and_end_on_an_edge_with_a_ratio_set_the_other_side_about_the_middle() {
         let video = one(
             "Video",
@@ -1596,7 +1617,7 @@ mod tests {
                 commit: None,
             }
         );
-        for key in [KeyName::PageUp, KeyName::Home] {
+        for key in [KeyName::PageUp, KeyName::Home, KeyName::End] {
             let out = r.on_key(&frame, &"Frame", Handle::West, &plain(key));
             let held = Outcome {
                 handled: true,
