@@ -76,6 +76,7 @@ On the web the side column makes a variant's report when the variant is first sh
 | Direct manipulation | Resize | Frames, Windows |
 | Direct manipulation | Area | XY pad, Color |
 | Direct manipulation | Lasso | Shapes, Photos |
+| Direct manipulation | Connect | Schema |
 | Direct manipulation | Spans | Day, Week |
 | Direct manipulation | Viewport | Whiteboard |
 | Disclosure | Accordion | Single, Multiple, One always open |

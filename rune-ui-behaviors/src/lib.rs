@@ -92,6 +92,8 @@
 //! - [`Area`]: a value in two dimensions that a press, a drag or the keys pick on a surface.
 //! - [`Lasso`]: a surface where a pointer draws a rectangle that selects the items it touches.
 //! - [`Spans`]: ranges on tracks that a pointer drag draws, moves and resizes, and the arrows move.
+//! - [`Connect`]: ports on a board that a drag, a press on each, or a press and the arrows join
+//!   with a line.
 //! - [`Viewport`]: a pane onto a larger canvas that the user pans and zooms, and that brings an
 //!   item into view when keyboard focus reaches it.
 //!
@@ -352,6 +354,7 @@ mod calendar;
 mod carousel;
 mod combobox;
 mod command;
+mod connect;
 mod context_menu;
 mod date_picker;
 mod dialog;
@@ -411,6 +414,7 @@ pub use carousel::{
 };
 pub use combobox::{ChipView, Combobox, ComboboxParts, ComboboxState};
 pub use command::{Command, CommandPalette, CommandParts, CommandRow, CommandState, Ran};
+pub use connect::Connect;
 pub use context_menu::ContextMenu;
 pub use date_picker::{
     DatePicker, DatePickerParts, DatePickerPopup, DatePickerState, DatePickerWords, PresetView,
