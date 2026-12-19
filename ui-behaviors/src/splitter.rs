@@ -502,6 +502,9 @@ struct KeyHold {
 enum Ask {
     By(f64),
     To(f64),
+    /// Back to where the handle started: the panels before it add up to what they did in
+    /// [`Splitter::new`].
+    Start,
 }
 
 fn is_splitter_key(key: KeyName<'_>) -> bool {
@@ -523,6 +526,7 @@ fn is_splitter_key(key: KeyName<'_>) -> bool {
 pub struct Splitter {
     panels: Box<[Panel]>,
     sizes: Box<[f64]>,
+    started: Box<[f64]>,
     size_before_collapse: Box<[Option<f64>]>,
     orientation: Orientation,
     step: f64,
@@ -554,6 +558,7 @@ impl Splitter {
         Ok(Splitter {
             size_before_collapse: vec![None; panels.len()].into(),
             panels,
+            started: sizes.clone(),
             sizes,
             orientation: Orientation::Horizontal,
             step: 1.0,
@@ -732,11 +737,29 @@ impl Splitter {
         }
     }
 
-    /// A double-click on `handle` collapses or restores as Enter does.
+    /// Collapses or restores the panel beside `handle`, as Enter does. A double-click does this
+    /// only beside a collapsible panel ([`Splitter::double_click`]).
     pub fn toggle(&mut self, handle: HandleId) -> Outcome {
         match self.enabled(handle) {
             Some(h) => self.toggle_at(h),
             None => Outcome::default(),
+        }
+    }
+
+    /// A double-click on `handle`. Beside a collapsible panel it collapses or restores that
+    /// panel, as Enter does ([`Splitter::toggle`]). Otherwise it puts the handle back where the
+    /// sizes [`Splitter::new`] got had it, after fitting: the handle moves until the panels
+    /// before it add up to what they did then, as far as the panels' bounds let it, and commits
+    /// at once, as an assistive-technology step does. A panel past the next one changes only
+    /// where an arrow's move would change it too. [`Splitter::set_layout`] doesn't change where
+    /// a handle started. During a drag it first cancels the drag, as a key does.
+    pub fn double_click(&mut self, handle: HandleId) -> Outcome {
+        let Some(h) = self.enabled(handle) else {
+            return Outcome::default();
+        };
+        match self.toggle_target(h) {
+            Some(_) => self.toggle_at(h),
+            None => self.assistive(h, Ask::Start),
         }
     }
 
@@ -1041,6 +1064,10 @@ impl Splitter {
         let (delta, snap) = match ask {
             Ask::By(delta) => (delta, Snap::Key),
             Ask::To(size) => (size - self.sizes[h], Snap::Pointer),
+            Ask::Start => {
+                let at = |sizes: &[f64]| sizes[..=h].iter().sum::<f64>();
+                (at(&self.started) - at(&self.sizes), Snap::Key)
+            }
         };
         let moved =
             resize_at(&self.sizes, &self.panels, h, delta, snap).and_then(|next| self.resize(next));

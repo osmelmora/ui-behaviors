@@ -232,6 +232,65 @@ fn enter_or_a_double_click_during_a_drag_cancels_it_when_nothing_collapses() {
 }
 
 #[test]
+fn a_double_click_puts_a_handle_with_no_collapsible_panel_back_where_the_layout_started() {
+    let mut s = splitter(&[free(), free(), free()], &[25.0, 50.0, 25.0]);
+    assert_sizes(&committed(&drag(&mut s, H0, 15.0)), &[40.0, 35.0, 25.0]);
+    assert_sizes(&committed(&drag(&mut s, H1, 10.0)), &[40.0, 45.0, 15.0]);
+    let out = s.double_click(H0);
+    assert!(out.handled);
+    assert_sizes(&changed(&out), &[25.0, 60.0, 15.0]);
+    assert_sizes(&committed(&out), &[25.0, 60.0, 15.0]);
+    let out = s.double_click(H1);
+    assert_sizes(&committed(&out), &[25.0, 50.0, 25.0]);
+    assert_eq!(
+        s.double_click(H0),
+        Outcome {
+            handled: true,
+            changed: None,
+            committed: None,
+        },
+        "a handle where it started stays"
+    );
+}
+
+#[test]
+fn a_reset_stops_where_a_panels_bounds_stop_it() {
+    let panels = [panel(10.0, 100.0), panel(20.0, 55.0), free()];
+    let mut s = splitter(&panels, &[25.0, 50.0, 25.0]);
+    assert_sizes(&committed(&drag(&mut s, H0, 40.0)), &[65.0, 20.0, 15.0]);
+    // The panel after it stops at its maximum of 55, 5 short of putting the handle back.
+    assert_sizes(&committed(&s.double_click(H0)), &[30.0, 55.0, 15.0]);
+}
+
+#[test]
+fn a_reset_goes_back_to_the_fitted_sizes_new_got_whatever_the_app_set_since() {
+    let mut s = splitter(&[free(), free()], &[1.0, 3.0]);
+    s.set_layout([30.0, 70.0]).unwrap();
+    assert_sizes(&committed(&s.double_click(H0)), &[25.0, 75.0]);
+}
+
+#[test]
+fn a_double_click_during_a_drag_cancels_it_then_puts_the_handle_back() {
+    let mut s = splitter(&[free(), free()], &[50.0, 50.0]);
+    let _ = drag(&mut s, H0, 10.0);
+    let id = s.begin_drag(H0, at(50.0)).drag.unwrap();
+    let _ = s.drag_to(id, at(60.0));
+    assert_sizes(s.sizes(), &[70.0, 30.0]);
+    let out = s.double_click(H0);
+    assert!(!s.dragging());
+    assert_sizes(&changed(&out), &[50.0, 50.0]);
+    assert_sizes(&committed(&out), &[50.0, 50.0]);
+}
+
+#[test]
+fn a_double_click_beside_a_collapsible_panel_collapses_and_restores_it() {
+    let mut s = splitter(&[collapses_to_zero(20.0), free()], &[30.0, 70.0]);
+    let _ = drag(&mut s, H0, 10.0);
+    assert_sizes(&committed(&s.double_click(H0)), &[0.0, 100.0]);
+    assert_sizes(&committed(&s.double_click(H0)), &[40.0, 60.0]);
+}
+
+#[test]
 fn a_press_commits_held_keys() {
     let mut s = splitter(&[free(), free()], &[30.0, 70.0]);
     let _ = s.on_key(H0, &plain(KeyName::Right), LTR);
@@ -610,6 +669,7 @@ fn a_disabled_splitter_refuses_keys_drags_and_assistive_steps() {
         Outcome::default()
     );
     assert_eq!(s.toggle(H0), Outcome::default());
+    assert_eq!(s.double_click(H0), Outcome::default());
     assert_eq!(s.begin_drag(H0, at(10.0)).drag, None);
     assert_eq!(s.adjust(H0, 1), Outcome::default());
     assert_eq!(s.set_size(H0, 50.0), Outcome::default());
@@ -912,6 +972,7 @@ fn a_handle_past_the_last_is_refused() {
         assert_eq!(s.on_key_up(h, &up(KeyName::Right)), Outcome::default());
         assert_eq!(s.on_blur(h), Outcome::default());
         assert_eq!(s.toggle(h), Outcome::default());
+        assert_eq!(s.double_click(h), Outcome::default());
         assert_eq!(s.adjust(h, 1), Outcome::default());
         assert_eq!(s.set_size(h, 10.0), Outcome::default());
     }
