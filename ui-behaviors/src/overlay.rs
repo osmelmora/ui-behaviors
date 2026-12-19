@@ -1244,7 +1244,13 @@ impl Overlays {
     /// Popup `id`'s surface heard Tab or Shift-Tab, so focus on its end edge by the next poll
     /// is that Tab's. Focus there without one is the host moving it off a control that left or
     /// turned disabled with no other Tab stop in the popup, and `poll` asks for it on the popup
-    /// itself ([`FocusMove::Surface`]) in place of closing it.
+    /// itself ([`FocusMove::Surface`]) in place of closing it. Report only a Tab the host goes on
+    /// to move focus for: one an app's handler takes, and that handler then removes the control
+    /// with focus, reads as Tab leaving the popup, which closes it.
+    ///
+    /// A host that drops focus with the control in place of moving it to the end edge never
+    /// gets here: focus gone from the popup closes it. Rune does that for a view that calls
+    /// `Cx::no_focus_rescue`, and for a control made hidden or inert.
     pub fn heard_tab_inside(&mut self, id: PopupId, now: f64) {
         self.health.input(now);
         if let Some(open) = self.open.get_mut(id) {

@@ -34,7 +34,9 @@ use crate::popup::{self, Placement, ReturnTo, Spot};
 ///   from inside the card gives focus back to the trigger.
 /// - A press on the trigger runs the trigger's own press handler, and the card stays as it is.
 /// - When the control with focus leaves or turns disabled, focus goes to the next Tab stop left
-///   in the card, else to the card itself, which stays open.
+///   in the card, else to the card itself, which stays open. From there Tab goes on past the
+///   trigger. This reads wrong in the cases a [`Popover`](crate::Popover)'s does, under "When its
+///   content changes".
 ///
 /// One card serves every trigger whose [`HoverCard::view`] goes through descriptors of the same
 /// name, as a feed's author links share one profile card. The pointer or keyboard focus
