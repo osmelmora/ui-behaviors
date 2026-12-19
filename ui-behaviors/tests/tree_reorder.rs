@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use ui_behaviors::drag::DragEnd;
 use ui_behaviors::reorder::{MessageKind, Reason};
 use ui_behaviors::tree_reorder::{
@@ -68,6 +70,14 @@ fn note(key: &'static str, depth: usize) -> Note {
 
 fn notes_of(rows: &[Row<&'static str>]) -> Vec<Note> {
     rows.iter().map(|r| note(r.key, r.depth)).collect()
+}
+
+fn rows_of(notes: &[Note]) -> Vec<Row<&'static str>> {
+    let row = |n: &Note| Row {
+        key: n.key,
+        depth: n.depth,
+    };
+    notes.iter().map(row).collect()
 }
 
 const ROW_HEIGHT: f64 = 20.0;
@@ -160,13 +170,7 @@ impl Tree {
     }
 
     fn app(&self) -> String {
-        let rows: Vec<Row<&str>> = (self.rows.iter())
-            .map(|n| Row {
-                key: n.key,
-                depth: n.depth,
-            })
-            .collect();
-        outline_of(&rows)
+        outline_of(&rows_of(&self.rows))
     }
 
     fn laid_out(&self) -> impl Fn(&&'static str) -> Option<Rect> + use<> {
@@ -213,6 +217,12 @@ fn depth_range_keeps_the_row_below_with_its_parent() {
     assert_eq!(depth_range(Some(1), Some(2), None), 2..=2);
     assert_eq!(depth_range(None, Some(0), None), 0..=0);
     assert_eq!(depth_range(Some(3), None, Some(1)), 0..=1);
+}
+
+#[test]
+fn depth_range_is_never_empty_so_an_app_can_clamp_to_it() {
+    assert_eq!(depth_range(Some(0), Some(1), Some(0)), 0..=0);
+    assert_eq!(depth_range(Some(4), Some(5), Some(2)), 2..=2);
 }
 
 #[test]
@@ -443,6 +453,62 @@ fn max_depth_counts_the_rows_under_an_item_too() {
     assert!(tree.app().contains("  app\n  site\n    copy\narchive"));
 }
 
+const TWO_PAIRS: &str = "
+a
+  a1
+b
+  c
+";
+
+fn two_pairs_two_levels_deep() -> Tree {
+    let mut tree = Tree::new(TWO_PAIRS);
+    tree.reorder = TreeReorder::new().with_max_depth(1);
+    tree
+}
+
+#[test]
+fn up_and_down_step_past_a_place_where_the_maximum_depth_would_adopt_the_row_below() {
+    let mut tree = two_pairs_two_levels_deep();
+    tree.press("a", KeyName::Space);
+    let out = tree.press("a", KeyName::Down);
+    assert_eq!(tree.shown(), "b\n  c\na\n  a1", "c stays under b");
+    assert_eq!(out.said, Some(said(Move, "a", None, 1, (2, 2))));
+    assert_eq!(out.focus, Some("a"));
+    let out = tree.press("a", KeyName::Up);
+    assert_eq!(tree.shown(), "a\n  a1\nb\n  c");
+    assert_eq!(out.said, Some(said(Move, "a", None, 1, (1, 2))));
+}
+
+#[test]
+fn a_drag_over_a_place_where_nothing_fits_leaves_the_item_where_it_last_fit() {
+    let mut tree = two_pairs_two_levels_deep();
+    let at = |y| Point::new(10.0, y);
+    let id = tree.reorder.press(&tree.rows, &"a", at(10.0)).id.unwrap();
+    let rect = tree.laid_out();
+    let out = (tree.reorder).drag_to(&tree.rows, id, at(55.0), Ltr, rect);
+    assert_eq!(out.said, Some(said(Grab, "a", None, 1, (1, 2))));
+    assert_eq!(
+        tree.shown(),
+        "a\n  a1\nb\n  c",
+        "past b's middle (50), not c's"
+    );
+    let rect = tree.laid_out();
+    let out = (tree.reorder).drag_to(&tree.rows, id, at(75.0), Ltr, rect);
+    assert_eq!(out.said, Some(said(Move, "a", None, 1, (2, 2))));
+    assert_eq!(tree.shown(), "b\n  c\na\n  a1");
+}
+
+#[test]
+fn place_and_move_item_change_nothing_where_nothing_fits() {
+    let mut tree = two_pairs_two_levels_deep();
+    let commit = (tree.reorder).move_item(&tree.rows, &"a", Some(&"c"), 0);
+    assert_eq!(commit, None);
+    tree.reorder.grab(&tree.rows, &"a");
+    let out = tree.reorder.place(&tree.rows, 1, 0);
+    assert_eq!(out, Outcome::default());
+    assert_eq!(tree.shown(), "a\n  a1\nb\n  c");
+}
+
 #[test]
 fn move_item_commits_at_once_and_says_the_new_parent() {
     let tree = Tree::new(NOTES);
@@ -475,6 +541,35 @@ fn tab_puts_the_item_back_and_lets_focus_move_on() {
     assert_eq!(out.said, Some(said(Cancel, "inbox", None, 1, (1, 3))));
     assert_eq!(out.focus, None);
     assert_eq!(tree.shown(), outline_of(&rows_from_outline(NOTES)));
+}
+
+#[test]
+fn focus_that_leaves_puts_a_keyboard_item_back_and_asks_for_no_focus() {
+    let mut tree = Tree::new(NOTES);
+    assert_eq!(tree.reorder.focus_left(&tree.rows), Outcome::default());
+    tree.press("inbox", KeyName::Space);
+    tree.press("inbox", KeyName::Down);
+    let out = tree.reorder.focus_left(&tree.rows);
+    assert_eq!(out.said, Some(said(Cancel, "inbox", None, 1, (1, 3))));
+    assert_eq!((out.commit, out.focus), (None, None));
+    assert_eq!(tree.shown(), outline_of(&rows_from_outline(NOTES)));
+    let next = tree.press("app", KeyName::Space);
+    assert_eq!(
+        next.said,
+        Some(said(Grab, "app", Some("projects"), 2, (2, 2)))
+    );
+}
+
+#[test]
+fn focus_that_leaves_lets_a_pointer_keep_its_drag() {
+    let mut tree = Tree::new(NOTES);
+    let press = (tree.reorder).press(&tree.rows, &"inbox", Point::new(10.0, 10.0));
+    let (id, at, rect) = (press.id.unwrap(), Point::new(10.0, 30.0), tree.laid_out());
+    (tree.reorder).drag_to(&tree.rows, id, at, Ltr, rect);
+    let dragged = tree.shown();
+    assert_eq!(tree.reorder.focus_left(&tree.rows), Outcome::default());
+    assert!(tree.reorder.is_active());
+    assert_eq!(tree.shown(), dragged);
 }
 
 #[test]
@@ -724,6 +819,59 @@ todo
 }
 
 #[test]
+fn a_held_row_stays_after_the_sibling_before_it_when_the_app_moves_their_parent() {
+    let mut tree = Tree::new("intro\n  welcome\nplans\n  budget\n  schedule\nnext");
+    tree.press("budget", KeyName::Space);
+    tree.press("budget", KeyName::Down);
+    tree.rows = notes_of(&rows_from_outline(
+        "plans\n  budget\n  schedule\nintro\n  welcome\nnext",
+    ));
+    assert_eq!(
+        tree.shown(),
+        "plans\n  schedule\n  budget\nintro\n  welcome\nnext"
+    );
+    let commit = tree.press("budget", KeyName::Space).commit.unwrap();
+    assert_eq!((commit.parent, commit.index), (Some("plans"), 1));
+}
+
+#[test]
+fn a_held_first_child_stays_before_the_next_sibling_when_the_app_moves_their_parent() {
+    let mut tree = Tree::new("plans\n  budget\n  hiring\n  schedule\nnext");
+    tree.press("schedule", KeyName::Space);
+    tree.press("schedule", KeyName::Up);
+    tree.press("schedule", KeyName::Up);
+    tree.rows = notes_of(&rows_from_outline(
+        "next\n  budget\n  plans\n    new\n    hiring\n    schedule",
+    ));
+    assert_eq!(
+        tree.shown(),
+        "next\n  budget\n  plans\n    new\n    schedule\n    hiring",
+        "before hiring, as deep as it is now, since budget left plans"
+    );
+}
+
+#[test]
+fn a_held_only_child_stays_under_its_parent_when_the_app_moves_that_parent() {
+    let mut tree = Tree::new("x\ny\nplans\nnext");
+    tree.press("y", KeyName::Space);
+    tree.press("y", KeyName::Down);
+    tree.press("y", KeyName::Right);
+    assert_eq!(tree.shown(), "x\nplans\n  y\nnext");
+    tree.rows = notes_of(&rows_from_outline("plans\n  new\nx\ny\nnext"));
+    assert_eq!(tree.shown(), "plans\n  y\n  new\nx\nnext");
+}
+
+#[test]
+fn a_held_row_whose_parent_the_app_deletes_stays_before_the_row_after_it() {
+    let mut tree = Tree::new("x\ny\nplans\nnext\nlast");
+    tree.press("y", KeyName::Space);
+    tree.press("y", KeyName::Down);
+    tree.press("y", KeyName::Right);
+    tree.rows = notes_of(&rows_from_outline("x\ny\nlast\nnext"));
+    assert_eq!(tree.shown(), "x\nlast\n  y\nnext");
+}
+
+#[test]
 fn a_row_the_app_deletes_ends_the_move() {
     let mut tree = Tree::new(NOTES);
     tree.reorder.grab(&tree.rows, &"site");
@@ -793,7 +941,7 @@ fn an_item_the_app_removes_then_puts_back_starts_no_move() {
 }
 
 #[test]
-fn a_step_the_rebase_undoes_says_nothing_rather_than_a_level_the_tree_doesnt_show() {
+fn a_step_after_the_app_changes_the_rows_says_the_level_the_tree_shows() {
     let mut tree = Tree::new("a\n  b\n    c\nd\ne")
         .with(|n| n.disabled = true, "c")
         .with(|n| n.collapsed = true, "e");
@@ -802,20 +950,20 @@ fn a_step_the_rebase_undoes_says_nothing_rather_than_a_level_the_tree_doesnt_sho
     tree.rows[4].depth = 1;
     tree.rows.push(note("f", 2));
     let up = tree.key_with("d", KeyName::Up, Mods::NONE, Rtl);
-    assert_eq!(up.said, Some(said(Move, "d", Some("a"), 2, (2, 2))));
-    let stays = "a\n  b\n  d\n    e\n      f\n    c";
+    assert_eq!(up.said, Some(said(Move, "d", Some("a"), 2, (1, 2))));
+    let under_a = "a\n  d\n    e\n      f\n  b\n    c";
     assert_eq!(
         tree.shown(),
-        stays,
-        "the maximum depth holds d above c, so c goes under d"
+        under_a,
+        "d with e and f is too deep to go above c, so Up goes on to the place above b"
     );
     tree.rows[0].collapsed = true;
-    for key in [KeyName::Right, KeyName::Down] {
-        let out = tree.key_with("d", key, Mods::NONE, Rtl);
-        assert!(out.handled);
-        assert_eq!(out.said, None, "{key:?}: the rebase keeps c under d");
-        assert_eq!(tree.shown(), stays);
-    }
+    let out = tree.key_with("d", KeyName::Right, Mods::NONE, Rtl);
+    assert_eq!(out.said, Some(said(Move, "d", None, 1, (2, 2))));
+    assert_eq!(tree.shown(), "a\n  b\n    c\nd\n  e\n    f");
+    let out = tree.key_with("d", KeyName::Down, Mods::NONE, Rtl);
+    assert!(out.handled);
+    assert_eq!(out.said, None, "already last");
 }
 
 #[test]
@@ -826,4 +974,132 @@ fn move_item_fits_a_depth_past_i64_without_wrapping() {
         .unwrap();
     assert_eq!((commit.parent, commit.index), (Some("a"), 0));
     assert_eq!(outline_of(&commit.rows), "a\n  b");
+}
+
+/// A small repeatable generator, so a failing seed runs again.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 16) as usize % n
+    }
+
+    /// Every key once, in any order, at any depth a tree allows, some collapsed.
+    fn tree(&mut self) -> Vec<Note> {
+        let mut keys = ["a", "b", "c", "d", "e", "f", "g", "h"].to_vec();
+        let mut rows: Vec<Note> = Vec::new();
+        while !keys.is_empty() {
+            let key = keys.remove(self.below(keys.len()));
+            let depth = self.below(rows.last().map_or(1, |above| above.depth + 2));
+            rows.push(Note {
+                collapsed: self.below(5) == 0,
+                ..note(key, depth)
+            });
+        }
+        rows
+    }
+}
+
+/// Each row with its parent, read from the depths alone.
+fn parents(rows: &[Row<&'static str>]) -> BTreeMap<&'static str, Option<&'static str>> {
+    (rows.iter().enumerate())
+        .map(|(i, row)| {
+            let parent = rows[..i].iter().rev().find(|r| r.depth < row.depth);
+            (row.key, parent.map(|r| r.key))
+        })
+        .collect()
+}
+
+fn parents_outside(
+    rows: &[Row<&'static str>],
+    block: &[&'static str],
+) -> BTreeMap<&'static str, Option<&'static str>> {
+    let mut outside = parents(rows);
+    outside.retain(|key, _| !block.contains(key));
+    outside
+}
+
+#[test]
+fn no_move_in_any_tree_changes_the_parent_of_a_row_outside_the_block() {
+    const KEYS: [KeyName<'static>; 6] = [
+        KeyName::Up,
+        KeyName::Down,
+        KeyName::Home,
+        KeyName::End,
+        KeyName::Left,
+        KeyName::Right,
+    ];
+    let (mut moves, mut commits, mut kept) = (0, 0, 0);
+    for seed in 1..=2000_u64 {
+        let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut tree = Tree::new("");
+        tree.rows = random.tree();
+        let limit = random.below(5).checked_sub(1);
+        if let Some(limit) = limit {
+            tree.reorder = TreeReorder::new().with_max_depth(limit);
+        }
+        let mut log = vec![format!("seed {seed}, limit {limit:?}:\n{}", tree.app())];
+
+        let (key, before) = (random.below(8), random.below(8));
+        let (key, before) = (tree.rows[key].key, tree.rows[before].key);
+        let moved = (tree.reorder).move_item(&tree.rows, &key, Some(&before), random.below(5));
+        if let Some(commit) = moved {
+            let now = rows_of(&tree.rows);
+            let at = now.iter().position(|r| r.key == key).unwrap();
+            let block: Vec<&str> = now[at..subtree_end(&now, at)]
+                .iter()
+                .map(|r| r.key)
+                .collect();
+            assert_eq!(
+                parents_outside(&commit.rows, &block),
+                parents_outside(&now, &block),
+                "{log:#?}\n{key} before {before}"
+            );
+            commits += 1;
+        }
+
+        let held = tree.rows[random.below(8)].key;
+        tree.press(held, KeyName::Space);
+        log.push(format!("hold {held}"));
+        let mut placed = false;
+        for _ in 0..12 {
+            let parent = parents(&tree.reorder.rows(&tree.rows))[held];
+            let app_changes = random.below(8) == 0;
+            if app_changes {
+                tree.rows = random.tree();
+                tree.reorder.rebase(&tree.rows);
+                log.push(format!("the app now has\n{}", tree.app()));
+            } else {
+                let key = KEYS[random.below(KEYS.len())];
+                log.push(format!("{key:?}"));
+                let out = tree.press(held, key);
+                placed |= out.focus.is_some();
+                if let Some(said) = out.said {
+                    let shows = parents(&tree.reorder.rows(&tree.rows))[held];
+                    assert_eq!(said.parent, shows, "{log:#?}\nshows\n{}", tree.shown());
+                    moves += 1;
+                }
+            }
+            let moving = tree.reorder.moving(&tree.rows).unwrap();
+            assert_eq!(
+                parents_outside(&moving.rows, &moving.keys),
+                parents_outside(&rows_of(&tree.rows), &moving.keys),
+                "{log:#?}\nshows\n{}",
+                tree.shown()
+            );
+            let parent_left = parent.is_some_and(|parent| moving.keys.contains(&parent));
+            if app_changes && placed && limit.is_none() && !parent_left {
+                let now = parents(&moving.rows)[held];
+                assert_eq!(now, parent, "{log:#?}\nshows\n{}", tree.shown());
+                kept += 1;
+            }
+        }
+    }
+    assert!(
+        moves > 4000 && commits > 500 && kept > 200,
+        "too little came up: {moves} moves, {commits} commits, {kept} app changes"
+    );
 }

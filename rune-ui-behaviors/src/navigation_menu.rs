@@ -222,6 +222,8 @@ impl<S: 'static> NavPanel<'_, S> {
 ///   follows it and closes the panels too.
 /// - In a panel the arrows move only between the links built with [`NavPanel::link`]. vercel's
 ///   move between every Tab stop of the panel.
+/// - When the panel's last control leaves or turns disabled while it has focus, focus goes to the
+///   panel's trigger, and the panel stays open. vercel's panel takes focus itself.
 pub struct NavigationMenu<S> {
     menu: &'static str,
     window: Window<S>,

@@ -64,6 +64,10 @@
 //! - [`OtpInput`]: a one-time code drawn as slots, over one invisible text field that a screen
 //!   reader hears as one field. `ui-behaviors` reads every edit and paste whole, and owns the
 //!   arrows, Home and End. A page-level widget.
+//! - [`DateInput`], [`TimeInput`] and [`DateTimeInput`]: a date, a time or both, typed in segments
+//!   that a screen reader hears as spin buttons. Each segment is a text field and a Tab stop, and
+//!   `ui-behaviors` reads every edit and paste and owns the keys. They are one
+//!   [`SegmentsInput`]. A page-level widget.
 //! - [`Form`] and [`Field`]: a label, a hint and an error for any control, errors that wait for a
 //!   submit, and focus on the first field in error after a refused one.
 //! - [`InlineEdit`]: a value edited where it's shown, on any element of the app's. Enter, F2, a
@@ -82,6 +86,8 @@
 //! - [`Area`]: a value in two dimensions that a press, a drag or the keys pick on a surface.
 //! - [`Lasso`]: a surface where a pointer draws a rectangle that selects the items it touches.
 //! - [`Spans`]: ranges on tracks that a pointer drag draws, moves and resizes, and the arrows move.
+//! - [`Viewport`]: a pane onto a larger canvas that the user pans and zooms, and that brings an
+//!   item into view when keyboard focus reaches it.
 //!
 //! # A color picker
 //!
@@ -369,6 +375,7 @@ mod radio;
 mod reorder;
 mod resize;
 mod row;
+mod segments_input;
 mod select;
 mod slider;
 mod spans;
@@ -384,6 +391,7 @@ mod transfer;
 mod tree;
 mod tree_reorder;
 mod trigger_menu;
+mod viewport;
 mod r#virtual;
 
 pub use accordion::{Accordion, SectionParts, SectionView};
@@ -420,6 +428,10 @@ pub use radio::{RadioGroup, RadioView};
 pub use reorder::{Reorder, ReorderItemView, ReorderState};
 pub use resize::{Resize, ResizeBoxView, ResizeHandleView, ResizeState};
 pub use row::RowView;
+pub use segments_input::{
+    DateInput, DateTimeInput, SegmentView, SegmentWords, SegmentsInput, SegmentsInputState,
+    TimeInput,
+};
 pub use select::Select;
 pub use slider::{InvalidThumbSize, Slider, SliderState, ThumbSize, ThumbView};
 pub use spans::{SpanEdgeView, SpanTrackView, SpanView, Spans};
@@ -434,4 +446,5 @@ pub use transfer::{Transfer, TransferItemView, TransferListView, TransferState};
 pub use tree::{Tree, TreeRowView, TreeState};
 pub use tree_reorder::{TreeReorder, TreeReorderRowView, TreeReorderState};
 pub use trigger_menu::{TriggerMenu, TriggerMenuParts, TriggerMenuState};
+pub use viewport::Viewport;
 pub use r#virtual::{InvalidRowHeight, RowHeight, VirtualListbox, VirtualState};

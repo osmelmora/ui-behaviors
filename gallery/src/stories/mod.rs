@@ -26,6 +26,7 @@ mod overlays;
 mod radio;
 mod reorder;
 mod resize;
+mod segments_input;
 mod select;
 mod slider;
 mod spans;
@@ -39,6 +40,7 @@ mod transfer;
 mod tree;
 mod tree_reorder;
 mod trigger_menu;
+mod viewport;
 mod waterfall;
 
 use crate::story::Entry;
@@ -53,6 +55,9 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &slider::DEF,
         &number_input::DEF,
         &otp_input::DEF,
+        &segments_input::DATE,
+        &segments_input::DATE_TIME,
+        &segments_input::TIME,
         &field::DEF,
         &inline_edit::DEF,
         &combobox::DEF,
@@ -90,6 +95,7 @@ pub fn all() -> Vec<&'static dyn Entry> {
         &area::DEF,
         &lasso::DEF,
         &spans::DEF,
+        &viewport::DEF,
         &accordion::ACCORDION,
         &accordion::COLLAPSIBLE,
     ]

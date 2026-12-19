@@ -20,6 +20,8 @@ enum Content {
     RawField,
     /// A popover open inside it.
     Nested,
+    /// A button that resends a message, above Done. A press on it leaves "Sent" in its place.
+    Resend,
 }
 
 struct App {
@@ -29,6 +31,7 @@ struct App {
     name: TextEdit,
     mail: TextEdit,
     content: Content,
+    resent: bool,
     modal: bool,
     in_dialog: bool,
     outside: usize,
@@ -55,6 +58,7 @@ impl Default for App {
             name: TextEdit::default(),
             mail: TextEdit::default(),
             content: Content::Full,
+            resent: false,
             modal: false,
             in_dialog: false,
             outside: 0,
@@ -144,6 +148,7 @@ fn filters_content(s: &App, cx: &mut Cx<App>, inner: &mut Layer<App>) -> El {
             inner,
             |s, _, inner| col().child(kept(inner.key("held"), s)),
         )),
+        Content::Resend => resend(s, inner),
         Content::RawField => col()
             .child(button(&inner.key("ripe")))
             .child(field("mail", &s.mail).on_edit(|s: &mut App| &mut s.mail))
@@ -155,6 +160,15 @@ fn filters_content(s: &App, cx: &mut Cx<App>, inner: &mut Layer<App>) -> El {
             .child(fruit().view(s, cx, "Fruit", inner))
             .child(button(&inner.key("last"))),
     }
+}
+
+fn resend(s: &App, inner: &Layer<App>) -> El {
+    let button = |name: &str| button(&inner.key(name));
+    let resend = match s.resent {
+        false => button("resend").on_press(|s: &mut App| s.resent = true),
+        true => text("Sent"),
+    };
+    col().child(resend).child(button("done"))
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -586,6 +600,21 @@ fn escape_in_a_raw_field_blurs_it_and_the_popover_closes_without_returning_focus
         "filters(ring)",
         "the documented miss: wrap fields with Layer::field"
     );
+}
+
+#[test]
+fn a_popover_whose_focused_control_leaves_stays_open_with_focus_on_the_one_it_keeps() {
+    let mut rt = opened(Content::Resend);
+    assert_eq!(focused(&rt), "filters/resend(ring)");
+    space(&mut rt);
+    assert!(rt.state.resent);
+    settle(&mut rt);
+    assert!(open(&rt));
+    assert_eq!(focused(&rt), "filters/done(ring)");
+    plain(&mut rt, Key::Tab);
+    settle(&mut rt);
+    assert!(!open(&rt), "Tab still leaves it");
+    assert_eq!(focused(&rt), "after(ring)");
 }
 
 #[test]

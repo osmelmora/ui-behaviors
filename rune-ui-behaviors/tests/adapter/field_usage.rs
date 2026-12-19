@@ -16,25 +16,28 @@ use rune::{
     row, text, text_input,
 };
 use rune_ui_behaviors::{
-    Combobox, ComboboxState, DatePicker, DatePickerState, Field, Form, Layer, NumberInput,
-    NumberInputState, OtpInput, OtpInputState, RadioGroup, Select, Window, lens, window,
+    Combobox, ComboboxState, DateInput, DatePicker, DatePickerState, Field, Form, Layer,
+    NumberInput, NumberInputState, OtpInput, OtpInputState, RadioGroup, SegmentsInputState, Select,
+    Window, lens, window,
 };
 use ui_behaviors::calendar::{Calendar, Config, Mode, RangeRules, Value as Dates};
 use ui_behaviors::combobox::{self, Value};
-use ui_behaviors::date::Month;
+use ui_behaviors::date::{Date, FieldOrder, Month};
 use ui_behaviors::form::Problem;
 use ui_behaviors::number::{Grid, Separators};
 use ui_behaviors::otp::{Charset, Otp};
+use ui_behaviors::segments::{Layout, Segments};
 use ui_behaviors::{LayoutDirection, Overlays};
 
 const WINDOW: Window<App> = window!(App => overlays);
 
 /// Each field in reading order: its control's key, its name, and the widget's own description.
-const FIELDS: [(&str, &str, &str); 8] = [
+const FIELDS: [(&str, &str, &str); 9] = [
     ("email", "Email", ""),
     ("quantity", "Quantity", ""),
     ("due/input", "Start date", "YYYY-MM-DD"),
     ("due/end-input", "End date", "YYYY-MM-DD"),
+    ("birthday", "Birthday", ""),
     ("fruit", "Fruit", ""),
     ("size", "Size", ""),
     ("speed", "Delivery", ""),
@@ -47,6 +50,7 @@ struct App {
     email: TextEdit,
     quantity: NumberInputState,
     due: DatePickerState,
+    birthday: SegmentsInputState<Date>,
     fruits: Vec<Fruit>,
     fruit: ComboboxState<&'static str>,
     size: ui_behaviors::Select<&'static str>,
@@ -92,6 +96,12 @@ fn due() -> DatePicker<App> {
     DatePicker::new("due", WINDOW, lens!(App => due))
         .transition(Transition::none())
         .field(|_, field| field.size(120.0, 24.0))
+}
+
+fn birthday() -> DateInput<App> {
+    DateInput::new("birthday", lens!(App => birthday))
+        .label(field("birthday").name())
+        .segment(|_, _, field| field.size(40.0, 24.0))
 }
 
 fn fruit() -> Combobox<App, Vec<Fruit>> {
@@ -157,6 +167,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let dates = due().view(s, cx, &mut layer);
     let start = field("due/input").control(s, dates.input);
     let end = field("due/end-input").control(s, dates.end_input.expect("a range"));
+    let birthday = birthday().view(s, cx, &layer);
+    let birthday = field("birthday").control(s, birthday);
     let fruit = fruit().view(s, cx, text("Fruit"), &mut layer, |parts| {
         row()
             .child(parts.label)
@@ -193,6 +205,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(laid_out(s, "quantity", number))
         .child(laid_out(s, "due/input", start))
         .child(laid_out(s, "due/end-input", end))
+        .child(laid_out(s, "birthday", birthday))
         .child(laid_out(s, "fruit", fruit))
         .child(laid_out(s, "size", size))
         .children((!s.speed_away).then(|| laid_out(s, "speed", speed)))
@@ -227,6 +240,7 @@ fn app() -> App {
         email: TextEdit::default(),
         quantity: NumberInputState::new(quantity),
         due: DatePickerState::new(due),
+        birthday: SegmentsInputState::new(Segments::new(Layout::date(FieldOrder::Mdy, "/"), None)),
         fruit: ComboboxState::new(fruit),
         size: ui_behaviors::Select::new(None),
         speed: ui_behaviors::RadioGroup::new(),
@@ -337,6 +351,17 @@ fn a_number_input_reads_its_field() {
 fn a_date_picker_reads_a_field_on_each_input_after_the_format_to_type() {
     reads_its_field("due/input", "due/input");
     reads_its_field("due/end-input", "due/end-input");
+}
+
+#[test]
+fn a_date_input_reads_its_field_on_its_group_and_takes_focus_on_its_first_segment() {
+    reads_its_field("birthday", "birthday/month");
+
+    let mut rt = with(&[on_submit("birthday")]);
+    let mut reader = listening(&mut rt);
+    click(&mut rt, "save");
+    assert_eq!(description(&rt, "birthday/month"), "Empty");
+    assert_eq!(read_out(&mut rt, &mut reader), ["Fill this in"]);
 }
 
 #[test]
@@ -561,6 +586,7 @@ fn a_press_on_a_label_focuses_its_control_without_the_ring_and_opens_nothing() {
         ("quantity", "quantity"),
         ("due/input", "due/input"),
         ("due/end-input", "due/end-input"),
+        ("birthday", "birthday/month"),
         ("size", "size"),
         ("speed", "speed/row/Apple"),
         ("code", "code"),
