@@ -53,10 +53,13 @@ fn quoted(cell: &str) -> String {
 /// The rows of cells `text` holds, which can differ in length. A line break is `\n`, `\r\n` or
 /// `\r`, and one at the end of the text starts no row. A cell that opens with a double quote runs
 /// to the next one that isn't doubled, or to the end of the text without one, and keeps its tabs
-/// and line breaks.
+/// and line breaks. A quoted empty cell at the very end is a cell, so `""` is one empty cell, as
+/// text with nothing in it is no rows.
 pub fn from_text(text: &str) -> Vec<Vec<String>> {
     let (mut rows, mut row, mut cell) = (Vec::new(), Vec::new(), String::new());
     let mut in_quotes = false;
+    // Whether the text after the last tab or line break holds a cell, which `""` does.
+    let mut quoted = false;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
@@ -65,19 +68,23 @@ pub fn from_text(text: &str) -> Vec<Vec<String>> {
                 None => in_quotes = false,
             },
             _ if in_quotes => cell.push(c),
-            '"' if cell.is_empty() => in_quotes = true,
-            '\t' => row.push(mem::take(&mut cell)),
+            '"' if cell.is_empty() => (in_quotes, quoted) = (true, true),
+            '\t' => {
+                row.push(mem::take(&mut cell));
+                quoted = false;
+            }
             '\n' | '\r' => {
                 if c == '\r' {
                     chars.next_if_eq(&'\n');
                 }
                 row.push(mem::take(&mut cell));
                 rows.push(mem::take(&mut row));
+                quoted = false;
             }
             _ => cell.push(c),
         }
     }
-    if !(row.is_empty() && cell.is_empty()) {
+    if !(row.is_empty() && cell.is_empty() && !quoted) {
         row.push(cell);
         rows.push(row);
     }

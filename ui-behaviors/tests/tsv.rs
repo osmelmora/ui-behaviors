@@ -71,3 +71,12 @@ fn a_quote_opens_a_cell_only_at_its_start() {
         "with no closing quote"
     );
 }
+
+#[test]
+fn a_quoted_empty_cell_at_the_end_is_a_cell() {
+    assert_eq!(from_text("\"\""), rows(&[&[""]]));
+    assert_eq!(from_text("previous\r\n\"\""), rows(&[&["previous"], &[""]]));
+    assert_eq!(from_text("a\t\"\""), rows(&[&["a", ""]]));
+    assert!(from_text("").is_empty());
+    assert_eq!(from_text("a\n"), rows(&[&["a"]]));
+}
