@@ -1157,3 +1157,107 @@ fn move_item_moves_one_item_whatever_the_group() {
     assert_eq!(commit.change.moved, [("Jacket", "closet")]);
     assert_eq!(commit.landed, said(Drop, "Jacket", "bag", (1, 3)));
 }
+
+#[test]
+fn a_drop_puts_the_block_back_when_its_list_stopped_taking_an_item_gathered_into_it() {
+    let start = lettered(&[("todo", &["a", "b"]), ("done", &["c"])]);
+    let mut desk = Desk::grouped(start.clone(), &["a", "c"]);
+    desk.key("a", KeyName::Space);
+    assert_eq!(desk.shown()[0].1, ["a", "c", "b"]);
+    desk.board.refused.push(("c", "todo"));
+    desk.transfer.rebase(&desk.board);
+    assert_eq!(
+        desk.shown()[0].1,
+        ["a", "c", "b"],
+        "a rebase doesn't ask again"
+    );
+    let out = desk.key("a", KeyName::Space);
+    assert_eq!(out.commit, None);
+    assert_eq!(out.said, Some(said_n(Cancel, "a", 2, "todo", (1, 2))));
+    assert_eq!(out.focus, Some("a"));
+    assert!(!desk.transfer.is_active());
+    assert_eq!(desk.lists(), lists_of(&start));
+}
+
+#[test]
+fn a_key_says_no_move_into_a_list_that_stopped_taking_an_item_of_the_block() {
+    let start = lettered(&[("todo", &["a", "b"]), ("done", &["c"])]);
+    let mut desk = Desk::grouped(start, &["a", "c"]);
+    desk.key("a", KeyName::Space);
+    desk.board.refused.push(("c", "todo"));
+    let out = desk.key("a", KeyName::End);
+    assert_eq!((out.said, out.commit), (None, None));
+    assert_eq!(desk.shown()[0].1, ["a", "c", "b"]);
+    assert!(desk.transfer.is_active());
+}
+
+/// The board's lists, in reverse once `reversed` is set.
+struct Flipping {
+    board: Board,
+    reversed: std::cell::Cell<bool>,
+}
+
+impl Flipping {
+    fn at(&self, index: usize) -> usize {
+        match self.reversed.get() {
+            true => self.board.len() - 1 - index,
+            false => index,
+        }
+    }
+}
+
+impl Lists for Flipping {
+    type List = Key;
+    type Items = Vec<Card>;
+    fn len(&self) -> usize {
+        self.board.len()
+    }
+    fn list(&self, index: usize) -> Key {
+        self.board.list(self.at(index))
+    }
+    fn items(&self, index: usize) -> &Vec<Card> {
+        self.board.items(self.at(index))
+    }
+    fn label(&self, index: usize) -> Cow<'_, str> {
+        self.board.label(self.at(index))
+    }
+}
+
+#[test]
+fn a_drags_first_hit_test_matches_lists_by_key_when_the_group_reorders_them() {
+    let board = Flipping {
+        board: lettered(&[("todo", &["a", "b"]), ("done", &["c", "d"])]),
+        reversed: std::cell::Cell::new(false),
+    };
+    let mut model = Transfer::new();
+    let id = (model.press(&board, &"a", Point::new(50.0, 60.0)).id).unwrap();
+    // To do's rows start lower than Done's.
+    let list_rect = |key: &Key| match *key {
+        "todo" => Some(Rect::new(0.0, 40.0, 100.0, 100.0)),
+        "done" => Some(Rect::new(120.0, 0.0, 100.0, 80.0)),
+        _ => None,
+    };
+    let item_rect = |key: &Key| match *key {
+        "a" => Some(Rect::new(0.0, 40.0, 100.0, 40.0)),
+        "b" => Some(Rect::new(0.0, 80.0, 100.0, 40.0)),
+        "c" => Some(Rect::new(120.0, 0.0, 100.0, 40.0)),
+        "d" => Some(Rect::new(120.0, 40.0, 100.0, 40.0)),
+        _ => None,
+    };
+    let group = |_: &Key| {
+        board.reversed.set(true);
+        vec!["a", "b"]
+    };
+    let at = Point::new(170.0, 30.0);
+    let out = model.drag_to(&board, id, at, list_rect, item_rect, group);
+    assert_eq!(out.said, Some(said_n(Move, "a", 2, "done", (2, 4))));
+    let change = model
+        .end(&board, id, DragEnd::Commit)
+        .commit
+        .unwrap()
+        .change;
+    assert_eq!(
+        change.lists,
+        vec![("done", vec!["c", "a", "b", "d"]), ("todo", vec![])]
+    );
+}

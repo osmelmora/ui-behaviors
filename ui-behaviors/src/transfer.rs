@@ -41,7 +41,9 @@
 //!
 //! The app owns the lists. The transfer keeps keys only and reads the lists on every call. Lists
 //! the app changes mid-move rebase the move, as vercel's draft does. Before the user moves the
-//! item, the draft is the app's lists with the group gathered again. After, the block stays in
+//! item, the draft is the app's lists with the group gathered again, and an item gathered into
+//! the picked-up item's list isn't asked again. The drop asks: when that list no longer takes it,
+//! the drop puts the block back and commits nothing. After the user moves it, the block stays in
 //! the list the user moved it to, with as many items before it as it followed there that the
 //! list still holds. An item of the group the app removes leaves the block. A picked-up item the
 //! app removes ends the move, and so does a list the block was moved to that the app removes or
@@ -93,6 +95,9 @@
 //!   of a list that ends up holding two items says 6 there and 1 here.
 //! - The group is an argument of each call that can pick an item up, read once at the pickup.
 //!   Vercel reads its `group` option there.
+//! - A move asks whether a list takes the block of the app's lists as they are, not of the
+//!   draft's, as the rebase after it does, so no move is said that the next call undoes. Vercel's
+//!   `moveTo` asks of the draft's lists. A drop asks the same of the list the block is in.
 //! - A drag's pickup gathers the group before its first hit test, as vercel's does. The host laid
 //!   the items out before the gather, so that test reads each item in the rect of the place it
 //!   takes in its list once gathered, which is exact when the items are the same size, and an
@@ -449,9 +454,15 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
             self.drags.abort();
             return Outcome::default();
         };
+        // Each gathered list's rows take the slots its own list was laid out in, matched by the
+        // list's key, since `group` may have changed the app's lists or their order.
         let place: HashMap<K, K> = (self.draft.iter())
-            .flat_map(|draft| draft.shown.lists.iter().zip(&laid_out))
-            .flat_map(|((_, shown), (_, laid))| shown.iter().cloned().zip(laid.iter().cloned()))
+            .flat_map(|draft| draft.shown.lists.iter())
+            .filter_map(|(list, shown)| {
+                let (_, laid) = laid_out.iter().find(|(l, _)| l == list)?;
+                Some(shown.iter().cloned().zip(laid.iter().cloned()))
+            })
+            .flatten()
             .collect();
         let rect = |k: &K| place.get(k).and_then(&item_rect);
         let moved = self.track(lists, at, list_rect, rect);
@@ -673,7 +684,8 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
     {
         let draft = self.draft.as_mut()?;
         let shown = &mut draft.shown;
-        if !takes(lists, shown.lists.get(list)?, &shown.keys) {
+        let to = &shown.lists.get(list)?.0;
+        if !takes_now(lists, to, &shown.keys) {
             return None;
         }
         let next = transferred(&shown.lists, &shown.keys, list, index);
@@ -762,6 +774,18 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
         };
         let count = shown.keys.len();
         let focus = (!shown.pointer).then(|| shown.key.clone());
+        let Some((to, index)) = place_of(&shown.lists, &shown.key) else {
+            return Outcome::default();
+        };
+        if !takes_now(lists, &shown.lists[to].0, &shown.keys) {
+            // A list that stopped taking an item gathered into it before the user moved the
+            // block, which a rebase doesn't ask again, takes no drop of it either.
+            return Outcome {
+                said: message(MessageKind::Cancel, &shown.key, &board_of(lists), count),
+                focus,
+                ..Outcome::default()
+            };
+        }
         let Some(landed) = message(MessageKind::Drop, &shown.key, &shown.lists, count) else {
             return Outcome::default();
         };
@@ -773,9 +797,6 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
                 ..Outcome::default()
             };
         }
-        let Some((to, index)) = place_of(&shown.lists, &shown.key) else {
-            return Outcome::default();
-        };
         let member: HashSet<&K> = shown.keys.iter().collect();
         let moved = (now.iter())
             .flat_map(|(list, keys)| {
@@ -857,6 +878,16 @@ fn takes<C: Lists + ?Sized>(
 ) -> bool {
     let holds: HashSet<&ItemKey<C>> = holds.iter().collect();
     (keys.iter()).all(|k| holds.contains(k) || lists.accepts(k, list))
+}
+
+/// Whether `list` takes every one of `keys` the app's lists don't hold in it now, as the next
+/// rebase asks. `false` for a list the app's lists don't hold.
+fn takes_now<C: Lists + ?Sized>(lists: &C, list: &C::List, keys: &[ItemKey<C>]) -> bool {
+    let Some(at) = (0..lists.len()).find(|&i| lists.list(i) == *list) else {
+        return false;
+    };
+    let holds = lists.items(at);
+    (keys.iter()).all(|k| holds.index_of(k).is_some() || lists.accepts(k, list))
 }
 
 /// `board` with `keys` taken out and put in `list` at `index` among the rest, clamped, as one
