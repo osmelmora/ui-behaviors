@@ -238,6 +238,19 @@ impl<'a, S: 'static> PatternRun<'a, S> {
         self.settle(step)
     }
 
+    /// [`PatternRun::focus`] as a change that applies at once, so what the widget moves as focus
+    /// leaves it lands before the step settles. Rune shows that change with the motion of the
+    /// update that moved focus, whatever the widget's focus handler asks for.
+    pub(super) fn focus_at_once(&mut self, step: &str, key: &str) -> Result<Value, PatternError> {
+        let key = key.to_owned();
+        self.rt.update(move |_, tx| {
+            tx.focus(key, true);
+            tx.instant();
+        });
+        self.rt.frame(FRAME);
+        self.settle(step)
+    }
+
     pub(super) fn point(&mut self, step: &str, key: &str) -> Result<(f32, f32), PatternError> {
         let rects: Vec<[f32; 4]> = self
             .rt

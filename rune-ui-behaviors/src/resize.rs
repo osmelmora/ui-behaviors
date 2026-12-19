@@ -66,7 +66,7 @@ pub struct ResizeBoxView<'a, K> {
 pub struct ResizeHandleView<'a, K> {
     /// The key of the box the handle is on.
     pub key: &'a K,
-    /// The edge or corner it drags.
+    /// The edge or corner it drags, or [`Handle::Move`] for the Move handle.
     pub handle: Handle,
     /// Its box can't be resized.
     pub disabled: bool,
@@ -92,13 +92,16 @@ const DEFAULT_GRIP_POINTS: f32 = 12.0;
 /// `group` named by its label, placed at its rect from the area's top left corner, left to right
 /// whatever the layout direction, and drawn at the draft while a pointer drags it. Each box
 /// holds its handles ([`Resize::handles`]), each a `button` named as in vercel's example,
-/// "Resize top right", and a Tab stop with real focus. `ui-behaviors` owns their keys
-/// ([`ui_behaviors::resize`]). An arrow moves the handle's edges by the step, and Shift with an
-/// arrow by the large step. An edge handle takes only the arrows along its axis, and every other
-/// key reaches the app. A disabled box and its handles read as disabled. Its handles stay Tab
-/// stops, and their arrows change nothing, as vercel's `keydown` takes them. While no drag is
-/// open, a press on a disabled box or its handles, a touch pan from them and Escape go on to the
-/// app and the page.
+/// "Resize top right", and a Tab stop with real focus, after the Move handle where the app asks
+/// for one ([`Resize::move_handle`]). `ui-behaviors` owns their keys ([`ui_behaviors::resize`]).
+/// An arrow moves the handle's edges by the step, and Shift with an arrow by the large step. On
+/// the Move handle it moves the box whole. An edge handle takes only the arrows along its axis,
+/// and also Home and End, which give the box its least and greatest size, and Page Up and Page
+/// Down, which move the edge by the large step. End on an enabled box with no greatest size and
+/// no bounds, and every other key, reach the app. A disabled box and its handles read as disabled.
+/// Its handles stay Tab stops, and their keys change nothing, as vercel's `keydown` takes its
+/// arrows. While no drag is open, a press on a disabled box or its handles, a touch pan from
+/// them and Escape go on to the app and the page.
 ///
 /// A handle is a `button` as in vercel's example. No WAI-ARIA pattern covers resizing a box. The
 /// APG's window splitter is a `separator` with one value, and a corner changes two. The button
@@ -118,8 +121,9 @@ const DEFAULT_GRIP_POINTS: f32 = 12.0;
 /// a modal opening or the handle leaving the view cancel the drag and put the box back, as Rune
 /// ends it with a cancelled release. With [`Resize::movable`], a press on the box itself drags it
 /// whole the same way, with vercel's `move` handle. That press takes focus away, as a browser's
-/// press on an element that takes no focus does. A press on any box or handle while a drag is
-/// still open cancels that drag first, as in vercel. A box that turns disabled during its drag
+/// press on an element that takes no focus does, unless it lands on the Move handle, which it
+/// focuses as it does any handle. A press on any box or handle while a drag is still open
+/// cancels that drag first, as in vercel. A box that turns disabled during its drag
 /// keeps it to the release. Touch drags at once. A drag scrolls a scroll area around the boxes'
 /// area, or that area itself, once the app [turns that on](crate#scrolling-while-dragging).
 ///
@@ -132,17 +136,19 @@ const DEFAULT_GRIP_POINTS: f32 = 12.0;
 ///
 /// Each box's element key is `scope/row/` followed by its key's `Display` text, as in every
 /// adapter in this crate, and each handle's is the box's followed by `/` and vercel's compass
-/// name for the handle: `nw`, `n`, `ne`, `e`, `se`, `s`, `sw` or `w`. Keys must display uniquely.
+/// name for the handle: `nw`, `n`, `ne`, `e`, `se`, `s`, `sw` or `w`, and `move` for the Move
+/// handle. Keys must display uniquely.
 /// After the boxes the area holds an empty, inert element keyed `scope/origin`, out of the
 /// accessibility tree, which a drag reads the area's place from.
 ///
 /// The box takes `role`, `label`, `aria_disabled`, its absolute place and size and
-/// `unmirrored`, and its handles as children after the kit's. A movable box also takes the move
-/// cursor, `on_drag` and, enabled, touch drags at once. A handle takes `role`, `label`,
-/// `focusable`, `on_key`, `on_physical_input`, `on_drag`, `aria_disabled`, its absolute place and
-/// size, `unmirrored` and its resize cursor, and an enabled one touch drags at once. A disabled
-/// box and its handles take `on_drag` only while a drag is open, to hear a press that cancels it.
-/// The kit's look sets none of those.
+/// `unmirrored`, and its handles as children after the kit's. A movable box with no Move handle
+/// also takes the move cursor, `on_drag` and, enabled, touch drags at once. A handle takes
+/// `role`, `label`, `focusable`, `on_key`, `on_physical_input`, `on_drag`, `aria_disabled`, its
+/// absolute place and size, `unmirrored` and its cursor, and an enabled one touch drags at once.
+/// A disabled box and its handles take `on_drag` only while a drag is open, to hear a press that
+/// cancels it. The kit's look sets none of those. The area takes no keys, so an `on_key` the app
+/// chains onto it hears each key a handle leaves.
 ///
 /// Where this differs from vercel:
 ///
@@ -165,6 +171,9 @@ const DEFAULT_GRIP_POINTS: f32 = 12.0;
 /// - On a handle without focus, Shift pressed or released after a move in the move's frame counts
 ///   for that move, as Rune tells only the focused element of each change. Vercel reads Shift
 ///   from each pointer sample.
+/// - [`Resize::move_handle`] is a `button` named "Move" that fills the box. Vercel's resize
+///   examples move a box by pointer only. Its image cropper makes the crop itself the focusable
+///   part whose arrows move it, named "Crop".
 pub struct Resize<S, B: Boxes + ?Sized> {
     wiring: Wiring<S, B>,
     item: BoxRender<S, B::Key>,
@@ -173,6 +182,7 @@ pub struct Resize<S, B: Boxes + ?Sized> {
     handles: &'static [Handle],
     grip: f32,
     movable: bool,
+    move_handle: bool,
 }
 
 struct Wiring<S, B: Boxes + ?Sized> {
@@ -213,10 +223,11 @@ where
             },
             item: Rc::new(|_, _| el()),
             handle: Rc::new(|_, _| el()),
-            handle_label: Rc::new(|_, _, handle| format!("Resize {}", place(handle))),
+            handle_label: Rc::new(|_, _, handle| named(handle)),
             handles: &Handle::EDGES_AND_CORNERS,
             grip: DEFAULT_GRIP_POINTS,
             movable: false,
+            move_handle: false,
         }
     }
 
@@ -241,8 +252,9 @@ where
     }
 
     /// The handles on every box, in Tab order, such as only [`Handle::SouthEast`] for a window.
-    /// [`Handle::Move`] in the list is left out, since the box itself is that handle
-    /// ([`Resize::movable`]). Default: [`Handle::EDGES_AND_CORNERS`].
+    /// [`Handle::Move`] in the list is left out: the box itself is that handle
+    /// ([`Resize::movable`]), or [`Resize::move_handle`] puts it first. Default:
+    /// [`Handle::EDGES_AND_CORNERS`].
     pub fn handles(mut self, handles: &'static [Handle]) -> Self {
         self.handles = handles;
         self
@@ -264,17 +276,35 @@ where
         self
     }
 
+    /// Puts a Move handle first in each box: a `button` and a Tab stop that fills the box under
+    /// its other handles, whose arrows move the box by the step, or by the large step with Shift,
+    /// and whose drag moves it whole. So a keyboard user can move a box. It turns on
+    /// [`Resize::movable`], and the handle takes the box's press, so content the kit draws in the
+    /// box takes none. [`Resize::handle`] draws it, where [`ResizeHandleView::handle`] is
+    /// [`Handle::Move`], and [`Resize::handle_label`] names it, "Move" by default. The keys it
+    /// leaves, such as Home or `+`, reach the app. Default: off.
+    pub fn move_handle(mut self) -> Self {
+        self.movable = true;
+        self.move_handle = true;
+        self
+    }
+
     /// The name a reader hears for `handle` on box `key`. Default: vercel's example, "Resize "
     /// followed by "top left", "top", "top right", "right", "bottom right", "bottom", "bottom
-    /// left" or "left".
+    /// left" or "left", and "Move" for the Move handle.
     pub fn handle_label(mut self, words: impl Fn(&S, &B::Key, Handle) -> String + 'static) -> Self {
         self.handle_label = Rc::new(words);
         self
     }
 
-    /// How many window points one unit of a box takes, like a canvas's zoom, read at each
-    /// pointer move. A drag divides the pointer's travel by it, so the edge keeps up with the
-    /// pointer on an area the app draws scaled. Default: 1.
+    /// How many window points one unit of a box takes, like a canvas's zoom. A drag divides the
+    /// pointer's travel by it, so the edge keeps up with the pointer on an area the app draws
+    /// scaled. [`Resize::view`] reads it, so it is the one the area is drawn at. Default: 1.
+    ///
+    /// On the plane of a [`Viewport`](crate::Viewport), pass its zoom:
+    /// `.scale(|s| s.view.zoom())`. A wheel that pans the canvas during a drag leaves the edge
+    /// behind until the pointer's next move. A zoom leaves it under the pointer, where the area's
+    /// top left corner is the point the app scales about, as at the plane's corner.
     pub fn scale(mut self, scale: impl Fn(&S) -> f64 + 'static) -> Self {
         self.wiring.scale = Some(Rc::new(scale));
         self
@@ -331,9 +361,10 @@ where
 
     fn box_element(&self, s: &S, view: &ResizeBoxView<'_, B::Key>, open: bool) -> El {
         let at = view.rect;
-        let handles = (self.handles.iter())
-            .filter(|&&handle| handle != Handle::Move)
-            .map(|&handle| self.handle_element(s, view, handle, open));
+        let moves = self.move_handle.then_some(Handle::Move);
+        let handles = (moves.into_iter())
+            .chain(self.handles.iter().copied().filter(|&h| h != Handle::Move))
+            .map(|handle| self.handle_element(s, view, handle, open));
         let mut item = (self.item)(s, view)
             .key(self.wiring.keys.row(view.key))
             .role("group")
@@ -345,11 +376,11 @@ where
         if view.disabled {
             item = item.aria_disabled(true);
         }
-        if !self.movable {
+        if !self.movable || self.move_handle {
             return item;
         }
         item = item.cursor(Cursor::Move);
-        self.draggable(item, view.key, Handle::Move, view.disabled, open)
+        self.draggable(s, item, view.key, Handle::Move, view.disabled, open)
     }
 
     fn handle_element(
@@ -387,17 +418,28 @@ where
         if on.disabled {
             grip = grip.aria_disabled(true);
         }
-        self.draggable(grip, on.key, handle, on.disabled, open)
+        self.draggable(s, grip, on.key, handle, on.disabled, open)
     }
 
-    fn draggable(&self, el: El, key: &B::Key, handle: Handle, disabled: bool, open: bool) -> El {
+    fn draggable(
+        &self,
+        s: &S,
+        el: El,
+        key: &B::Key,
+        handle: Handle,
+        disabled: bool,
+        open: bool,
+    ) -> El {
         let el = match (disabled, open) {
             (true, false) => return el,
             (true, true) => el,
             (false, _) => el.touch_drags_at_once(),
         };
         let (on_drag, key) = (self.wiring.clone(), key.clone());
-        el.on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| on_drag.drag(s, &key, handle, d, tx))
+        let drawn_at = self.wiring.scale.as_ref().map_or(1.0, |scale| scale(s));
+        el.on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
+            on_drag.drag(s, &key, handle, drawn_at, d, tx)
+        })
     }
 }
 
@@ -425,9 +467,10 @@ where
     }
 
     /// Whether `handle` on `on` holds focus as `tx` runs, so its `on_physical_input` hears each
-    /// change of the modifiers until Rune hands it `FocusLost`. A box dragged whole hears none.
+    /// change of the modifiers until Rune hands it `FocusLost`. A box dragged whole without a
+    /// Move handle hears none, as no element is keyed for it.
     fn holds_focus(&self, on: &B::Key, handle: Handle, tx: &Tx) -> bool {
-        handle != Handle::Move && tx.focused() == Some(handle_key(self.keys, on, handle).as_str())
+        tx.focused() == Some(handle_key(self.keys, on, handle).as_str())
     }
 
     fn hear(&self, s: &mut S, on: &B::Key, handle: Handle, input: &PhysicalInput) {
@@ -441,7 +484,9 @@ where
         };
     }
 
-    fn drag(&self, s: &mut S, on: &B::Key, handle: Handle, d: &Drag, tx: &mut Tx) {
+    /// `scale` is the one the area was drawn at, as the place [`read_over_content`] reads is: a
+    /// wheel may have zoomed since.
+    fn drag(&self, s: &mut S, on: &B::Key, handle: Handle, scale: f64, d: &Drag, tx: &mut Tx) {
         tx.instant();
         match d.phase {
             Phase::Down => {
@@ -449,7 +494,7 @@ where
                 let (lens, on) = (self.lens, on.clone());
                 read_over_content(tx, self.keys, d, move |s: &mut S, at| {
                     let (boxes, state) = (lens.split)(s);
-                    let _ = state.model.press(boxes, &on, handle, at);
+                    let _ = state.model.press_scaled(boxes, &on, handle, at, scale);
                     state.shift = heard;
                 });
             }
@@ -462,7 +507,6 @@ where
                     return;
                 }
                 let shift = state.shift.unwrap_or(tx.mods().shift);
-                let scale = self.scale.as_ref().map_or(1.0, |scale| scale(s));
                 let lens = self.lens;
                 read_over_content(tx, self.keys, d, move |s: &mut S, at| {
                     let (_, state) = (lens.split)(s);
@@ -564,8 +608,8 @@ fn compass_name(handle: Handle) -> &'static str {
     }
 }
 
-fn place(handle: Handle) -> &'static str {
-    match handle {
+fn named(handle: Handle) -> String {
+    let place = match handle {
         Handle::NorthWest => "top left",
         Handle::North => "top",
         Handle::NorthEast => "top right",
@@ -574,8 +618,9 @@ fn place(handle: Handle) -> &'static str {
         Handle::South => "bottom",
         Handle::SouthWest => "bottom left",
         Handle::West => "left",
-        Handle::Move => "box",
-    }
+        Handle::Move => return "Move".to_owned(),
+    };
+    format!("Resize {place}")
 }
 
 fn cursor(handle: Handle) -> Cursor {

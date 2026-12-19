@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::drive::{FRAME, center, focus, focused, plain};
+use common::drive::{FRAME, center, focus, focused, plain, rect};
 use rune::{Cx, Drag, El, ElementInfo, Env, Key, Phase, Runtime, ScrollSpec, Tx, col, el, row};
 
 #[derive(Default)]
@@ -259,4 +259,196 @@ fn a_read_element_s_target_less_its_scroll_is_where_layout_puts_it_in_the_window
     );
     assert_eq!(read, rt.state.laid_out);
     assert_eq!(read[5], Some([40.0, 60.0, 100.0, 40.0]));
+}
+
+#[derive(Default)]
+struct Watched {
+    lists: [Vec<&'static str>; 2],
+    heard: Vec<String>,
+    moved_focus_at: f64,
+    reorders_at_once: bool,
+}
+
+/// An item as the drag adapters key one, around its handle. Down moves it on in its list and
+/// Right moves it to the other one, and both then ask for focus on the handle. Left gathers the
+/// other list's items after it, as a group's pickup does, and asks for no focus.
+fn watched(key: &'static str) -> El {
+    let (item, handle) = (format!("board/row/{key}"), format!("board/handle/{key}"));
+    let (within, refocus) = (item.clone(), handle.clone());
+    let handle = el()
+        .key(handle.clone())
+        .size(20.0, 20.0)
+        .label(key)
+        .role("button")
+        .focusable(true)
+        .focus_return(handle)
+        .on_key(move |s: &mut Watched, ev: &rune::KeyEvent, tx: &mut Tx| {
+            match ev.key {
+                Key::Down => s.lists.iter_mut().for_each(|list| list.reverse()),
+                Key::Right => to_other_list(&mut s.lists, key),
+                Key::Left => return gather_after(&mut s.lists, key),
+                _ => return false,
+            }
+            tx.focus(refocus.clone(), true);
+            true
+        })
+        .on_drag(move |s: &mut Watched, d: &mut Drag, tx: &mut Tx| {
+            if d.phase == Phase::Down {
+                let same = tx.clock() == s.moved_focus_at;
+                s.heard.push(format!("{key} pressed, same time {same}"));
+            }
+        });
+    row()
+        .key(item)
+        .size(100.0, 40.0)
+        .on_focus_within_change(move |s: &mut Watched, inside, tx: &mut Tx| {
+            s.moved_focus_at = tx.clock();
+            let change = if inside { "entered" } else { "left" };
+            let (on, within) = (tx.focused(), tx.focus_within(&within));
+            s.heard
+                .push(format!("{key} {change}, focus on {on:?}, inside {within}"));
+            if s.reorders_at_once {
+                s.lists[0].reverse();
+                tx.instant();
+            }
+        })
+        .child(handle)
+}
+
+fn watched_view(s: &Watched, _: &mut Cx<Watched>) -> El {
+    let list = |at: usize| {
+        col()
+            .size(100.0, 200.0)
+            .children(s.lists[at].iter().map(|&k| watched(k)))
+    };
+    col()
+        .size(400.0, 400.0)
+        .child(row().key("board").child(list(0)).child(list(1)))
+        .child(el().key("field").focusable(true).size(40.0, 20.0))
+}
+
+/// Focus is on a's handle, and what the items heard so far is cleared.
+fn run_watched() -> Runtime<Watched> {
+    let rig = Watched {
+        lists: [vec!["a", "b"], vec!["c"]],
+        ..Watched::default()
+    };
+    let mut rt = Runtime::new(rig, watched_view, (400.0, 400.0), Env::default());
+    rt.frame(FRAME);
+    focus(&mut rt, "board/handle/a");
+    rt.state.heard.clear();
+    rt
+}
+
+#[test]
+fn an_element_its_siblings_move_past_hears_no_focus_change() {
+    let mut rt = run_watched();
+    plain(&mut rt, Key::Down);
+    assert_eq!(rt.state.lists, [vec!["b", "a"], vec!["c"]]);
+    assert_eq!(focused(&rt), "board/handle/a(ring)");
+    assert!(rt.state.heard.is_empty(), "{:?}", rt.state.heard);
+}
+
+#[test]
+fn an_element_that_moves_to_another_list_hears_focus_leave_with_focus_already_inside_it() {
+    let mut rt = run_watched();
+    plain(&mut rt, Key::Right);
+    assert_eq!(rt.state.lists, [vec!["b"], vec!["c", "a"]]);
+    assert_eq!(
+        rt.state.heard,
+        [
+            r#"a left, focus on Some("board/handle/a"), inside true"#,
+            r#"a entered, focus on Some("board/handle/a"), inside true"#,
+        ]
+    );
+}
+
+#[test]
+fn an_element_focus_leaves_reads_where_focus_went() {
+    let mut rt = run_watched();
+    focus(&mut rt, "field");
+    assert_eq!(
+        rt.state.heard,
+        [r#"a left, focus on Some("field"), inside false"#]
+    );
+}
+
+#[test]
+fn a_press_moves_focus_before_the_element_pressed_hears_the_press_at_the_same_time() {
+    let mut rt = run_watched();
+    let (x, y) = center(&rt, "board/handle/b");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(FRAME);
+    assert_eq!(
+        rt.state.heard,
+        [
+            r#"a left, focus on Some("board/handle/b"), inside false"#,
+            r#"b entered, focus on Some("board/handle/b"), inside true"#,
+            "b pressed, same time true",
+        ]
+    );
+}
+
+#[test]
+fn a_press_on_blank_space_leaves_focus_nowhere_and_an_element_hears_nothing_of_where_it_goes_next()
+{
+    let mut rt = run_watched();
+    rt.pointer_move(390.0, 390.0);
+    rt.pointer_down(390.0, 390.0);
+    rt.pointer_up(390.0, 390.0);
+    rt.frame(FRAME);
+    assert_eq!(rt.state.heard, ["a left, focus on None, inside false"]);
+    focus(&mut rt, "field");
+    assert_eq!(rt.state.heard.len(), 1, "{:?}", rt.state.heard);
+}
+
+#[test]
+fn what_an_element_reorders_as_focus_leaves_it_glides_though_it_asks_for_an_instant_change() {
+    for by_press in [false, true] {
+        let mut rt = run_watched();
+        rt.state.reorders_at_once = true;
+        if by_press {
+            let (x, y) = center(&rt, "field");
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.frame(FRAME);
+        } else {
+            focus(&mut rt, "field");
+        }
+        assert_eq!(rt.state.lists[0], ["b", "a"], "by press {by_press}");
+        let top = rect(&rt, "board/row/a")[1];
+        assert!(top < 40.0, "by press {by_press}: {top}");
+        rt.settle_all();
+        rt.frame(FRAME);
+        assert_eq!(rect(&rt, "board/row/a")[1], 40.0, "by press {by_press}");
+    }
+}
+
+#[test]
+fn a_window_blur_moves_no_focus() {
+    let mut rt = run_watched();
+    rt.window_focus(false);
+    rt.frame(FRAME);
+    rt.window_focus(true);
+    rt.frame(FRAME);
+    assert_eq!(focused(&rt), "board/handle/a(ring)");
+    assert!(rt.state.heard.is_empty(), "{:?}", rt.state.heard);
+}
+
+fn gather_after(lists: &mut [Vec<&'static str>; 2], key: &'static str) -> bool {
+    let home = lists.iter().position(|l| l.contains(&key)).unwrap();
+    let joining = std::mem::take(&mut lists[1 - home]);
+    let at = lists[home].iter().position(|&k| k == key).unwrap() + 1;
+    lists[home].splice(at..at, joining);
+    true
+}
+
+#[test]
+fn an_element_that_others_join_from_another_list_keeps_focus_and_hears_no_focus_change() {
+    let mut rt = run_watched();
+    plain(&mut rt, Key::Left);
+    assert_eq!(rt.state.lists, [vec!["a", "c", "b"], vec![]]);
+    assert_eq!(focused(&rt), "board/handle/a(ring)");
+    assert!(rt.state.heard.is_empty(), "{:?}", rt.state.heard);
 }

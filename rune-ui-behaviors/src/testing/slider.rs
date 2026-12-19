@@ -24,9 +24,11 @@ const LOGO: Mods = Mods {
 /// app's change callback ran and how often its commit callback ran. Build it with Full
 /// Keyboard Access on and off: the pattern is the same.
 ///
-/// The grid is `min + k × step` up to the last step at or below `max`, and the track spans
-/// `min` to `max`. The fixture's thumbs start on the grid, in order, at least the
-/// gap apart and sharing no value, and the grid has at least two steps.
+/// The grid is `min + k × step` up to the last step at or below `max`, and the span a thumb's
+/// centre travels runs from `min` to `max`. Each thumb is drawn with its centre where its value
+/// falls on that span, and a press there gives that value. The fixture's thumbs start on the
+/// grid, in order, at least the gap apart and sharing no value, and the grid has at least two
+/// steps.
 #[derive(Clone, Debug)]
 pub struct SliderPattern {
     /// The track: the slider's named group.
@@ -53,6 +55,11 @@ pub struct SliderPattern {
     pub orientation: ExpectedOrientation,
     /// The window lays out right to left: Left steps up on a horizontal slider.
     pub rtl: bool,
+    /// The thumbs stay inside the track, as vercel's `thumbAlignment: "edge"`: a thumb's centre
+    /// travels the track less one thumb's length, so at `min` its start edge meets the track's
+    /// start and at `max` its end edge meets the track's end. Otherwise it travels the whole
+    /// track, and half a thumb hangs past each end.
+    pub thumbs_inside: bool,
     /// The thumbs read as disabled, offer no adjust actions and are no Tab stops, and neither
     /// assistive technology nor the pointer moves them.
     pub disabled: bool,
@@ -212,6 +219,7 @@ impl<'a, 'p, S: 'static> SliderCheck<'a, 'p, S> {
 
     fn expect(&mut self, step: &str) -> Result<Value, PatternError> {
         let tree = self.run.settle(step)?;
+        let span = self.span(step, &tree)?;
         for i in 0..self.p.thumbs.len() {
             let thumb = &self.p.thumbs[i];
             let node = self.run.keyed(step, &tree, &thumb.key)?;
@@ -252,6 +260,20 @@ impl<'a, 'p, S: 'static> SliderCheck<'a, 'p, S> {
             let words = (thumb.value_text)(self.value(self.expected_ticks[i]));
             self.run
                 .check(&format!("{step}: {}'s value text", thumb.name), words, text)?;
+            let [x, y, w, h] = bounds(node);
+            let at = self.point(span, self.fraction(self.expected_ticks[i]));
+            let (centre, place) = match self.p.orientation {
+                ExpectedOrientation::Horizontal => (x + w / 2.0, at.0),
+                ExpectedOrientation::Vertical => (y + h / 2.0, at.1),
+            };
+            self.run.check(
+                &format!(
+                    "{step}: {}'s centre drawn where its value falls, {place:.1}, read {centre:.1}",
+                    thumb.name
+                ),
+                true,
+                (centre - place).abs() <= 0.5,
+            )?;
         }
         let changes = self.run.presses(step, &tree, &self.p.changes_key)?;
         self.run
@@ -532,8 +554,23 @@ impl<'a, 'p, S: 'static> SliderCheck<'a, 'p, S> {
 
     fn track(&mut self, step: &str) -> Result<[f32; 4], PatternError> {
         let tree = self.run.settle(step)?;
-        let group = self.run.keyed(step, &tree, &self.p.group_key)?;
-        Ok(bounds(group))
+        self.span(step, &tree)
+    }
+
+    /// The span a thumb's centre travels, as a rect on the track: the whole track, or with
+    /// [`SliderPattern::thumbs_inside`] the track less half a thumb's drawn length at each end,
+    /// which is no length on a track no longer than a thumb.
+    fn span(&mut self, step: &str, tree: &Value) -> Result<[f32; 4], PatternError> {
+        let p = self.p;
+        let [x, y, w, h] = bounds(self.run.keyed(step, tree, &p.group_key)?);
+        if !p.thumbs_inside {
+            return Ok([x, y, w, h]);
+        }
+        let [_, _, thumb_w, thumb_h] = bounds(self.run.keyed(step, tree, &p.thumbs[0].key)?);
+        Ok(match p.orientation {
+            ExpectedOrientation::Horizontal => [x + thumb_w / 2.0, y, (w - thumb_w).max(0.0), h],
+            ExpectedOrientation::Vertical => [x, y + thumb_h / 2.0, w, (h - thumb_h).max(0.0)],
+        })
     }
 
     fn point(&self, track: [f32; 4], fraction: f64) -> (f32, f32) {
@@ -595,6 +632,13 @@ impl<'a, 'p, S: 'static> SliderCheck<'a, 'p, S> {
 
     fn pointer(&mut self) -> Result<(), PatternError> {
         let track = self.track("the track")?;
+        let travel = match self.p.orientation {
+            ExpectedOrientation::Horizontal => track[2],
+            ExpectedOrientation::Vertical => track[3],
+        };
+        if travel <= 0.0 {
+            return self.no_travel(track);
+        }
         let TrackPress {
             thumb: i,
             to: tick,
@@ -678,6 +722,18 @@ impl<'a, 'p, S: 'static> SliderCheck<'a, 'p, S> {
             ))?;
         }
         Ok(())
+    }
+
+    /// Thumbs kept inside a track no longer than a thumb have no travel: a press and a drag on
+    /// the track leave every value as it was.
+    fn no_travel(&mut self, track: [f32; 4]) -> Result<(), PatternError> {
+        let at = self.point(track, 0.5);
+        let far = (at.0 + 40.0, at.1 - 40.0);
+        self.press(at);
+        self.drag(far);
+        self.release(far);
+        self.expect("a press and drag on a track with no travel moves nothing")
+            .map(drop)
     }
 
     fn inert(&mut self) -> Result<(), PatternError> {

@@ -187,11 +187,13 @@ fn announce_inside_a_group<S: 'static>(
 /// | [`DatePicker`](crate::DatePicker) | `parts.input`, and in a range `parts.end_input` from a field of its own or the same one |
 /// | [`Combobox`](crate::Combobox) | `parts.field`, inside the `layout` closure |
 /// | [`Select`](crate::Select), [`RadioGroup`](crate::RadioGroup) | What `view` returns |
+/// | [`SegmentsInput`](crate::SegmentsInput), as [`DateInput`](crate::DateInput) | What `view` returns, which is the group: focus goes to its first segment |
 /// | [`OtpInput`](crate::OtpInput) | The input that [`OtpInput::field`](crate::OtpInput::field) hands over |
+/// | [`PasswordInput`](crate::PasswordInput) | `parts.field` |
 ///
-/// Don't call it from the `.field(..)` of the other three text widgets: they set their own
-/// invalid state afterwards, which would take this one away. Pass the control's element, not a box
-/// around it, since required and invalid stay on the element they are set on. A
+/// Don't call it from the `.field(..)` of a `NumberInput`, a `DatePicker` or a `Combobox`: they
+/// set their own invalid state afterwards, which would take this one away. Pass the control's
+/// element, not a box around it, since required and invalid stay on the element they are set on. A
 /// [`Combobox`](crate::Combobox) is named by its own label part and opens its list on a press
 /// there, so place that one and leave [`Field::label`] out.
 ///

@@ -456,6 +456,28 @@ fn a_double_click_on_a_handle_collapses_and_restores_as_enter_does() {
 }
 
 #[test]
+fn a_double_click_on_a_handle_with_no_collapsible_panel_puts_it_back_where_it_started() {
+    let mut rt = run(app(Orientation::Horizontal, LayoutDirection::LeftToRight));
+    focus(&mut rt, "split/handle/1");
+    plain(&mut rt, Key::Right);
+    release(&mut rt, Key::Right);
+    assert_eq!(
+        take(&mut rt),
+        ["change [20.0, 51.0, 29.0]", "commit [20.0, 51.0, 29.0]"]
+    );
+    rt.frame(1.0);
+    let (x, y) = center(&rt, "split/handle/1");
+    for _ in 0..2 {
+        press(&mut rt, (x, y));
+        lift(&mut rt, (x, y));
+    }
+    assert_eq!(
+        take(&mut rt),
+        ["change [20.0, 50.0, 30.0]", "commit [20.0, 50.0, 30.0]"]
+    );
+}
+
+#[test]
 fn the_app_collapses_expands_and_sets_the_layout() {
     let mut rt = run(app(Orientation::Horizontal, LayoutDirection::LeftToRight));
     rt.update(|s, tx| splitter().collapse(s, PanelId::new(0), tx));

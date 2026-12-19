@@ -40,6 +40,8 @@ struct Column {
 struct Board {
     columns: Vec<Column>,
     limit: Option<(Key, usize)>,
+    /// Items a list doesn't take, as (item, list).
+    refused: Vec<(Key, Key)>,
 }
 
 impl Lists for Board {
@@ -58,6 +60,9 @@ impl Lists for Board {
         Cow::Borrowed(self.columns[index].id)
     }
     fn accepts(&self, item: &Key, list: &Key) -> bool {
+        if self.refused.contains(&(*item, *list)) {
+            return false;
+        }
         let Some((full, most)) = self.limit.filter(|(full, _)| full == list) else {
             return true;
         };
@@ -83,6 +88,7 @@ fn board(columns: &[(Key, &[Key])], blocked: &[Key]) -> Board {
     Board {
         columns,
         limit: None,
+        refused: Vec::new(),
     }
 }
 
@@ -131,13 +137,28 @@ fn apply(board: &mut Board, change: &Change<Key, Key>) {
 }
 
 fn said(kind: MessageKind, key: Key, list: Key, at: (usize, usize)) -> Message<Key, Key> {
+    said_n(kind, key, 1, list, at)
+}
+
+fn said_n(
+    kind: MessageKind,
+    key: Key,
+    count: usize,
+    list: Key,
+    at: (usize, usize),
+) -> Message<Key, Key> {
     Message {
         kind,
         key,
+        count,
         list,
         position: at.0,
         total: at.1,
     }
+}
+
+fn no_group(_: &Key) -> Vec<Key> {
+    Vec::new()
 }
 
 fn stroke(key: KeyName<'static>, mods: Mods) -> KeyPress<'static> {
@@ -152,6 +173,8 @@ fn stroke(key: KeyName<'static>, mods: Mods) -> KeyPress<'static> {
 struct Desk {
     board: Board,
     transfer: Transfer<Key, Key>,
+    /// What moves together, as vercel's fixture has it: all of it when it holds the item.
+    group: Vec<Key>,
 }
 
 impl Desk {
@@ -159,6 +182,22 @@ impl Desk {
         Desk {
             board,
             transfer: Transfer::new(),
+            group: Vec::new(),
+        }
+    }
+
+    fn grouped(board: Board, group: &[Key]) -> Self {
+        Desk {
+            group: group.to_vec(),
+            ..Desk::new(board)
+        }
+    }
+
+    fn group_of(&self) -> impl FnOnce(&Key) -> Vec<Key> + use<> {
+        let group = self.group.clone();
+        move |k| match group.contains(k) {
+            true => group,
+            false => Vec::new(),
         }
     }
 
@@ -173,9 +212,8 @@ impl Desk {
         mods: Mods,
         dir: LayoutDirection,
     ) -> Outcome<Key, Key> {
-        let out = self
-            .transfer
-            .on_key(&self.board, &on, &stroke(key, mods), dir);
+        let group = self.group_of();
+        let out = (self.transfer).on_key(&self.board, &on, &stroke(key, mods), dir, group);
         if let Some(commit) = &out.commit {
             apply(&mut self.board, &commit.change);
         }
@@ -217,7 +255,8 @@ fn cards(shown: &Shown) -> impl Fn(&Key) -> Option<Rect> + '_ {
 fn drag(desk: &mut Desk, id: ui_behaviors::DragId, x: f64, y: f64) -> Outcome<Key, Key> {
     let shown = desk.shown();
     let at = Point::new(x, y);
-    (desk.transfer).drag_to(&desk.board, id, at, lanes(&shown), cards(&shown))
+    let group = desk.group_of();
+    (desk.transfer).drag_to(&desk.board, id, at, lanes(&shown), cards(&shown), group)
 }
 
 fn press(desk: &mut Desk, on: Key, x: f64, y: f64) -> ui_behaviors::DragId {
@@ -257,6 +296,7 @@ fn space_picks_an_item_up_right_moves_it_to_the_next_list_and_space_drops_it_in_
             lists: moved.clone(),
             key: "Scarf",
             from: "closet",
+            moved: vec![("Scarf", "closet")],
             to: "bag",
             index: 2,
             reason: Reason::Key,
@@ -443,6 +483,31 @@ fn tab_puts_the_item_back_and_lets_focus_move_on() {
 }
 
 #[test]
+fn focus_that_leaves_puts_a_keyboard_item_back_in_its_list_and_asks_for_no_focus() {
+    let mut desk = Desk::new(packing());
+    assert_eq!(desk.transfer.focus_left(&desk.board), Outcome::default());
+    desk.key("Boots", KeyName::Space);
+    desk.key("Boots", KeyName::Right);
+    let out = desk.transfer.focus_left(&desk.board);
+    assert_eq!(out.said, Some(said(Cancel, "Boots", "closet", (2, 3))));
+    assert_eq!((out.commit, out.focus), (None, None));
+    assert_eq!(desk.shown(), lists_of(&packing()));
+    let next = desk.key("Scarf", KeyName::Space);
+    assert_eq!(next.said, Some(said(Grab, "Scarf", "closet", (3, 3))));
+}
+
+#[test]
+fn focus_that_leaves_lets_a_pointer_keep_its_drag() {
+    let mut desk = Desk::new(packing());
+    let id = press(&mut desk, "Boots", 50.0, 60.0);
+    drag(&mut desk, id, 150.0, 60.0);
+    let dragged = desk.shown();
+    assert_ne!(dragged, lists_of(&packing()), "the drag moved it");
+    assert_eq!(desk.transfer.focus_left(&desk.board), Outcome::default());
+    assert_eq!(desk.shown(), dragged);
+}
+
+#[test]
 fn keys_are_left_to_the_list_until_an_item_is_picked_up_then_swallowed() {
     let mut desk = Desk::new(packing());
     assert_eq!(desk.key("Boots", KeyName::Right), Outcome::default());
@@ -472,6 +537,7 @@ fn move_item_commits_at_once_like_the_move_to_done_button() {
             ],
             key: "Login",
             from: "todo",
+            moved: vec![("Login", "todo")],
             to: "done",
             index: 0,
             reason: Reason::Code,
@@ -512,7 +578,7 @@ fn move_item_refuses_a_list_that_doesnt_take_the_item_or_isnt_there_or_a_move_to
 #[test]
 fn grab_move_to_drop_and_cancel_stage_a_move_from_code() {
     let mut desk = Desk::new(packing());
-    let out = desk.transfer.grab(&desk.board, &"Boots");
+    let out = desk.transfer.grab(&desk.board, &"Boots", &[]);
     assert_eq!(out.said, Some(said(Grab, "Boots", "closet", (2, 3))));
     let out = desk.transfer.move_to(&desk.board, &"bag", 0);
     assert_eq!(out.said, Some(said(Move, "Boots", "bag", (1, 3))));
@@ -526,7 +592,7 @@ fn grab_move_to_drop_and_cancel_stage_a_move_from_code() {
         (change.to, change.index, change.reason),
         ("bag", 0, Reason::Key)
     );
-    desk.transfer.grab(&desk.board, &"Jacket");
+    desk.transfer.grab(&desk.board, &"Jacket", &[]);
     desk.transfer.move_to(&desk.board, &"bag", 0);
     let out = desk.transfer.cancel(&desk.board);
     assert_eq!(out.said, Some(said(Cancel, "Jacket", "closet", (1, 3))));
@@ -536,13 +602,13 @@ fn grab_move_to_drop_and_cancel_stage_a_move_from_code() {
 fn only_a_key_is_handled_and_a_move_from_code_leaves_handled_false() {
     let mut desk = Desk::new(packing());
     let staged = |out: Outcome<Key, Key>| (out.handled, out.said.map(|m| m.kind));
-    let out = desk.transfer.grab(&desk.board, &"Boots");
+    let out = desk.transfer.grab(&desk.board, &"Boots", &[]);
     assert_eq!(staged(out), (false, Some(Grab)));
     let out = desk.transfer.move_to(&desk.board, &"bag", 0);
     assert_eq!(staged(out), (false, Some(Move)));
     let out = desk.transfer.cancel(&desk.board);
     assert_eq!(staged(out), (false, Some(Cancel)));
-    desk.transfer.grab(&desk.board, &"Boots");
+    desk.transfer.grab(&desk.board, &"Boots", &[]);
     desk.transfer.move_to(&desk.board, &"bag", 0);
     let out = desk.transfer.drop_item(&desk.board);
     assert_eq!((out.handled, out.commit.is_some()), (false, true));
@@ -821,10 +887,10 @@ fn an_item_with_no_rect_shifts_none_of_the_measured_ones() {
     };
     let shown = desk.shown();
     let at = Point::new(170.0, 10.0);
-    let out = (desk.transfer).drag_to(&desk.board, id, at, lanes(&shown), laid);
+    let out = (desk.transfer).drag_to(&desk.board, id, at, lanes(&shown), laid, no_group);
     assert_eq!(out.said, Some(said(Move, "Jacket", "bag", (1, 4))));
     let at = Point::new(170.0, 30.0);
-    let out = (desk.transfer).drag_to(&desk.board, id, at, lanes(&shown), laid);
+    let out = (desk.transfer).drag_to(&desk.board, id, at, lanes(&shown), laid, no_group);
     let between = said(Move, "Jacket", "bag", (2, 4));
     assert_eq!(
         out.said,
@@ -841,6 +907,357 @@ fn a_list_with_no_rect_takes_no_part() {
     let lane = lanes(&shown);
     let only_bag = |list: &Key| (*list == "bag").then(|| lane(list)).flatten();
     let at = Point::new(50.0, 10.0);
-    let out = (desk.transfer).drag_to(&desk.board, id, at, only_bag, cards(&shown));
+    let out = (desk.transfer).drag_to(&desk.board, id, at, only_bag, cards(&shown), no_group);
     assert_eq!(out.said, Some(said(Move, "Jacket", "bag", (1, 3))));
+}
+
+fn lettered(columns: &[(Key, &[Key])]) -> Board {
+    board(columns, &[])
+}
+
+#[test]
+fn space_gathers_the_group_from_every_list_under_the_item_and_the_keys_move_it_as_one_block() {
+    let start = lettered(&[
+        ("todo", &["a", "b", "c"]),
+        ("doing", &["d", "e"]),
+        ("done", &[]),
+    ]);
+    let mut desk = Desk::grouped(start.clone(), &["a", "e"]);
+    let out = desk.key("e", KeyName::Space);
+    assert!(out.handled);
+    assert_eq!(out.said, Some(said_n(Grab, "e", 2, "doing", (3, 3))));
+    assert_eq!(
+        out.focus,
+        Some("e"),
+        "a pickup of several keeps focus on the item"
+    );
+    let moving = desk.transfer.moving(&desk.board).unwrap();
+    assert_eq!(
+        (moving.key, moving.keys, moving.from),
+        ("e", vec!["a", "e"], "doing")
+    );
+    let gathered = vec![
+        ("todo", vec!["b", "c"]),
+        ("doing", vec!["d", "a", "e"]),
+        ("done", vec![]),
+    ];
+    assert_eq!(desk.shown(), gathered);
+    let out = desk.key("e", KeyName::Up);
+    assert_eq!(out.said, Some(said_n(Move, "e", 2, "doing", (2, 3))));
+    assert_eq!(desk.shown()[1].1, ["a", "e", "d"]);
+    let out = desk.key("e", KeyName::Up);
+    assert_eq!((out.handled, out.said), (true, None), "the block is first");
+    let out = desk.key("e", KeyName::Right);
+    assert_eq!(out.said, Some(said_n(Move, "e", 2, "done", (2, 2))));
+    let moved = vec![
+        ("todo", vec!["b", "c"]),
+        ("doing", vec!["d"]),
+        ("done", vec!["a", "e"]),
+    ];
+    assert_eq!(desk.shown(), moved);
+    assert_eq!(desk.lists(), lists_of(&start), "only the drop commits");
+    let out = desk.key("e", KeyName::Space);
+    let expected = Commit {
+        change: Change {
+            lists: moved.clone(),
+            key: "e",
+            from: "doing",
+            moved: vec![("a", "todo"), ("e", "doing")],
+            to: "done",
+            index: 1,
+            reason: Reason::Key,
+        },
+        landed: said_n(Drop, "e", 2, "done", (2, 2)),
+        refused: Some(said_n(Cancel, "e", 2, "doing", (2, 2))),
+    };
+    assert_eq!(out.commit, Some(expected));
+    assert_eq!(desk.lists(), moved);
+}
+
+#[test]
+fn a_pickup_of_one_asks_for_no_focus() {
+    let mut desk = Desk::grouped(packing(), &["Jacket", "Passport"]);
+    let out = desk.key("Boots", KeyName::Space);
+    assert_eq!(out.said, Some(said(Grab, "Boots", "closet", (2, 3))));
+    assert_eq!(out.focus, None);
+}
+
+#[test]
+fn a_list_that_takes_some_of_the_block_but_not_all_is_passed_over() {
+    let mut start = lettered(&[("todo", &["a", "b"]), ("done", &[]), ("later", &[])]);
+    start.refused.push(("a", "done"));
+    let mut desk = Desk::grouped(start.clone(), &["a", "b"]);
+    desk.key("b", KeyName::Space);
+    assert_eq!(
+        desk.transfer.move_to(&desk.board, &"done", 0),
+        Outcome::default()
+    );
+    let out = desk.key("b", KeyName::Right);
+    assert_eq!(out.said, Some(said_n(Move, "b", 2, "later", (2, 2))));
+    let passed = vec![
+        ("todo", vec![]),
+        ("done", vec![]),
+        ("later", vec!["a", "b"]),
+    ];
+    assert_eq!(desk.shown(), passed);
+    let out = desk.key("b", KeyName::Left);
+    assert_eq!(
+        out.said,
+        Some(said_n(Move, "b", 2, "todo", (2, 2))),
+        "and back over it"
+    );
+    let out = desk.key("b", KeyName::Escape);
+    assert_eq!(out.said, Some(said_n(Cancel, "b", 2, "todo", (2, 2))));
+    assert_eq!(desk.shown(), lists_of(&start));
+}
+
+#[test]
+fn items_of_the_group_that_are_disabled_or_that_its_list_does_not_take_stay_behind() {
+    let mut start = board(&[("todo", &["a", "b"]), ("done", &["c"])], &["b"]);
+    start.refused.push(("a", "done"));
+    let mut desk = Desk::new(start.clone());
+    let out = desk.transfer.grab(&desk.board, &"c", &["a", "b", "c"]);
+    assert_eq!(out.said, Some(said(Grab, "c", "done", (1, 1))));
+    assert_eq!(desk.transfer.moving(&desk.board).unwrap().keys, ["c"]);
+    assert_eq!(desk.shown(), lists_of(&start));
+}
+
+#[test]
+fn a_disabled_item_picks_nothing_up_and_its_group_is_never_asked() {
+    let mut desk = Desk::new(board(&[("todo", &["a", "b"])], &["a"]));
+    let stroke = stroke(KeyName::Space, Mods::NONE);
+    let asked = |_: &Key| -> Vec<Key> { panic!("the group of a disabled item") };
+    let out = (desk.transfer).on_key(&desk.board, &"a", &stroke, Ltr, asked);
+    assert_eq!(out, Outcome::default());
+    desk.key("b", KeyName::Space);
+    let asked = |_: &Key| -> Vec<Key> { panic!("the group of an item already up") };
+    let out = (desk.transfer).on_key(&desk.board, &"b", &stroke, Ltr, asked);
+    assert!(out.commit.is_none() && out.said.is_some(), "Space drops it");
+}
+
+#[test]
+fn lists_the_app_changes_mid_move_stay_changed_with_the_block_where_the_user_put_it() {
+    let start = lettered(&[("todo", &["a", "b"]), ("doing", &["c"]), ("later", &[])]);
+    let mut desk = Desk::new(start);
+    desk.transfer.grab(&desk.board, &"a", &["a", "c"]);
+    desk.transfer.move_to(&desk.board, &"later", 0);
+    desk.board = lettered(&[
+        ("todo", &["a", "b", "z"]),
+        ("doing", &["c"]),
+        ("later", &["y"]),
+    ]);
+    let out = desk.transfer.drop_item(&desk.board);
+    let lists = vec![
+        ("todo", vec!["b", "z"]),
+        ("doing", vec![]),
+        ("later", vec!["a", "c", "y"]),
+    ];
+    let change = out.commit.unwrap().change;
+    assert_eq!(change.lists, lists);
+    assert_eq!(change.moved, [("a", "todo"), ("c", "doing")]);
+}
+
+#[test]
+fn before_the_user_moves_it_a_rebase_gathers_the_group_again() {
+    let mut desk = Desk::grouped(
+        lettered(&[("todo", &["a", "b"]), ("doing", &["c"])]),
+        &["a", "c"],
+    );
+    desk.key("a", KeyName::Space);
+    assert_eq!(desk.shown()[0].1, ["a", "c", "b"]);
+    desk.board = lettered(&[("todo", &["z", "a", "b"]), ("doing", &["c"])]);
+    assert_eq!(
+        desk.shown(),
+        vec![("todo", vec!["z", "a", "c", "b"]), ("doing", vec![])]
+    );
+}
+
+#[test]
+fn an_item_of_the_group_the_app_removes_leaves_the_block() {
+    let mut desk = Desk::grouped(
+        lettered(&[("todo", &["a", "b"]), ("doing", &["c"])]),
+        &["a", "c"],
+    );
+    desk.key("a", KeyName::Space);
+    desk.key("a", KeyName::Right);
+    assert_eq!(desk.shown()[1].1, ["a", "c"]);
+    desk.board = lettered(&[("todo", &["a", "b"]), ("doing", &[])]);
+    let out = desk.key("a", KeyName::Space);
+    assert_eq!(
+        out.commit.as_ref().unwrap().landed,
+        said(Drop, "a", "doing", (1, 1))
+    );
+    assert_eq!(out.commit.unwrap().change.moved, [("a", "todo")]);
+}
+
+#[test]
+fn a_list_that_stops_taking_an_item_of_the_block_ends_the_move() {
+    let start = lettered(&[("todo", &["a", "b"]), ("doing", &["c"]), ("later", &[])]);
+    let mut desk = Desk::grouped(start, &["a", "c"]);
+    desk.key("a", KeyName::Space);
+    desk.key("a", KeyName::Right);
+    desk.key("a", KeyName::Right);
+    assert_eq!(desk.shown()[2].1, ["a", "c"]);
+    desk.board.refused.push(("c", "later"));
+    assert_eq!(desk.transfer.moving(&desk.board), None);
+    assert_eq!(desk.shown(), desk.lists());
+    let out = desk.key("a", KeyName::Space);
+    let again = said_n(Grab, "a", 2, "todo", (1, 3));
+    assert_eq!(
+        out.said,
+        Some(again),
+        "the move ended, so Space picks it up again"
+    );
+}
+
+#[test]
+fn a_drag_carries_the_group_to_another_list_and_drops_it_in_one_commit() {
+    let mut desk = Desk::grouped(
+        lettered(&[("todo", &["a", "b", "c"]), ("doing", &["d"])]),
+        &["a", "c"],
+    );
+    let id = press(&mut desk, "a", 50.0, 20.0);
+    let out = drag(&mut desk, id, 60.0, 20.0);
+    assert_eq!(out.said, Some(said_n(Grab, "a", 2, "todo", (1, 3))));
+    assert_eq!(out.focus, None, "a pointer asks for no focus");
+    assert_eq!(desk.shown()[0].1, ["a", "c", "b"]);
+    let out = drag(&mut desk, id, 170.0, 60.0);
+    assert_eq!(out.said, Some(said_n(Move, "a", 2, "doing", (2, 3))));
+    let out = end(&mut desk, id, DragEnd::Commit);
+    let change = out.commit.unwrap().change;
+    assert_eq!(
+        change.lists,
+        vec![("todo", vec!["b"]), ("doing", vec!["d", "a", "c"])]
+    );
+    assert_eq!(
+        (change.key, change.from, change.to, change.index),
+        ("a", "todo", "doing", 1)
+    );
+    assert_eq!(change.moved, [("a", "todo"), ("c", "todo")]);
+    assert_eq!(change.reason, Reason::Drag);
+}
+
+#[test]
+fn a_drags_first_hit_test_reads_each_item_where_the_gathered_lists_put_it() {
+    let mut desk = Desk::grouped(lettered(&[("todo", &["p", "q", "r"])]), &["p", "r"]);
+    let id = press(&mut desk, "r", 50.0, 100.0);
+    // Gathered, q is first, where p was drawn, so 50 is below its middle. Drawn, q's middle is
+    // at 60, which would put the block first.
+    let out = drag(&mut desk, id, 50.0, 50.0);
+    assert_eq!(out.said, Some(said_n(Grab, "r", 2, "todo", (3, 3))));
+    assert_eq!(desk.shown()[0].1, ["q", "p", "r"]);
+}
+
+#[test]
+fn move_item_moves_one_item_whatever_the_group() {
+    let desk = Desk::grouped(packing(), &["Jacket", "Boots"]);
+    let commit = (desk.transfer)
+        .move_item(&desk.board, &"Jacket", &"bag", 0)
+        .unwrap();
+    assert_eq!(commit.change.moved, [("Jacket", "closet")]);
+    assert_eq!(commit.landed, said(Drop, "Jacket", "bag", (1, 3)));
+}
+
+#[test]
+fn a_drop_puts_the_block_back_when_its_list_stopped_taking_an_item_gathered_into_it() {
+    let start = lettered(&[("todo", &["a", "b"]), ("done", &["c"])]);
+    let mut desk = Desk::grouped(start.clone(), &["a", "c"]);
+    desk.key("a", KeyName::Space);
+    assert_eq!(desk.shown()[0].1, ["a", "c", "b"]);
+    desk.board.refused.push(("c", "todo"));
+    desk.transfer.rebase(&desk.board);
+    assert_eq!(
+        desk.shown()[0].1,
+        ["a", "c", "b"],
+        "a rebase doesn't ask again"
+    );
+    let out = desk.key("a", KeyName::Space);
+    assert_eq!(out.commit, None);
+    assert_eq!(out.said, Some(said_n(Cancel, "a", 2, "todo", (1, 2))));
+    assert_eq!(out.focus, Some("a"));
+    assert!(!desk.transfer.is_active());
+    assert_eq!(desk.lists(), lists_of(&start));
+}
+
+#[test]
+fn a_key_says_no_move_into_a_list_that_stopped_taking_an_item_of_the_block() {
+    let start = lettered(&[("todo", &["a", "b"]), ("done", &["c"])]);
+    let mut desk = Desk::grouped(start, &["a", "c"]);
+    desk.key("a", KeyName::Space);
+    desk.board.refused.push(("c", "todo"));
+    let out = desk.key("a", KeyName::End);
+    assert_eq!((out.said, out.commit), (None, None));
+    assert_eq!(desk.shown()[0].1, ["a", "c", "b"]);
+    assert!(desk.transfer.is_active());
+}
+
+/// The board's lists, in reverse once `reversed` is set.
+struct Flipping {
+    board: Board,
+    reversed: std::cell::Cell<bool>,
+}
+
+impl Flipping {
+    fn at(&self, index: usize) -> usize {
+        match self.reversed.get() {
+            true => self.board.len() - 1 - index,
+            false => index,
+        }
+    }
+}
+
+impl Lists for Flipping {
+    type List = Key;
+    type Items = Vec<Card>;
+    fn len(&self) -> usize {
+        self.board.len()
+    }
+    fn list(&self, index: usize) -> Key {
+        self.board.list(self.at(index))
+    }
+    fn items(&self, index: usize) -> &Vec<Card> {
+        self.board.items(self.at(index))
+    }
+    fn label(&self, index: usize) -> Cow<'_, str> {
+        self.board.label(self.at(index))
+    }
+}
+
+#[test]
+fn a_drags_first_hit_test_matches_lists_by_key_when_the_group_reorders_them() {
+    let board = Flipping {
+        board: lettered(&[("todo", &["a", "b"]), ("done", &["c", "d"])]),
+        reversed: std::cell::Cell::new(false),
+    };
+    let mut model = Transfer::new();
+    let id = (model.press(&board, &"a", Point::new(50.0, 60.0)).id).unwrap();
+    // To do's rows start lower than Done's.
+    let list_rect = |key: &Key| match *key {
+        "todo" => Some(Rect::new(0.0, 40.0, 100.0, 100.0)),
+        "done" => Some(Rect::new(120.0, 0.0, 100.0, 80.0)),
+        _ => None,
+    };
+    let item_rect = |key: &Key| match *key {
+        "a" => Some(Rect::new(0.0, 40.0, 100.0, 40.0)),
+        "b" => Some(Rect::new(0.0, 80.0, 100.0, 40.0)),
+        "c" => Some(Rect::new(120.0, 0.0, 100.0, 40.0)),
+        "d" => Some(Rect::new(120.0, 40.0, 100.0, 40.0)),
+        _ => None,
+    };
+    let group = |_: &Key| {
+        board.reversed.set(true);
+        vec!["a", "b"]
+    };
+    let at = Point::new(170.0, 30.0);
+    let out = model.drag_to(&board, id, at, list_rect, item_rect, group);
+    assert_eq!(out.said, Some(said_n(Move, "a", 2, "done", (2, 4))));
+    let change = model
+        .end(&board, id, DragEnd::Commit)
+        .commit
+        .unwrap()
+        .change;
+    assert_eq!(
+        change.lists,
+        vec![("done", vec!["c", "a", "b", "d"]), ("todo", vec![])]
+    );
 }

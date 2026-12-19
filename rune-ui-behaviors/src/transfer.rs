@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::{Debug, Display};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -21,6 +21,9 @@ type Model<L, K> = ui_behaviors::Transfer<L, K>;
 pub struct TransferState<L, K> {
     model: Model<L, K>,
     capture: Option<Capture<L, K>>,
+    /// When focus left the item the keys held. The press that moved focus reaches its own handle
+    /// next, at the same time, and starts no drag, as in vercel: the list moves under it.
+    left_at: Option<f64>,
 }
 
 impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> TransferState<L, K> {
@@ -29,6 +32,7 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> TransferState<L, K> {
         TransferState {
             model,
             capture: None,
+            left_at: None,
         }
     }
 
@@ -65,8 +69,11 @@ pub struct TransferItemView<'a, L, K> {
     pub position: usize,
     /// It can't be picked up.
     pub disabled: bool,
-    /// It is picked up.
+    /// It is picked up, by itself or with its group.
     pub moving: bool,
+    /// How many items move together while it is picked up, it included, else 1. A kit can badge
+    /// the copy that follows the pointer with it, as vercel's `--drag-count` does.
+    pub count: usize,
     /// A pointer drags it. It stays where it would drop, and a copy follows the pointer.
     pub dragging: bool,
     /// This is the copy that follows the pointer, which takes no input and isn't read.
@@ -89,6 +96,7 @@ type HandleRender<S, L, K> = Rc<dyn for<'a> Fn(&S, &TransferItemView<'a, L, K>) 
 type HandleWords<S, L, K> = Rc<dyn for<'a> Fn(&S, &TransferItemView<'a, L, K>) -> String>;
 type ListRender<S, L> = Rc<dyn for<'a> Fn(&S, &TransferListView<'a, L>, El) -> El>;
 type MessageWords<S, L, K> = Rc<dyn Fn(&S, &Message<L, K>, &str, &str) -> String>;
+type Group<S, K> = Rc<dyn Fn(&S, &K) -> Vec<K>>;
 type OnTransfer<S, L, K> = Rc<dyn Fn(&mut S, Change<L, K>, &mut Tx) -> bool>;
 
 struct Rects<L, K> {
@@ -114,6 +122,11 @@ struct Rects<L, K> {
 /// also when Escape puts it back. Left or Right with Alt, ⌘ or Control moves nothing, and before a
 /// pickup a key with one of them reaches the app.
 ///
+/// Focus that reaches anything outside the picked-up item, as a press on a field or another
+/// item's handle takes it, puts the item back and stays where it went. The press on that
+/// handle drags nothing, and an assistive Click on it picks up its own item. A pointer's drag
+/// goes on wherever focus goes.
+///
 /// A press on the handle drags the item once the pointer travels 3 points, and focuses the
 /// handle, without the ring, as a browser's press focuses a button. The item goes to the list
 /// under the pointer, else the nearest one, painting [`TransferItemView::dragging`], and a copy
@@ -124,10 +137,16 @@ struct Rects<L, K> {
 /// drag scrolls a scroll area around the lists, the row of lists or a list, once the app [turns
 /// that on](crate#scrolling-while-dragging).
 ///
+/// A group, such as the selection, moves with the item picked up ([`Transfer::group`]). Its items
+/// gather from every list into one block where the item is, in the app's order, and move as one,
+/// as [`ui_behaviors::transfer`] says. Each paints [`TransferItemView::moving`], and focus stays on
+/// the handle that picked them up.
+///
 /// What a reader hears at each step is said assertively: "Picked up Boots, Closet, position 2
 /// of 3.", "Boots, Bag, position 3 of 3.", "Dropped Boots in Bag, position 3 of 3." and "Moved
-/// Boots back to Closet, position 2 of 3.", vercel's words, which [`Transfer::message`] replaces.
-/// A drop the app refuses says the item moved back.
+/// Boots back to Closet, position 2 of 3.", with "3 items" for the name when 3 items move
+/// together, vercel's words, which [`Transfer::message`] replaces. A drop the app refuses says
+/// the item moved back.
 ///
 /// The row of lists is keyed `scope`. Each item's element key is `scope/row/` followed by its
 /// key's `Display` text, and its handle's `scope/handle/` followed by it, as in every adapter in
@@ -157,7 +176,8 @@ struct Rects<L, K> {
 /// Tab stop.
 ///
 /// The handle takes `on_key`, `on_drag`, `on_press`, `aria_disabled`, `focus_return` and the
-/// grab cursor. The item takes `position_in_set`. The kit's looks set none of those.
+/// grab cursor. The item takes `position_in_set`. The kit's looks set none of those. The item also
+/// adds to `on_focus_within_change`, after a handler the kit's look gave it.
 ///
 /// Where this differs from vercel:
 ///
@@ -172,6 +192,12 @@ struct Rects<L, K> {
 ///   that on.
 /// - A key that moves the item scrolls it into view, and so does Escape. Vercel's code scrolls
 ///   for a drag only.
+/// - A press on blank space takes focus from the handle and leaves the item up, as in vercel.
+///   Vercel then puts it back once focus reaches any control. Rune tells an element where focus
+///   went only as focus leaves it or enters it, so here the item waits for focus to reach
+///   another item of the lists.
+/// - An item that focus left glides back with Rune's layout motion, where Escape and Tab put it
+///   back at once, as vercel does each time. Rune lets no focus handler ask for that.
 /// - A release away from the last move reaches the drag as a move to that point, then the
 ///   release, as in the [`Reorder`](crate::Reorder) adapter. So the release drops where that
 ///   point lands.
@@ -187,6 +213,7 @@ struct Wiring<S, C: Lists + ?Sized> {
     keys: Keys,
     lens: Lens<S, C, TransferState<C::List, ItemKey<C>>>,
     transfer: Option<OnTransfer<S, C::List, ItemKey<C>>>,
+    group: Option<Group<S, ItemKey<C>>>,
     message: MessageWords<S, C::List, ItemKey<C>>,
 }
 
@@ -196,6 +223,7 @@ impl<S, C: Lists + ?Sized> Clone for Wiring<S, C> {
             keys: self.keys,
             lens: self.lens,
             transfer: self.transfer.clone(),
+            group: self.group.clone(),
             message: self.message.clone(),
         }
     }
@@ -216,6 +244,7 @@ where
                 keys: Keys::new(scope),
                 lens,
                 transfer: None,
+                group: None,
                 message: Rc::new(|_, message, label, list| words(message, label, list)),
             },
             item: Rc::new(|_, item, handle| {
@@ -272,8 +301,17 @@ where
         self
     }
 
-    /// The words a reader hears for `message`, with the item's label and the label of the list
-    /// it names. Default: vercel's English, as [`Transfer`] lists.
+    /// What moves with an item picked up, such as the selection when it holds the item. Read
+    /// once, at the pickup, with the [`TransferState`] in `S` as it was before the key or the
+    /// pointer move that picks the item up, a pending press included. Default: the item alone.
+    /// Items that are disabled, or that the picked-up item's list doesn't take, stay behind.
+    pub fn group(mut self, group: impl Fn(&S, &ItemKey<C>) -> Vec<ItemKey<C>> + 'static) -> Self {
+        self.wiring.group = Some(Rc::new(group));
+        self
+    }
+
+    /// The words a reader hears for `message`, with the picked-up item's label and the label of
+    /// the list it names. Default: vercel's English, as [`Transfer`] lists.
     pub fn message(
         mut self,
         words: impl Fn(&S, &Message<C::List, ItemKey<C>>, &str, &str) -> String + 'static,
@@ -282,10 +320,10 @@ where
         self
     }
 
-    /// Called with what a drop changes: every list's items in their new order, the item, the
-    /// list it left and the one it joined, and why. The app moves its items to it and returns
-    /// `true`, or keeps them and returns `false`, which a reader hears as the item moving back.
-    /// Without it, nothing moves.
+    /// Called with what a drop changes: every list's items in their new order, the picked-up
+    /// item, the list it left and the one it joined, every item that moved with the list it left,
+    /// and why. The app moves its items to it and returns `true`, or keeps them and returns
+    /// `false`, which a reader hears as the items moving back. Without it, nothing moves.
     pub fn on_transfer(
         mut self,
         transfer: impl Fn(&mut S, Change<C::List, ItemKey<C>>, &mut Tx) -> bool + 'static,
@@ -340,7 +378,7 @@ where
         let places = places(lists);
         let rects = (state.model.is_active())
             .then(|| Rc::new(measure(keys, &shown, |k| places.contains_key(k))));
-        let moving_key = moving.as_ref().map(|m| &m.key);
+        let block: HashSet<&ItemKey<C>> = moving.iter().flat_map(|m| &m.keys).collect();
         let pointer = moving.as_ref().is_some_and(|m| m.pointer);
         let mut built = Vec::with_capacity(shown.len());
         for (at, (list, items)) in shown.iter().enumerate() {
@@ -350,7 +388,7 @@ where
                 let Some(&(home, row)) = places.get(key) else {
                     continue;
                 };
-                let moves = moving_key == Some(key);
+                let moves = block.contains(key);
                 let view = TransferItemView {
                     key,
                     list,
@@ -358,6 +396,7 @@ where
                     position,
                     disabled: lists.items(home).disabled(row),
                     moving: moves,
+                    count: if moves { block.len() } else { 1 },
                     dragging: moves && pointer,
                     preview: false,
                 };
@@ -463,11 +502,15 @@ where
                 })
             }
         };
+        let wiring = self.wiring.clone();
         (self.item)(s, view, handle)
             .key(keys.row(view.key))
             .role("listitem")
             .label(view.label.to_string())
             .position_in_set(view.position + 1, total)
+            .chain_on_focus_within_change(move |s: &mut S, _, tx: &mut Tx| {
+                wiring.focus_moved(s, tx)
+            })
     }
 
     fn preview(
@@ -491,6 +534,7 @@ where
             position,
             disabled: false,
             moving: false,
+            count: moving.keys.len(),
             dragging: false,
             preview: true,
         };
@@ -505,13 +549,25 @@ where
     C::List: Display + 'static,
     ItemKey<C>: Display + 'static,
 {
+    fn group_of(&self, s: &S, on: &ItemKey<C>) -> Vec<ItemKey<C>> {
+        self.group
+            .as_ref()
+            .map(|group| group(s, on))
+            .unwrap_or_default()
+    }
+
+    /// The app's callbacks that `step` runs read `s` with the model as it was before the step,
+    /// and a panic in one leaves it so.
     fn with_model<R>(
         &self,
         s: &mut S,
-        step: impl FnOnce(&mut Model<C::List, ItemKey<C>>, &C) -> R,
+        step: impl FnOnce(&mut Model<C::List, ItemKey<C>>, &C, &S) -> R,
     ) -> R {
-        let (lists, state) = (self.lens.split)(s);
-        step(&mut state.model, lists)
+        let (lists, state) = (self.lens.read)(s);
+        let mut model = state.model.clone();
+        let out = step(&mut model, lists, s);
+        (self.lens.split)(s).1.model = model;
+        out
     }
 
     fn key(
@@ -531,6 +587,11 @@ where
 
     fn assistive_click(&self, s: &mut S, on: &ItemKey<C>, tx: &mut Tx, dir: LayoutDirection) {
         tx.focus(handle_key(self.keys, on), true);
+        let (lists, state) = (self.lens.split)(s);
+        if state.model.moving(lists).is_some_and(|m| m.key != *on) {
+            let out = state.model.focus_left(lists);
+            self.carry(s, out, tx);
+        }
         let space = KeyPress {
             key: KeyName::Space,
             mods: Mods::NONE,
@@ -538,6 +599,22 @@ where
             now: tx.clock(),
         };
         self.key_press(s, on, &space, tx, dir);
+    }
+
+    /// Puts the item the keys hold back once focus is on an element outside it. Focus that went
+    /// nowhere leaves it up, and so does a step that moves the item to another place in the view,
+    /// whose handle has focus again by the time Rune says focus left.
+    fn focus_moved(&self, s: &mut S, tx: &mut Tx) {
+        let (lists, state) = (self.lens.split)(s);
+        let held = state.model.moving(lists).filter(|m| !m.pointer);
+        let left = held
+            .is_some_and(|m| tx.focused().is_some() && !tx.focus_within(&self.keys.row(&m.key)));
+        if !left {
+            return tx.live_only();
+        }
+        state.left_at = Some(tx.clock());
+        let out = state.model.focus_left(lists);
+        self.carry(s, out, tx);
     }
 
     fn key_press(
@@ -548,7 +625,9 @@ where
         tx: &mut Tx,
         dir: LayoutDirection,
     ) -> bool {
-        let out = self.with_model(s, |model, lists| model.on_key(lists, on, press, dir));
+        let out = self.with_model(s, |model, lists, s| {
+            model.on_key(lists, on, press, dir, |k| self.group_of(s, k))
+        });
         self.carry(s, out, tx)
     }
 
@@ -563,8 +642,9 @@ where
         let at = Point::from_f32(d.window_point());
         let (lists, state) = (self.lens.split)(s);
         match d.phase {
+            Phase::Down if state.left_at.take() == Some(tx.clock()) => {}
             Phase::Down => {
-                let pressed = self.with_model(s, |model, lists| model.press(lists, on, at));
+                let pressed = self.with_model(s, |model, lists, _| model.press(lists, on, at));
                 (self.lens.split)(s).1.capture = pressed.id.map(|id| Capture {
                     id,
                     key: on.clone(),
@@ -585,11 +665,12 @@ where
                 let Some(rects) = rects.cloned() else {
                     return;
                 };
-                let (shown, moving) = match state.model.moving(lists) {
-                    Some(moving) => (moving.lists, Some(moving.key)),
-                    None => (state.model.shown(lists), None),
+                let (shown, block) = match state.model.moving(lists) {
+                    Some(moving) => (moving.lists, moving.keys),
+                    None => (state.model.shown(lists), Vec::new()),
                 };
-                let moved = |k: &ItemKey<C>| moving.as_ref() == Some(k);
+                let block: HashSet<&ItemKey<C>> = block.iter().collect();
+                let moved = |k: &ItemKey<C>| block.contains(k);
                 let now: HashMap<&ItemKey<C>, Rect> = (shown.iter())
                     .flat_map(|(list, items)| {
                         let places = rects.items.get(list).map_or(&[][..], Vec::as_slice);
@@ -598,8 +679,9 @@ where
                     .collect();
                 let list_rect = |l: &C::List| rects.lists.get(l).copied();
                 let item_rect = |k: &ItemKey<C>| now.get(k).copied();
-                let out = self.with_model(s, |model, lists| {
-                    model.drag_to(lists, id, at, list_rect, item_rect)
+                let out = self.with_model(s, |model, lists, s| {
+                    let group = |k: &ItemKey<C>| self.group_of(s, k);
+                    model.drag_to(lists, id, at, list_rect, item_rect, group)
                 });
                 let state = (self.lens.split)(s).1;
                 if let Some(capture) = state.capture.as_mut().filter(|c| c.id == id) {
@@ -616,7 +698,7 @@ where
                     true => DragEnd::Cancel,
                     false => DragEnd::Commit,
                 };
-                let out = self.with_model(s, |model, lists| model.end(lists, capture.id, end));
+                let out = self.with_model(s, |model, lists, _| model.end(lists, capture.id, end));
                 self.carry(s, out, tx);
             }
         }
@@ -817,6 +899,10 @@ fn handle_key(keys: Keys, key: &impl Display) -> String {
 
 fn words<L, K>(message: &Message<L, K>, label: &str, list: &str) -> String {
     let at = format!("{list}, position {} of {}", message.position, message.total);
+    let label = match message.count {
+        0 | 1 => label.to_owned(),
+        count => format!("{count} items"),
+    };
     match message.kind {
         MessageKind::Grab => format!("Picked up {label}, {at}."),
         MessageKind::Move => format!("{label}, {at}."),

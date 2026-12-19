@@ -1,13 +1,15 @@
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::fmt::Display;
+use std::fmt::{Debug, Display};
+use std::hash::Hash;
 use std::rc::Rc;
 
 use rune::{
-    Cx, El, KeyEvent, LiveRegion, PointerButton, PointerEvent, ScrollSnapAlign, ScrollSnapStop,
-    ScrollSnapType, ScrollSpec, Transition, Tx, WheelEvent, col, el, row, text,
+    BoolHandler, Cx, El, IntersectionEntry, IntersectionSpec, KeyEvent, LiveRegion, PointerButton,
+    PointerEvent, ScrollSnapAlign, ScrollSnapStop, ScrollSnapType, ScrollSpec, Transition, Tx,
+    WheelEvent, col, el, row, text,
 };
-use ui_behaviors::carousel::{Moved, Reason};
+use ui_behaviors::carousel::{Moved, Pause, Reason};
 use ui_behaviors::{
     Carousel as Model, Collection, KeyName, LayoutDirection, Mods, Orientation, Step,
 };
@@ -15,6 +17,9 @@ use ui_behaviors::{
 use crate::calendar::StepButtonView;
 use crate::keys::{self, Keys, rune_dir};
 use crate::lens::Lens;
+
+/// The share of the viewport's own area that must show for the rotation to go on.
+const HALF: f32 = 0.5;
 
 /// A carousel's state for the app to store: the [`ui_behaviors::Carousel`], and what is on its
 /// way between it and Rune's scroll. Change the page through [`Carousel::go`], which also
@@ -26,23 +31,32 @@ pub struct CarouselState<K> {
     rested: Option<K>,
     /// The next [`messenger`] scrolls the slides to the page.
     glide: bool,
+    /// The page's time is up, and the next [`messenger`] turns it.
+    due: bool,
     /// How many messengers the view built.
     messages: u64,
+    /// Whether it plays is settled: the app said so, or the slides have shown before. Until then
+    /// a user who asked for less motion keeps it stopped.
+    settled: bool,
 }
 
 impl<K> CarouselState<K> {
     /// Wraps `model`. The slides open on its page: call [`ui_behaviors::Carousel::go`] on it
-    /// first to open on another than the first.
+    /// first to open on another than the first. A model made with
+    /// [`ui_behaviors::Carousel::rotating`] makes the carousel turn by itself.
     pub fn new(model: Model<K>) -> Self {
         CarouselState {
             model,
             rested: None,
             glide: false,
+            due: false,
             messages: 0,
+            settled: false,
         }
     }
 
-    /// The model, read-only. Change the page with [`Carousel::go`].
+    /// The model, read-only. Change the page with [`Carousel::go`], and start or stop the
+    /// rotation with [`Carousel::set_playing`].
     pub fn model(&self) -> &Model<K> {
         &self.model
     }
@@ -96,6 +110,32 @@ impl<S> Default for CarouselWords<S> {
     }
 }
 
+/// The names of the button that stops and starts a carousel's rotation, each from the app's root
+/// state `S`. They say what a press does. The defaults are English.
+pub struct RotationWords<S> {
+    /// While the carousel turns by itself: "Stop slide rotation".
+    pub stop: fn(&S) -> String,
+    /// While it doesn't: "Start slide rotation".
+    pub start: fn(&S) -> String,
+}
+
+impl<S> Clone for RotationWords<S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S> Copy for RotationWords<S> {}
+
+impl<S> Default for RotationWords<S> {
+    fn default() -> Self {
+        RotationWords {
+            stop: |_| "Stop slide rotation".to_owned(),
+            start: |_| "Start slide rotation".to_owned(),
+        }
+    }
+}
+
 /// Where a page rests in the viewport, along the carousel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SlideAlign {
@@ -134,6 +174,15 @@ pub struct IndicatorView {
     pub selected: bool,
 }
 
+/// The button that stops and starts the rotation, for the kit's renderer. The kit returns its
+/// look; the adapter adds key, role, name, focus and the press.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PlayButtonView {
+    /// The carousel turns by itself, so a press stops it.
+    pub playing: bool,
+}
+
 /// A carousel's parts, each already wired, for the app to lay out inside [`Carousel::root`].
 /// Leave out the ones it doesn't draw. Don't re-key any.
 #[non_exhaustive]
@@ -147,11 +196,16 @@ pub struct CarouselParts {
     pub next: El,
     /// A `tablist` with one `tab` per page, in a row, or in a column in a vertical carousel.
     pub indicators: El,
+    /// The button that stops and starts the rotation. `None` when the model doesn't turn by
+    /// itself. Draw it first, before the slides and the other buttons, so that Tab and a reader
+    /// meet it before what it stops.
+    pub play: Option<El>,
 }
 
 type SlideRender<S, K> = Rc<dyn for<'a> Fn(&S, &SlideView<'a, K>) -> El>;
 type ButtonRender<S> = Rc<dyn Fn(&S, &StepButtonView) -> El>;
 type IndicatorRender<S> = Rc<dyn Fn(&S, &IndicatorView) -> El>;
+type PlayRender<S> = Rc<dyn Fn(&S, &PlayButtonView) -> El>;
 type OnPage<S, K> = Rc<dyn Fn(&mut S, &Moved<K>, &mut Tx)>;
 
 /// Slides shown a page at a time, over the rows `C` in the app's root state `S`, its state a
@@ -164,6 +218,33 @@ type OnPage<S, K> = Rc<dyn Fn(&mut S, &Moved<K>, &mut Tx)>;
 /// a `group` described as "slide". Slides outside the page are inert and hidden from assistive
 /// technology, so Tab and a reader meet only the page shown. A page change is said politely, but
 /// for one by an indicator, whose own name says it.
+///
+/// **Rotation.** Over a model made with [`ui_behaviors::Carousel::rotating`] the carousel turns by
+/// itself, from the last page to the first. The app calls [`Carousel::poll`] from its own `poll`,
+/// and nothing turns without it. The app also draws [`CarouselParts::play`], the button that
+/// stops and starts it. A page keeps the time it has left while the mouse is over the root, the
+/// window is hidden, or less than half of the viewport's own area is on screen. So a viewport that
+/// never shows half of itself never turns, such as one more than twice as tall as the window. The
+/// rotation stops until the button or [`Carousel::set_playing`] starts it again when:
+///
+/// - the user turns the page, or presses Next, a key or an indicator that has nowhere to go
+/// - keyboard focus comes into the root
+/// - any focus comes into the slides, such as a press in a text field there
+/// - the window opens the carousel for a user who asked the system for less motion, unless the
+///   app called [`Carousel::set_playing`] before
+///
+/// A page it turns to by itself is not announced, and [`Carousel::on_page`] hears it with
+/// [`Reason::Rotation`]. Taking the carousel out of the view holds it, and putting it back gives
+/// the page its full time.
+///
+/// With the system's keyboard navigation off, as on a Mac by default, Tab skips the button as it
+/// skips Previous and Next. Keyboard focus in the slides and the mouse over the root still stop or
+/// hold the rotation, and a reader still finds the button.
+///
+/// To change the interval of a carousel on screen, call `rotating` on the model it has:
+/// `CarouselState::new(state.model().clone().rotating(interval))` keeps its pauses and whether it
+/// plays. A model made anew waits until the viewport comes on screen again, so one that already
+/// shows stays still.
 ///
 /// **Width.** The app sizes each slide to its share of the viewport along the carousel:
 /// `.w_frac(1.0)` for one slide to a page, `.w_frac(1.0 / 3.0)` for three, and `h_frac` in a
@@ -190,9 +271,11 @@ type OnPage<S, K> = Rc<dyn Fn(&mut S, &Moved<K>, &mut Tx)>;
 /// adapter's, or is replaced by it:
 ///
 /// - The root: key, role, role description, label and direction. Its key handler is chained
-///   after one the body has (`chain_on_key`).
+///   after one the body has (`chain_on_key`). With rotation so are its hover and focus-within
+///   handlers.
 /// - The viewport: key, scroll, snap type, direction, `on_scroll_snap`, `on_mount`, `on_wheel`,
-///   which lets every wheel through, and `on_any_press`.
+///   which lets every wheel through, and `on_any_press`. With rotation also `on_intersection` and
+///   `on_focus_within_change`.
 /// - A slide: key, role, role description, label, focus, Tab index, snap align and snap stop,
 ///   and outside the page inert and hidden.
 /// - A button: key, role, label, focus, `aria_disabled` and `on_press`. An indicator also its
@@ -218,11 +301,23 @@ type OnPage<S, K> = Rc<dyn Fn(&mut S, &Moved<K>, &mut Tx)>;
 ///   the page they last rested on, until they rest. Rune tells a finger's press and not its pan,
 ///   so a tap does it too.
 /// - Rune cuts a glide over more than two pages to its last two.
+/// - Focus that a pointer brings into the slides stops the rotation too. In vercel only keyboard
+///   focus does, so a page can turn away under someone who types in it.
+/// - The rotation waits while less than half of the viewport's area shows. vercel's waits only
+///   when nothing of the root does.
+/// - A finger on the slides gives the page its full time from the press, so the page turns under
+///   one held for longer than that. vercel's holds the page until the finger lifts.
+/// - A change of layout that leaves the slides on another page counts as a scroll, and stops the
+///   rotation. vercel moves the slides back to the page.
+/// - [`Carousel::go`] is announced also while the carousel turns by itself. vercel's live region
+///   is off then.
 pub struct Carousel<S, C: Collection + ?Sized> {
     wiring: Wiring<S, C>,
     slide: SlideRender<S, C::Key>,
     button: Option<ButtonRender<S>>,
     indicator: IndicatorRender<S>,
+    play: Option<PlayRender<S>>,
+    rotation_words: RotationWords<S>,
 }
 
 struct Wiring<S, C: Collection + ?Sized> {
@@ -253,8 +348,8 @@ where
     C::Key: Display + 'static,
 {
     /// `scope` keys the root and prefixes its parts' keys: `scope/viewport`, `scope/previous`,
-    /// `scope/next`, `scope/indicators`, `scope/page/0` and on for the indicators, and
-    /// `scope/slide/` with its key for a slide. Unique in the window.
+    /// `scope/next`, `scope/play`, `scope/indicators`, `scope/page/0` and on for the indicators,
+    /// and `scope/slide/` with its key for a slide. Unique in the window.
     pub fn new(scope: &'static str, lens: Lens<S, C, CarouselState<C::Key>>) -> Self {
         Carousel {
             wiring: Wiring {
@@ -268,6 +363,8 @@ where
             slide: Rc::new(|_, slide| el().w_full().child(text(slide.label.to_string()))),
             button: None,
             indicator: Rc::new(|_, indicator| text((indicator.page + 1).to_string())),
+            play: None,
+            rotation_words: RotationWords::default(),
         }
     }
 
@@ -290,6 +387,13 @@ where
         self
     }
 
+    /// The kit's visuals for the button that stops and starts the rotation. Default: its name as
+    /// text.
+    pub fn play_button(mut self, render: impl Fn(&S, &PlayButtonView) -> El + 'static) -> Self {
+        self.play = Some(Rc::new(render));
+        self
+    }
+
     /// The axis the slides run along. Default: [`Orientation::Horizontal`].
     pub fn orientation(mut self, orientation: Orientation) -> Self {
         self.wiring.orientation = orientation;
@@ -309,8 +413,16 @@ where
         self
     }
 
-    /// Called after the user changes the page, with the new page and why. Not called for
-    /// [`Carousel::go`], so going to a page from the callback can't echo.
+    /// The names of the button that stops and starts the rotation. Default:
+    /// [`RotationWords::default`], in English.
+    pub fn rotation_words(mut self, words: RotationWords<S>) -> Self {
+        self.rotation_words = words;
+        self
+    }
+
+    /// Called after the user changes the page or it turned by itself ([`Reason::Rotation`]), with
+    /// the new page and why. Not called for [`Carousel::go`], so going to a page from the callback
+    /// can't echo.
     pub fn on_page(mut self, f: impl Fn(&mut S, &Moved<C::Key>, &mut Tx) + 'static) -> Self {
         self.wiring.change = Some(Rc::new(f));
         self
@@ -318,14 +430,20 @@ where
 
     /// The carousel's parts, for the app to lay out and wrap in [`Carousel::root`]. `dir` is the
     /// window's layout direction, [`Layer::direction`](crate::Layer::direction) where there is a
-    /// layer. `cx` pins `S` to the view's root state.
-    pub fn view(&self, s: &S, _cx: &Cx<S>, dir: LayoutDirection) -> CarouselParts {
+    /// layer. `cx` pins `S` to the view's root state, and says whether the user asked the system
+    /// for less motion.
+    pub fn view(&self, s: &S, cx: &Cx<S>, dir: LayoutDirection) -> CarouselParts {
         CarouselParts {
-            viewport: self.viewport(s, dir),
+            viewport: self.viewport(s, cx.system_reduced_motion(), dir),
             previous: self.step_button(s, Step::Previous, dir),
             next: self.step_button(s, Step::Next, dir),
             indicators: self.indicators(s, dir),
+            play: self.rotates(s).then(|| self.play_element(s)),
         }
+    }
+
+    fn rotates(&self, s: &S) -> bool {
+        (self.wiring.lens.read)(s).1.model.interval().is_some()
     }
 
     /// The app's layout of the parts, `body`, as the region named `label`, such as "Photos".
@@ -333,12 +451,26 @@ where
     /// arrows read by it.
     pub fn root(&self, s: &S, label: &str, dir: LayoutDirection, body: El) -> El {
         let wiring = self.wiring.clone();
-        body.key(self.wiring.keys.owner())
+        let root = body
+            .key(self.wiring.keys.owner())
             .role("region")
             .role_description((self.wiring.words.carousel)(s))
             .label(label)
             .dir(rune_dir(dir))
-            .chain_on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| wiring.key(s, ev, dir, tx))
+            .chain_on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| wiring.key(s, ev, dir, tx));
+        if !self.rotates(s) {
+            return root;
+        }
+        let (hovers, focuses) = (self.wiring.clone(), self.wiring.clone());
+        root.chain_on_hover_change_handler(BoolHandler::new(
+            move |s: &mut S, over: bool, tx: &mut Tx| hovers.hold(s, Pause::Hover, over, tx),
+        ))
+        .chain_on_focus_within_change(move |s: &mut S, within, tx: &mut Tx| {
+            // A press on the play button focuses it without a ring, and must find it playing.
+            if within && tx.focus_visible() {
+                focuses.set_playing(s, false, tx);
+            }
+        })
     }
 
     /// The app goes to `page`, from 0: a thumbnail, a link, a restored session. Call it from a
@@ -349,7 +481,35 @@ where
         self.wiring.go(s, page, Reason::App, tx)
     }
 
-    fn viewport(&self, s: &S, dir: LayoutDirection) -> El {
+    /// The app starts or stops the rotation, as while a video in a slide plays. Starting it gives
+    /// the page its full time. It also starts for a user who asked the system for less motion, so
+    /// ask them first. Nothing happens when the model doesn't turn by itself.
+    pub fn set_playing(&self, s: &mut S, playing: bool, tx: &mut Tx) {
+        (self.wiring.lens.split)(s).1.settled = true;
+        self.wiring.set_playing(s, playing, tx);
+    }
+
+    /// Call from the app's `poll` every frame when the model turns by itself. It holds the page
+    /// while the window is hidden, and asks for a wake when the page's time is up. Then it returns
+    /// `true`, and the app's `poll` must return that too: the page turns as the view draws the
+    /// carousel again. A carousel the view leaves out stays as it is.
+    pub fn poll(&self, s: &mut S, now: f64, tx: &mut Tx) -> bool {
+        let hidden = !tx.window_visible();
+        let state = (self.wiring.lens.split)(s).1;
+        hold(&mut state.model, Pause::Hidden, hidden, now);
+        let Some(due) = state.model.next_wake() else {
+            return false;
+        };
+        if due > now {
+            tx.wake_at(due);
+            return false;
+        }
+        let asks = !std::mem::replace(&mut state.due, true);
+        state.messages += u64::from(asks);
+        asks
+    }
+
+    fn viewport(&self, s: &S, less_motion: bool, dir: LayoutDirection) -> El {
         let (slides, state) = (self.wiring.lens.read)(s);
         let viewport = match self.wiring.orientation {
             Orientation::Horizontal => row()
@@ -367,12 +527,15 @@ where
             wiring.clone(),
             wiring.clone(),
         );
-        viewport
+        let viewport = viewport
             .key(wiring.viewport_key())
             .dir(rune_dir(dir))
             .children((0..slides.len()).map(|i| self.slide_element(s, i, shown.contains(&i))))
             .child(messenger(wiring.clone(), state.messages, dir))
-            .on_mount(move |s: &mut S, tx: &mut Tx| opens.scroll(s, dir, Motion::Instant, tx))
+            .on_mount(move |s: &mut S, tx: &mut Tx| {
+                opens.opened(s, less_motion, tx);
+                opens.scroll(s, dir, Motion::Instant, tx);
+            })
             .on_scroll_snap(move |s: &mut S, slide: Option<&str>| rests.rests_on(s, slide))
             .on_wheel(move |s: &mut S, ev: WheelEvent, tx: &mut Tx| {
                 let changed = wheels.turned_by(&ev) && wheels.grabbed(s, tx);
@@ -389,7 +552,23 @@ where
                         tx.live_only();
                     }
                 },
+            );
+        if !self.rotates(s) {
+            return viewport;
+        }
+        let (shows, focuses) = (wiring.clone(), wiring.clone());
+        viewport
+            .on_intersection(
+                IntersectionSpec::new().threshold(HALF),
+                move |s: &mut S, seen: IntersectionEntry, tx: &mut Tx| {
+                    shows.hold(s, Pause::Offscreen, seen.intersection_ratio < HALF, tx);
+                },
             )
+            .on_focus_within_change(move |s: &mut S, within, tx: &mut Tx| {
+                if within {
+                    focuses.set_playing(s, false, tx);
+                }
+            })
     }
 
     /// One slide: the kit's look, and what makes it a slide. Only the first slide of a page
@@ -431,8 +610,8 @@ where
             .scroll_snap_stop(ScrollSnapStop::Always)
     }
 
-    /// Previous or Next. A disabled one still takes focus, and its press goes nowhere: Rune blurs
-    /// on a press of an element with no press handler.
+    /// Previous or Next. A disabled one still takes focus, and its press goes nowhere. It keeps a
+    /// press handler, since without one Return would press the window's default button.
     fn step_button(&self, s: &S, step: Step, dir: LayoutDirection) -> El {
         let (slides, state) = (self.wiring.lens.read)(s);
         let words = &self.wiring.words;
@@ -460,6 +639,27 @@ where
             .on_press(move |s: &mut S, tx: &mut Tx| {
                 wiring.step(s, step, reason, tx);
             })
+    }
+
+    /// The button that stops and starts the rotation. A press does what its name said when it was
+    /// drawn, whatever stopped the rotation since.
+    fn play_element(&self, s: &S) -> El {
+        let playing = (self.wiring.lens.read)(s).1.model.playing();
+        let name = match playing {
+            true => (self.rotation_words.stop)(s),
+            false => (self.rotation_words.start)(s),
+        };
+        let look = match &self.play {
+            Some(render) => render(s, &PlayButtonView { playing }),
+            None => text(name.clone()),
+        };
+        let wiring = self.wiring.clone();
+        look.key(self.wiring.keys.part("play"))
+            .role("button")
+            .label(name)
+            .focusable(true)
+            .press_on_return()
+            .on_press(move |s: &mut S, tx: &mut Tx| wiring.set_playing(s, !playing, tx))
     }
 
     fn indicators(&self, s: &S, dir: LayoutDirection) -> El {
@@ -516,12 +716,20 @@ fn arrow(orientation: Orientation, button: &StepButtonView) -> &'static str {
     }
 }
 
+fn hold<K: Clone + Eq + Hash + Debug>(model: &mut Model<K>, why: Pause, on: bool, now: f64) {
+    match on {
+        true => model.pause(why, now),
+        false => model.resume(why, now),
+    }
+}
+
 /// An empty element that runs [`Wiring::deliver`] as it mounts, once per `number`.
 ///
 /// Rune tells where the slides rest to a handler with no `Tx`, which can neither read focus nor
 /// call the app. A press has one, but the slides it goes to may not be laid out yet, when the app
 /// added them in the same handler. A messenger mounts after the commit that follows, so it has
-/// both. It has no transition: one still leaving would be taken for the next.
+/// both. A page whose time is up turns here for a third reason: only a carousel the view has
+/// mounts one. It has no transition: one still leaving would be taken for the next.
 fn messenger<S: 'static, C>(wiring: Wiring<S, C>, number: u64, dir: LayoutDirection) -> El
 where
     C: Collection + ?Sized + 'static,
@@ -603,12 +811,44 @@ where
         true
     }
 
-    /// Steps the page, and returns the one it went to.
+    /// Steps the page, and returns the one it went to. A step with nowhere to go still goes to the
+    /// page shown, which stops the rotation.
     fn step(&self, s: &mut S, step: Step, reason: Reason, tx: &mut Tx) -> Option<usize> {
         self.catch_up(s, tx);
         let (slides, state) = (self.lens.read)(s);
-        let page = state.model.step_target(slides, step)?;
+        let target = state.model.step_target(slides, step);
+        let page = target.or_else(|| state.model.page(slides))?;
         self.go(s, page, reason, tx).then_some(page)
+    }
+
+    fn set_playing(&self, s: &mut S, playing: bool, tx: &mut Tx) {
+        let model = &mut (self.lens.split)(s).1.model;
+        model.set_playing(playing, tx.clock());
+        self.wake(s, tx);
+    }
+
+    fn hold(&self, s: &mut S, why: Pause, on: bool, tx: &mut Tx) {
+        hold(&mut (self.lens.split)(s).1.model, why, on, tx.clock());
+        self.wake(s, tx);
+    }
+
+    /// Asks for the frame the page's time is up on. No poll may come after this handler.
+    fn wake(&self, s: &S, tx: &mut Tx) {
+        if let Some(due) = (self.lens.read)(s).1.model.next_wake() {
+            tx.wake_at(due);
+        }
+    }
+
+    /// The viewport came into the view. Rune says later whether it is on screen, and says nothing
+    /// when it isn't. The page gets its full time, as starting the rotation gives it.
+    fn opened(&self, s: &mut S, less_motion: bool, tx: &mut Tx) {
+        let state = (self.lens.split)(s).1;
+        let plays = state.model.playing() && (state.settled || !less_motion);
+        state.settled = true;
+        state.due = false;
+        self.hold(s, Pause::Offscreen, true, tx);
+        self.set_playing(s, false, tx);
+        self.set_playing(s, plays, tx);
     }
 
     fn go(&self, s: &mut S, page: usize, reason: Reason, tx: &mut Tx) -> bool {
@@ -658,10 +898,16 @@ where
     }
 
     fn deliver(&self, s: &mut S, dir: LayoutDirection, tx: &mut Tx) {
-        let glide = std::mem::take(&mut (self.lens.split)(s).1.glide);
+        let state = (self.lens.split)(s).1;
+        let glide = std::mem::take(&mut state.glide);
+        let due = std::mem::take(&mut state.due);
         self.catch_up(s, tx);
-        // A page the app went to as it heard of this one is the next messenger's: its slides may
-        // not be laid out yet.
+        if due {
+            self.change(s, tx, |model, slides, now| model.tick(slides, now));
+            self.wake(s, tx);
+        }
+        // A page it turned to, or the app went to as it heard of this one, is the next
+        // messenger's: its slides may not be laid out yet.
         if glide && !(self.lens.read)(s).1.glide {
             self.scroll(s, dir, Motion::Glide, tx);
         }
@@ -701,7 +947,8 @@ where
             let ring = tx.focus_visible();
             tx.focus(self.slide_key(&slides.key(after.start)), ring);
         }
-        if moved.reason != Reason::Indicator {
+        // An indicator's own name says it, and a page that turns by itself talks over no one.
+        if !matches!(moved.reason, Reason::Indicator | Reason::Rotation) {
             let said = (self.words.moved)(s, moved.page, count);
             tx.announce(said, LiveRegion::Polite);
         }

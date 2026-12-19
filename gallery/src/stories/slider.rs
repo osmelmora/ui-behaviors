@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 
 use rune::{Cx, Direction, El, Tx, el, row};
 use rune_ui_behaviors::testing::{ExpectedOrientation, ExpectedThumb, Pattern, SliderPattern};
-use rune_ui_behaviors::{Slider, SliderState, ThumbSize, ThumbView, lens};
+use rune_ui_behaviors::{Slider, SliderState, ThumbAlignment, ThumbSize, ThumbView, lens};
 use ui_behaviors::slider::{Grid, Steps};
 use ui_behaviors::{LayoutDirection, Orientation, Slider as Model};
 
@@ -31,6 +31,8 @@ pub struct Config {
     gap: u32,
     vertical: bool,
     rtl: bool,
+    /// The thumbs stay inside the track.
+    inside: bool,
     words: fn(f64) -> String,
 }
 
@@ -48,6 +50,7 @@ const VOLUME: Config = Config {
     gap: 0,
     vertical: false,
     rtl: false,
+    inside: false,
     words: percent,
 };
 
@@ -65,6 +68,7 @@ const PRICE: Config = Config {
     gap: 2,
     vertical: false,
     rtl: false,
+    inside: false,
     words: dollars,
 };
 
@@ -109,9 +113,14 @@ fn dir(c: &Config) -> LayoutDirection {
     }
 }
 
-fn slider(p: Pal) -> Slider<SliderStory> {
+fn slider(p: Pal, inside: bool) -> Slider<SliderStory> {
+    let alignment = match inside {
+        true => ThumbAlignment::Edge,
+        false => ThumbAlignment::Center,
+    };
     Slider::new("level", lens!(SliderStory => slider))
         .thumb_size(ThumbSize::new(THUMB, THUMB).expect("a thumb size"))
+        .thumb_alignment(alignment)
         .thumb(move |_, t: &ThumbView| {
             el().radius(THUMB / 2.0)
                 .fill(if t.active { p.accent } else { p.surface })
@@ -125,17 +134,20 @@ fn slider(p: Pal) -> Slider<SliderStory> {
         .on_commit(|s: &mut SliderStory, _, _: &mut Tx| s.commits += 1)
 }
 
-/// The track's look: a line, and the accent between the lowest thumb (or the start) and the
-/// highest.
+/// The track's look: a line, and the accent between the lowest thumb's centre (or the start)
+/// and the highest's.
 fn track(p: Pal, s: &SliderStory) -> El {
     let thumbs = s.slider.model().thumbs();
-    let from = if thumbs.len() > 1 {
-        thumbs.first().map_or(0.0, |t| t.fraction)
-    } else {
-        0.0
-    } as f32;
-    let to = thumbs.last().map_or(0.0, |t| t.fraction) as f32;
-    let (start, len) = (from * TRACK, (to - from) * TRACK);
+    let centre = |fraction: f64| match s.config.inside {
+        true => THUMB / 2.0 + fraction as f32 * (TRACK - THUMB),
+        false => fraction as f32 * TRACK,
+    };
+    let start = match thumbs.len() > 1 {
+        true => thumbs.first().map_or(0.0, |t| centre(t.fraction)),
+        false => 0.0,
+    };
+    let end = thumbs.last().map_or(0.0, |t| centre(t.fraction));
+    let len = end - start;
     let mid = THICK / 2.0 - 2.0;
     if s.config.vertical {
         el().w(THICK)
@@ -180,7 +192,7 @@ fn view(s: &SliderStory, cx: &mut Cx<SliderStory>) -> El {
     let p = look::pal(cx);
     let c = &s.config;
     let values: Vec<String> = s.slider.model().values().into_iter().map(c.words).collect();
-    let widget = slider(p).view(s, cx, c.name, dir(c), track(p, s));
+    let widget = slider(p, c.inside).view(s, cx, c.name, dir(c), track(p, s));
     let page = look::page(p, "Slider", "Arrows step by one, Shift with an arrow and the Page keys by ten, Home and End go to the ends. A press on the track drags the nearest thumb.")
         .child(row().child(look::stop::<SliderStory>(p, "before", "Before")))
         .child(row().gap(16.0).center_y().px(THUMB / 2.0).py(8.0).child(look::label(p, c.name)).child(widget).child(look::caption(p, &values.join(" to ")).w(160.0).dir(Direction::Ltr)))
@@ -222,6 +234,7 @@ fn pattern(s: &SliderStory) -> Pattern {
             ExpectedOrientation::Horizontal
         },
         rtl: c.rtl,
+        thumbs_inside: c.inside,
         disabled: false,
         changes_key: "changes".into(),
         commits_key: "commits".into(),
@@ -290,6 +303,18 @@ pub static DEF: Def<SliderStory> = Def {
             },
             start: "before",
             script: RIGHT_TO_LEFT,
+            pattern: Some(pattern),
+        },
+        Variant {
+            name: "Inside the track",
+            apply: |s| {
+                *s = with(Config {
+                    inside: true,
+                    ..PRICE
+                })
+            },
+            start: "before",
+            script: RANGE,
             pattern: Some(pattern),
         },
     ],
