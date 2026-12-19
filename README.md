@@ -32,6 +32,7 @@ browser with WebGPU.
 | `Drawer` | A dialog against an edge of the window that rests on snap points, follows a drag that can dismiss it, and has a handle. |
 | `Popover` | A popup of the app's own content, non-modal unless made modal. |
 | `Combobox` | A text field with a list of options that typing filters, with or without inline completion, or that load for the typed text. |
+| Autocomplete | A search box that suggests: the text is the value, a suggestion only fills it in, and Enter submits what was typed, spaces and all. A `Combobox` over `Combobox::free_text`. |
 | `Command` | A search field over an always-open list of commands that typing ranks, with pages, and its palette form in a dialog a shortcut opens. |
 | `TriggerMenu` | Suggestions at the caret of a text field after a trigger such as `@` or `/`, with arguments, loaded items and ghost text. For mentions, files or commands inside text, give `TriggerMenu` a rich `TextEdit` and insert tokens from `on_select`. Rune's field keeps each token whole. |
 | `Tooltip` | A hint beside a trigger, on hover and keyboard focus. |
