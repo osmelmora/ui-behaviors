@@ -534,3 +534,28 @@ fn a_paste_the_clipboard_answers_after_an_edit_started_writes_nothing() {
         "a paste with no edit after it writes"
     );
 }
+
+#[test]
+fn a_refused_edit_whose_cell_the_app_removes_ends_at_the_grids_next_key() {
+    let mut rt = app(|_| {});
+    on(&mut rt, "B1");
+    plain(&mut rt, Key::Enter);
+    typed(&mut rt, "no");
+    click(&mut rt, "sheet/cell/B3");
+    assert_eq!((field(&rt).0, focused(&rt)), ("no".into(), "sheet".into()));
+    take(&mut rt);
+
+    rt.update(|s, _| {
+        s.sheet.0.drain(..3);
+    });
+    settle(&mut rt);
+    assert!(!open(&rt));
+    plain(&mut rt, Key::Right);
+    assert_eq!(active(&rt.state), "C3", "the grid takes the key");
+    assert_eq!(
+        take(&mut rt).last().map(String::as_str),
+        Some("end B1 Cancelled at B3")
+    );
+    plain(&mut rt, Key::Function(2));
+    assert_eq!(field(&rt).2, "C3");
+}

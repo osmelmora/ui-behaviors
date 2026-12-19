@@ -205,7 +205,9 @@ type CellRender<S, K> = Rc<dyn for<'a> Fn(&S, &CellView<'a, K>) -> El>;
 /// The app's commit may refuse the text. The field then stays open, with focus after Enter or Tab
 /// and without it after a press elsewhere, and the grid passes every key on until editing ends.
 /// Tab goes back to the field then, as a press on it does. Say why in the commit, with
-/// `tx.announce`.
+/// `tx.announce`. An edit whose cell the app removes or disables meanwhile ends at the grid's
+/// next key, with [`EndReason::Cancelled`]: its text is dropped, and the key then does what it
+/// does on the grid.
 ///
 /// The cell being edited keeps its role, key, name and indexes, and takes no press, drag or
 /// double click. The field reads as a node of its own inside the cell, named by the editor's
@@ -422,6 +424,7 @@ where
             .dir(rune_dir(dir))
             .focusable(true)
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                texts.drop_lost_edit(wiring, s, tx);
                 // A focused field's keys never reach here. A field left open without focus keeps
                 // every key from the grid until editing ends.
                 !texts.editing(s)
@@ -533,6 +536,21 @@ where
 {
     fn read_only(&self, s: &S, key: &K) -> bool {
         (self.write.is_some() || self.edit.is_some()) && !(self.editable)(s, key)
+    }
+
+    /// Cancels an edit whose cell no longer takes part, removed or disabled since, which shows no
+    /// field and would keep every key from the grid.
+    fn drop_lost_edit<C>(&self, wiring: Wiring<S, C>, s: &mut S, tx: &mut Tx)
+    where
+        C: Collection<Key = K> + ?Sized + 'static,
+    {
+        let Some(edit) = &self.edit else {
+            return;
+        };
+        let lost = (edit.editing(s)).is_some_and(|key| !wiring.takes_part(s, key));
+        if lost {
+            edit.end(s, EndReason::Cancelled, tx);
+        }
     }
 
     /// A count that grows whenever an edit starts or saves.
