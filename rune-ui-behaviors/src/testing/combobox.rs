@@ -141,6 +141,12 @@ pub struct ComboboxPattern {
     /// otherwise it closes the list and submits once. As every edit brings a value, the check
     /// reads the last line of the fixture's log only. Its fixture takes one value (`multiple`
     /// `None`) and loads no options, and the check fails with a `fixture:` step otherwise.
+    ///
+    /// Where vercel's autocomplete at `21c25165` differs, the check expects this combobox's
+    /// rules: an inline completion only shown is no part of the value, and one accepted is; a
+    /// choice is `option:NAME`, not the label as text; the option chosen reads selected in the
+    /// reopened list. It checks none of what isn't ported: arrows that fill in the text,
+    /// `openOnFocus`, `emptyItems` and the sheet.
     pub free_text: Option<FreeTextCase>,
 }
 
