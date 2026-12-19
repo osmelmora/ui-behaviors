@@ -20,8 +20,18 @@ enum Content {
     RawField,
     /// A popover open inside it.
     Nested,
-    /// A button that resends a message, above Done. A press on it leaves "Sent" in its place.
-    Resend,
+    /// A button that resends a message, and what its press leaves of it.
+    Resend(Resent),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Resent {
+    /// The word "Sent" takes its place.
+    Replaced,
+    /// It stays, disabled.
+    Disabled,
+    /// "Sent" takes its place, and a Done button below it stays.
+    ReplacedAboveDone,
 }
 
 struct App {
@@ -148,7 +158,7 @@ fn filters_content(s: &App, cx: &mut Cx<App>, inner: &mut Layer<App>) -> El {
             inner,
             |s, _, inner| col().child(kept(inner.key("held"), s)),
         )),
-        Content::Resend => resend(s, inner),
+        Content::Resend(resent) => resend(s, inner, resent),
         Content::RawField => col()
             .child(button(&inner.key("ripe")))
             .child(field("mail", &s.mail).on_edit(|s: &mut App| &mut s.mail))
@@ -162,13 +172,16 @@ fn filters_content(s: &App, cx: &mut Cx<App>, inner: &mut Layer<App>) -> El {
     }
 }
 
-fn resend(s: &App, inner: &Layer<App>) -> El {
+fn resend(s: &App, inner: &Layer<App>, resent: Resent) -> El {
     let button = |name: &str| button(&inner.key(name));
-    let resend = match s.resent {
-        false => button("resend").on_press(|s: &mut App| s.resent = true),
-        true => text("Sent"),
+    let resend = button("resend").on_press(|s: &mut App| s.resent = true);
+    let resend = match (s.resent, resent) {
+        (false, _) => resend,
+        (true, Resent::Disabled) => resend.disabled(true),
+        (true, Resent::Replaced | Resent::ReplacedAboveDone) => text("Sent"),
     };
-    col().child(resend).child(button("done"))
+    let done = (resent == Resent::ReplacedAboveDone).then(|| button("done"));
+    col().child(resend).children(done)
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -602,13 +615,28 @@ fn escape_in_a_raw_field_blurs_it_and_the_popover_closes_without_returning_focus
     );
 }
 
-#[test]
-fn a_popover_whose_focused_control_leaves_stays_open_with_focus_on_the_one_it_keeps() {
-    let mut rt = opened(Content::Resend);
+/// The popover with its Resend button pressed from the keyboard.
+fn resent(resent: Resent) -> Runtime<App> {
+    let mut rt = opened(Content::Resend(resent));
     assert_eq!(focused(&rt), "filters/resend(ring)");
     space(&mut rt);
     assert!(rt.state.resent);
     settle(&mut rt);
+    rt
+}
+
+#[test]
+fn a_popover_whose_one_control_leaves_or_is_disabled_stays_open_with_focus_on_itself() {
+    for left in [Resent::Replaced, Resent::Disabled] {
+        let rt = resent(left);
+        assert!(open(&rt), "{left:?}");
+        assert_eq!(focused(&rt), "filters-popup(ring)", "{left:?}");
+    }
+}
+
+#[test]
+fn a_popover_that_keeps_a_second_control_stays_open_with_focus_on_it() {
+    let mut rt = resent(Resent::ReplacedAboveDone);
     assert!(open(&rt));
     assert_eq!(focused(&rt), "filters/done(ring)");
     plain(&mut rt, Key::Tab);

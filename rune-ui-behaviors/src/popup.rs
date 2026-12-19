@@ -354,11 +354,25 @@ pub(crate) fn edge(keys: Keys, edge: Edge) -> El {
     crate::layer::polls_when_focus_moves(stop)
 }
 
-pub(crate) fn flow_surface(surface: El, keys: Keys, body: El, returns_to: &str) -> El {
+pub(crate) fn flow_surface<S: 'static>(
+    surface: El,
+    window: Window<S>,
+    keys: Keys,
+    body: El,
+    returns_to: &str,
+) -> El {
+    let id = keys.id();
     // Rune's own Tab would leave a root-mounted popup for the wrong place, so both ways out
     // pass an edge stop the window's poll knows.
     surface
         .focus_return(returns_to)
+        // Before the control with focus hears the key, since a text field keeps Tab from `on_key`.
+        .chain_on_key_preview(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+            if ev.key == Key::Tab {
+                (window.write)(s).heard_tab_inside(id, tx.clock());
+            }
+            false
+        })
         .child(edge(keys, Edge::Start))
         .child(body)
         .child(edge(keys, Edge::End))

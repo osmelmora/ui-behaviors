@@ -85,8 +85,8 @@ pub enum Edge {
 pub enum Part<'a> {
     /// One of the two stops a flow popup mounts first and last in its surface. Focus lands on
     /// one by Tab, so it tells which way Tab left. A host may also move focus to the last one
-    /// when the content's only Tab stop leaves or turns disabled, which reads as Tab leaving, so
-    /// an app keeps one Tab stop there while the content changes.
+    /// when the content's only Tab stop leaves or turns disabled, which
+    /// [`Overlays::heard_tab_inside`] tells from a Tab.
     Edge(&'a str, Edge),
     /// The surface of the popup with this scope: the popup itself, not an element in it.
     Surface(&'a str),
@@ -175,7 +175,8 @@ pub enum FocusMove {
         /// Whether focus shows its ring.
         ring: bool,
     },
-    /// The popup's own surface: a flow popup with no Tab stops.
+    /// The popup's own surface: a flow popup with no Tab stops, as it opens or once its last
+    /// one left.
     Surface {
         /// The popup whose surface takes focus.
         id: PopupId,
@@ -507,6 +508,8 @@ struct Watch {
     observed: Option<String>,
     /// Its observer saw a press land outside it since the last poll.
     pressed_outside: bool,
+    /// Its surface heard Tab since the last poll ([`Overlays::heard_tab_inside`]).
+    tabbed: bool,
     /// A poll has judged it since it opened.
     polled: bool,
 }
@@ -1238,6 +1241,17 @@ impl Overlays {
         self.note_input(Within::popup(id));
     }
 
+    /// Popup `id`'s surface heard Tab or Shift-Tab, so focus on its end edge by the next poll
+    /// is that Tab's. Focus there without one is the host moving it off a control that left or
+    /// turned disabled with no other Tab stop in the popup, and `poll` asks for it on the popup
+    /// itself ([`FocusMove::Surface`]) in place of closing it.
+    pub fn heard_tab_inside(&mut self, id: PopupId, now: f64) {
+        self.health.input(now);
+        if let Some(open) = self.open.get_mut(id) {
+            open.watch.tabbed = true;
+        }
+    }
+
     /// The pointer entered or left a tooltip's trigger or its content. The host reports the
     /// two separately, and the tooltip stays while either holds it. Returns the tooltip that
     /// started showing and whether state the view reads changed; re-arm the wake from
@@ -1940,6 +1954,7 @@ impl Overlays {
         let by_keys = matches!(open.opened_by, Opener::Keyboard(_));
         let watch = &mut open.watch;
         let polled = std::mem::replace(&mut watch.polled, true);
+        let tabbed = std::mem::take(&mut watch.tabbed);
         let edge = match at {
             FocusAt::Element {
                 part: Part::Edge(scope, edge),
@@ -1978,6 +1993,10 @@ impl Overlays {
             }
             (Flow::TabFromStart | Flow::EdgesLeave, Some(Edge::End)) if from_trigger => {
                 Some(CloseReason::Tab(Direction::Backward))
+            }
+            (Flow::EdgesLeave, Some(Edge::End)) if watch.had_focus && !tabbed => {
+                out.moves.push(FocusMove::Surface { id, ring });
+                None
             }
             (
                 Flow::TabFromStart | Flow::TabInFlight(NoStops::TabPastTrigger) | Flow::EdgesLeave,

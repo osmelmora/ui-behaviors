@@ -251,6 +251,7 @@ fn every_way_a_popup_closes_starts_a_new_session() {
             let _ = o.poll(0.0, el("elsewhere"), true);
         }),
         ("Tab leaving its last stop", |o| {
+            o.heard_tab_inside(PopupId("pop"), 0.0);
             let _ = o.poll(0.0, END, true);
         }),
         ("Escape heard by its parent", |o| {
@@ -700,6 +701,7 @@ fn a_flow_popover_with_no_stops_rests_focus_on_its_surface() {
 #[test]
 fn tab_past_the_last_stop_closes_a_flow_popover_and_continues_from_its_trigger() {
     let mut overlays = focused_popover();
+    overlays.heard_tab_inside(PopupId("pop"), 0.0);
     let polled = overlays.poll(0.0, END, true);
     assert_eq!(
         polled.closed,
@@ -714,6 +716,22 @@ fn tab_past_the_last_stop_closes_a_flow_popover_and_continues_from_its_trigger()
         }]
     );
     assert_eq!(polled.moves, []);
+}
+
+#[test]
+fn focus_on_the_end_edge_with_no_tab_heard_goes_to_the_popover_and_keeps_it_open() {
+    let mut overlays = focused_popover();
+    let polled = overlays.poll(0.0, END, true);
+    let surface = FocusMove::Surface {
+        id: PopupId("pop"),
+        ring: true,
+    };
+    assert_eq!((polled.moves, polled.closed), (vec![surface], vec![]));
+
+    overlays.heard_tab_inside(PopupId("pop"), 0.0);
+    let _ = overlays.poll(0.0, FIRST, true);
+    let polled = overlays.poll(0.0, END, true);
+    assert_eq!(polled.closed, [], "a Tab counts until the next poll");
 }
 
 #[test]

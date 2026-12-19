@@ -25,11 +25,8 @@ use crate::tooltip::{self, Tooltip};
 ///   `preserve_focus_on_press` control) closes it too, and focus goes back to the trigger.
 /// - Window blur leaves it open.
 ///
-/// **Keep one Tab stop in it while its content changes.** When the control with focus leaves or
-/// turns disabled and no other Tab stop is left in the popover, Rune moves focus to its end edge,
-/// as Tab past the last stop does. So the popover closes, and focus goes on to what follows the
-/// trigger. Vercel's stays open with focus on itself. Keep another control there, such as Done
-/// beside a Resend that turns into "Sent".
+/// **When its content changes.** When the control with focus leaves or turns disabled, focus goes
+/// to the next Tab stop left in the popover, else to the popover itself, which stays open.
 ///
 /// **What counts as inside.** Rune tells the library when focus is anywhere in the popover's
 /// surface, keyed or not. That is inside, and so are its trigger and any popup open inside it
@@ -246,7 +243,7 @@ impl<S: 'static> Popover<S> {
             (window.write)(s).pointer_over(id, over, tx.clock());
             tx.live_only();
         });
-        popup::flow_surface(surface, keys, body, keys.owner())
+        popup::flow_surface(surface, window, keys, body, keys.owner())
     }
 }
 
