@@ -68,6 +68,7 @@ struct Config {
     disabled: bool,
     read_only: bool,
     broken: Option<NegativeControl>,
+    password: &'static str,
 }
 
 struct App {
@@ -233,7 +234,7 @@ fn check(c: Config) -> Result<usize, PatternError> {
         input().set_read_only(s, c.read_only);
         let secret = s.password.secret_mut();
         if c.disabled || c.read_only {
-            secret.replace_str(PASSWORD);
+            secret.replace_str(c.password);
         }
         secret.set_revealed(c.broken == Some(No::ShownAtStart));
     });
@@ -247,7 +248,7 @@ fn check(c: Config) -> Result<usize, PatternError> {
         caps_lock_words: WARNING.into(),
         before_key: "before".into(),
         after_key: "after".into(),
-        password: PASSWORD.into(),
+        password: c.password.into(),
         disabled: c.disabled,
         read_only: c.read_only,
         changes_key: "changes".into(),
@@ -261,6 +262,7 @@ const ENABLED: Config = Config {
     disabled: false,
     read_only: false,
     broken: None,
+    password: PASSWORD,
 };
 const READ_ONLY: Config = Config {
     read_only: true,
@@ -323,6 +325,30 @@ fn a_password_the_tree_reads_fails() {
         No::PasswordEchoed,
         "a press on the button shows the password: nothing reads the password",
     );
+}
+
+#[test]
+fn a_password_with_quotes_and_backslashes_the_tree_reads_fails() {
+    let c = Config {
+        password: r#"a"b\c"#,
+        ..ENABLED
+    };
+    fails_at(
+        c,
+        No::PasswordEchoed,
+        "a press on the button shows the password: nothing reads the password",
+    );
+}
+
+#[test]
+fn a_password_of_digits_in_the_layout_passes() {
+    // The field is 32 points tall, so its bounds hold the number 32, which no one reads.
+    let c = Config {
+        password: "32",
+        ..ENABLED
+    };
+    let assertions = check(c).unwrap();
+    assert!(assertions > 400, "{assertions}");
 }
 
 #[test]

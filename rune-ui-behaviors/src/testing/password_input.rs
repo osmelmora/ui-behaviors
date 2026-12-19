@@ -140,7 +140,7 @@ impl<S: 'static> Check<'_, '_, S> {
             String::new(),
             text(field, "value"),
         )?;
-        let leaks = tree.to_string().contains(&p.password);
+        let leaks = holds(tree, &p.password);
         self.run
             .check(&format!("{step}: nothing reads the password"), false, leaks)?;
 
@@ -345,5 +345,17 @@ impl<S: 'static> Check<'_, '_, S> {
             self.run.nothing_focused(&step)?;
         }
         Ok(())
+    }
+}
+
+/// Whether any text in `v` holds `password`. It reads each text as decoded, so a quote or
+/// backslash in the password is the character itself, and skips numbers, which no one reads as
+/// a password: a 32-point field doesn't read the password "32".
+fn holds(v: &Value, password: &str) -> bool {
+    match v {
+        Value::String(text) => text.contains(password),
+        Value::Array(items) => items.iter().any(|item| holds(item, password)),
+        Value::Object(fields) => fields.values().any(|field| holds(field, password)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => false,
     }
 }
