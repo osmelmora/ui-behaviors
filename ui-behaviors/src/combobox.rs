@@ -56,6 +56,33 @@
 //!   control sends [`Action::ToggleAll`], which covers every option listed.
 //! - Vercel collapses the chips that don't fit into a "+N more" part, measured in the page. Here
 //!   the kit lays the chips out, and nothing is measured.
+//!
+//! # Free text
+//!
+//! [`Combobox::free_text`] makes the field's text the value, as vercel's autocomplete does: a
+//! search box that suggests. Every edit changes the value ([`Value::Custom`], or [`Value::Empty`]
+//! once the field is empty), and the outcome says [`ValueChange::User`]. The text keeps its
+//! spaces, and no close trims it or puts it back: emptied text stays empty through Escape. A
+//! choice, by a press or by Enter on the highlighted option, fills the field with the option's
+//! label and closes the list. The value is then that option ([`Value::Option`]) until the next
+//! edit. Text that spells an option's label stays text. Enter with nothing highlighted closes the
+//! list and is no input of the combobox's ([`Outcome::handled`] is false), so the host submits
+//! the text. A reopened list lists what the text matches ([`Combobox::filter_query`]), and a
+//! chosen option reads selected in it. An inline completion is no part of the value until Right
+//! or End accepts it, or a close other than Escape does. Escape drops it. A value the app sets
+//! replaces the text, what the user typed too ([`Combobox::set_value`]).
+//!
+//! Differences from vercel's autocomplete at `21c25165`:
+//!
+//! - While an inline completion shows, the value is what was typed. Vercel's value holds the
+//!   completion too.
+//! - A chosen option's value is [`Value::Option`], so the app knows which one. Vercel's value is
+//!   the label, and its `onValueChange` names the item. For vercel's `submitOnSelect`, the app
+//!   submits when it hears [`Value::Option`].
+//! - A chosen option reads selected when the list reopens. In vercel's, the highlighted option
+//!   reads selected.
+//! - Not ported: the arrows filling in the text with `inlineComplete`, `openOnFocus`,
+//!   `emptyItems` and the sheet.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -84,7 +111,9 @@ pub enum Value<K> {
     Empty,
     /// The option holding this key.
     Option(K),
-    /// Text that is no option's, for a combobox that allows it.
+    /// Text that is no option's, for a combobox that allows it. In a
+    /// [free-text](Combobox::free_text) combobox, any text the user left in the field, one that
+    /// spells an option's label too.
     Custom(String),
 }
 
@@ -106,7 +135,7 @@ pub enum ValueRef<'a, K> {
     Empty,
     /// The option holding this key.
     Option(&'a K),
-    /// Text that is no option's.
+    /// Text that is no option's, or any text in a [free-text](Combobox::free_text) combobox.
     Custom(&'a str),
 }
 
@@ -180,7 +209,7 @@ pub struct Config {
     /// Typed text that is no option's label becomes the value when the list closes. A
     /// completion shown after it is part of that text, unless Escape closed the list. A
     /// [multiple](Combobox::multiple) combobox takes its values from the list only and doesn't
-    /// read it.
+    /// read it, nor does a [free-text](Combobox::free_text) one, whose text is always its value.
     pub allow_custom_value: bool,
     /// Typing at the end of the text completes the first listed option that starts with it, the
     /// added part selected. When that option's label is the text itself, nothing is added.
@@ -363,7 +392,8 @@ pub enum Input<'a, K> {
     },
     /// Records the text and nothing else, so the app can filter its own rows for
     /// [`Combobox::filter_query`] before they are read. Always followed by
-    /// [`Input::Synchronize`].
+    /// [`Input::Synchronize`]. In a [free-text](Combobox::free_text) combobox the text is the
+    /// value too, so the outcome says [`ValueChange::User`] when it changed.
     Edited(ObservedEdit),
     /// Brings the machine level with the popup and the field: settles a session something
     /// else ended, opens the list for a fresh edit while the field is active, closes it when
@@ -474,29 +504,32 @@ enum Stored<K> {
 enum Committed<K> {
     ListOnly(Option<Choice<K>>),
     ListOrText(Stored<K>),
+    FreeText(Stored<K>),
     Many(Many<K>),
 }
 
 impl<K: Clone + Eq + Hash + Debug> Committed<K> {
     fn value(&self) -> ValueRef<'_, K> {
         match self {
-            Committed::ListOnly(None) | Committed::ListOrText(Stored::Empty) => ValueRef::Empty,
-            Committed::Many(_) => ValueRef::Empty,
-            Committed::ListOnly(Some(choice)) | Committed::ListOrText(Stored::Choice(choice)) => {
-                ValueRef::Option(&choice.key)
-            }
-            Committed::ListOrText(Stored::Text(text)) => ValueRef::Custom(&text.0),
+            Committed::ListOnly(None) | Committed::Many(_) => ValueRef::Empty,
+            Committed::ListOrText(stored) | Committed::FreeText(stored) => match stored {
+                Stored::Empty => ValueRef::Empty,
+                Stored::Choice(choice) => ValueRef::Option(&choice.key),
+                Stored::Text(text) => ValueRef::Custom(&text.0),
+            },
+            Committed::ListOnly(Some(choice)) => ValueRef::Option(&choice.key),
         }
     }
 
     fn text(&self) -> &str {
         match self {
-            Committed::ListOnly(None) | Committed::ListOrText(Stored::Empty) => "",
-            Committed::Many(_) => "",
-            Committed::ListOnly(Some(choice)) | Committed::ListOrText(Stored::Choice(choice)) => {
-                &choice.label_when_chosen
-            }
-            Committed::ListOrText(Stored::Text(text)) => &text.0,
+            Committed::ListOnly(None) | Committed::Many(_) => "",
+            Committed::ListOrText(stored) | Committed::FreeText(stored) => match stored {
+                Stored::Empty => "",
+                Stored::Choice(choice) => &choice.label_when_chosen,
+                Stored::Text(text) => &text.0,
+            },
+            Committed::ListOnly(Some(choice)) => &choice.label_when_chosen,
         }
     }
 
@@ -510,7 +543,9 @@ impl<K: Clone + Eq + Hash + Debug> Committed<K> {
     fn set_choice(&mut self, choice: Option<Choice<K>>) {
         match self {
             Committed::ListOnly(slot) => *slot = choice,
-            Committed::ListOrText(slot) => *slot = choice.map_or(Stored::Empty, Stored::Choice),
+            Committed::ListOrText(slot) | Committed::FreeText(slot) => {
+                *slot = choice.map_or(Stored::Empty, Stored::Choice)
+            }
             Committed::Many(many) => {
                 let _ = many.replace(choice.map(|choice| choice.key));
             }
@@ -520,7 +555,7 @@ impl<K: Clone + Eq + Hash + Debug> Committed<K> {
     fn slot_that_takes_text(&mut self) -> Option<&mut Stored<K>> {
         match self {
             Committed::ListOnly(_) | Committed::Many(_) => None,
-            Committed::ListOrText(slot) => Some(slot),
+            Committed::ListOrText(slot) | Committed::FreeText(slot) => Some(slot),
         }
     }
 
@@ -546,6 +581,7 @@ impl<K: Clone + Eq + Hash + Debug> Committed<K> {
         match (self, stored) {
             (Committed::Many(_), _) => unreachable!("a multiple combobox sets its values in place"),
             (Committed::ListOrText(_), stored) => Ok(Committed::ListOrText(stored)),
+            (Committed::FreeText(_), stored) => Ok(Committed::FreeText(stored)),
             (Committed::ListOnly(_), Stored::Empty) => Ok(Committed::ListOnly(None)),
             (Committed::ListOnly(_), Stored::Choice(choice)) => {
                 Ok(Committed::ListOnly(Some(choice)))
@@ -928,6 +964,29 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         }
     }
 
+    /// A combobox whose value is the text in its field, `text` at the start, as vercel's
+    /// autocomplete: what the user types is the value on every edit, and an option only fills it
+    /// in. `config.allow_custom_value` is not read, as in [`Combobox::multiple`]. The module docs
+    /// say how it behaves.
+    pub fn free_text(text: impl Into<String>, config: Config) -> Self {
+        let text = NonEmptyText::parse(&text.into());
+        Combobox {
+            committed: Committed::FreeText(text.map_or(Stored::Empty, Stored::Text)),
+            draft: Draft::Clean,
+            one_open: None,
+            pending: None,
+            filter: config.filter,
+            inline: config.inline,
+            auto_highlight: config.auto_highlight,
+            disabled: false,
+        }
+    }
+
+    /// Whether the field's text is the value ([`Combobox::free_text`]).
+    pub fn takes_free_text(&self) -> bool {
+        matches!(self.committed, Committed::FreeText(_))
+    }
+
     /// Whether the combobox holds any number of values ([`Combobox::multiple`]).
     pub fn is_multiple(&self) -> bool {
         matches!(self.committed, Committed::Many(_))
@@ -967,10 +1026,14 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
     ) -> Vec<(&'a K, Option<Cow<'a, str>>)> {
         match &self.committed {
             Committed::Many(many) => many.labels(rows),
-            Committed::ListOnly(Some(choice)) | Committed::ListOrText(Stored::Choice(choice)) => {
+            Committed::ListOnly(Some(choice))
+            | Committed::ListOrText(Stored::Choice(choice))
+            | Committed::FreeText(Stored::Choice(choice)) => {
                 vec![(&choice.key, Some(Cow::Borrowed(&choice.label_when_chosen)))]
             }
-            Committed::ListOnly(None) | Committed::ListOrText(_) => Vec::new(),
+            Committed::ListOnly(None) | Committed::ListOrText(_) | Committed::FreeText(_) => {
+                Vec::new()
+            }
         }
     }
 
@@ -994,8 +1057,10 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         PopupPolicy::preset(PopupKind::Combobox)
     }
 
-    /// The committed value. Typing leaves it as it is until a choice or a close commits.
-    /// [`ValueRef::Empty`] in a multiple combobox, whose values [`Combobox::values`] reads.
+    /// The committed value. Typing leaves it as it is until a choice or a close commits, except
+    /// in a [free-text](Combobox::free_text) combobox, whose value is the text the user left,
+    /// without a completion only shown. [`ValueRef::Empty`] in a multiple combobox, whose values
+    /// [`Combobox::values`] reads.
     pub fn value(&self) -> ValueRef<'_, K> {
         self.committed.value()
     }
@@ -1021,12 +1086,14 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
     }
 
     /// The text that filters the list: what was typed since the list last closed, a choice or
-    /// a clear, and empty otherwise, so a reopened list shows every option. An app that filters
-    /// its own rows ([`Filter::Off`]) filters by this.
+    /// a clear, and empty otherwise, so a reopened list shows every option. In a
+    /// [free-text](Combobox::free_text) combobox, the field's text, so a reopened list shows what
+    /// it matches. An app that filters its own rows ([`Filter::Off`]) filters by this.
     pub fn filter_query(&self) -> &str {
-        match &self.draft {
-            Draft::Clean => "",
-            Draft::Typed { query, .. } => query,
+        match (&self.draft, &self.committed) {
+            (Draft::Typed { query, .. }, _) => query,
+            (Draft::Clean, Committed::FreeText(_)) => self.committed.text(),
+            (Draft::Clean, _) => "",
         }
     }
 
@@ -1090,6 +1157,11 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
     /// A multiple combobox then holds this option alone, or no value, as
     /// [`Combobox::set_values`] holds them. Any key is accepted there, as its values outlive
     /// their rows, and text is refused.
+    ///
+    /// In a [free-text](Combobox::free_text) combobox the text is the value, so a new value's
+    /// text replaces what the user typed and filters the list, as vercel's controlled `value`
+    /// does in its autocomplete. The same value again changes nothing, a completion shown
+    /// included.
     pub fn set_value<C: Collection<Key = K> + ?Sized>(
         &mut self,
         rows: &C,
@@ -1106,11 +1178,22 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
         }
         let next = self.committed.under_the_same_rule(rows, value)?;
         let settled = self.settle_unheard(popup);
+        let free_text = self.takes_free_text();
+        if free_text && next.value() == self.value() {
+            return Ok(settled);
+        }
         let before = self.value().to_value();
         self.committed = next;
         let mut set = Outcome::changed();
         if self.value() != before.as_ref() {
             set.value = ValueChange::Programmatic;
+        }
+        if free_text {
+            self.draft = Draft::Clean;
+            set.editor = Some(self.committed_write());
+            return Ok(settled
+                .then(set)
+                .then(self.read(rows, popup, Reading::NewQuery)));
         }
         Ok(settled.then(set).then(self.shown_once_set(rows, popup)))
     }
@@ -1215,7 +1298,25 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
             completion: None,
         };
         self.pending = Some(Pending { session, kind });
-        Outcome::changed()
+        let mut out = Outcome::changed();
+        out.value = self.typed_text_is_the_value();
+        out
+    }
+
+    /// In a free-text combobox, the text the user typed is the value: a completion they
+    /// accepted is part of it, and one only shown is not.
+    fn typed_text_is_the_value(&mut self) -> ValueChange {
+        let (Committed::FreeText(_), Draft::Typed { query, .. }) = (&self.committed, &self.draft)
+        else {
+            return ValueChange::None;
+        };
+        let typed = NonEmptyText::parse(query).map_or(Stored::Empty, Stored::Text);
+        let before = self.value().to_value();
+        self.committed = Committed::FreeText(typed);
+        match self.value() != before.as_ref() {
+            true => ValueChange::User,
+            false => ValueChange::None,
+        }
     }
 
     fn synchronize<C: Collection<Key = K> + ?Sized>(
@@ -1452,7 +1553,7 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
             (KeyName::Down, ALT) => Outcome::new(true),
             (KeyName::Up, ALT) => self.close(popup, CloseReason::Escape).consumed(),
             (KeyName::Escape, _) => self.close(popup, CloseReason::Escape).consumed(),
-            (KeyName::Enter, _) => self.enter(rows, popup).consumed(),
+            (KeyName::Enter, _) => self.enter(rows, popup),
             (KeyName::Tab, _) => {
                 let mut out = self.close(popup, CloseReason::FocusOut);
                 out.handled = false;
@@ -1511,7 +1612,14 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
     ) -> Outcome<K> {
         let view = self.presentation(rows, popup);
         if let Some(index) = view.highlighted() {
-            return self.choose(rows, popup, &view, index);
+            return self.choose(rows, popup, &view, index).consumed();
+        }
+        if self.takes_free_text() {
+            // The text stays as the field shows it, and Enter goes on to the field, which
+            // submits it.
+            let mut out = self.close(popup, CloseReason::Selection);
+            out.handled = false;
+            return out;
         }
         let Some(shown) = self.draft.as_the_field_shows_it() else {
             return Outcome::new(true);
@@ -1611,9 +1719,11 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
             return Outcome::new(false);
         };
         query.push_str(&completion.take().unwrap_or_default());
+        let typed = query.clone();
         let mut out = Outcome::changed().consumed();
+        out.value = self.typed_text_is_the_value();
         out.editor = Some(EditorWrite::Draft {
-            typed: query.clone(),
+            typed,
             suffix: String::new(),
         });
         out.then(self.read(rows, popup, Reading::NewQuery))
@@ -1677,6 +1787,23 @@ impl<K: Clone + Eq + Hash + Debug> Combobox<K> {
     fn finish(&mut self, closed_by: ClosedBy) -> Outcome<K> {
         self.one_open = None;
         self.pending = None;
+        if let (true, Draft::Typed { query, completion }) =
+            (self.takes_free_text(), &mut self.draft)
+        {
+            // The text stays as the user left it, spaces and all. Escape drops only a
+            // completion, which any other close accepts.
+            let shown = completion.take();
+            if closed_by == ClosedBy::AnythingElse {
+                query.push_str(shown.as_deref().unwrap_or_default());
+            }
+            let mut out = Outcome::changed();
+            out.value = self.typed_text_is_the_value();
+            self.draft = Draft::Clean;
+            if shown.is_some() {
+                out.editor = Some(self.committed_write());
+            }
+            return out;
+        }
         let draft = std::mem::replace(&mut self.draft, Draft::Clean);
         let left_in_the_field = match (closed_by, draft) {
             (_, Draft::Clean) => return Outcome::new(false),
