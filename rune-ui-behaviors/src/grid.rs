@@ -157,11 +157,12 @@ type CellRender<S, K> = Rc<dyn for<'a> Fn(&S, &CellView<'a, K>) -> El>;
 /// One pasted text goes to one cell, however many are selected. Copy, cut and Delete say nothing.
 ///
 /// A cut clears the cells once the clipboard holds their text, a frame later, and leaves them as
-/// they are when the clipboard refuses it. The clipboard answers a paste later too. The texts go
-/// to the cell that was the top left one at the key press, or nowhere once the app has removed
-/// it. When `on_write` moves any cell the paste covers, as a sort does, the paste selects nothing
-/// and makes its first cell active, wherever that went. The app selects what it likes then. On
-/// the web the browser may ask the user first, or refuse.
+/// they are when the clipboard refuses it or an edit started or saved meanwhile. The clipboard
+/// answers a paste later too. The texts go to the cell that was the top left one at the key
+/// press, or nowhere once the app has removed it. When `on_write` moves any cell the paste
+/// covers, as a sort does, the paste selects nothing and makes its first cell active, wherever
+/// that went. The app selects what it likes then. On the web the browser may ask the user first,
+/// or refuse.
 ///
 /// Where this differs from vercel's spreadsheet example:
 ///
@@ -662,10 +663,12 @@ where
                 self.write(wiring, s, WriteReason::Clear, cleared, tx);
             }
             (TextKey::Cut, Some(copied)) => {
-                // The cells clear only once the clipboard holds their text.
+                // The cells clear only once the clipboard holds their text, and not over an edit
+                // that started or saved meanwhile.
                 let texts = self.clone();
+                let edits = self.edit_changes(s);
                 tx.copy_then(copied, move |s: &mut S, result, tx| {
-                    if result.is_ok() {
+                    if result.is_ok() && texts.edit_changes(s) == edits {
                         texts.write(wiring, s, WriteReason::Cut, cleared, tx);
                     }
                 });

@@ -69,6 +69,8 @@ struct App {
     edits: bool,
     /// The grid takes pastes.
     pastes: bool,
+    /// The grid copies its cells, so with `pastes` it cuts too.
+    cuts: bool,
     /// Cells the app made read-only.
     locked: Vec<&'static str>,
     /// A cell the editor's own rule refuses.
@@ -129,6 +131,12 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.edits {
         grid = grid.editing(editor());
     }
+    if s.cuts {
+        grid = grid.copy_text(|s: &App, key| {
+            let cell = s.sheet.0.iter().find(|cell| cell.name == *key);
+            cell.expect("a cell of the sheet").text.clone()
+        });
+    }
     if s.pastes {
         grid = grid.on_write(|s: &mut App, change: &CellWrite<'_, &'static str>, _| {
             for (key, text) in change.cells {
@@ -163,6 +171,7 @@ fn app(change: impl FnOnce(&mut App)) -> Runtime<App> {
         dir: LayoutDirection::LeftToRight,
         edits: true,
         pastes: false,
+        cuts: false,
         locked: Vec::new(),
         editor_refuses: None,
         log: Vec::new(),
@@ -539,6 +548,41 @@ fn a_paste_the_clipboard_answers_after_an_edit_started_writes_nothing() {
         take(&mut rt),
         ["write B3 \"801\""],
         "a paste with no edit after it writes"
+    );
+}
+
+#[test]
+fn a_cut_the_clipboard_takes_after_an_edit_started_clears_nothing() {
+    let mut rt = app(|s| (s.pastes, s.cuts) = (true, true));
+    rt.use_clipboard(&rune::clipboard::memory());
+    on(&mut rt, "B1");
+    // The clipboard takes the text in a later frame than the keys of this one.
+    for (pressed, mods) in [
+        (Key::Command('x'), PRIMARY),
+        (Key::Text("921".into()), Mods::default()),
+        (Key::Enter, Mods::default()),
+    ] {
+        rt.key(KeyEvent { key: pressed, mods });
+    }
+    settle(&mut rt);
+    assert_eq!(
+        (text_of(&rt.state, "B1"), active(&rt.state)),
+        ("921".into(), "B3")
+    );
+    assert_eq!(
+        take(&mut rt),
+        [
+            "commit B1 \"921\" Enter(Forward)",
+            "end B1 Enter(Forward) at B1"
+        ]
+    );
+
+    key(&mut rt, Key::Command('x'), PRIMARY);
+    settle(&mut rt);
+    assert_eq!(
+        take(&mut rt),
+        ["write B3 \"\""],
+        "a cut with no edit after it clears"
     );
 }
 
