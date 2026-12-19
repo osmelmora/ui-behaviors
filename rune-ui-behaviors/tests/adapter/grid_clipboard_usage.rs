@@ -618,3 +618,41 @@ fn a_group_header_and_a_separator_copy_as_empty_cells_and_never_change() {
     assert_eq!(writes(&mut rt), ["Clear A1= B1= A2= C2= B3= C3="]);
     assert_eq!((texts(&rt)[2], texts(&rt)[6]), ("Feb", "Food"));
 }
+
+#[test]
+fn a_cut_clears_nothing_when_the_clipboard_refuses_the_text() {
+    let (mut rt, clipboard) = sheet();
+    select(&mut rt, "B1", "C1");
+    clipboard.set_text("before");
+    clipboard.fail_writes(Some("no clipboard"));
+    command(&mut rt, 'x');
+    rt.frame(FRAME);
+    assert_eq!(copied(&clipboard), "before");
+    assert!(writes(&mut rt).is_empty());
+    assert_eq!(texts(&rt)[1..3], ["Jan", "Feb"]);
+    clipboard.fail_writes(None);
+    command(&mut rt, 'x');
+    rt.frame(FRAME);
+    assert_eq!(writes(&mut rt), ["Cut B1= C1="]);
+}
+
+#[test]
+fn a_cut_leaves_out_a_cell_that_stopped_taking_part_before_the_clipboard_answered() {
+    let (mut rt, clipboard) = sheet();
+    select(&mut rt, "B1", "C1");
+    rt.key(KeyEvent {
+        key: Key::Command('x'),
+        mods: PRIMARY,
+    });
+    rt.frame(FRAME);
+    assert!(
+        writes(&mut rt).is_empty(),
+        "the clipboard has yet to answer"
+    );
+    rt.update(|s, _| s.sheet.cells[2].closed = true);
+    for _ in 0..4 {
+        rt.frame(FRAME);
+    }
+    assert_eq!(copied(&clipboard), "Jan\tFeb");
+    assert_eq!(writes(&mut rt), ["Cut B1="]);
+}

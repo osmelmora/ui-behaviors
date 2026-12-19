@@ -151,7 +151,8 @@ type CellRender<S, K> = Rc<dyn for<'a> Fn(&S, &CellView<'a, K>) -> El>;
 /// leaves out too: those [`takes_part`] says no to. [`Grid::editable`] names cells that stay as they are too, and those read as read-only.
 /// One pasted text goes to one cell, however many are selected. Copy, cut and Delete say nothing.
 ///
-/// The clipboard answers a paste later. The texts go to the cell that was the top left one at the
+/// A cut clears the cells once the clipboard holds their text, a frame later, and leaves them as
+/// they are when the clipboard refuses it. The clipboard answers a paste later too. The texts go to the cell that was the top left one at the
 /// key press, or nowhere once the app has removed it. On the web the browser may ask the user
 /// first, or refuse.
 ///
@@ -453,25 +454,34 @@ where
         if press.repeat {
             return true;
         }
-        if let (TextKey::Copy | TextKey::Cut, Some(text)) = (key, &self.copy) {
+        let copied = (self.copy.as_ref()).map(|text| {
             let of = |cell: &Option<K>| cell.as_ref().map_or_else(String::new, |key| text(s, key));
             let rows: Vec<Vec<String>> = (target.rows.iter())
                 .map(|row| row.iter().map(of).collect())
                 .collect();
-            tx.copy(tsv::to_text(&rows));
-        }
-        let reason = match key {
-            TextKey::Copy => return true,
-            TextKey::Paste => {
-                self.paste(wiring, target.first, tx);
-                return true;
+            tsv::to_text(&rows)
+        });
+        let taking_part = target.rows.iter().flatten().flatten();
+        let cleared: Vec<(K, String)> = taking_part
+            .map(|key| (key.clone(), String::new()))
+            .collect();
+        match (key, copied) {
+            (TextKey::Copy, Some(copied)) => tx.copy(copied),
+            (TextKey::Paste, _) => self.paste(wiring, target.first, tx),
+            (TextKey::Clear, _) => {
+                self.write(wiring, s, WriteReason::Clear, cleared, tx);
             }
-            TextKey::Cut => WriteReason::Cut,
-            TextKey::Clear => WriteReason::Clear,
-        };
-        let enabled = target.rows.into_iter().flatten().flatten();
-        let cleared = enabled.map(|key| (key, String::new())).collect();
-        self.write(s, reason, cleared, tx);
+            (TextKey::Cut, Some(copied)) => {
+                // The cells clear only once the clipboard holds their text.
+                let texts = self.clone();
+                tx.copy_then(copied, move |s: &mut S, result, tx| {
+                    if result.is_ok() {
+                        texts.write(wiring, s, WriteReason::Cut, cleared, tx);
+                    }
+                });
+            }
+            (TextKey::Copy | TextKey::Cut, None) => {}
+        }
         true
     }
 
@@ -485,22 +495,27 @@ where
             let (cells, _) = (wiring.lens.read)(s);
             let landing = (wiring.shape(cells)).and_then(|grid| Landing::at(&grid, &first, rows));
             if let Some(Landing { cells, from, to }) = landing
-                && texts.write(s, WriteReason::Paste, cells, tx)
+                && texts.write(wiring, s, WriteReason::Paste, cells, tx)
             {
                 wiring.select_pasted(s, &from, &to, tx);
             }
         });
     }
 
-    /// Whether the app took the new texts of the cells it lets change.
-    fn write(
+    /// Whether the app took the new texts of the cells it lets change. A cell the app removed, or
+    /// that stopped taking part, since the key press, is left out.
+    fn write<C>(
         &self,
+        wiring: Wiring<S, C>,
         s: &mut S,
         reason: WriteReason,
         mut cells: Vec<(K, String)>,
         tx: &mut Tx,
-    ) -> bool {
-        cells.retain(|(key, _)| (self.editable)(s, key));
+    ) -> bool
+    where
+        C: Collection<Key = K> + ?Sized + 'static,
+    {
+        cells.retain(|(key, _)| wiring.takes_part(s, key) && (self.editable)(s, key));
         let cells = cells.as_slice();
         (self.write.as_ref())
             .is_some_and(|write| !cells.is_empty() && write(s, &CellWrite { reason, cells }, tx))
@@ -537,6 +552,13 @@ where
         };
         let out = state.on_key(&grid, &press, self.page, dir);
         self.carry_out(tx, out)
+    }
+
+    /// Whether the cell holding `key` is still there, and [`takes_part`].
+    fn takes_part(&self, s: &S, key: &C::Key) -> bool {
+        let (cells, _) = (self.lens.read)(s);
+        let grid = self.shape(cells);
+        grid.is_some_and(|grid| grid.index_of(key).is_some_and(|i| takes_part(&grid, i)))
     }
 
     fn target(&self, s: &S) -> Option<Target<C::Key>> {
