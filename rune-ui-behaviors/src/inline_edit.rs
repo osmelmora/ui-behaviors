@@ -167,7 +167,8 @@ type Target<K> = Rc<dyn Fn(&K) -> String>;
 /// asks [`InlineEdit::on_shown_key`] about each key for the active cell, starts a double click
 /// with [`InlineEdit::start`], and draws [`InlineEdit::input`] in the cell. It sends focus to
 /// itself with [`InlineEdit::focus_return`], and moves on in [`InlineEdit::on_end`], whose
-/// reason says which way an Enter or a Tab went.
+/// reason says which way an Enter or a Tab went. [`Grid::editing`](crate::Grid::editing) does all
+/// of that for a [`Grid`](crate::Grid).
 ///
 /// # Where this differs from vercel
 ///

@@ -7,10 +7,12 @@ use std::rc::Rc;
 
 use rune::{Cx, Drag, El, KeyEvent, LiveRegion, Phase, Tx, col, row};
 use ui_behaviors::drag::THRESHOLD;
-use ui_behaviors::grid::{Bounds, Changes, Landing, Outcome, takes_part};
+use ui_behaviors::grid::{Bounds, Changes, Landing, Outcome, Way, takes_part};
+use ui_behaviors::inline_edit::{EndReason, Start, StartReason};
 use ui_behaviors::{Collection, Grid as State, LayoutDirection, Rectangular, Selection};
-use ui_behaviors::{KeyName, KeyPress, Mods, tsv};
+use ui_behaviors::{Direction, KeyName, KeyPress, Mods, tsv};
 
+use crate::InlineEdit;
 use crate::keys::{self, Keys, rune_dir};
 use crate::lens::Lens;
 
@@ -114,7 +116,9 @@ type CellRender<S, K> = Rc<dyn for<'a> Fn(&S, &CellView<'a, K>) -> El>;
 ///
 /// The adapter sets `on_press` on each enabled cell. In multiple selection it also sets
 /// `on_drag`, `click_slop` and `touch_drag_axis` there, and `data` on every cell. With
-/// [`Grid::on_write`] it sets `read_only` on each enabled cell that [`Grid::editable`] keeps.
+/// [`Grid::on_write`] or [`Grid::editing`] it sets `read_only` on each enabled cell that
+/// [`Grid::editable`] keeps. With [`Grid::editing`] it sets `on_double_press` on each cell that
+/// can be edited, and no press handler on the one being edited.
 ///
 /// On macOS, Control works as ⌘ does with every key that moves or selects, as vercel reads
 /// `ctrlKey || metaKey`.
@@ -172,6 +176,58 @@ type CellRender<S, K> = Rc<dyn for<'a> Fn(&S, &CellView<'a, K>) -> El>;
 ///   paste events, whatever key or menu they come from.
 /// - One empty cell copies as a line break, as in a spreadsheet, so that pasting it clears a cell.
 ///   Vercel copies no text. See [`tsv`].
+///
+/// # Editing
+///
+/// [`Grid::editing`] edits a cell's text in place with an [`InlineEdit`] the app builds over its
+/// own [`InlineEditState`](crate::InlineEditState). The grid keeps focus while no cell is being
+/// edited, so it asks the editor about the active cell's keys, and draws the editor's text field
+/// in the cell being edited, in place of the kit's look.
+///
+/// | Key | Does |
+/// |---|---|
+/// | Enter, F2, a double click | Edits the active cell, its text selected. |
+/// | A printable character | Edits the active cell, starting over with that character. |
+/// | Enter, Shift+Enter in the field | Saves, and makes the cell below or above active. |
+/// | Tab, Shift+Tab in the field | Saves, and makes the next or previous column's cell active. |
+/// | Escape in the field | Puts the text back. The active cell and the range stay. |
+///
+/// Enter and Tab move from the cell that was edited as an arrow does: past disabled cells, and
+/// nowhere at the grid's edge. They drop the range, and focus comes back to the grid. Leaving the
+/// field another way, such as by a press on another cell, saves too and moves nothing, and the
+/// press then makes its cell active. Space and keys with ⌘, Control or Alt stay the grid's or the
+/// app's, and Delete and the clipboard keys act on the cells as they do without editing.
+///
+/// [`Grid::editable`] names the cells that can be edited, and the others read as read-only. On
+/// one of those, Enter, F2 and characters reach the app, and a double click starts nothing. The
+/// editor's own [`editable`](InlineEdit::editable) is asked too.
+///
+/// The app's commit may refuse the text. The field then stays open, with focus after Enter or Tab
+/// and without it after a press elsewhere, and the grid passes every key on until editing ends.
+/// Tab goes back to the field then, as a press on it does. Say why in the commit, with
+/// `tx.announce`.
+///
+/// The cell being edited keeps its role, key, name and indexes, and takes no press, drag or
+/// double click. The field reads as a node of its own inside the cell, named by the editor's
+/// [`label`](InlineEdit::label), such as the cell's column. A press on the cell beside the field
+/// leaves the field, as a press anywhere else does, so the kit makes the field fill the cell with
+/// the editor's [`field`](InlineEdit::field).
+///
+/// The grid sets the editor's [`focus_return`](InlineEdit::focus_return) to itself, and adds an
+/// [`on_end`](InlineEdit::on_end) listener, after the app's own, that moves on. An edit the app
+/// starts from its own code, with an editor built without them, still moves on at Enter and Tab,
+/// and focus goes back to where it started unless that editor's `focus_return` names the grid's
+/// key, its `scope`.
+///
+/// The first character typed on a cell arrives as a plain key, since no field has focus yet, so
+/// an input method composes only once the field is open: press Enter or F2 first.
+///
+/// Where this differs from vercel's spreadsheet example:
+///
+/// - Enter and Tab pass over disabled cells. Vercel's stay put when the next cell is disabled.
+/// - Enter and Tab move from the cell that was edited. Vercel's move from the active cell, which a
+///   press on another cell changes while the app refuses the text.
+/// - Read-only cells. Vercel's example has none.
 pub struct Grid<S, C: Collection + ?Sized> {
     wiring: Wiring<S, C>,
     render: CellRender<S, C::Key>,
@@ -202,6 +258,7 @@ struct Texts<S, K> {
     copy: Option<CopyText<S, K>>,
     write: Option<Write<S, K>>,
     editable: Editable<S, K>,
+    edit: Option<InlineEdit<S, K>>,
 }
 
 impl<S, K> Clone for Texts<S, K> {
@@ -210,6 +267,7 @@ impl<S, K> Clone for Texts<S, K> {
             copy: self.copy.clone(),
             write: self.write.clone(),
             editable: self.editable.clone(),
+            edit: self.edit.clone(),
         }
     }
 }
@@ -279,6 +337,7 @@ where
                 copy: None,
                 write: None,
                 editable: Rc::new(|_, _| true),
+                edit: None,
             },
         }
     }
@@ -315,11 +374,25 @@ where
         self
     }
 
-    /// Which enabled cells a paste, a cut and Delete can change. Default: all. With
-    /// [`Grid::on_write`], the others read as read-only. They take focus, and copy, as any cell
-    /// does.
+    /// Which enabled cells an edit, a paste, a cut and Delete can change. Default: all. With
+    /// [`Grid::on_write`] or [`Grid::editing`], the others read as read-only. They take focus, and
+    /// copy, as any cell does.
     pub fn editable(mut self, editable: impl Fn(&S, &C::Key) -> bool + 'static) -> Self {
         self.texts.editable = Rc::new(editable);
+        self
+    }
+
+    /// Turns on editing a cell's text in place with `editor`, which keeps its own state, look,
+    /// name and commit. See [Editing](#editing).
+    pub fn editing(mut self, editor: InlineEdit<S, C::Key>) -> Self {
+        let wiring = self.wiring;
+        let owner = wiring.keys.owner();
+        let editor = editor.focus_return(move |_| owner.to_owned()).on_end(
+            move |s: &mut S, edited: &C::Key, reason, tx: &mut Tx| {
+                wiring.edited(s, edited, reason, tx);
+            },
+        );
+        self.texts.edit = Some(editor);
         self
     }
 
@@ -334,7 +407,7 @@ where
     /// than it: a key reveals the cell it lands on inside it. `dir` is the window's layout
     /// direction: rows are laid out in it and Left and Right read by it. `cx` pins `S` to the
     /// view's root. O(cells).
-    pub fn view(&self, s: &S, _cx: &Cx<S>, host: El, name: &str, dir: LayoutDirection) -> El {
+    pub fn view(&self, s: &S, cx: &Cx<S>, host: El, name: &str, dir: LayoutDirection) -> El {
         let wiring = self.wiring;
         let texts = self.texts.clone();
         let (cells, state) = (wiring.lens.read)(s);
@@ -346,7 +419,12 @@ where
             .dir(rune_dir(dir))
             .focusable(true)
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                texts.key(wiring, s, ev, tx) || wiring.key(s, ev, tx, dir)
+                // A focused field's keys never reach here. A field left open without focus keeps
+                // every key from the grid until editing ends.
+                !texts.editing(s)
+                    && (texts.key(wiring, s, ev, tx)
+                        || texts.start(wiring, s, ev, tx)
+                        || wiring.key(s, ev, tx, dir))
             });
         let Some(grid) = wiring.shape(cells) else {
             return host;
@@ -357,7 +435,7 @@ where
         let rows = (0..grid.rows()).map(|r| {
             let first = r * columns;
             let members = (first..cells.len().min(first + columns))
-                .map(|i| self.cell_element(s, &grid, &selection, i, active));
+                .map(|i| self.cell_element(s, cx, &grid, &selection, i, active));
             let line = row()
                 .key(wiring.keys.row(&grid.key(first)))
                 .role("row")
@@ -384,6 +462,7 @@ where
     fn cell_element(
         &self,
         s: &S,
+        cx: &Cx<S>,
         grid: &Rectangular<'_, C>,
         selection: &Selection<C::Key>,
         index: usize,
@@ -400,7 +479,9 @@ where
             selected: selection.is_selected(grid, index),
             disabled: grid.disabled(index),
         };
-        let look = (self.render)(s, &view).a11y_hidden().inert();
+        let field = (self.texts.edit.as_ref()).and_then(|edit| edit.input(s, cx, &key));
+        let edited = field.is_some();
+        let look = field.unwrap_or_else(|| (self.render)(s, &view).a11y_hidden().inert());
         let element = self.wiring.cell(&key);
         let mut cell = row()
             .key(element.clone())
@@ -418,12 +499,22 @@ where
         if view.disabled {
             return cell.disabled(true);
         }
-        if self.texts.read_only(s, &key) {
+        let read_only = self.texts.read_only(s, &key);
+        if read_only {
             cell = cell.read_only(true);
+        }
+        if edited {
+            return cell;
         }
         let wiring = self.wiring;
         let pressed = key.clone();
-        let cell = cell.on_press(move |s: &mut S, tx: &mut Tx| wiring.press(s, &pressed, tx));
+        let mut cell = cell.on_press(move |s: &mut S, tx: &mut Tx| wiring.press(s, &pressed, tx));
+        if let Some(edit) = self.texts.edit.clone().filter(|_| !read_only) {
+            let pressed = key.clone();
+            cell = cell.on_double_press(move |s: &mut S, tx: &mut Tx| {
+                edit.start(s, &pressed, Start::new(StartReason::DoubleClick), tx);
+            });
+        }
         if !selection.selects() {
             return cell;
         }
@@ -438,7 +529,24 @@ where
     K: Clone + Eq + Hash + Debug + Display + 'static,
 {
     fn read_only(&self, s: &S, key: &K) -> bool {
-        self.write.is_some() && !(self.editable)(s, key)
+        (self.write.is_some() || self.edit.is_some()) && !(self.editable)(s, key)
+    }
+
+    /// Whether a cell is being edited.
+    fn editing(&self, s: &S) -> bool {
+        (self.edit.as_ref()).is_some_and(|edit| edit.editing(s).is_some())
+    }
+
+    /// Whether `ev` started editing the active cell, which takes the key.
+    fn start<C>(&self, wiring: Wiring<S, C>, s: &mut S, ev: &KeyEvent, tx: &mut Tx) -> bool
+    where
+        C: Collection<Key = K> + ?Sized + 'static,
+    {
+        let Some(edit) = &self.edit else {
+            return false;
+        };
+        let active = wiring.active(s);
+        active.is_some_and(|key| (self.editable)(s, &key) && edit.on_shown_key(s, &key, ev, tx))
     }
 
     fn key<C>(&self, wiring: Wiring<S, C>, s: &mut S, ev: &KeyEvent, tx: &mut Tx) -> bool
@@ -569,6 +677,28 @@ where
         };
         let out = state.on_key(&grid, &press, self.page, dir);
         self.carry_out(tx, out)
+    }
+
+    fn active(&self, s: &S) -> Option<C::Key> {
+        let (cells, state) = (self.lens.read)(s);
+        let grid = self.shape(cells)?;
+        state.active(&grid).map(|i| grid.key(i))
+    }
+
+    /// An edit of the cell holding `edited` ended. Enter and Tab move on from it.
+    fn edited(&self, s: &mut S, edited: &C::Key, reason: EndReason, tx: &mut Tx) {
+        let way = match reason {
+            EndReason::Enter(Direction::Forward) => Way::Down,
+            EndReason::Enter(Direction::Backward) => Way::Up,
+            EndReason::Tab(Direction::Forward) => Way::NextColumn,
+            EndReason::Tab(Direction::Backward) => Way::PreviousColumn,
+            _ => return,
+        };
+        let (cells, state) = (self.lens.split)(s);
+        if let Some(grid) = self.shape(cells) {
+            let out = state.step(&grid, edited, way);
+            self.carry_out(tx, out);
+        }
     }
 
     /// Whether the cell holding `key` is still there, and [`takes_part`].

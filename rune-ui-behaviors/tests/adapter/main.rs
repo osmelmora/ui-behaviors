@@ -47,6 +47,7 @@ mod field_rune_facts;
 mod field_usage;
 mod grid_clipboard_pattern;
 mod grid_clipboard_usage;
+mod grid_edit_usage;
 mod grid_pattern;
 mod grid_rune_facts;
 mod grid_usage;
