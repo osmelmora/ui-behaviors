@@ -1,10 +1,12 @@
 use std::num::NonZeroUsize;
+use std::time::Duration;
 
-use rune::{Cx, El, Env, Key, KeyEvent, Runtime, Tx, col, el, row, text};
+use rune::{BoolHandler, Cx, El, Env, Key, KeyEvent, LiveRegion, Runtime, Tx, col, el, row, text};
 use rune_ui_behaviors::testing::{
-    CarouselPattern, ExpectedEdge, ExpectedOrientation, Pattern, PatternError, check_pattern,
+    CarouselPattern, ExpectedEdge, ExpectedOrientation, Pattern, PatternError,
+    RotatingCarouselPattern, check_pattern,
 };
-use rune_ui_behaviors::{Carousel, CarouselState, CarouselWords, lens};
+use rune_ui_behaviors::{Carousel, CarouselState, CarouselWords, RotationWords, lens};
 use ui_behaviors::carousel::Reason;
 use ui_behaviors::{Carousel as Model, Edge, Item, LayoutDirection, Orientation};
 
@@ -29,6 +31,8 @@ struct Config {
     edge: Edge,
     orientation: Orientation,
     dir: LayoutDirection,
+    /// How long each page shows in a carousel that turns by itself, in seconds.
+    interval: Option<f64>,
 }
 
 const ONE: Config = Config {
@@ -37,6 +41,13 @@ const ONE: Config = Config {
     edge: Edge::Clamp,
     orientation: Orientation::Horizontal,
     dir: LayoutDirection::LeftToRight,
+    interval: None,
+};
+
+const ROTATING: Config = Config {
+    photos: 3,
+    interval: Some(3.0),
+    ..ONE
 };
 
 const THREE: Config = Config {
@@ -76,6 +87,28 @@ enum Broken {
     IndicatorsManyStops,
     /// Something lies over the indicators and takes their presses.
     IndicatorsCovered,
+    /// The app never polls the carousel, so nothing turns by itself.
+    Unpolled,
+    /// Each page shows for a second more than the app says.
+    Slow,
+    /// Each page shows for a second less than the app says.
+    Hasty,
+    /// The rotation stops on the last page.
+    RotationEnds,
+    /// A page that turns by itself is said.
+    RotationSaid,
+    /// The button that stops and starts it has one name.
+    PlayNameStuck,
+    /// The app draws no button that stops it.
+    PlayMissing,
+    /// The app's own hover handler replaces the root's.
+    HoverUnheard,
+    /// The time left is lost under the pointer: the page gets its full time again.
+    HoverRestarts,
+    /// The app's own focus handler replaces the root's.
+    FocusUnheard,
+    /// It goes on turning after a press on Next or Previous.
+    StepGoesOn,
 }
 
 struct App {
@@ -104,8 +137,16 @@ fn carousel(s: &App) -> Carousel<App, Vec<Photo>> {
         },
         _ => words,
     };
+    let rotation_words = match s.broken {
+        Some(Broken::PlayNameStuck) => RotationWords {
+            start: RotationWords::default().stop,
+            ..RotationWords::default()
+        },
+        _ => RotationWords::default(),
+    };
     Carousel::new("photos", lens!(App => photos, carousel))
         .words(words)
+        .rotation_words(rotation_words)
         .orientation(s.config.orientation)
         .slide(|s: &App, slide| {
             let narrow = match s.broken {
@@ -129,6 +170,19 @@ fn carousel(s: &App) -> Carousel<App, Vec<Photo>> {
             }
         })
         .on_page(|s: &mut App, moved, tx: &mut Tx| {
+            let last = moved.page + 1 == s.photos.len();
+            match (s.broken, moved.reason) {
+                (Some(Broken::RotationSaid), Reason::Rotation) => {
+                    tx.announce(format!("Page {}", moved.page + 1), LiveRegion::Polite);
+                }
+                (Some(Broken::RotationEnds), Reason::Rotation) if last => {
+                    carousel(s).set_playing(s, false, tx);
+                }
+                (Some(Broken::StepGoesOn), Reason::Next | Reason::Previous) => {
+                    carousel(s).set_playing(s, true, tx);
+                }
+                _ => {}
+            }
             let taken_after = match s.broken {
                 Some(Broken::KeysMoveFocus) => Reason::Keys,
                 Some(Broken::IndicatorLosesFocus) => Reason::Indicator,
@@ -141,6 +195,12 @@ fn carousel(s: &App) -> Carousel<App, Vec<Photo>> {
                 });
             }
         })
+}
+
+fn starts_over(s: &mut App, tx: &mut Tx) {
+    for playing in [false, true] {
+        carousel(s).set_playing(s, playing, tx);
+    }
 }
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -179,8 +239,13 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             .h_full()
             .on_press(|_: &mut App, _: &mut Tx| {})
     });
+    let play = match s.broken {
+        Some(Broken::PlayMissing) => None,
+        _ => parts.play,
+    };
     let body = col()
         .w_full()
+        .children(play)
         .child(parts.viewport.w_full().h(120.0))
         .child(row().child(parts.previous).child(parts.next))
         .child(row().child(indicators).children(cover))
@@ -189,6 +254,15 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let root = carousel.root(s, "Photos", dir, body);
     let root = match s.broken {
         Some(Broken::KeysUnheard) => root.on_key(|_: &mut App, _, _| false),
+        Some(Broken::HoverUnheard) => root.on_hover_change(|_: &mut App, _, _| {}),
+        Some(Broken::HoverRestarts) => {
+            root.chain_on_hover_change_handler(BoolHandler::new(|s: &mut App, over: bool, tx| {
+                if !over {
+                    starts_over(s, tx);
+                }
+            }))
+        }
+        Some(Broken::FocusUnheard) => root.on_focus_within_change(|_: &mut App, _, _| {}),
         _ => root,
     };
     let namesake = s.namesake.then(|| {
@@ -204,14 +278,29 @@ fn run(config: Config, broken: Option<Broken>) -> Runtime<App> {
         _ => config.edge,
     };
     let per_page = NonZeroUsize::new(config.per_page).unwrap();
+    let model = Model::new(per_page, edge);
+    let model = match config.interval {
+        Some(seconds) => {
+            let seconds = match broken {
+                Some(Broken::Slow) => seconds + 1.0,
+                Some(Broken::Hasty) => seconds - 1.0,
+                _ => seconds,
+            };
+            model.rotating(Duration::from_secs_f64(seconds))
+        }
+        None => model,
+    };
     let app = App {
         config,
         broken,
         namesake: false,
         photos: PHOTOS[..config.photos].iter().copied().map(Photo).collect(),
-        carousel: CarouselState::new(Model::new(per_page, edge)),
+        carousel: CarouselState::new(model),
     };
     let mut rt = Runtime::new(app, view, (300.0, 300.0), Env::default());
+    if broken != Some(Broken::Unpolled) {
+        rt.poll = Some(|s: &mut App, now, tx: &mut Tx| carousel(s).poll(s, now, tx));
+    }
     rt.frame(0.0);
     rt
 }
@@ -247,9 +336,24 @@ fn pattern(c: &Config) -> CarouselPattern {
     }
 }
 
+/// The pattern the app says `c` keeps, rotating or not.
+fn expected(c: &Config) -> Pattern {
+    let carousel = pattern(c);
+    match c.interval {
+        Some(interval) => Pattern::RotatingCarousel(Box::new(RotatingCarouselPattern {
+            carousel,
+            interval,
+            play_key: "photos/play".into(),
+            stop_name: "Stop slide rotation".into(),
+            start_name: "Start slide rotation".into(),
+        })),
+        None => Pattern::Carousel(Box::new(carousel)),
+    }
+}
+
 fn passes(c: Config) {
     let mut rt = run(c, None);
-    match check_pattern(&mut rt, Pattern::Carousel(Box::new(pattern(&c)))) {
+    match check_pattern(&mut rt, expected(&c)) {
         Ok(report) => assert!(report.assertions > 100, "{}", report.assertions),
         Err(error) => panic!("{error:?}"),
     }
@@ -258,7 +362,7 @@ fn passes(c: Config) {
 /// What the checker says is wrong, at which step.
 fn fails(c: Config, broken: Broken) -> String {
     let mut rt = run(c, Some(broken));
-    match check_pattern(&mut rt, Pattern::Carousel(Box::new(pattern(&c)))) {
+    match check_pattern(&mut rt, expected(&c)) {
         Err(PatternError::Assertion { step, .. }) => step,
         other => panic!("the checker missed it: {other:?}"),
     }
@@ -419,4 +523,78 @@ fn a_fixture_that_says_the_wrong_count_of_slides_to_a_page_fails() {
         }
         other => panic!("the checker missed it: {other:?}"),
     }
+}
+
+#[test]
+fn a_carousel_that_turns_by_itself() {
+    passes(ROTATING);
+    passes(Config {
+        edge: Edge::Wrap,
+        interval: Some(4.5),
+        ..ROTATING
+    });
+}
+
+#[test]
+fn seven_slides_three_to_a_page_that_turn_by_themselves() {
+    passes(Config {
+        interval: Some(3.0),
+        ..THREE
+    });
+}
+
+#[test]
+fn a_rotation_that_comes_at_another_time_or_never_fails() {
+    let turn = "the page turns by itself when its time is up";
+    for (broken, step) in [
+        (Broken::Unpolled, "page 1"),
+        (Broken::Slow, "page 1"),
+        (Broken::Hasty, "page 2"),
+    ] {
+        assert_eq!(fails(ROTATING, broken), format!("{step}: {turn}"));
+    }
+    assert_eq!(
+        fails(ROTATING, Broken::RotationEnds),
+        "page 2: photos/play's role and name, and whether it takes focus"
+    );
+}
+
+#[test]
+fn a_page_that_turns_by_itself_and_is_said_fails() {
+    assert_eq!(
+        fails(ROTATING, Broken::RotationSaid),
+        "page 1: what a reader hears"
+    );
+}
+
+#[test]
+fn a_button_that_is_missing_or_never_changes_its_name_fails() {
+    assert_eq!(
+        fails(ROTATING, Broken::PlayMissing),
+        "start: one node keyed photos/play"
+    );
+    assert_eq!(
+        fails(ROTATING, Broken::PlayNameStuck),
+        "keyboard focus in the carousel: photos/play's role and name, and whether it takes focus"
+    );
+}
+
+#[test]
+fn a_rotation_the_reader_cannot_hold_or_stop_fails() {
+    assert_eq!(
+        fails(ROTATING, Broken::HoverUnheard),
+        "the pointer over the carousel: whether the page turns by itself"
+    );
+    assert_eq!(
+        fails(ROTATING, Broken::HoverRestarts),
+        "the pointer gone again: the page turns by itself when its time is up"
+    );
+    assert_eq!(
+        fails(ROTATING, Broken::FocusUnheard),
+        "keyboard focus in the carousel: whether the page turns by itself"
+    );
+    assert_eq!(
+        fails(ROTATING, Broken::StepGoesOn),
+        "Previous while it turns by itself: photos/play's role and name, and whether it takes focus"
+    );
 }
