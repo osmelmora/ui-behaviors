@@ -21,6 +21,8 @@ struct Config {
     vertical: bool,
     rtl: bool,
     inside: bool,
+    /// The track's length along its axis.
+    length: f32,
     disabled: bool,
 }
 
@@ -35,6 +37,7 @@ fn config(min: f64, max: f64, step: f64, values: &[f64]) -> Config {
         vertical: false,
         rtl: false,
         inside: false,
+        length: 200.0,
         disabled: false,
     }
 }
@@ -56,6 +59,7 @@ struct App {
     dir: LayoutDirection,
     vertical: bool,
     inside: bool,
+    length: f32,
     broken: Option<NegativeControl>,
     hand_built: Vec<f64>,
     hand_built_key_before: Option<Vec<f64>>,
@@ -98,9 +102,9 @@ fn count(key: &'static str, n: usize) -> El {
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     let track = if s.vertical {
-        el().size(20.0, 200.0)
+        el().size(20.0, s.length)
     } else {
-        el().size(200.0, 20.0)
+        el().size(s.length, 20.0)
     }
     .absolute(50.0, 50.0);
     let slider = match s.broken {
@@ -281,6 +285,7 @@ fn run(c: &Config, broken: Option<NegativeControl>, full_keyboard_access: bool) 
         },
         vertical: c.vertical,
         inside: c.inside,
+        length: c.length,
         broken,
         hand_built: c.values.clone(),
         hand_built_key_before: None,
@@ -412,6 +417,18 @@ fn thumbs_inside_a_horizontal_track_either_way_and_a_vertical_one() {
         large: 6,
         ..config(-12.0, 12.0, 0.5, &[0.0])
     });
+}
+
+#[test]
+fn thumbs_inside_a_track_no_longer_than_a_thumb_pass_enabled_or_disabled() {
+    for disabled in [false, true] {
+        passes(&Config {
+            inside: true,
+            length: 10.0,
+            disabled,
+            ..config(0.0, 100.0, 1.0, &[35.0])
+        });
+    }
 }
 
 #[test]

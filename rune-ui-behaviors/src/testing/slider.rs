@@ -558,7 +558,8 @@ impl<'a, 'p, S: 'static> SliderCheck<'a, 'p, S> {
     }
 
     /// The span a thumb's centre travels, as a rect on the track: the whole track, or with
-    /// [`SliderPattern::thumbs_inside`] the track less half a thumb's drawn length at each end.
+    /// [`SliderPattern::thumbs_inside`] the track less half a thumb's drawn length at each end,
+    /// which is no length on a track no longer than a thumb.
     fn span(&mut self, step: &str, tree: &Value) -> Result<[f32; 4], PatternError> {
         let p = self.p;
         let [x, y, w, h] = bounds(self.run.keyed(step, tree, &p.group_key)?);
@@ -567,8 +568,8 @@ impl<'a, 'p, S: 'static> SliderCheck<'a, 'p, S> {
         }
         let [_, _, thumb_w, thumb_h] = bounds(self.run.keyed(step, tree, &p.thumbs[0].key)?);
         Ok(match p.orientation {
-            ExpectedOrientation::Horizontal => [x + thumb_w / 2.0, y, w - thumb_w, h],
-            ExpectedOrientation::Vertical => [x, y + thumb_h / 2.0, w, h - thumb_h],
+            ExpectedOrientation::Horizontal => [x + thumb_w / 2.0, y, (w - thumb_w).max(0.0), h],
+            ExpectedOrientation::Vertical => [x, y + thumb_h / 2.0, w, (h - thumb_h).max(0.0)],
         })
     }
 
@@ -631,6 +632,13 @@ impl<'a, 'p, S: 'static> SliderCheck<'a, 'p, S> {
 
     fn pointer(&mut self) -> Result<(), PatternError> {
         let track = self.track("the track")?;
+        let travel = match self.p.orientation {
+            ExpectedOrientation::Horizontal => track[2],
+            ExpectedOrientation::Vertical => track[3],
+        };
+        if travel <= 0.0 {
+            return self.no_travel(track);
+        }
         let TrackPress {
             thumb: i,
             to: tick,
@@ -714,6 +722,18 @@ impl<'a, 'p, S: 'static> SliderCheck<'a, 'p, S> {
             ))?;
         }
         Ok(())
+    }
+
+    /// Thumbs kept inside a track no longer than a thumb have no travel: a press and a drag on
+    /// the track leave every value as it was.
+    fn no_travel(&mut self, track: [f32; 4]) -> Result<(), PatternError> {
+        let at = self.point(track, 0.5);
+        let far = (at.0 + 40.0, at.1 - 40.0);
+        self.press(at);
+        self.drag(far);
+        self.release(far);
+        self.expect("a press and drag on a track with no travel moves nothing")
+            .map(drop)
     }
 
     fn inert(&mut self) -> Result<(), PatternError> {

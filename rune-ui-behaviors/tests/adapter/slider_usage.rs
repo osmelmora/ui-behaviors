@@ -925,6 +925,55 @@ fn a_press_under_a_scaled_parent_maps_by_the_drawn_track() {
 }
 
 #[test]
+fn thumbs_inside_a_scaled_track_take_a_press_where_the_value_is_drawn() {
+    let mut s = app(Show::Volume);
+    s.scale = Some(1.5);
+    s.inside = true;
+    let mut rt = run(s);
+    for _ in 0..30 {
+        frame(&mut rt);
+    }
+    let [x, y, w, h] = rect(&rt, "volume");
+    let [_, _, thumb, _] = rect(&rt, "volume/thumb/0");
+    assert!(
+        (w - 300.0).abs() < 0.5 && (thumb - 24.0).abs() < 0.5,
+        "{w} {thumb}"
+    );
+    let target = (x + thumb / 2.0 + 0.1 * (w - thumb), y + h / 2.0);
+    down(&mut rt, target);
+    up(&mut rt, target);
+    assert_eq!(take(&mut rt), ["change 0 [10.0]", "commit 0 [10.0]"]);
+    let (centre, _) = center(&rt, "volume/thumb/0");
+    assert!(
+        (centre - target.0).abs() < 0.5,
+        "{centre} drawn, pressed at {}",
+        target.0
+    );
+}
+
+#[test]
+fn thumbs_inside_a_track_no_longer_than_a_thumb_take_keys_but_no_press_or_drag() {
+    for scale in [None, Some(1.5)] {
+        let mut s = app(Show::Volume);
+        s.scale = scale;
+        s.inside = true;
+        s.track_width = 12.0;
+        let mut rt = run(s);
+        for _ in 0..30 {
+            frame(&mut rt);
+        }
+        let from = center(&rt, "volume");
+        down(&mut rt, from);
+        move_to(&mut rt, (from.0 + 8.0, from.1));
+        up(&mut rt, (from.0 + 8.0, from.1));
+        assert!(take(&mut rt).is_empty(), "{scale:?}");
+        focus(&mut rt, "volume/thumb/0");
+        tap(&mut rt, Key::Right);
+        assert_eq!(take(&mut rt), ["change 0 [36.0]", "commit 0 [36.0]"]);
+    }
+}
+
+#[test]
 fn thumbs_follow_the_track_when_it_resizes() {
     let mut rt = run(app(Show::Volume));
     rt.update(|s, _| s.track_width = 300.0);
