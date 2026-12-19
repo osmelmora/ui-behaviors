@@ -30,8 +30,9 @@ const EIGHT: [Handle; 8] = [
 
 /// Boxes resized by handles on their edges and corners, between two focusable sentinels, by
 /// vercel's `createResize` and `resizeBox` and its `resize`, `resize ratio` and `resize windows`
-/// docs specs. The check drives the arrows on every handle, Home, End, Page Up and Page Down on
-/// every handle, a pointer drag of handles and boxes, and an assistive Click, and reads what a
+/// docs specs. The check drives the arrows on every handle, Move handles included, Home, End,
+/// Page Up and Page Down on every handle, a pointer drag of handles and boxes, and an assistive
+/// Click, and reads what a
 /// reader hears after each, said assertively in vercel's English ("Frame resized to 176 by
 /// 116.", "Frame moved to 72, 40.").
 ///
@@ -53,7 +54,8 @@ pub struct ResizePattern {
     /// and no aspect, and its greatest width is under the room its bounds leave to its right,
     /// while its greatest height, if any, is over the room they leave below it. Another enabled
     /// box has an aspect, a corner handle and an edge handle, and a third box is disabled with
-    /// a handle. Names are unique, and no box or handle covers another's.
+    /// a handle. Names are unique, and no box or handle covers another's, but for a box's Move
+    /// handle, which its other handles cover.
     pub boxes: Vec<ExpectedResizeBox>,
     /// The grid a dropped box lands on, and how far an arrow moves an edge. Above 0.
     pub step: f64,
@@ -88,7 +90,9 @@ pub struct ExpectedResizeBox {
     pub rect: (f64, f64, f64, f64),
     /// `false` for a box that reads as disabled and that no key or drag changes.
     pub enabled: bool,
-    /// Its handles in Tab order, each a `button` inside the box. [`Handle::Move`] isn't one.
+    /// Its handles in Tab order, each a `button` inside the box. Where
+    /// [`movable`](ResizePattern::movable) is set, [`Handle::Move`] may come first: a Move handle
+    /// that fills the box and takes a press on it, whose arrows and drag move the box whole.
     pub handles: Vec<ExpectedResizeHandle>,
     /// The area it stays inside, as `[left, top, right, bottom]`.
     pub bounds: [f64; 4],
@@ -104,7 +108,7 @@ pub struct ExpectedResizeBox {
 #[derive(Clone, Debug)]
 pub struct ExpectedResizeHandle {
     /// The handle, a `button` and a Tab stop, whose middle sits on the corner, or on the middle
-    /// of the edge, it drags.
+    /// of the edge, it drags. A Move handle fills its box.
     pub key: String,
     /// Its accessible name.
     pub name: String,
@@ -123,6 +127,7 @@ pub(super) fn check<S: 'static>(
     c.tab_order()?;
     c.arrows()?;
     c.limits()?;
+    c.move_keys()?;
     c.disabled()?;
     c.assistive_click()?;
     c.drags()?;
@@ -405,12 +410,19 @@ impl<'a, 'p, S: 'static> ResizeCheck<'a, 'p, S> {
         )?;
         let ratio = p.boxes.iter().any(is_ratio_box);
         let locked = p.boxes.iter().any(is_locked_box);
-        let no_move = (p.boxes.iter().flat_map(|b| &b.handles)).all(|h| h.handle != Handle::Move);
+        let moves_first = p.boxes.iter().all(|b| {
+            let moves = b
+                .handles
+                .iter()
+                .filter(|h| h.handle == Handle::Move)
+                .count();
+            moves == 0 || (p.movable && moves == 1 && b.handles[0].handle == Handle::Move)
+        });
         run.check(
             "fixture: an enabled box with an aspect, a corner and an edge, a disabled box with a \
-             handle, and no move handle",
+             handle, and a Move handle only first and only on movable boxes",
             true,
-            ratio && locked && no_move,
+            ratio && locked && moves_first,
         )?;
         let positive = [p.step, p.large_step, p.zoom].iter().all(|v| *v > 0.0);
         run.check(
@@ -615,6 +627,14 @@ impl<'a, 'p, S: 'static> ResizeCheck<'a, 'p, S> {
             for handle in handles {
                 let middle = middle_of(handle.handle);
                 let [hx, hy, hw, hh] = self.rect(step, &handle.key)?;
+                if handle.handle == Handle::Move {
+                    self.run.check(
+                        &format!("{step}: {} fills {name}", handle.name),
+                        drawn.map(half),
+                        [hx, hy, hw, hh].map(half),
+                    )?;
+                    continue;
+                }
                 self.run.check(
                     &format!(
                         "{step}: {} sits on its edge or corner of {name}",
@@ -802,7 +822,8 @@ impl<'a, 'p, S: 'static> ResizeCheck<'a, 'p, S> {
         let b = &self.p.boxes[at];
         let (max_w, _) = b.max.unwrap_or((f64::INFINITY, f64::INFINITY));
         let [_, y, _, _] = self.rects[at];
-        let span = max_w.max(b.bounds[3] - y);
+        let [left, top, right, bottom] = b.bounds;
+        let span = max_w.max(bottom - y).max(right - left).max(bottom - top);
         let presses = ((span / self.p.large_step).ceil() as usize).saturating_add(2);
         for _ in 0..presses {
             let before = self.rects[at];
@@ -851,6 +872,41 @@ impl<'a, 'p, S: 'static> ResizeCheck<'a, 'p, S> {
         Ok(())
     }
 
+    /// Shift with each arrow on a Move handle until the box stops: at its bounds, its size kept.
+    fn move_keys(&mut self) -> Result<(), PatternError> {
+        for at in 0..self.p.boxes.len() {
+            let b = self.p.boxes[at].clone();
+            let Some(mover) = self.handle_at(at, Handle::Move).filter(|_| b.enabled) else {
+                continue;
+            };
+            self.focus_handle(at, mover)?;
+            let [left, top, right, bottom] = b.bounds;
+            let [_, _, w, h] = self.rects[at];
+            for (keys, corner, to) in [
+                ([Key::Left, Key::Up], "top left", [left, top, w, h]),
+                (
+                    [Key::Right, Key::Down],
+                    "bottom right",
+                    [right - w, bottom - h, w, h],
+                ),
+            ] {
+                for key in keys {
+                    self.until_still(at, mover, key)?;
+                }
+                self.run.check(
+                    &format!(
+                        "Shift and the arrows move {} to its bounds' {corner} corner, its size \
+                         kept",
+                        b.name
+                    ),
+                    to,
+                    self.rects[at],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     fn disabled(&mut self) -> Result<(), PatternError> {
         let at = self.locked_box();
         for handle in 0..self.p.boxes[at].handles.len() {
@@ -867,7 +923,7 @@ impl<'a, 'p, S: 'static> ResizeCheck<'a, 'p, S> {
         self.expect(&format!("a drag of {name}'s handle changes nothing"), None)?;
         self.release(to);
         self.expect("its release changes nothing", None)?;
-        if !self.p.movable {
+        if !self.p.movable || self.handle_at(at, Handle::Move).is_some() {
             return Ok(());
         }
         let grip = self.uncovered_point(&format!("press {name}"), at, None)?;
@@ -921,7 +977,8 @@ impl<'a, 'p, S: 'static> ResizeCheck<'a, 'p, S> {
         let mut over = Vec::new();
         for (i, b) in p.boxes.iter().enumerate() {
             for g in &b.handles {
-                if g.key != target {
+                let under = i == at && g.handle == Handle::Move && handle.is_some();
+                if g.key != target && !under {
                     over.push(self.rect(step, &g.key)?);
                 }
             }
@@ -1069,6 +1126,7 @@ impl<'a, 'p, S: 'static> ResizeCheck<'a, 'p, S> {
         handle: Option<usize>,
         shift: bool,
     ) -> Result<(), PatternError> {
+        let handle = handle.or_else(|| self.handle_at(at, Handle::Move));
         let p = self.p;
         let b = &p.boxes[at];
         let name = match handle {
@@ -1161,7 +1219,8 @@ impl<'a, 'p, S: 'static> ResizeCheck<'a, 'p, S> {
             self.drag_and_drop(0, h, true)?;
         }
         let at = self.ratio_box();
-        self.drag_and_drop(at, Some(0), true)
+        let resizes = (self.p.boxes[at].handles.iter()).position(|h| h.handle != Handle::Move);
+        self.drag_and_drop(at, resizes, true)
     }
 
     fn move_drag(&mut self) -> Result<(), PatternError> {

@@ -141,6 +141,7 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Direct manipulation/Move", "Notes on a grid", Pass),
     ("Direct manipulation/Resize", "Frames", Pass),
     ("Direct manipulation/Resize", "Windows", Pass),
+    ("Direct manipulation/Resize", "Move handles", Pass),
     ("Direct manipulation/Area", "XY pad", Pass),
     ("Direct manipulation/Area", "Color", Pass),
     ("Direct manipulation/Lasso", "Shapes", Pass),
