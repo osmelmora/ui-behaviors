@@ -99,10 +99,12 @@ enum Fault {
     EndHidesTheRing,
     EnterStaysPut,
     ShiftTabGoesForward,
+    TabWrapsAtTheEdge,
     PressDropsTheText,
     RefusalCloses,
     RefusalSaysNothing,
     ReadOnlyEdits,
+    LaterReadOnlyEdits,
 }
 
 struct App {
@@ -194,6 +196,9 @@ fn before_the_grid(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         (Some(Fault::ReadOnlyEdits), Key::Enter) if read_only => {
             Start::new(StartReason::Programmatic)
         }
+        (Some(Fault::LaterReadOnlyEdits), Key::Enter) if read_only && active != "A1" => {
+            Start::new(StartReason::Programmatic)
+        }
         (Some(Fault::EnterSelectsNothing), Key::Enter) if !read_only => Start {
             reason: StartReason::EditKey,
             text: Some(held),
@@ -218,6 +223,14 @@ fn after_an_end(s: &mut App) -> bool {
             s.grid.step(&cells, &key, Way::NextColumn)
         }
         (Some(Fault::EscapeMovesOn), EndReason::Escape) => s.grid.step(&cells, &key, Way::Down),
+        (Some(Fault::TabWrapsAtTheEdge), EndReason::Tab(Direction::Forward))
+            if key.starts_with('D') =>
+        {
+            // On to the next row's first cell, as some spreadsheets do.
+            let row: usize = key[1..].parse().expect("a row number");
+            let next = place(row % AMOUNTS.len(), 0);
+            s.grid.press(&cells, &next, Mods::NONE)
+        }
         _ => return false,
     };
     outcome.handled
@@ -490,6 +503,11 @@ fn the_check_fails_on_each_thing_a_grid_can_do_wrong_with_editing() {
             "the active descendant",
         ),
         (
+            Fault::TabWrapsAtTheEdge,
+            "edits: Tab at the edge saves and stays: press",
+            "the active descendant",
+        ),
+        (
             Fault::PressDropsTheText,
             "edits: a press on another cell saves: pointer down",
             "role, name",
@@ -507,6 +525,11 @@ fn the_check_fails_on_each_thing_a_grid_can_do_wrong_with_editing() {
         (
             Fault::ReadOnlyEdits,
             "edits: a read-only cell: Enter reaches the app: press",
+            "keys that reached the app",
+        ),
+        (
+            Fault::LaterReadOnlyEdits,
+            "edits: another read-only cell, A2 Food: Enter reaches the app: press",
             "keys that reached the app",
         ),
     ] {

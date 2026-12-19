@@ -66,8 +66,12 @@ pub struct GridPattern {
 /// click and a character open the field in the active cell, with focus. Enter, Shift+Enter, Tab
 /// and Shift+Tab save and make the cell below, above, in the next column or in the one before
 /// active, as an arrow would, with focus on the grid and nothing selected. Escape puts the text
-/// back. A press on another cell saves too. A cell that reads read-only edits nothing, and those
-/// keys reach the app. The grid has a cell that can change.
+/// back. A press on another cell saves too. At the grid's edge, Enter and Tab save and the cell
+/// stays active. A cell that reads read-only edits nothing, and those keys reach the app. The grid
+/// has a cell that can change.
+///
+/// A save the app writes twice leaves the same text as one written once, so the check can't tell
+/// them apart. An app that must write each save once counts its writes in a test of its own.
 #[derive(Clone, Debug)]
 pub struct ExpectedCellEditing {
     /// The text field's key.
@@ -1844,9 +1848,22 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
         ] {
             let m = &self.model;
             let moves = m.cell_that_can_change(toward, false);
-            let from = moves.or_else(|| m.cell_that_can_change(toward, true));
-            let from = from.expect("the fixture has a cell that can change");
-            self.saves(&format!("{step}: {name}"), e, key, mods, toward, from)?;
+            let edge = m.cell_that_can_change(toward, true);
+            let from = moves
+                .or(edge)
+                .expect("the fixture has a cell that can change");
+            self.saves(
+                &format!("{step}: {name}"),
+                e,
+                key.clone(),
+                mods,
+                toward,
+                from,
+            )?;
+            if let (Some(_), Some(edge)) = (moves, edge) {
+                let step = format!("{step}: {name} at the edge");
+                self.saves(&step, e, key, mods, toward, edge)?;
+            }
         }
         self.saves_on_a_press(&format!("{step}: a press"), e)?;
         if let Some(refusal) = &e.refused {
@@ -1863,6 +1880,31 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
             }
             let opens = format!("{step}: a double click opens nothing");
             self.double_click(&opens, read_only, None)?;
+            self.other_read_only_cells(read_only)?;
+        }
+        Ok(())
+    }
+
+    /// Enter on every read-only cell but `first` reaches the app. Down goes to the next one where
+    /// it is the cell below.
+    fn other_read_only_cells(&mut self, first: At) -> Step {
+        let m = &self.model;
+        let others: Vec<At> = (m.all().into_iter())
+            .filter(|&at| at != first && m.enabled(at) && !m.editable(at))
+            .collect();
+        for at in others {
+            let step = format!("edits: another read-only cell, {}", self.model.name(at));
+            match self.model.moved(Goal::Step(Toward::Down)) == at {
+                true => self.go(
+                    &format!("{step}: Down"),
+                    Key::Down,
+                    PLAIN,
+                    Goal::Step(Toward::Down),
+                )?,
+                false => self.press(&step, at)?,
+            }
+            let passes = format!("{step}: Enter reaches the app");
+            self.key(&passes, Key::Enter, PLAIN, None, AppHandler::SeesKey)?;
         }
         Ok(())
     }
