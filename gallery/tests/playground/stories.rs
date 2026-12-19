@@ -69,6 +69,8 @@ const VERDICTS: &[(&str, &str, Expect)] = &[
     ("Inputs/Combobox", "Grouped", Pass),
     ("Inputs/Combobox", "Fuzzy", Pass),
     ("Inputs/Combobox", "Multiple", Pass),
+    ("Inputs/Autocomplete", "Search", Pass),
+    ("Inputs/Autocomplete", "Inline completion", Pass),
     ("Inputs/Async combobox", "Search", Pass),
     ("Inputs/Async combobox", "Without messages", Pass),
     ("Inputs/Command", "Inline and palette", Pass),

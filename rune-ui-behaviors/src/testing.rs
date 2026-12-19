@@ -57,8 +57,8 @@ pub use area::{AreaPattern, ExpectedAreaAxis};
 pub use calendar::{CalendarDate, CalendarPattern, ExpectedCalendarMode};
 pub use carousel::{CarouselPattern, RotatingCarouselPattern};
 pub use combobox::{
-    AsyncComboboxPattern, ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase, InlineCase,
-    MultipleCombobox,
+    AsyncComboboxPattern, ComboboxDialog, ComboboxFixture, ComboboxPattern, FilterCase,
+    FreeTextCase, InlineCase, MultipleCombobox,
 };
 pub use command::{CommandPattern, ExpectedCommand, ExpectedPage, ExpectedPalette};
 pub use connect::{ConnectPattern, ExpectedConnectWords, ExpectedConnection};
@@ -266,6 +266,8 @@ pub enum Pattern {
     /// and the field as the combobox, with its `hasPopup`, its `autoComplete` (`list`, or
     /// `both` with inline completion) and, while open, its `controls`. A multiple combobox
     /// toggles instead of committing, and its chips are checked as [`MultipleCombobox`] says.
+    /// A free-text combobox keeps every text it is left with, and its submits are checked as
+    /// [`ComboboxPattern::free_text`] says.
     Combobox(Box<ComboboxPattern>),
     /// An editable combobox whose options the app loads for the typed text: every check of
     /// `Combobox`, each read waiting for the loads to land, with the list's status and empty

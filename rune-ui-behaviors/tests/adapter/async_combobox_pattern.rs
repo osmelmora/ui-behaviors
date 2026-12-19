@@ -326,6 +326,7 @@ fn pattern(timing: Timing, messages: bool) -> Pattern {
         virtual_rows: false,
         page_down_from_first: "Cherry".into(),
         multiple: None,
+        free_text: None,
     };
     Pattern::AsyncCombobox(Box::new(AsyncComboboxPattern {
         combobox,

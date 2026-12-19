@@ -100,9 +100,27 @@ pub struct App {
     pub place: Place,
     pub log: Vec<String>,
     pub town_log: Vec<String>,
+    /// The town combobox's value each time its field submitted.
+    pub town_submitted: Vec<String>,
     pub queries: Vec<String>,
     pub app_filters_by_prefix: bool,
     pub submits: usize,
+    /// What the fruit field's `on_submit` adds to `submits`: 1, or a broken app's 0 or 2.
+    pub submits_per_enter: usize,
+    /// The fruit combobox's `on_change` submits on a chosen option, as vercel's
+    /// `submitOnSelect`.
+    pub submits_on_choice: bool,
+    /// The fruit combobox's value each time its field submitted.
+    pub submitted: Vec<String>,
+    /// Typed text the fruit combobox's `on_change` replaces by `set_value`, and its
+    /// replacement.
+    pub expands: Option<(&'static str, &'static str)>,
+    /// A broken app's fruit field submits "wrong payload" whatever it holds.
+    pub submits_fixed_text: bool,
+    /// A broken app's fruit `on_change` logs each typed value twice.
+    pub reports_each_change_twice: bool,
+    /// The fruit combobox's `on_query_change` sets the second text when the query is the first.
+    pub query_change_sets: Option<(&'static str, &'static str)>,
     pub dialog_refuses_to_close: bool,
     pub outside: usize,
     pub kept_focus: usize,
@@ -129,22 +147,47 @@ fn said<K: Display>(value: &Value<K>) -> String {
 pub fn fruit() -> Combobox<App, Vec<Fruit>> {
     Combobox::new("fruit", WINDOW, lens!(App => fruits, fruit))
         .field(|_, field| {
-            field
-                .size(160.0, 24.0)
-                .on_submit(|s: &mut App, _| s.submits += 1)
+            field.size(160.0, 24.0).on_submit(|s: &mut App, _| {
+                s.submits += s.submits_per_enter;
+                let value = match s.submits_fixed_text {
+                    true => "custom:wrong payload".to_owned(),
+                    false => said(&s.fruit.value().to_value()),
+                };
+                s.submitted.push(value);
+            })
         })
         .surface(|_| col().w(200.0))
         .row(|_, option| text(option.label.to_string()).h(24.0))
         .trigger_button(|_, open| text(if open { "▴" } else { "▾" }).size(20.0, 24.0))
         .clear_button("Clear", |_| text("×").size(20.0, 24.0))
         .transition(Transition::none())
-        .on_change(|s: &mut App, value, _| s.log.push(said(&value)))
+        .on_change(|s: &mut App, value, tx| {
+            s.submits += usize::from(s.submits_on_choice && matches!(value, Value::Option(_)));
+            let expanded = match (&value, s.expands) {
+                (Value::Custom(text), Some((from, to))) if text == from => Some(to),
+                _ => None,
+            };
+            if s.reports_each_change_twice && matches!(&value, Value::Custom(_)) {
+                s.log.push(said(&value));
+            }
+            s.log.push(said(&value));
+            if let Some(to) = expanded {
+                let set = fruit().set_value(s, Value::Custom(to.to_owned()), tx);
+                set.expect("free text takes any text");
+            }
+        })
         .on_values_change(|s: &mut App, values, _| {
             s.log.push(format!("values:{}", values.join(", ")))
         })
         .chips(|_| row().gap(4.0).h(24.0).instant_changes())
-        .on_query_change(|s: &mut App, query, _| {
+        .on_query_change(|s: &mut App, query, tx| {
             s.queries.push(query.to_owned());
+            if let Some((from, to)) = s.query_change_sets
+                && query == from
+            {
+                let set = fruit().set_value(s, Value::Custom(to.to_owned()), tx);
+                set.expect("free text takes any text");
+            }
             if s.app_filters_by_prefix {
                 let query = query.to_lowercase();
                 s.fruits = fruits();
@@ -185,7 +228,16 @@ pub fn city() -> Combobox<App, Vec<Fruit>> {
 
 pub fn town() -> Combobox<App, Vec<Town>> {
     Combobox::new("town", WINDOW, lens!(App => towns, town))
-        .field(|_, field| field.size(160.0, 24.0))
+        .field(|_, field| {
+            field.size(160.0, 24.0).on_submit(|s: &mut App, _| {
+                s.submits += 1;
+                let value = match s.town.value().to_value() {
+                    Value::Option(id) => format!("option:{}", town_name(id)),
+                    other => said(&other),
+                };
+                s.town_submitted.push(value);
+            })
+        })
         .surface(|_| col().w(200.0).max_h(TOWN_ROW * TOWNS_IN_VIEW as f32))
         .row(|_, option| text(option.label.to_string()).h(TOWN_ROW))
         .transition(Transition::none())
@@ -289,7 +341,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(town)
         .child(hint)
         .child(log("log".to_owned(), &s.log))
-        .child(log("town-log".to_owned(), &s.town_log));
+        .child(log("town-log".to_owned(), &s.town_log))
+        .child(log("submits".to_owned(), &[s.submits.to_string()]))
+        .child(log("submitted".to_owned(), &s.submitted))
+        .child(log("town-submitted".to_owned(), &s.town_submitted));
     layer
         .mount(page)
         .unwrap_or_else(|error| text(error.to_string()).key("mount-error"))
@@ -322,9 +377,17 @@ pub fn app(config: Config, value: Value<&'static str>) -> App {
         place: Place::Page,
         log: Vec::new(),
         town_log: Vec::new(),
+        town_submitted: Vec::new(),
         queries: Vec::new(),
         app_filters_by_prefix: false,
         submits: 0,
+        submits_per_enter: 1,
+        submits_on_choice: false,
+        submitted: Vec::new(),
+        expands: None,
+        submits_fixed_text: false,
+        reports_each_change_twice: false,
+        query_change_sets: None,
         dialog_refuses_to_close: false,
         outside: 0,
         kept_focus: 0,
@@ -336,6 +399,13 @@ pub fn multiple_app(values: &[&'static str], max: Option<usize>) -> App {
     let mut app = app(Config::default(), Value::Empty);
     let fruit = Machine::multiple(&app.fruits, values.iter().copied(), max, Config::default());
     app.fruit = ComboboxState::new(fruit);
+    app
+}
+
+/// The fruit combobox as an autocomplete: what is typed is the value.
+pub fn free_text_app(text: &str, config: Config) -> App {
+    let mut app = app(Config::default(), Value::Empty);
+    app.fruit = ComboboxState::new(Machine::free_text(text, config));
     app
 }
 

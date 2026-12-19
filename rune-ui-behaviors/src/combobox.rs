@@ -114,8 +114,10 @@ impl<K: Clone + Eq + Hash + Debug> ComboboxState<K> {
         }
     }
 
-    /// The committed value, not the text being typed. [`ValueRef::Empty`] in a multiple
-    /// combobox, whose values [`ComboboxState::values`] reads.
+    /// The committed value, not the text being typed. In a free-text combobox
+    /// ([`ui_behaviors::Combobox::free_text`]) every edit commits, so it is the text the
+    /// combobox last heard. [`ValueRef::Empty`] in a multiple combobox, whose values
+    /// [`ComboboxState::values`] reads.
     pub fn value(&self) -> ValueRef<'_, K> {
         self.machine.value()
     }
@@ -127,7 +129,8 @@ impl<K: Clone + Eq + Hash + Debug> ComboboxState<K> {
     }
 
     /// The text that filters the list: what was typed since the list last closed, a choice,
-    /// or a clear, else empty. An app that filters its own rows
+    /// or a clear, else empty. In a free-text combobox it is else the value's text, so a
+    /// reopened list lists what the text matches. An app that filters its own rows
     /// ([`Filter::Off`](ui_behaviors::combobox::Filter::Off)) filters by this.
     pub fn filter_query(&self) -> &str {
         self.machine.filter_query()
@@ -253,7 +256,8 @@ pub struct ChipView<'a, K> {
 /// Enter with nothing highlighted commits the option the field's text spells, a shown
 /// completion included, and nothing when nothing was typed. Every close that is no commit
 /// puts the text back to the value's, or, with `allow_custom_value`, makes the text the
-/// value: the text as shown, except that Escape drops a completion. A press on neither the
+/// value: the text as shown, except that Escape drops a completion. A free-text combobox
+/// does neither, as [Autocomplete](#autocomplete) says. A press on neither the
 /// box nor the list closes it too, even one that moves no focus, and focus stays in the
 /// field. Closes this widget never sees (focus leaving, window blur, a dialog around it
 /// closing) are settled by [`Combobox::poll`], which also opens the list for typed text and
@@ -283,6 +287,41 @@ pub struct ChipView<'a, K> {
 /// the caret and the field has focus. So does a press on the label or on the box's own
 /// padding, and each leaves an open list alone. The trigger toggles it, and assistive
 /// technology expands and collapses the field.
+///
+/// # Autocomplete
+///
+/// A state made with [`ui_behaviors::Combobox::free_text`] is vercel's autocomplete: a search
+/// box that suggests, whose text is the value, as the
+/// [machine's docs](ui_behaviors::combobox#free-text) say. Nothing else is wired: the view and
+/// [`Combobox::poll`] read the mode from the state.
+///
+/// [`Combobox::on_change`] hears every edit: [`Value::Custom`] with the text as typed, spaces
+/// and all, or [`Value::Empty`], and a suggestion chosen by Enter or a press as
+/// [`Value::Option`]. The field shows a key at once. The combobox hears the edit at the next
+/// [`Combobox::poll`] or the next key in the field, whichever comes first, so `on_change` runs
+/// up to a frame after the key. That is the only path to the text: the adapter adds no other
+/// callback for it.
+///
+/// Enter with a suggestion highlighted fills it in, closes the list and submits nothing. Enter
+/// with nothing highlighted, the list open or closed, closes the list, keeps the text and leaves
+/// the key to the field: Rune runs the field's `on_submit`, or with none presses the window's
+/// default button. `on_submit` stays the app's, set on the input [`Combobox::field`] hands the
+/// kit. Typing reaches the combobox before the key that follows it, so typing and Enter in one
+/// frame submit all that was typed. No close puts the text back or trims it: Escape drops a
+/// shown completion and keeps what was typed, and every other close keeps the completion too.
+/// A list reopened on the text lists what it matches, and the suggestion chosen reads
+/// `selected` in it. [`Combobox::set_value`] replaces the text.
+///
+/// Differences from vercel's autocomplete at `21c25165`, besides the
+/// [machine's](ui_behaviors::combobox#free-text):
+///
+/// - `on_change` runs up to a frame after the key. Vercel's `onValueChange` runs in the input
+///   event.
+/// - A chosen suggestion is [`Value::Option`]. For vercel's `submitOnSelect`, the app submits
+///   from `on_change` when it hears that variant: the Enter that chose is the combobox's, and
+///   Rune runs no `on_submit` for it. This submits only when the value changes: choosing the
+///   suggestion the value already holds is no change, so `on_change` doesn't run and nothing is
+///   submitted. Vercel's `submitOnSelect` submits on every choice.
 ///
 /// # Multiple values
 ///
@@ -376,6 +415,12 @@ impl<S, C: Collection + ?Sized> Clone for Wiring<S, C> {
             messages: self.messages.clone(),
         }
     }
+}
+
+/// What `on_change` or `on_values_change` hears of one input.
+enum Heard<K> {
+    Value(Value<K>),
+    Values(Vec<K>),
 }
 
 struct Told {
@@ -549,8 +594,10 @@ where
     }
 
     /// Called with the new value after the user changes it: a choice, a clear, emptied text,
-    /// or typed text kept as the value. Not called for the value [`Combobox::set_value`] sets,
-    /// nor in a multiple combobox, which calls [`Combobox::on_values_change`].
+    /// or typed text kept as the value. In a free-text combobox every edit is a change, heard
+    /// up to a frame after its key, as [Autocomplete](Combobox#autocomplete) says. Not called
+    /// for the value [`Combobox::set_value`] sets, nor in a multiple combobox, which calls
+    /// [`Combobox::on_values_change`].
     pub fn on_change(mut self, change: impl Fn(&mut S, Value<C::Key>, &mut Tx) + 'static) -> Self {
         self.wiring.change = Some(Rc::new(change));
         self
@@ -571,7 +618,8 @@ where
     /// read again: an app that filters its own rows
     /// ([`Filter::Off`](ui_behaviors::combobox::Filter::Off)) refilters here, and the list, the
     /// highlight and the announced count follow the rows it leaves. Empty text asks for every
-    /// row.
+    /// row. It runs before [`Combobox::on_change`] for the same edit, which still hears the
+    /// user's value when this sets another.
     pub fn on_query_change(mut self, change: impl Fn(&mut S, &str, &mut Tx) + 'static) -> Self {
         self.wiring.query_change = Some(Rc::new(change));
         self
@@ -941,6 +989,11 @@ where
     /// an input method is composing is typed text too: once the composition ends, the field
     /// holds what it committed, and the new value's text only when it committed none. A field
     /// holding no user edit shows the new value's text.
+    ///
+    /// A free-text combobox's text is its value, so the value set replaces the text, what the
+    /// user typed too, as [`ui_behaviors::Combobox::set_value`] says. Text typed in the same
+    /// frame is heard by `on_change` first, and a composition still wins as above. An app may
+    /// set the value from inside `on_change`.
     pub fn set_value(
         &self,
         s: &mut S,
@@ -1306,6 +1359,15 @@ where
         if let Some(write) = out.editor {
             (self.lens.split)(s).1.write(write);
         }
+        // The user's change, read before `on_query_change` may set another value, which the
+        // app is told of no change for.
+        let heard = (out.value == ValueChange::User).then(|| {
+            let machine = &(self.lens.read)(s).1.machine;
+            match machine.is_multiple() {
+                true => Heard::Values(machine.values().cloned().collect()),
+                false => Heard::Value(machine.value().to_value()),
+            }
+        });
         for effect in out.effects {
             match effect {
                 Effect::Focus {
@@ -1347,17 +1409,18 @@ where
                 (self.lens.split)(s).1.announcer_owes = Owed::ResultsForTypedText;
             }
         }
-        let machine = &(self.lens.read)(s).1.machine;
-        if out.value == ValueChange::User {
-            if machine.is_multiple() {
+        match heard {
+            Some(Heard::Values(values)) => {
                 if let Some(change) = &self.values_change {
-                    let values = machine.values().cloned().collect();
                     change(s, values, tx);
                 }
-            } else if let Some(change) = &self.change {
-                let value = machine.value().to_value();
-                change(s, value, tx);
             }
+            Some(Heard::Value(value)) => {
+                if let Some(change) = &self.change {
+                    change(s, value, tx);
+                }
+            }
+            None => {}
         }
         Told {
             handled: out.handled,

@@ -162,6 +162,8 @@ pub struct AsyncOptions<T, E> {
     config: Config,
     query: String,
     items: Vec<T>,
+    /// The text whose first page the items are.
+    items_for: String,
     phase: Phase<E>,
     has_more: bool,
     next_page: usize,
@@ -174,6 +176,7 @@ impl<T, E> AsyncOptions<T, E> {
             config,
             query: query.into(),
             items: Vec::new(),
+            items_for: String::new(),
             phase: Phase::Idle,
             has_more: false,
             next_page: 0,
@@ -310,6 +313,7 @@ impl<T, E> AsyncOptions<T, E> {
             Ok(Page { items, has_more }) => {
                 if page == 0 {
                     self.items = items;
+                    self.items_for.clone_from(&self.query);
                 } else {
                     self.items.extend(items);
                 }
@@ -422,6 +426,12 @@ impl<T: Item, E> Collection for AsyncOptions<T, E> {
 
     fn row_kind(&self, index: usize) -> RowKind {
         self.items[index].row_kind()
+    }
+
+    /// The items stay while a new text's first page loads, and after it failed: they answer
+    /// the earlier text then.
+    fn is_stale(&self) -> bool {
+        !self.items.is_empty() && self.items_for != self.query
     }
 }
 

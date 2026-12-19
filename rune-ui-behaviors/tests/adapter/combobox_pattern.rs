@@ -6,8 +6,8 @@ use common::{FRUIT, grouped_options, grouped_with_headers_of_no_option};
 use rune::{Key, KeyEvent, Mods};
 use rune_ui_behaviors::ComboboxState;
 use rune_ui_behaviors::testing::{
-    ComboboxDialog, ComboboxFixture, ComboboxPattern, ExpectedOption, FilterCase, InlineCase,
-    MultipleCombobox, Pattern, PatternError, PatternReport, check_pattern,
+    ComboboxDialog, ComboboxFixture, ComboboxPattern, ExpectedOption, FilterCase, FreeTextCase,
+    InlineCase, MultipleCombobox, Pattern, PatternError, PatternReport, check_pattern,
 };
 use ui_behaviors::combobox::{Combobox as Machine, Config, Filter, Value};
 
@@ -87,6 +87,7 @@ fn fruit_pattern(config: Config, dialog: bool) -> ComboboxPattern {
         virtual_rows: false,
         page_down_from_first: "Cherry".into(),
         multiple: None,
+        free_text: None,
     }
 }
 
@@ -154,6 +155,7 @@ fn town_pattern(config: Config) -> ComboboxPattern {
         virtual_rows: true,
         page_down_from_first: town_name(TOWNS_IN_VIEW as u32 - 1),
         multiple: None,
+        free_text: None,
     }
 }
 
@@ -275,6 +277,194 @@ fn the_checker_tells_a_combobox_from_what_its_fixture_claims() {
             matches!(result, Err(PatternError::Assertion { .. })),
             "{name}: {result:?}"
         );
+    }
+}
+
+fn free_text_case(text: &str, listed: Vec<String>, submitted_key: &str) -> FreeTextCase {
+    FreeTextCase {
+        text: text.to_owned(),
+        listed,
+        submits_key: "submits".into(),
+        submitted_key: submitted_key.into(),
+    }
+}
+
+fn free_text_pattern(config: Config) -> ComboboxPattern {
+    ComboboxPattern {
+        free_text: Some(free_text_case(
+            "berry ",
+            vec!["Blueberry".into()],
+            "submitted",
+        )),
+        ..fruit_pattern(config, false)
+    }
+}
+
+fn check_free_text(app: App, pattern: ComboboxPattern) -> Result<PatternReport, PatternError> {
+    let mut rt = runtime(app);
+    check_pattern(&mut rt, Pattern::Combobox(Box::new(pattern)))
+}
+
+#[test]
+fn a_free_text_combobox_passes() {
+    let app = free_text_app("", STRICT);
+    pinned(&passes(check_free_text(app, free_text_pattern(STRICT))));
+}
+
+#[test]
+fn a_free_text_combobox_that_highlights_the_first_match_passes() {
+    let config = Config {
+        auto_highlight: true,
+        ..STRICT
+    };
+    let app = free_text_app("", config);
+    pinned(&passes(check_free_text(app, free_text_pattern(config))));
+}
+
+#[test]
+fn a_free_text_combobox_whose_matcher_keeps_leading_spaces_passes() {
+    // Text that starts with a space matches nothing, so " apple " highlights nothing even with
+    // auto_highlight, and Enter submits it.
+    let config = Config {
+        auto_highlight: true,
+        filter: Filter::Custom(|label, query| {
+            let query = query.trim_end().to_lowercase();
+            !query.starts_with(' ') && label.to_lowercase().contains(&query)
+        }),
+        ..STRICT
+    };
+    let app = free_text_app("", config);
+    passes(check_free_text(app, free_text_pattern(config)));
+}
+
+#[test]
+fn a_free_text_combobox_with_inline_completion_passes() {
+    let config = Config {
+        inline: true,
+        ..STRICT
+    };
+    let app = free_text_app("", config);
+    pinned(&passes(check_free_text(app, free_text_pattern(config))));
+}
+
+#[test]
+fn a_free_text_combobox_over_a_virtual_list_passes() {
+    let config = Config {
+        inline: true,
+        ..STRICT
+    };
+    let mut app = app(STRICT, Value::Empty);
+    app.town = ComboboxState::new(Machine::free_text("", config));
+    app.town_rows = Rows::Virtual;
+    let pattern = ComboboxPattern {
+        free_text: Some(free_text_case(
+            "Town 59 ",
+            towns_containing("Town 59"),
+            "town-submitted",
+        )),
+        ..town_pattern(config)
+    };
+    pinned(&passes(check_free_text(app, pattern)));
+}
+
+#[test]
+fn the_checker_tells_free_text_from_what_its_fixture_claims() {
+    type Lie = fn(&mut App, &mut ComboboxPattern);
+    let lies: [(&str, &str, Lie); 8] = [
+        (
+            "a combobox that puts its text back",
+            "empty the field to list every option: the field's text",
+            |app, _| {
+                let machine = Machine::new(&app.fruits, Value::Empty, STRICT);
+                app.fruit = ComboboxState::new(machine.expect("no value"));
+            },
+        ),
+        (
+            "a combobox that takes typed text only as the list closes",
+            "empty the field to list every option: the field's text",
+            |app, _| {
+                let config = Config {
+                    allow_custom_value: true,
+                    ..STRICT
+                };
+                let machine = Machine::new(&app.fruits, Value::Empty, config);
+                app.fruit = ComboboxState::new(machine.expect("no value"));
+            },
+        ),
+        (
+            "an app whose Enter submits nothing",
+            "submits it as text: the submits",
+            |app, _| app.submits_per_enter = 0,
+        ),
+        (
+            "an app whose Enter submits twice",
+            "submits it as text: the submits",
+            |app, _| app.submits_per_enter = 2,
+        ),
+        (
+            "an app that submits other text than the field's",
+            "submits it as text: the values submitted",
+            |app, _| app.submits_fixed_text = true,
+        ),
+        (
+            "an app that hears each edit twice",
+            "empty the field and close: every value heard since the last step, each once",
+            |app, _| app.reports_each_change_twice = true,
+        ),
+        (
+            "an app that submits a chosen option",
+            "Enter commits the highlighted option: the submits",
+            |app, _| app.submits_on_choice = true,
+        ),
+        (
+            "words that list another option",
+            "words typed into the emptied field: the option at place 1",
+            |_, p| {
+                if let Some(case) = &mut p.free_text {
+                    case.listed = vec!["Banana".into()];
+                }
+            },
+        ),
+    ];
+    for (name, caught_at, lie) in lies {
+        let (mut app, mut pattern) = (free_text_app("", STRICT), free_text_pattern(STRICT));
+        lie(&mut app, &mut pattern);
+        match check_free_text(app, pattern) {
+            Err(PatternError::Assertion { step, .. }) => {
+                assert!(step.ends_with(caught_at), "{name}: caught at {step:?}")
+            }
+            other => panic!("{name}: expected an assertion to fail, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_free_text_pattern_the_check_cannot_hold_is_refused() {
+    type Refused = fn(&mut ComboboxPattern);
+    let refused: [(&str, Refused); 3] = [
+        ("chips", |p| {
+            p.multiple = multiple_pattern(&[], None).multiple
+        }),
+        ("words with no trailing space", |p| {
+            if let Some(case) = &mut p.free_text {
+                case.text = "berry".into();
+            }
+        }),
+        ("spaces only", |p| {
+            if let Some(case) = &mut p.free_text {
+                case.text = "  ".into();
+            }
+        }),
+    ];
+    for (name, refuse) in refused {
+        let mut pattern = free_text_pattern(STRICT);
+        refuse(&mut pattern);
+        match check_free_text(free_text_app("", STRICT), pattern) {
+            Err(PatternError::Assertion { step, .. }) => {
+                assert!(step.starts_with("fixture:"), "{name}: {step}")
+            }
+            other => panic!("{name}: expected a fixture failure, got {other:?}"),
+        }
     }
 }
 
