@@ -1223,19 +1223,48 @@ impl<S: 'static> Checker<'_, S> {
     fn commit_by_label(&mut self) -> Step {
         let first = self.enabled()[0].to_owned();
         let typed = format!(" {} ", first.to_lowercase());
-        let step = match self.free() && !self.p.auto_highlight {
-            true => "Enter on free text that spells an option's label submits it as text",
-            false => "Enter on text that is an option's label",
-        };
+        if self.free() {
+            return self.free_text_that_spells_a_label(&typed);
+        }
+        let step = "Enter on text that is an option's label";
         self.focus_field(step)?;
         self.retype(step, &typed)?;
         let tree = self.key(step, Key::Enter)?;
-        match self.free() && !self.p.auto_highlight {
+        self.commits(&first, format!("option:{first}"));
+        self.open_state(step, &tree, false)?;
+        self.settled(step, &tree)
+    }
+
+    /// Free text stays text, so Enter fills in only the option highlighted before it: the
+    /// first enabled one the app's matcher lists with `auto_highlight`, else none.
+    fn free_text_that_spells_a_label(&mut self, typed: &str) -> Step {
+        let step = "free text that spells an option's label";
+        self.focus_field(step)?;
+        let tree = self.retype(step, typed)?;
+        let highlighted = self.highlighted(step, &tree)?;
+        let expected = match self.p.auto_highlight {
             true => {
-                self.submits_text(&typed);
-                self.commits(&typed, format!("custom:{typed}"));
+                let listing = self.listing(step, &tree)?;
+                let listed: Vec<String> = listing.by_place.into_iter().map(|(_, n)| n).collect();
+                self.first_enabled(&listed).cloned()
             }
-            false => self.commits(&first, format!("option:{first}")),
+            false => None,
+        };
+        let what = format!("{step}: the highlighted option");
+        self.check(&what, expected, highlighted.clone())?;
+        let step = match &highlighted {
+            Some(_) => {
+                "Enter on free text that spells an option's label fills in the highlighted one"
+            }
+            None => "Enter on free text that spells an option's label submits it as text",
+        };
+        let tree = self.key(step, Key::Enter)?;
+        match highlighted {
+            Some(name) => self.commits(&name, format!("option:{name}")),
+            None => {
+                self.submits_text(typed);
+                self.commits(typed, format!("custom:{typed}"));
+            }
         }
         self.open_state(step, &tree, false)?;
         self.settled(step, &tree)

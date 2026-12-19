@@ -322,6 +322,22 @@ fn a_free_text_combobox_that_highlights_the_first_match_passes() {
 }
 
 #[test]
+fn a_free_text_combobox_whose_matcher_keeps_leading_spaces_passes() {
+    // Text that starts with a space matches nothing, so " apple " highlights nothing even with
+    // auto_highlight, and Enter submits it.
+    let config = Config {
+        auto_highlight: true,
+        filter: Filter::Custom(|label, query| {
+            let query = query.trim_end().to_lowercase();
+            !query.starts_with(' ') && label.to_lowercase().contains(&query)
+        }),
+        ..STRICT
+    };
+    let app = free_text_app("", config);
+    passes(check_free_text(app, free_text_pattern(config)));
+}
+
+#[test]
 fn a_free_text_combobox_with_inline_completion_passes() {
     let config = Config {
         inline: true,
