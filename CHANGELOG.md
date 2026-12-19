@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.6.0](https://github.com/osmelmora/ui-behaviors/compare/v0.5.2...v0.6.0) - 2026-12-19
 
+### Upgrading
+
+Most of these breaks are new fields on the checkers' pattern structs. An app that builds one adds the field, usually set to `None`:
+
+- `SliderPattern`: `thumbs_inside: false`, or `true` with `ThumbAlignment::Edge`.
+- `GridPattern`: `copies: None`, `writes: None` and `editing: None`. `ExpectedCell` gains `read_only`, which `ExpectedCell::new` sets to `false`.
+- `TriggerMenuPattern`: `tokens: None`. `Trigger` and `ExpectedTrigger` gain `max_visible: None`, or build with `..Trigger::new(text, items)`.
+- `ComboboxPattern`: `free_text: None`.
+- `ExpectedTransferItem`: `select_key: None`.
+
+Other code changes:
+
+- `Transfer::on_key` and `Transfer::drag_to` take one more argument, the group of a picked-up item: pass `|_| Vec::new()` for none. `Transfer::grab` takes the group as a slice: pass `&[]`.
+- A popover host of the app's own, on the core, calls `Overlays::heard_tab_inside` when Tab moves focus out of a popup. Apps on `rune-ui-behaviors` change nothing.
+- `SubmenuPattern` or `MenubarPattern` with `rest: 0.3` changes it to `rest: 0.1`.
+
+Behavior an app may notice:
+
+- A popover or hover card stays open, with focus on itself, when its last control goes away.
+- Submenus, the menubar and the navigation menu switch after 100 ms of rest instead of 300 ms, as vercel's do.
+- In a grid with multiple selection, a finger moving sideways on a cell selects, and one moving up or down scrolls. `Pattern::Grid` now drags every rectangle grid.
+- In a browser on a Mac, ⌘ is the main shortcut key for the grid, tree, virtual list, context menu, slider and splitter. Before, a web build took Control.
+
 ### Added
 
 - *(testing)* [**breaking**] check a free-text combobox
