@@ -84,15 +84,25 @@ struct App {
     setup: Setup,
     heard: Vec<Change<Name, Name>>,
     aside: Vec<Card>,
+    selected: Vec<Name>,
 }
 
 fn board() -> Transfer<App, Board> {
     Transfer::new("board", lens!(App => board, transfer))
         .item(|_, item, handle| {
-            row()
+            let look = row()
                 .size(LANE - 2.0 * PAD, ITEM_HEIGHT)
                 .child(handle)
-                .child(text(item.label.to_string()))
+                .child(text(item.label.to_string()));
+            match (item.preview, item.moving) {
+                (true, _) => look.child(el().key(format!("copy of {}", item.count))),
+                (false, true) => look.description(format!("moving {}", item.count)),
+                (false, false) => look,
+            }
+        })
+        .group(|s: &App, key| match s.selected.contains(key) {
+            true => s.selected.clone(),
+            false => Vec::new(),
         })
         .list(|_, _, list| col().padding(PAD).child(list.size(LANE - 2.0 * PAD, 300.0)))
         .on_transfer(|s: &mut App, change, _: &mut Tx| {
@@ -167,6 +177,7 @@ fn run_with(setup: Setup, view: fn(&App, &mut Cx<App>) -> El) -> Runtime<App> {
         setup,
         heard: Vec::new(),
         aside: Vec::new(),
+        selected: Vec::new(),
     };
     let mut rt = Runtime::new(app, view, (400.0, 400.0), Env::default());
     tick(&mut rt);
@@ -279,6 +290,7 @@ fn right_moves_a_card_to_the_next_list_and_the_drop_hands_the_app_one_change() {
         ],
         key: "Search",
         from: "todo",
+        moved: vec![("Search", "todo")],
         to: "doing",
         index: 0,
         reason: Reason::Key,
@@ -821,4 +833,136 @@ fn a_press_runs_the_view_twice() {
         2,
         "the press, then its first reads of the rects"
     );
+}
+
+fn moving_marks(rt: &Runtime<App>) -> Vec<(String, String)> {
+    fn walk(v: &Value, out: &mut Vec<(String, String)>) {
+        if let Some(marked) = v["description"].as_str() {
+            let name = v["name"].as_str().unwrap_or_default();
+            out.push((name.to_owned(), marked.to_owned()));
+        }
+        for child in v["children"].as_array().into_iter().flatten() {
+            walk(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(&rt.accessibility_json(), &mut out);
+    out
+}
+
+fn marked(names: &[&str], count: usize) -> Vec<(String, String)> {
+    let mark = format!("moving {count}");
+    (names.iter())
+        .map(|n| (n.to_string(), mark.clone()))
+        .collect()
+}
+
+/// Login, Billing and Icons are selected, and Doing takes no card.
+fn selecting(setup: Setup) -> Runtime<App> {
+    let mut rt = run(setup);
+    rt.state.selected = vec!["Billing", "Login", "Icons"];
+    rt.state.board.locked = Some("doing");
+    tick(&mut rt);
+    rt
+}
+
+#[test]
+fn space_on_a_selected_card_gathers_the_selection_and_the_keys_carry_it_as_one_block() {
+    let mut rt = selecting(Setup::Takes);
+    focus(&mut rt, "board/handle/Login");
+    space(&mut rt);
+    assert_eq!(said(&rt), "Picked up 2 items, To do, position 3 of 4.");
+    assert_eq!(focused(&rt), "board/handle/Login(ring)");
+    let gathered = lists(&[
+        ("To do", &["Search", "Billing", "Login", "Icons"]),
+        ("Doing", &["Docs"]),
+        ("Done", &[]),
+    ]);
+    assert_eq!(read(&rt), gathered, "the blocked card stays behind");
+    assert_eq!(moving_marks(&rt), marked(&["Login", "Icons"], 2));
+    plain(&mut rt, Key::Up);
+    assert_eq!(said(&rt), "2 items, To do, position 2 of 4.");
+    plain(&mut rt, Key::Right);
+    assert_eq!(said(&rt), "2 items, Done, position 1 of 2.", "past Doing");
+    assert_eq!(focused(&rt), "board/handle/Login(ring)");
+    assert!(rt.state.heard.is_empty(), "nothing commits before the drop");
+    space(&mut rt);
+    let lists = vec![
+        ("todo", vec!["Search", "Billing"]),
+        ("doing", vec!["Docs"]),
+        ("done", vec!["Login", "Icons"]),
+    ];
+    let change = Change {
+        lists: lists.clone(),
+        key: "Login",
+        from: "todo",
+        moved: vec![("Login", "todo"), ("Icons", "done")],
+        to: "done",
+        index: 0,
+        reason: Reason::Key,
+    };
+    assert_eq!(rt.state.heard, [change]);
+    assert_eq!(
+        held(&rt),
+        lists.into_iter().map(|(_, l)| l).collect::<Vec<_>>()
+    );
+    assert_eq!(said(&rt), "Dropped 2 items in Done, position 1 of 2.");
+    assert_eq!(focused(&rt), "board/handle/Login(ring)");
+    assert!(moving_marks(&rt).is_empty());
+}
+
+#[test]
+fn a_group_the_app_refuses_goes_back_and_says_so() {
+    let mut rt = selecting(Setup::Refuses);
+    focus(&mut rt, "board/handle/Login");
+    space(&mut rt);
+    plain(&mut rt, Key::Right);
+    space(&mut rt);
+    assert_eq!(rt.state.heard.len(), 1);
+    assert_eq!(said(&rt), "Moved 2 items back to To do, position 3 of 3.");
+    let start = lists(&[
+        ("To do", &["Search", "Billing", "Login"]),
+        ("Doing", &["Docs"]),
+        ("Done", &["Icons"]),
+    ]);
+    assert_eq!(read(&rt), start);
+    assert_eq!(focused(&rt), "board/handle/Login(ring)");
+}
+
+#[test]
+fn a_card_outside_the_selection_moves_alone() {
+    let mut rt = selecting(Setup::Takes);
+    focus(&mut rt, "board/handle/Search");
+    space(&mut rt);
+    assert_eq!(said(&rt), "Picked up Search, To do, position 1 of 3.");
+    assert_eq!(moving_marks(&rt), marked(&["Search"], 1));
+}
+
+#[test]
+fn a_drag_of_a_selected_card_carries_the_selection_and_its_copy_counts_it() {
+    let mut rt = selecting(Setup::Takes);
+    press(&mut rt, "board/handle/Icons");
+    let (x, y) = center(&rt, "board/row/Search");
+    move_to(&mut rt, x, y + 2.0);
+    assert_eq!(said(&rt), "2 items, To do, position 3 of 4.");
+    let copies: Vec<String> = (rt.elements().into_iter())
+        .filter_map(|e| e.key.filter(|k| k.starts_with("copy of")))
+        .collect();
+    assert_eq!(copies, ["copy of 2"]);
+    assert_eq!(
+        read(&rt),
+        lists(&[
+            ("To do", &["Search", "Login", "Icons", "Billing"]),
+            ("Doing", &["Docs"]),
+            ("Done", &[]),
+        ])
+    );
+    release(&mut rt, x, y + 2.0);
+    let change = rt.state.heard.pop().unwrap();
+    assert_eq!(
+        (change.key, change.from, change.to),
+        ("Icons", "done", "todo")
+    );
+    assert_eq!(change.moved, [("Login", "todo"), ("Icons", "done")]);
+    assert_eq!(said(&rt), "Dropped 2 items in To do, position 3 of 4.");
 }

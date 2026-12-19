@@ -3,7 +3,8 @@
 //! board's columns. It is a reorder across lists, with the rules of [`crate::reorder`]. An item
 //! picked up with the keyboard or dragged with a pointer moves through a draft of every list,
 //! which the host renders as it moves. Only the drop hands the new lists to the app, as one
-//! [`Commit`]. One item moves at a time, as in vercel.
+//! [`Commit`]. A group, such as the selection, moves with the item as one block, as vercel's
+//! `group` option has it.
 //!
 //! The lists run top to bottom, and the app gives them in the order Left and Right go through
 //! them ([`Lists`]). The keys follow vercel:
@@ -25,17 +26,28 @@
 //! drag over it leaves the item where the last move showed it. Moving within its own list never
 //! asks.
 //!
+//! The group that moves with the item picked up comes from the host at the pickup
+//! ([`Transfer::on_key`], [`Transfer::drag_to`], [`Transfer::grab`]), and can hold items of
+//! several lists. They gather into one block where the picked-up item is, in the app's order of
+//! the lists and their items, and the block moves as one from there. An item of the group that
+//! is disabled, or that the picked-up item's list doesn't take, stays behind. A list takes the
+//! block only when it takes every item of it that it doesn't hold, and Left, Right and a drag
+//! pass over it otherwise. [`Lists::accepts`] is asked one item at a time, so a list with room
+//! for one more takes a block of three, as in vercel. An app with such a limit refuses the
+//! [`Commit`] that overfills it.
+//!
 //! What a reader hears at each step is a [`Message`], which names the list the item is in. The
 //! host words it, as vercel's `transferMessage` does in English, and says it assertively.
 //!
 //! The app owns the lists. The transfer keeps keys only and reads the lists on every call. Lists
 //! the app changes mid-move rebase the move, as vercel's draft does. Before the user moves the
-//! item, the draft is the app's lists. After, the item stays in the list the user moved it to,
-//! with as many items before it as it followed there that the list still holds. A picked-up item
-//! the app removes ends the move, and so does a list the item was moved to that the app removes
-//! or that stops taking the item, though its items stay as they were. [`Transfer::shown`] shows
-//! the app's lists from then on, and the next call that takes `&mut self` ends the move
-//! ([`Transfer::rebase`]).
+//! item, the draft is the app's lists with the group gathered again. After, the block stays in
+//! the list the user moved it to, with as many items before it as it followed there that the
+//! list still holds. An item of the group the app removes leaves the block. A picked-up item the
+//! app removes ends the move, and so does a list the block was moved to that the app removes or
+//! that stops taking an item of the block, though its items stay as they were.
+//! [`Transfer::shown`] shows the app's lists from then on, and the next call that takes
+//! `&mut self` ends the move ([`Transfer::rebase`]).
 //!
 //! # Differences from vercel
 //!
@@ -79,9 +91,16 @@
 //! - [`Transfer::move_item`]'s [`Change::index`] is where the item lands, the index asked for
 //!   clamped to the list. Vercel's `move` hands its `set` the index asked for, so a move to index 6
 //!   of a list that ends up holding two items says 6 there and 1 here.
+//! - The group is an argument of each call that can pick an item up, read once at the pickup.
+//!   Vercel reads its `group` option there.
+//! - A drag's pickup gathers the group before its first hit test, as vercel's does. The host laid
+//!   the items out before the gather, so that test reads each item in the rect of the place it
+//!   takes in its list once gathered, which is exact when the items are the same size, and an
+//!   item past the end of what its list drew has none. Vercel's list renders the gathered lists
+//!   before it reads the rects.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::hash::Hash;
 
@@ -130,13 +149,16 @@ pub type ItemKey<C> = <<C as Lists>::Items as Collection>::Key;
 /// What a reader hears after a step, as data, like vercel's `TransferMessage`. The host words it,
 /// and names the item and the list by their labels. Vercel's English is "Picked up Boots, Closet,
 /// position 2 of 3.", "Boots, Bag, position 3 of 3.", "Dropped Boots in Bag, position 3 of 3."
-/// and "Moved Boots back to Closet, position 2 of 3.".
+/// and "Moved Boots back to Closet, position 2 of 3.", with "3 items" for the name when 3 items
+/// move together.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message<L, K> {
     /// What happened.
     pub kind: MessageKind,
     /// The item picked up.
     pub key: K,
+    /// How many items move together, the picked-up one included.
+    pub count: usize,
     /// The list the item is in. A pickup, a move and a drop read it in the draft, and a cancel in
     /// the app's lists.
     pub list: L,
@@ -151,10 +173,13 @@ pub struct Message<L, K> {
 pub struct Change<L, K> {
     /// Every list with its items in their new order, in the app's order of the lists.
     pub lists: Vec<(L, Vec<K>)>,
-    /// The item that moved.
+    /// The item picked up.
     pub key: K,
     /// The list it was in.
     pub from: L,
+    /// Every item that moved, the picked-up one included, each with the list it was in, in the
+    /// app's order of the lists and their items. Vercel's `moved`.
+    pub moved: Vec<(K, L)>,
     /// The list it is in now.
     pub to: L,
     /// Its place in `to`, from 0.
@@ -233,6 +258,8 @@ pub struct Pressed<L, K> {
 pub struct Moving<L, K> {
     /// The item picked up.
     pub key: K,
+    /// Every item moving together, the picked-up one included, in the order they show.
+    pub keys: Vec<K>,
     /// The list it was in when picked up, or the one the app since moved it to.
     pub from: L,
     /// Every list as it shows now, the moving item included, in the app's order of the lists.
@@ -306,13 +333,17 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
     }
 
     /// A key pressed on item `on`, in a window laid out in `dir`, which swaps Left and Right right
-    /// to left. O(n) in the items of every list, times the lists Left or Right passes over.
+    /// to left. `group` gives what moves with `on`, such as the selection when it holds `on`. It
+    /// runs once, only when this call picks `on` up, and an empty group moves `on` alone. The
+    /// pickup reads the lists as `group` leaves them, and picks nothing up when `on` is gone from
+    /// them. O(n) in the items of every list, times the lists Left or Right passes over.
     pub fn on_key<C>(
         &mut self,
         lists: &C,
         on: &K,
         press: &KeyPress<'_>,
         dir: LayoutDirection,
+        group: impl FnOnce(&K) -> Vec<K>,
     ) -> Outcome<L, K>
     where
         C: Lists<List = L> + ?Sized,
@@ -324,13 +355,13 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
             if modified || !matches!(press.key, KeyName::Space | KeyName::Enter) {
                 return Outcome::default();
             }
-            return (self.lift(lists, on, false))
+            return (self.lift(lists, on, group, false))
                 .map_or_else(Outcome::default, Outcome::swallowing);
         };
         if draft.shown.pointer {
             return Outcome::swallowed();
         }
-        let Some((list, index)) = place_of(&draft.shown.lists, &draft.shown.key) else {
+        let Some((list, index)) = block_at(&draft.shown) else {
             return Outcome::swallowed();
         };
         let across = match (press.key, dir) {
@@ -357,8 +388,8 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
     }
 
     /// A pointer pressed item `on` at `at`. A drag starts once it travels [`THRESHOLD`] points,
-    /// and picks `on` up ([`Transfer::drag_to`]). A press while a drag is still open cancels that
-    /// drag. O(n) in the items of every list.
+    /// and picks `on` up with its group ([`Transfer::drag_to`]). A press while a drag is still
+    /// open cancels that drag. O(n) in the items of every list.
     pub fn press<C>(&mut self, lists: &C, on: &K, at: Point) -> Pressed<L, K>
     where
         C: Lists<List = L> + ?Sized,
@@ -388,10 +419,12 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
     }
 
     /// The pointer of press `id` moved to `at`. Once past the threshold the press picks its item
-    /// up, and the item goes where the pointer is, by `list_rect` of each list and `item_rect` of
-    /// each item, where the host last laid them out, or `None` for one it didn't. An item that
-    /// can't be picked up ends the press. O(n) in the items of every list, and one rect call per
-    /// list and per item of the list the pointer is in.
+    /// up with what `group` gives, as [`Transfer::on_key`] does, and the block goes where the
+    /// pointer is, by `list_rect` of each list and `item_rect` of each item, where the host last
+    /// laid them out, or `None` for one it didn't. `group` runs once, only when this call picks
+    /// the item up, and the pickup reads the lists as `group` leaves them. An item that can't be
+    /// picked up, or that `group` removes, ends the press. O(n) in the items of every list, and
+    /// one rect call per list and per item of the list the pointer is in.
     pub fn drag_to<C>(
         &mut self,
         lists: &C,
@@ -399,6 +432,7 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
         at: Point,
         list_rect: impl Fn(&L) -> Option<Rect>,
         item_rect: impl Fn(&K) -> Option<Rect>,
+        group: impl FnOnce(&K) -> Vec<K>,
     ) -> Outcome<L, K>
     where
         C: Lists<List = L> + ?Sized,
@@ -410,11 +444,17 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
             DragMove::Activated { data, .. } => data.clone(),
             DragMove::Moved { .. } => return self.track(lists, at, list_rect, item_rect),
         };
-        let Some(lifted) = self.lift(lists, &picked, true) else {
+        let laid_out = board_of(lists);
+        let Some(lifted) = self.lift(lists, &picked, group, true) else {
             self.drags.abort();
             return Outcome::default();
         };
-        let moved = self.track(lists, at, list_rect, item_rect);
+        let place: HashMap<K, K> = (self.draft.iter())
+            .flat_map(|draft| draft.shown.lists.iter().zip(&laid_out))
+            .flat_map(|((_, shown), (_, laid))| shown.iter().cloned().zip(laid.iter().cloned()))
+            .collect();
+        let rect = |k: &K| place.get(k).and_then(&item_rect);
+        let moved = self.track(lists, at, list_rect, rect);
         Outcome {
             said: moved.said.or(lifted.said),
             ..lifted
@@ -437,20 +477,22 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
         }
     }
 
-    /// Picks `key` up, as Space does. Nothing when an item is already up, or `key` is in no list
-    /// or is disabled. O(n) in the items of every list.
-    pub fn grab<C>(&mut self, lists: &C, key: &K) -> Outcome<L, K>
+    /// Picks `key` up with `group`, as Space does. Nothing when an item is already up, or `key` is
+    /// in no list or is disabled. O(n) in the items of every list.
+    pub fn grab<C>(&mut self, lists: &C, key: &K, group: &[K]) -> Outcome<L, K>
     where
         C: Lists<List = L> + ?Sized,
         C::Items: Collection<Key = K>,
     {
         self.rebase(lists);
-        self.lift(lists, key, false).unwrap_or_default()
+        self.lift(lists, key, |_| group.to_vec(), false)
+            .unwrap_or_default()
     }
 
-    /// Moves the picked-up item to `index` in `list`, from 0, clamped to that list. Nothing when
-    /// the item is there already, the app's lists don't hold `list`, or `list` is another list
-    /// that doesn't take the item. Vercel's `moveTo`. O(n) in the items of every list.
+    /// Moves the picked-up block to `index` among the other items of `list`, from 0, clamped to
+    /// that list. Nothing when the block is there already, the app's lists don't hold `list`, or
+    /// `list` doesn't take an item of the block it doesn't hold. Vercel's `moveTo`. O(n) in the
+    /// items of every list.
     pub fn move_to<C>(&mut self, lists: &C, list: &L, index: usize) -> Outcome<L, K>
     where
         C: Lists<List = L> + ?Sized,
@@ -524,9 +566,9 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
         }
     }
 
-    /// Moves `key` to `index` in `list` at once, like a "Move to Done" button. `None` when `key`
-    /// is in no list, the app's lists don't hold `list`, `list` is another list that doesn't take
-    /// `key`, or `key` is there already. A disabled item moves too, as in vercel. O(n) in the
+    /// Moves `key` alone to `index` in `list` at once, like a "Move to Done" button. `None` when
+    /// `key` is in no list, the app's lists don't hold `list`, `list` is another list that doesn't
+    /// take `key`, or `key` is there already. A disabled item moves too, as in vercel. O(n) in the
     /// items of every list.
     pub fn move_item<C>(&self, lists: &C, key: &K, list: &L, index: usize) -> Option<Commit<L, K>>
     where
@@ -536,19 +578,21 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
         let now = board_of(lists);
         let (from, _) = place_of(&now, key)?;
         let to = now.iter().position(|(l, _)| l == list)?;
-        if from != to && !lists.accepts(key, list) {
+        let keys = std::slice::from_ref(key);
+        if !takes(lists, &now[to], keys) {
             return None;
         }
-        let lists = transferred(&now, key, to, index);
+        let lists = transferred(&now, keys, to, index);
         if lists == now {
             return None;
         }
-        let landed = message(MessageKind::Drop, key, &lists)?;
+        let landed = message(MessageKind::Drop, key, &lists, 1)?;
         let index = place_of(&lists, key)?.1;
         Some(Commit {
             change: Change {
                 key: key.clone(),
                 from: now[from].0.clone(),
+                moved: vec![(key.clone(), now[from].0.clone())],
                 to: list.clone(),
                 index,
                 reason: Reason::Code,
@@ -565,7 +609,13 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
         }
     }
 
-    fn lift<C>(&mut self, lists: &C, key: &K, pointer: bool) -> Option<Outcome<L, K>>
+    fn lift<C>(
+        &mut self,
+        lists: &C,
+        key: &K,
+        group: impl FnOnce(&K) -> Vec<K>,
+        pointer: bool,
+    ) -> Option<Outcome<L, K>>
     where
         C: Lists<List = L> + ?Sized,
         C::Items: Collection<Key = K>,
@@ -573,16 +623,37 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
         if self.draft.is_some() {
             return None;
         }
-        let (list, at) = (0..lists.len()).find_map(|i| Some((i, lists.items(i).index_of(key)?)))?;
+        let find =
+            |key: &K| (0..lists.len()).find_map(|i| Some((i, lists.items(i).index_of(key)?)));
+        let (list, at) = find(key)?;
         if lists.items(list).disabled(at) {
             return None;
         }
-        let now = board_of(lists);
-        let said = message(MessageKind::Grab, key, &now)?;
+        let group = group(key);
+        let (list, _) = find(key)?;
+        let from = lists.list(list);
+        let group: HashSet<&K> = group.iter().collect();
+        let mut keys = Vec::new();
+        for i in 0..lists.len() {
+            let items = lists.items(i);
+            for at in 0..items.len() {
+                let k = items.key(at);
+                let joins = group.contains(&k)
+                    && !items.disabled(at)
+                    && (i == list || lists.accepts(&k, &from));
+                if k == *key || joins {
+                    keys.push(k);
+                }
+            }
+        }
+        let now = gathered(&board_of(lists), list, key, &keys);
+        let said = message(MessageKind::Grab, key, &now, keys.len())?;
+        let focus = (!pointer && keys.len() > 1).then(|| key.clone());
         self.draft = Some(Draft {
             shown: Moving {
                 key: key.clone(),
-                from: lists.list(list),
+                keys,
+                from,
                 lists: now,
                 pointer,
             },
@@ -590,6 +661,7 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
         });
         Some(Outcome {
             said: Some(said),
+            focus,
             ..Outcome::default()
         })
     }
@@ -601,12 +673,10 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
     {
         let draft = self.draft.as_mut()?;
         let shown = &mut draft.shown;
-        let (now, _) = place_of(&shown.lists, &shown.key)?;
-        let target = &shown.lists.get(list)?.0;
-        if list != now && !lists.accepts(&shown.key, target) {
+        if !takes(lists, shown.lists.get(list)?, &shown.keys) {
             return None;
         }
-        let next = transferred(&shown.lists, &shown.key, list, index);
+        let next = transferred(&shown.lists, &shown.keys, list, index);
         if next == shown.lists {
             return None;
         }
@@ -614,7 +684,12 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
         draft.placed_by_user = true;
         Some(Outcome {
             handled: false,
-            said: message(MessageKind::Move, &shown.key, &shown.lists),
+            said: message(
+                MessageKind::Move,
+                &shown.key,
+                &shown.lists,
+                shown.keys.len(),
+            ),
             commit: None,
             focus: (!shown.pointer).then(|| shown.key.clone()),
         })
@@ -669,9 +744,10 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
         let Some((list, _)) = nearest else {
             return Outcome::default();
         };
+        let moving: HashSet<&K> = shown.keys.iter().collect();
         let keys = &shown.lists[list].1;
-        let others: Vec<&K> = keys.iter().filter(|&k| *k != shown.key).collect();
-        let now = keys.iter().position(|k| *k == shown.key);
+        let others: Vec<&K> = keys.iter().filter(|k| !moving.contains(k)).collect();
+        let now = (shown.keys.first()).and_then(|first| keys.iter().position(|k| k == first));
         let index = landing(&others, item_rect, at, Layout::Vertical, false, now);
         self.step_to(lists, list, index).unwrap_or_default()
     }
@@ -684,8 +760,9 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
         let Some(Draft { shown, .. }) = self.draft.take() else {
             return Outcome::default();
         };
+        let count = shown.keys.len();
         let focus = (!shown.pointer).then(|| shown.key.clone());
-        let Some(landed) = message(MessageKind::Drop, &shown.key, &shown.lists) else {
+        let Some(landed) = message(MessageKind::Drop, &shown.key, &shown.lists, count) else {
             return Outcome::default();
         };
         let now = board_of(lists);
@@ -699,17 +776,25 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
         let Some((to, index)) = place_of(&shown.lists, &shown.key) else {
             return Outcome::default();
         };
+        let member: HashSet<&K> = shown.keys.iter().collect();
+        let moved = (now.iter())
+            .flat_map(|(list, keys)| {
+                let moving = keys.iter().filter(|k| member.contains(k));
+                moving.map(move |k| (k.clone(), list.clone()))
+            })
+            .collect();
         Outcome {
             handled: false,
             said: None,
             commit: Some(Commit {
-                refused: message(MessageKind::Cancel, &shown.key, &now),
+                refused: message(MessageKind::Cancel, &shown.key, &now, count),
                 landed,
                 change: Change {
                     to: shown.lists[to].0.clone(),
                     index,
                     key: shown.key,
                     from: shown.from,
+                    moved,
                     reason,
                     lists: shown.lists,
                 },
@@ -726,9 +811,10 @@ impl<L: Clone + Eq + Hash, K: Clone + Eq + Hash> Transfer<L, K> {
         let Some(Draft { shown, .. }) = self.draft.take() else {
             return Outcome::default();
         };
+        let count = shown.keys.len();
         Outcome {
             handled: false,
-            said: message(MessageKind::Cancel, &shown.key, &board_of(lists)),
+            said: message(MessageKind::Cancel, &shown.key, &board_of(lists), count),
             commit: None,
             focus: (!shown.pointer && refocus).then_some(shown.key),
         }
@@ -758,24 +844,57 @@ fn place_of<L, K: Eq>(board: &[(L, Vec<K>)], key: &K) -> Option<(usize, usize)> 
         .find_map(|(list, (_, keys))| Some((list, keys.iter().position(|k| k == key)?)))
 }
 
-fn transferred<L: Clone, K: Clone + Eq>(
+/// The list the block shows in and its place among the other items there, from 0.
+fn block_at<L, K: Eq>(shown: &Moving<L, K>) -> Option<(usize, usize)> {
+    place_of(&shown.lists, shown.keys.first()?)
+}
+
+/// Whether `list` takes every one of `keys` it doesn't hold, vercel's `takes`.
+fn takes<C: Lists + ?Sized>(
+    lists: &C,
+    (list, holds): &(C::List, Vec<ItemKey<C>>),
+    keys: &[ItemKey<C>],
+) -> bool {
+    let holds: HashSet<&ItemKey<C>> = holds.iter().collect();
+    (keys.iter()).all(|k| holds.contains(k) || lists.accepts(k, list))
+}
+
+/// `board` with `keys` taken out and put in `list` at `index` among the rest, clamped, as one
+/// block in the order of `keys`. Vercel's `transferred`.
+fn transferred<L: Clone, K: Clone + Eq + Hash>(
     board: &[(L, Vec<K>)],
-    key: &K,
+    keys: &[K],
     list: usize,
     index: usize,
 ) -> Vec<(L, Vec<K>)> {
+    let moving: HashSet<&K> = keys.iter().collect();
     let mut next: Vec<(L, Vec<K>)> = (board.iter())
-        .map(|(l, keys)| {
-            (
-                l.clone(),
-                keys.iter().filter(|&k| k != key).cloned().collect(),
-            )
+        .map(|(l, held)| {
+            let rest = held.iter().filter(|k| !moving.contains(k)).cloned();
+            (l.clone(), rest.collect())
         })
         .collect();
-    if let Some((_, keys)) = next.get_mut(list) {
-        keys.insert(index.min(keys.len()), key.clone());
+    if let Some((_, held)) = next.get_mut(list) {
+        let at = index.min(held.len());
+        held.splice(at..at, keys.iter().cloned());
     }
     next
+}
+
+/// `board` with `keys` gathered into one block where `key` is in `list`. Vercel's `gathered`.
+fn gathered<L: Clone, K: Clone + Eq + Hash>(
+    board: &[(L, Vec<K>)],
+    list: usize,
+    key: &K,
+    keys: &[K],
+) -> Vec<(L, Vec<K>)> {
+    let Some((_, held)) = board.get(list).filter(|_| keys.len() > 1) else {
+        return board.to_vec();
+    };
+    let member: HashSet<&K> = keys.iter().collect();
+    let at = held.iter().position(|k| k == key).unwrap_or_default();
+    let before = held[..at].iter().filter(|k| !member.contains(k)).count();
+    transferred(board, keys, list, before)
 }
 
 fn rebased<C>(
@@ -790,24 +909,30 @@ where
         shown,
         placed_by_user,
     } = draft;
-    let (from, _) = place_of(&now, &shown.key)?;
-    let from = now[from].0.clone();
+    let (home, _) = place_of(&now, &shown.key)?;
+    let from = now[home].0.clone();
+    let member: HashSet<&ItemKey<C>> = shown.keys.iter().collect();
+    let keys: Vec<ItemKey<C>> = (now.iter().flat_map(|(_, held)| held))
+        .filter(|k| member.contains(k))
+        .cloned()
+        .collect();
     let shown_lists = match placed_by_user {
-        false => now,
+        false => gathered(&now, home, &shown.key, &keys),
         true => {
-            let (list, at) = place_of(&shown.lists, &shown.key)?;
+            let (list, at) = block_at(&shown)?;
             let list = &shown.lists[list];
             let to = now.iter().position(|(l, _)| *l == list.0)?;
-            if list.0 != from && !lists.accepts(&shown.key, &list.0) {
+            if !takes(lists, &now[to], &keys) {
                 return None;
             }
             let present: HashSet<&ItemKey<C>> = now[to].1.iter().collect();
             let index = list.1[..at].iter().filter(|k| present.contains(k)).count();
-            transferred(&now, &shown.key, to, index)
+            transferred(&now, &keys, to, index)
         }
     };
     Some(Draft {
         shown: Moving {
+            keys,
             from,
             lists: shown_lists,
             ..shown
@@ -820,12 +945,14 @@ fn message<L: Clone, K: Clone + Eq>(
     kind: MessageKind,
     key: &K,
     board: &[(L, Vec<K>)],
+    count: usize,
 ) -> Option<Message<L, K>> {
     let (list, at) = place_of(board, key)?;
     let (list, keys) = &board[list];
     Some(Message {
         kind,
         key: key.clone(),
+        count,
         list: list.clone(),
         position: at + 1,
         total: keys.len(),

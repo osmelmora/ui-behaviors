@@ -270,7 +270,8 @@ struct Watched {
 }
 
 /// An item as the drag adapters key one, around its handle. Down moves it on in its list and
-/// Right moves it to the other one, and both then ask for focus on the handle.
+/// Right moves it to the other one, and both then ask for focus on the handle. Left gathers the
+/// other list's items after it, as a group's pickup does, and asks for no focus.
 fn watched(key: &'static str) -> El {
     let (item, handle) = (format!("board/row/{key}"), format!("board/handle/{key}"));
     let (within, refocus) = (item.clone(), handle.clone());
@@ -285,6 +286,7 @@ fn watched(key: &'static str) -> El {
             match ev.key {
                 Key::Down => s.lists.iter_mut().for_each(|list| list.reverse()),
                 Key::Right => to_other_list(&mut s.lists, key),
+                Key::Left => return gather_after(&mut s.lists, key),
                 _ => return false,
             }
             tx.focus(refocus.clone(), true);
@@ -430,6 +432,23 @@ fn a_window_blur_moves_no_focus() {
     rt.frame(FRAME);
     rt.window_focus(true);
     rt.frame(FRAME);
+    assert_eq!(focused(&rt), "board/handle/a(ring)");
+    assert!(rt.state.heard.is_empty(), "{:?}", rt.state.heard);
+}
+
+fn gather_after(lists: &mut [Vec<&'static str>; 2], key: &'static str) -> bool {
+    let home = lists.iter().position(|l| l.contains(&key)).unwrap();
+    let joining = std::mem::take(&mut lists[1 - home]);
+    let at = lists[home].iter().position(|&k| k == key).unwrap() + 1;
+    lists[home].splice(at..at, joining);
+    true
+}
+
+#[test]
+fn an_element_that_others_join_from_another_list_keeps_focus_and_hears_no_focus_change() {
+    let mut rt = run_watched();
+    plain(&mut rt, Key::Left);
+    assert_eq!(rt.state.lists, [vec!["a", "c", "b"], vec![]]);
     assert_eq!(focused(&rt), "board/handle/a(ring)");
     assert!(rt.state.heard.is_empty(), "{:?}", rt.state.heard);
 }

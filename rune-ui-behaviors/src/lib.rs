@@ -85,7 +85,8 @@
 //! - [`TreeReorder`]: a tree whose items a handle moves before, after or into other items, by
 //!   the keys and by a pointer drag.
 //! - [`StickToBottom`]: a log that follows its content's end until the reader scrolls up.
-//! - [`Transfer`]: lists a handle moves items between, by the keys and by a pointer drag.
+//! - [`Transfer`]: lists a handle moves items between, alone or in a group, by the keys and by a
+//!   pointer drag.
 //! - [`Move`]: items on a board that a pointer drag and Alt with the arrows move in two dimensions.
 //! - [`Resize`]: boxes whose edges and corners a pointer drag and the arrows on a handle resize.
 //! - [`Area`]: a value in two dimensions that a press, a drag or the keys pick on a surface.
