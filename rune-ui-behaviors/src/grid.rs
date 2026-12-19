@@ -148,15 +148,16 @@ type CellRender<S, K> = Rc<dyn for<'a> Fn(&S, &CellView<'a, K>) -> El>;
 ///
 /// A disabled cell, a group header and a separator copy as empty ones and never change, and a
 /// paste passes over them, so no other text changes column. They are the cells a selection
-/// leaves out too: those [`takes_part`] says no to. [`Grid::editable`] names cells that stay as they are too, and those read as read-only.
+/// leaves out too: those [`takes_part`] says no to. [`Grid::editable`] names cells that stay as
+/// they are too, and those read as read-only.
 /// One pasted text goes to one cell, however many are selected. Copy, cut and Delete say nothing.
 ///
 /// A cut clears the cells once the clipboard holds their text, a frame later, and leaves them as
-/// they are when the clipboard refuses it. The clipboard answers a paste later too. The texts go to the cell that was the top left one at the
-/// key press, or nowhere once the app has removed it. When `on_write` moves any cell the paste
-/// covers, as a sort does, the paste selects nothing and makes its first cell active, wherever
-/// that went. The app selects what it likes then. On the web the browser may ask the user
-/// first, or refuse.
+/// they are when the clipboard refuses it. The clipboard answers a paste later too. The texts go
+/// to the cell that was the top left one at the key press, or nowhere once the app has removed
+/// it. When `on_write` moves any cell the paste covers, as a sort does, the paste selects nothing
+/// and makes its first cell active, wherever that went. The app selects what it likes then. On
+/// the web the browser may ask the user first, or refuse.
 ///
 /// Where this differs from vercel's spreadsheet example:
 ///

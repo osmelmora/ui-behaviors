@@ -565,8 +565,8 @@ pub fn takes_part<C: Collection + ?Sized>(cells: &C, index: usize) -> bool {
 /// they cover, for [`Grid::select`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Landing<K> {
-    /// Each cell a text lands on that [`takes_part`], with that text, row by row. Empty when every text lands
-    /// on a disabled cell.
+    /// Each cell a text lands on that [`takes_part`], with that text, row by row. Empty when every
+    /// text lands on a cell that takes no part.
     pub cells: Vec<(K, String)>,
     /// The cell the first text lands on, which can be disabled.
     pub from: K,
