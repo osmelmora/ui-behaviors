@@ -58,6 +58,8 @@ struct App {
     locked: &'static [&'static str],
     /// A paste swaps B1 and C3, as a sort would.
     sorts: bool,
+    /// The sheet takes no change, by the app's own rule.
+    frozen: bool,
     /// One line for each write the app heard.
     writes: Vec<String>,
     passed: Vec<Key>,
@@ -87,6 +89,9 @@ fn write(s: &mut App, reason: WriteReason, cells: &[(&'static str, String)], tx:
         .map(|(k, text)| format!("{k}={text}"))
         .collect();
     s.writes.push(format!("{reason:?} {}", texts.join(" ")));
+    if s.frozen {
+        return false;
+    }
     if cells.iter().any(|(_, text)| text == "no") {
         tx.announce("The sheet takes no \"no\"", LiveRegion::Polite);
         return false;
@@ -144,6 +149,7 @@ fn app(change: impl FnOnce(&mut App)) -> (Runtime<App>, MemoryClipboard) {
         },
         locked: &[],
         sorts: false,
+        frozen: false,
         writes: Vec::new(),
         passed: Vec::new(),
     };
@@ -673,4 +679,31 @@ fn a_paste_whose_write_moves_the_cells_selects_nothing() {
     assert_eq!(writes(&mut rt), ["Paste B1=7 C1=8"]);
     assert_eq!(at(&rt), ("B1".into(), None));
     assert_eq!(announced(&rt), silence);
+}
+
+/// The clipboard answers through the `on_write` of the key press, which the app's own rule
+/// refuses once the app has turned writes off.
+#[test]
+fn a_paste_answered_after_the_app_stopped_writing_is_refused_by_the_apps_own_rule() {
+    let (mut rt, clipboard) = sheet();
+    clipboard.set_text("7");
+    rt.key(KeyEvent {
+        key: Key::Command('v'),
+        mods: PRIMARY,
+    });
+    rt.frame(FRAME);
+    assert!(
+        writes(&mut rt).is_empty(),
+        "the clipboard has yet to answer"
+    );
+    rt.update(|s, _| {
+        s.on.write = false;
+        s.frozen = true;
+    });
+    for _ in 0..4 {
+        rt.frame(FRAME);
+    }
+    assert_eq!(writes(&mut rt), ["Paste A1=7"], "the key press's on_write");
+    assert_eq!(texts(&rt)[0], "Item");
+    assert_eq!(at(&rt), ("A1".into(), None));
 }

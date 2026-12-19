@@ -301,6 +301,11 @@ where
     /// `write` applies every cell of the [`CellWrite`] in one change, one step for an app's undo,
     /// and returns `true`. Or it changes none and returns `false`, when a text doesn't fit its
     /// cell, and says why in its own words. It isn't called when there is no cell to change.
+    ///
+    /// A paste and a cut write once the clipboard answers, a frame or more after their key,
+    /// through the `write` of the view the key was pressed in. They do so even when the app has
+    /// dropped `on_write` since, which the answer can't see. So `write` checks the app's own
+    /// rules, such as whether the sheet is locked now, and returns `false` to refuse.
     pub fn on_write(
         mut self,
         write: impl Fn(&mut S, &CellWrite<'_, C::Key>, &mut Tx) -> bool + 'static,
