@@ -351,6 +351,8 @@ impl<'a, 'p, S: 'static> PaginationCheck<'a, 'p, S> {
             }
             None if press == Press::Pointer => self.run.click(&step, &key)?,
             None => {
+                // A screen reader's Click goes to the control its cursor is on, which has focus.
+                self.run.focus(&step, &key)?;
                 self.run.rt.accessibility_action(&key, Ak::Click, None);
                 self.run.rt.frame(FRAME);
                 self.run.settle(&step)?
@@ -361,9 +363,6 @@ impl<'a, 'p, S: 'static> PaginationCheck<'a, 'p, S> {
             self.changes += 1;
         }
         self.expect(&step, &tree)?;
-        if press == Press::AssistiveClick {
-            return Ok(());
-        }
         let key = self.key_of(&step, &control.name)?;
         self.run.focused(&step, &key, press != Press::Pointer)
     }

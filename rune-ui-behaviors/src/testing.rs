@@ -639,12 +639,13 @@ pub enum Pattern {
     Field(Box<FieldPattern>),
     /// A list of pages with steps around it, by vercel's pagination: a named `navigation` landmark
     /// with one list, each item one button, one of them the current page, and nothing read for a
-    /// gap. A list of other pages never moves the steps. Every button is a Tab stop, a step at the
-    /// end it goes to too, which reads disabled. On each page the fixture describes, Enter, Space,
-    /// a pointer press and assistive technology's Click on each button go to its page, tell the
-    /// app once and leave focus on it, and on the current page and a disabled step do nothing.
-    /// After every step it reads every button, where the list and the steps lie, how often the app
-    /// was told of a page, and that the default button was never pressed.
+    /// gap. A list of other pages never moves the steps. Every button is a Tab
+    /// stop, a step at the end it goes to too, which reads disabled. On each page the fixture
+    /// describes, Enter, Space, a pointer press and assistive technology's Click on the focused
+    /// button go to its page, tell the app once and leave focus on it, and on the current page and
+    /// a disabled step do nothing. After every step it reads every button, where the list and the
+    /// steps lie, how often the app was told of a page, and that the default button was never
+    /// pressed.
     Pagination(Box<PaginationPattern>),
 }
 

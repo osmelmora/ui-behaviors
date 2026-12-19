@@ -62,6 +62,8 @@ enum NegativeControl {
     ReturnPassedOn,
     /// The list for page 2.
     PageTwoLists(&'static [usize]),
+    /// Focus drops after assistive technology's Click, and stays after the other presses.
+    AssistiveClickBlurs,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -116,6 +118,7 @@ fn with_the_adapter(s: &App, cx: &mut Cx<App>) -> El {
 
 fn by_hand(s: &App, broken: Option<NegativeControl>) -> El {
     let is = |control| broken == Some(control);
+    let blurs = is(NegativeControl::AssistiveClickBlurs);
     let (page, pages) = (s.page, s.config.pages);
     let item = |key: String, child: El| {
         let item = el().key(key).child(child);
@@ -130,7 +133,11 @@ fn by_hand(s: &App, broken: Option<NegativeControl>) -> El {
             .role("button")
             .label(name)
             .focusable(true)
-            .on_press(move |s: &mut App, _: &mut Tx| {
+            .on_press(move |s: &mut App, tx: &mut Tx| {
+                let assistive = !tx.by_keys() && tx.press_point().is_none();
+                if assistive && blurs {
+                    tx.blur();
+                }
                 if tells {
                     s.page = to;
                     s.changes += 1;
@@ -430,4 +437,16 @@ fn a_list_the_fixture_does_not_describe_right_fails() {
         panic!("{failed:?}");
     };
     assert!(step.starts_with("start: the buttons"), "{step}");
+}
+
+#[test]
+fn focus_dropped_by_an_assistive_click_fails() {
+    let failed = check(
+        RESULTS,
+        Kit::HandWritten(Some(NegativeControl::AssistiveClickBlurs)),
+    );
+    let Err(PatternError::Assertion { step, .. }) = &failed else {
+        panic!("{failed:?}");
+    };
+    assert_eq!(step, "page 1: AssistiveClick on Page 1: focus and its ring");
 }
