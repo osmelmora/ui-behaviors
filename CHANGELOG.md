@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1](https://github.com/osmelmora/ui-behaviors/compare/v0.6.0...v0.6.1) - 2026-12-20
+
+### Fixed
+
+- *(testing)* look for a password leak only where a reader hears it
+- *(testing)* look for a password leak in the tree's text, not its JSON
+
+### Other
+
+- *(password-input)* ask an app to hide the password as the window is hidden
+
 ## [0.6.0](https://github.com/osmelmora/ui-behaviors/compare/v0.5.2...v0.6.0) - 2026-12-19
 
 ### Upgrading
