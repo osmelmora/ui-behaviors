@@ -86,7 +86,7 @@ fn view(s: &PasswordInputStory, cx: &mut Cx<PasswordInputStory>) -> El {
     let c = s.config;
     let red = oklch(if cx.system_dark() { 0.72 } else { 0.5 }, 0.18, 27.0);
     let parts = input(p, c.kind, red).view(s, cx, c.name);
-    look::page(p, "Password input", "Show puts the password on screen and leaves focus, the caret and the selection in the field. Turn Caps Lock on in the field to see the warning. A screen reader never reads the password, shown or hidden. Enter submits, which hides it. Switching to another window hides it too.")
+    look::page(p, "Password input", "Show puts the password on screen and leaves focus, the caret and the selection in the field. Turn Caps Lock on in the field to see the warning. A screen reader never reads the password, shown or hidden. Enter submits, which hides it. Switching to another window or leaving the page hides it too.")
         // Rune tells the view's root when the window goes inactive. Coming back shows nothing.
         .on_window_focus(|s: &mut PasswordInputStory, active, _| {
             if !active {
@@ -103,6 +103,17 @@ fn view(s: &PasswordInputStory, cx: &mut Cx<PasswordInputStory>) -> El {
                 .child(look::readout(p, "changes", "Changes", s.changes))
                 .child(look::readout(p, "submits", "Submits", s.submits)),
         )
+}
+
+/// A browser can hide the page and leave the window active, as Back does, so the root's
+/// `on_window_focus` hears nothing. Rune wakes the poll as the window hides. It says the state
+/// changed, or the page comes back with the letters and the button still pressed.
+fn poll(s: &mut PasswordInputStory, _: f64, tx: &mut Tx) -> bool {
+    if tx.window_visible() || !s.password.secret().is_revealed() {
+        return false;
+    }
+    password().hide(s);
+    true
 }
 
 fn pattern(s: &PasswordInputStory) -> Pattern {
@@ -143,7 +154,7 @@ pub static DEF: Def<PasswordInputStory> = Def {
     path: "Inputs/Password input",
     init: || with(SIGN_IN),
     view,
-    poll: None,
+    poll: Some(poll),
     size: (720.0, 420.0),
     widget: "password",
     variants: &[

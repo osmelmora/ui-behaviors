@@ -1,6 +1,7 @@
 //! The Password input story on the Playground's stage: a password shown and left there hides as
-//! the window goes inactive, as `PasswordInput::hide` asks of an app, and stays hidden as the
-//! window comes back. Rune tells the window's root, and on the stage that is the story's.
+//! the window goes inactive or the page is hidden, as `PasswordInput::hide` asks of an app, and
+//! stays hidden as either comes back. Rune tells the window's root of the first, and wakes the
+//! story's poll for the second; on the stage both are the story's.
 
 use gallery::script;
 use rune::{App, Env, Runtime};
@@ -55,8 +56,10 @@ fn caret_x(rt: &Runtime<gallery::Root>) -> f32 {
     field.caret.expect("the field has focus")[0]
 }
 
-#[test]
-fn a_shown_password_hides_as_the_window_goes_inactive_and_stays_hidden_as_it_comes_back() {
+/// The story's script played on the stage until the password is shown, with focus back in the
+/// field: the runtime, how long it ran, when the step that went back ran, and where the caret
+/// sat after the dots before the password was shown.
+fn shown() -> (Runtime<gallery::Root>, f64, f64, f32) {
     let entry = gallery::stories::all()
         .into_iter()
         .find(|e| e.path() == "Inputs/Password input")
@@ -71,18 +74,24 @@ fn a_shown_password_hides_as_the_window_goes_inactive_and_stays_hidden_as_it_com
     assert!(!pressed(&rt), "hidden as it was typed");
     let dots = caret_x(&rt);
 
-    let back = step(steps, "Shift+Tab back to the field");
-    run_to(&mut rt, &mut ran, times[back] + 0.3);
+    let back = times[step(steps, "Shift+Tab back to the field")];
+    run_to(&mut rt, &mut ran, back + 0.3);
     assert!(pressed(&rt), "shown, with focus back in the field");
     let letters = caret_x(&rt);
     assert!(
         (letters - dots).abs() > 1.0,
         "the shown letters end elsewhere than the dots: {letters} and {dots}"
     );
+    (rt, ran, back, dots)
+}
+
+#[test]
+fn a_shown_password_hides_as_the_window_goes_inactive_and_stays_hidden_as_it_comes_back() {
+    let (mut rt, mut ran, back, dots) = shown();
 
     // Each change of the window settles in a tenth of a second, before the script's next key.
     rt.window_focus(false);
-    run_to(&mut rt, &mut ran, times[back] + 0.4);
+    run_to(&mut rt, &mut ran, back + 0.4);
     assert!(
         !pressed(&rt),
         "the button no longer reads pressed once the window is inactive"
@@ -95,7 +104,7 @@ fn a_shown_password_hides_as_the_window_goes_inactive_and_stays_hidden_as_it_com
     );
 
     rt.window_focus(true);
-    run_to(&mut rt, &mut ran, times[back] + 0.5);
+    run_to(&mut rt, &mut ran, back + 0.5);
     assert!(
         !pressed(&rt),
         "coming back to the window doesn't show the password"
@@ -104,5 +113,26 @@ fn a_shown_password_hides_as_the_window_goes_inactive_and_stays_hidden_as_it_com
     assert!(
         (active - dots).abs() < 0.5,
         "the field still draws dots as the window comes back: its caret at {active}"
+    );
+}
+
+/// A browser's Back hides the page and can leave the window active: no `window_focus` call.
+#[test]
+fn a_shown_password_is_hidden_when_a_hidden_page_comes_back() {
+    let (mut rt, mut ran, back, dots) = shown();
+
+    rt.set_live_visible(false);
+    run_to(&mut rt, &mut ran, back + 0.4);
+    rt.set_live_visible(true);
+    run_to(&mut rt, &mut ran, back + 0.5);
+    assert!(
+        !pressed(&rt),
+        "the button no longer reads pressed as the page comes back"
+    );
+    let caret = caret_x(&rt);
+    assert!(
+        (caret - dots).abs() < 0.5,
+        "the field draws dots as the page comes back: its caret at {caret}, after the dots at \
+         {dots}"
     );
 }
