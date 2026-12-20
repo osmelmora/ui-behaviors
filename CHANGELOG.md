@@ -11,12 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- *(testing)* look for a password leak only where a reader hears it
-- *(testing)* look for a password leak in the tree's text, not its JSON
+- *(testing)* `Pattern::PasswordInput` looks for a leaked password only where a reader hears or
+  sees it: the texts a screen reader speaks or shows, and a range's value. It now fails an app
+  that leaks a password holding `"` or `\`. It passes an app whose key, role or layout numbers
+  hold the password's characters, such as a password of digits.
 
 ### Other
 
-- *(password-input)* ask an app to hide the password as the window is hidden
+- *(password-input)* `PasswordInput::hide` also asks an app to hide the password when the window
+  is hidden, which `Tx::window_visible` read in a poll says: a browser's Back hides the page and
+  leaves the window active.
 
 ## [0.6.0](https://github.com/osmelmora/ui-behaviors/compare/v0.5.2...v0.6.0) - 2026-12-19
 
