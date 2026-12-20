@@ -86,7 +86,13 @@ fn view(s: &PasswordInputStory, cx: &mut Cx<PasswordInputStory>) -> El {
     let c = s.config;
     let red = oklch(if cx.system_dark() { 0.72 } else { 0.5 }, 0.18, 27.0);
     let parts = input(p, c.kind, red).view(s, cx, c.name);
-    look::page(p, "Password input", "Show puts the password on screen and leaves focus, the caret and the selection in the field. Turn Caps Lock on in the field to see the warning. A screen reader never reads the password, shown or hidden. Enter submits, which hides it.")
+    look::page(p, "Password input", "Show puts the password on screen and leaves focus, the caret and the selection in the field. Turn Caps Lock on in the field to see the warning. A screen reader never reads the password, shown or hidden. Enter submits, which hides it. Switching to another window hides it too.")
+        // Rune tells the view's root when the window goes inactive. Coming back shows nothing.
+        .on_window_focus(|s: &mut PasswordInputStory, active, _| {
+            if !active {
+                password().hide(s);
+            }
+        })
         .child(row().child(look::stop::<PasswordInputStory>(p, "before", "Before")))
         .child(look::label(p, c.name))
         .child(row().gap(8.0).child(parts.field).child(parts.toggle))
