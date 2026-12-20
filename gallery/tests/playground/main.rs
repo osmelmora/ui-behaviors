@@ -7,6 +7,7 @@
 mod color_picker;
 mod fields;
 mod image_cropper;
+mod password_input;
 mod popups;
 mod stage_modal_trap;
 mod stories;
