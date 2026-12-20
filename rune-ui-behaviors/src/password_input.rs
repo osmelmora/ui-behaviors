@@ -247,7 +247,9 @@ impl<S: 'static> PasswordInput<S> {
 
     /// Hides the password. Call it before a submit, so the password isn't left on screen, and
     /// when the window goes inactive, which Rune's [`El::on_window_focus`] on the app's root
-    /// says.
+    /// says. Call it too when the window is hidden, which [`Tx::window_visible`] read in a poll
+    /// says: a browser's Back can hide the page and leave the window active, and Forward brings
+    /// the page back as it was.
     pub fn hide(&self, s: &mut S) {
         self.state(s).secret.set_revealed(false);
     }
