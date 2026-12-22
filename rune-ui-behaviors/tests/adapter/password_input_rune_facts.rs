@@ -228,13 +228,13 @@ fn f7_return_presses_a_focused_button_only_when_asked_to() {
 }
 
 #[test]
-fn f8_a_disabled_button_still_runs_its_press_handler() {
+fn f8_a_disabled_button_runs_no_press_handler() {
     let mut rt = runtime(S {
         disabled: true,
         ..S::default()
     });
     click(&mut rt, "button");
-    assert_eq!(log(&mut rt), ["press:true"]);
+    assert!(log(&mut rt).is_empty());
 }
 
 #[test]
