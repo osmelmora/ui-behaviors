@@ -127,7 +127,7 @@ revision as `rune`.
 - **What the adapters don't say yet.** The pattern check reports the properties a pattern
   requires that the adapters don't expose. Today one is left, and it is unverified rather than
   known to be missing: whether a screen reader reads a tooltip once.
-- **Oldest Rust.** `ui-behaviors` builds on Rust 1.88, and `rune-ui-behaviors` on 1.98, as Rune
+- **Oldest Rust.** `ui-behaviors` builds on Rust 1.88, and `rune-ui-behaviors` on 1.99, as Rune
   does.
 
 ## Using rune-ui-behaviors in your app
