@@ -361,6 +361,21 @@ fn a_locked_booking_reads_disabled_and_takes_no_keys() {
 }
 
 #[test]
+fn a_booking_locked_while_the_pointer_moves_it_keeps_the_move_and_then_reads_disabled() {
+    let mut rt = run(Setup::Rooms);
+    let (x, y) = press_standup_and_drag(&mut rt);
+    let drawn = rect(&rt, "rooms/row/standup");
+    rt.update(|s, _| s.bookings[0].locked = true);
+    rt.frame(FRAME);
+    assert_eq!(rect(&rt, "rooms/row/standup"), drawn);
+    rt.pointer_up(x + 60.0, y);
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    assert_eq!(held(&rt, "standup"), hours("Atlas", "10:30", "12:00"));
+    assert!(states(&node(&rt, "rooms/row/standup")).contains(&"disabled"));
+}
+
+#[test]
 fn delete_removes_a_booking_and_focus_goes_to_the_next_tab_stop() {
     let mut rt = run(Setup::Rooms);
     focus(&mut rt, "rooms/row/standup");
