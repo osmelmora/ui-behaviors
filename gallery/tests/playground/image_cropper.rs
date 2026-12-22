@@ -3,9 +3,9 @@
 //! 400 by 300 points, so an arrow moves its crop 2 pixels. The wide one is 4000 by 3000 drawn at a
 //! tenth, so an arrow moves 10 pixels, and its crop keeps 16:9 and at least 1600 by 900.
 
-use rune::accesskit::{Action, Live};
+use rune::rune_a11y::{Action, Live};
+use rune::rune_json::Value;
 use rune::{App, Env, Key, KeyEvent, LiveRegion, Mods, Runtime};
-use serde_json::Value;
 
 const FRAME: f64 = 0.0;
 const FREE: &str = "Free";

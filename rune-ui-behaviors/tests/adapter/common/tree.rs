@@ -2,9 +2,9 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashMap;
 
+use rune::rune_json::Value;
 use rune::{Cx, El, Env, KeyEvent, Runtime, Tx, col, el, text};
 use rune_ui_behaviors::{RowHeight, Tree, TreeState, lens};
-use serde_json::Value;
 use ui_behaviors::tree::{Kind, LoadRequest, Outline};
 use ui_behaviors::{LayoutDirection, Tree as Pure};
 

@@ -3,7 +3,7 @@ use crate::common;
 use std::collections::HashSet;
 
 use common::drive::{FRAME, SHIFT, center, focused, node, plain, rect, states};
-use rune::accesskit::Action as Ak;
+use rune::rune_a11y::Action as Ak;
 use rune::{
     Cx, Drag, El, Env, Key, KeyEvent, Mods, Phase, PhysicalInput, Runtime, ScrollSpec, TextEdit,
     TextStyle, TouchPhase, Tx, col, el, row, text, text_input,
@@ -238,7 +238,7 @@ fn click(rt: &mut Runtime<Rig>, key: &str, held: Mods) {
     rt.frame(FRAME);
 }
 
-fn children(v: &serde_json::Value) -> Vec<String> {
+fn children(v: &rune::rune_json::Value) -> Vec<String> {
     v["children"]
         .as_array()
         .into_iter()

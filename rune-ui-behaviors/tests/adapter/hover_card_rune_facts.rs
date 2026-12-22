@@ -105,7 +105,7 @@ fn focused(rt: &Runtime<S>) -> String {
         .join(",")
 }
 
-fn node<'t>(tree: &'t serde_json::Value, key: &str) -> Option<&'t serde_json::Value> {
+fn node<'t>(tree: &'t rune::rune_json::Value, key: &str) -> Option<&'t rune::rune_json::Value> {
     if tree["key"] == key {
         return Some(tree);
     }

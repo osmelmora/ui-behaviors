@@ -203,7 +203,7 @@ fn click(rt: &mut Runtime<S>, key: &str) {
     rt.frame(FRAME);
 }
 
-fn node<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+fn node<'a>(v: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
     if v["key"] == key {
         return Some(v);
     }

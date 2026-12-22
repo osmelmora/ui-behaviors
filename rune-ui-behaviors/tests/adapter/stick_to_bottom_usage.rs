@@ -1,10 +1,10 @@
+use rune::rune_json::Value;
 use rune::{
     AppHandle, Cx, El, Env, Key, KeyEvent, Mods, Runtime, ScrollSpec, TouchPhase, Tx, WheelEvent,
     col, el, text,
 };
 use rune_ui_behaviors::ui_behaviors::stick_to_bottom::Options;
 use rune_ui_behaviors::{StickToBottom, StickToBottomState, lens};
-use serde_json::Value;
 
 const FRAME: f64 = 1.0 / 60.0;
 const LINE: f32 = 20.0;

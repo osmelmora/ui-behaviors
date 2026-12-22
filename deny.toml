@@ -33,7 +33,7 @@ wildcards = "deny"
 allow-wildcard-paths = true
 
 [sources]
-# crates.io, and Rune's repository, the one git source its pin and patches name.
+# crates.io, and Rune's repository, the one git source its pin names.
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]

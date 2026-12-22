@@ -4,8 +4,8 @@ use common::drive::{
     FRAME, SHIFT, center, click, focus, focused, has, hover, node, plain, rect, states,
 };
 use common::menubar::{App, ITEM, clamped, disabled, editor, leaf, runtime, vertical};
+use rune::rune_json::Value;
 use rune::{Key, Runtime};
-use serde_json::Value;
 
 fn item(name: &str) -> String {
     format!("editor/row/{name}")
@@ -510,7 +510,7 @@ fn a_held_press_runs_its_item_with_the_frames_clock_and_focus_as_a_key_does() {
 
 #[test]
 fn assistive_technologys_click_and_expand_open_a_menu_on_its_first_item() {
-    use rune::accesskit::Action;
+    use rune::rune_a11y::Action;
     for action in [Action::Click, Action::Expand] {
         let mut rt = runtime(App::default());
         enter(&mut rt);
@@ -527,7 +527,7 @@ fn assistive_technologys_click_and_expand_open_a_menu_on_its_first_item() {
 
 #[test]
 fn assistive_technologys_click_and_expand_land_where_enter_does_on_a_disabled_first_item() {
-    use rune::accesskit::Action;
+    use rune::rune_a11y::Action;
     let opened = |open: &dyn Fn(&mut Runtime<App>)| {
         let mut app = App::default();
         app.rows[0].sub.insert(0, disabled(leaf("Unavailable")));

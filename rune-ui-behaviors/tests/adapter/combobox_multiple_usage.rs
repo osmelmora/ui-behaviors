@@ -6,7 +6,7 @@ use common::drive::{
     typed,
 };
 use common::{FRUIT, Fruit};
-use rune::accesskit::Action as Ak;
+use rune::rune_a11y::Action as Ak;
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Transition, col, row, text};
 use rune_ui_behaviors::{Combobox, ComboboxState, Layer, Window, lens, window};
 use ui_behaviors::Overlays;

@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use rune::clipboard::{MemoryClipboard, memory};
+use rune::rune_json::Value;
 use rune::{Key, Mods, PhysicalInput, Runtime};
-use serde_json::Value;
 
 use super::overlay::PatternRun;
 use super::{PatternError, PatternReport, actions, bounds, middle, new_words, states};
@@ -643,7 +643,10 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
             vec![Some(focus.to_owned())],
             focused,
         )?;
-        let rows: Vec<Value> = grid["children"].as_array().cloned().unwrap_or_default();
+        let rows: Vec<Value> = grid["children"]
+            .as_array()
+            .map(<[_]>::to_vec)
+            .unwrap_or_default();
         self.run.check(
             &format!("{step}: the grid's rows are its children"),
             m.rows(),
@@ -661,7 +664,10 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
                 ("row".to_owned(), Some(r as u64 + 1), false),
                 row_state,
             )?;
-            let cells: Vec<Value> = line["children"].as_array().cloned().unwrap_or_default();
+            let cells: Vec<Value> = line["children"]
+                .as_array()
+                .map(<[_]>::to_vec)
+                .unwrap_or_default();
             self.run.check(
                 &format!("{step}: row {}: its cells", r + 1),
                 self.model.columns(),
@@ -712,7 +718,7 @@ impl<'a, 'p, S: 'static> GridCheck<'a, 'p, S> {
                     (st.contains(&"disabled"), st.contains(&"read-only")),
                     (st.contains(&"selected"), st.contains(&"unselected")),
                     actions(cell).contains(&"click"),
-                    cell["children"].as_array().map_or(0, Vec::len),
+                    cell["children"].as_array().map_or(0, <[_]>::len),
                 );
                 self.run.check(
                     &format!(

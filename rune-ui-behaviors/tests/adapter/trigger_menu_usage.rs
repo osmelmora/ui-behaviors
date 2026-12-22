@@ -43,7 +43,7 @@ fn options(rt: &Runtime<App>) -> Vec<String> {
     found
 }
 
-fn collect(v: &serde_json::Value, out: &mut Vec<String>) {
+fn collect(v: &rune::rune_json::Value, out: &mut Vec<String>) {
     if v["role"] == "list-box-option" {
         out.push(v["name"].as_str().unwrap_or_default().to_owned());
     }

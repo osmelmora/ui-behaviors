@@ -1,5 +1,5 @@
+use rune::rune_json::Value;
 use rune::{Key, Runtime};
-use serde_json::Value;
 
 use super::overlay::{PLAIN, PatternRun};
 use super::{FRAME, PatternError, PatternReport, all, said, states};

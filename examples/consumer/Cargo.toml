@@ -6,7 +6,7 @@ version = "0.0.0"
 edition = "2024"
 publish = false
 
-# A workspace of its own, as an app's is: the ui-behaviors workspace's `[patch]` does not reach it.
+# A workspace of its own, as an app's is.
 [workspace]
 
 [dependencies]
@@ -15,10 +15,3 @@ publish = false
 # as the README says.
 rune-ui-behaviors = { path = "../../rune-ui-behaviors" }
 
-# Rune's patches, from the rev rune-ui-behaviors pins. Without them `rune` does not resolve. The
-# README's table, Rune's whole one, also patches `naga` and `sctk-adwaita`: nothing here uses them,
-# and Cargo warns about a patch nothing uses.
-[patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "04240250a2fbcfc7dcf17fbdb72e0d7737a1cb2c" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "04240250a2fbcfc7dcf17fbdb72e0d7737a1cb2c" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "04240250a2fbcfc7dcf17fbdb72e0d7737a1cb2c" }

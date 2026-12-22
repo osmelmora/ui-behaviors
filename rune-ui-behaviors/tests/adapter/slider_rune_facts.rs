@@ -1,7 +1,7 @@
 use crate::common;
 
 use common::drive::{FRAME, SHIFT, focused, node, plain};
-use rune::accesskit::{Action as Ak, ActionData};
+use rune::rune_a11y::{Action as Ak, ActionData};
 use rune::{
     Cx, Direction, Drag, El, Env, Key, KeyEvent, Mods, Phase, Runtime, ScrollSpec, TouchPhase, Tx,
     col, el,
@@ -314,7 +314,7 @@ fn an_on_step_thumb_reads_as_a_slider_with_its_range_step_and_value_text() {
     assert_eq!(lo["role"], "slider", "on_step makes the thumb a slider");
     assert_eq!(
         lo["range"],
-        serde_json::json!([30.0, 0.0, 100.0, 5.0]),
+        rune::rune_json::json!([30.0, 0.0, 100.0, 5.0]),
         "value, min, max and step"
     );
     assert_eq!(lo["value"], "30 percent", "a11y_value is the value text");

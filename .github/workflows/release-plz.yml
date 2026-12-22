@@ -52,10 +52,6 @@ jobs:
         uses: jdx/mise-action@v5.2.10
         with:
           install_args: release-plz github:obi1kenobi/cargo-semver-checks
-      # cargo-semver-checks builds rune-ui-behaviors in a project of its own, which the
-      # workspace's [patch] does not reach; Cargo's home config does.
-      - &patches
-        run: scripts/cargo-home-patches.sh
       - run: release-plz release --git-token "$GITHUB_TOKEN"
         env:
           GITHUB_TOKEN: ${{ steps.app.outputs.token || secrets.GITHUB_TOKEN }}
@@ -73,7 +69,6 @@ jobs:
       - *linux-libs
       - *rust
       - *tools
-      - *patches
       - run: release-plz release-pr --git-token "$GITHUB_TOKEN"
         env:
           GITHUB_TOKEN: ${{ steps.app.outputs.token || secrets.GITHUB_TOKEN }}

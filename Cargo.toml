@@ -12,8 +12,7 @@ repository = "https://github.com/osmelmora/ui-behaviors"
 [workspace.dependencies]
 ui-behaviors = { path = "ui-behaviors" }
 rune-ui-behaviors = { path = "rune-ui-behaviors" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "04240250a2fbcfc7dcf17fbdb72e0d7737a1cb2c", default-features = false, features = ["accessibility", "embedded-fonts"] }
-serde_json = "1"
+rune = { git = "https://github.com/anomalyco/rune", rev = "40136003ab4c760e5d263c3012b86f27c5916b60", default-features = false, features = ["accessibility", "embedded-fonts", "headless", "json", "text-edit", "text-selection", "virtual-list"] }
 
 # Full debug info is most of a dev build's target/. Line tables keep a panic's and a backtrace's
 # file and line in the workspace's crates; a dependency's panic still names its file and line.
@@ -23,12 +22,3 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
-# Rune's own `[patch.crates-io]` table, which an app has to copy (crates/rune/README.md, "Depending
-# on Rune"). Keep every rev in lockstep with `rune`, and recheck the table at a new rev. Two of its
-# patches go unused here, and Cargo warns about an unused patch: `naga`, which is 30.0.1 while the
-# lock takes naga 30.0.2 from crates.io, and `sctk-adwaita`, which Rune's winit needs only for
-# Rune's Wayland frame features, off here with `default-features = false`.
-[patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "04240250a2fbcfc7dcf17fbdb72e0d7737a1cb2c" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "04240250a2fbcfc7dcf17fbdb72e0d7737a1cb2c" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "04240250a2fbcfc7dcf17fbdb72e0d7737a1cb2c" }

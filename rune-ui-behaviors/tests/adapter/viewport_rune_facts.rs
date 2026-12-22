@@ -5,7 +5,7 @@
 use crate::common;
 
 use common::drive::{FRAME, center, focused, plain, rect};
-use rune::accesskit::Action;
+use rune::rune_a11y::Action;
 use rune::{
     Cx, Drag, El, ElementInfo, Env, Key, KeyEvent, MagnifyEvent, Mods, Phase, PointerButton,
     Runtime, ScrollSpec, TextEdit, TextStyle, Tx, WheelEvent, col, el, text_input,

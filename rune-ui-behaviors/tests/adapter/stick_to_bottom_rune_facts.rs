@@ -1,11 +1,11 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use rune::rune_json::Value;
 use rune::{
     Cx, El, Env, Key, KeyEvent, Mods, Runtime, ScrollPos, ScrollSource, ScrollSpec, Tx, WheelEvent,
     col, el,
 };
-use serde_json::Value;
 
 const FRAME: f64 = 1.0 / 60.0;
 

@@ -118,7 +118,7 @@ pub use trigger_menu::{
 pub use viewport::ViewportPattern;
 
 use rune::Runtime;
-use serde_json::Value;
+use rune::rune_json::Value;
 
 /// What the arrows do at the first and last item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1292,7 +1292,7 @@ fn with_set_sizes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use rune::rune_json::json;
 
     #[test]
     fn an_options_set_size_is_its_own_else_its_nearest_sized_ancestors() {

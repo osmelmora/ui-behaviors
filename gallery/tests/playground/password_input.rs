@@ -4,8 +4,8 @@
 //! story's poll for the second; on the stage both are the story's.
 
 use gallery::script;
+use rune::rune_json::Value;
 use rune::{App, Env, Runtime};
-use serde_json::Value;
 
 const FRAME: f64 = 1.0 / 60.0;
 

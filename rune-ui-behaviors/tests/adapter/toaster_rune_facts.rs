@@ -1,6 +1,6 @@
-use rune::accesskit::Action as Ak;
+use rune::rune_a11y::Action as Ak;
+use rune::rune_json::Value;
 use rune::{AccessibilityLink, Cx, El, Env, Key, KeyEvent, LiveRegion, Mods, Runtime, Tx, col, el};
-use serde_json::Value;
 
 const FRAME: f64 = 1.0 / 60.0;
 
@@ -495,7 +495,7 @@ fn published(rt: &mut Runtime<App>, link: &mut AccessibilityLink) -> Option<Stri
     let (_, node) = update
         .nodes
         .iter()
-        .find(|(_, node)| node.role() == rune::accesskit::Role::Status)?;
+        .find(|(_, node)| node.role() == rune::rune_a11y::Role::Status)?;
     Some(
         node.label()
             .unwrap_or("")

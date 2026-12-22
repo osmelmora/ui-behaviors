@@ -1,8 +1,8 @@
 use std::num::NonZeroUsize;
 
+use rune::rune_json::Value;
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col, el, text};
 use rune_ui_behaviors::{RowHeight, VirtualListbox, VirtualState, lens};
-use serde_json::Value;
 use ui_behaviors::listbox::Input;
 use ui_behaviors::{
     ActivationSelection, Direction, Edge, Item, Listbox, Navigation, NavigationSelection,

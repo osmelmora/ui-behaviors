@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 
 use common::combobox::announced;
 use common::drive::{FRAME, SHIFT, center, focused, key, node, plain, rect, states};
-use rune::accesskit::Action as Ak;
+use rune::rune_a11y::Action as Ak;
 use rune::{
     Cx, DragAutoScroll, El, Env, Key, Mods, PhysicalInput, Runtime, ScrollSpec, TouchPhase, col,
     el, text,

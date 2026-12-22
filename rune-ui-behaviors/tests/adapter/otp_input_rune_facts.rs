@@ -292,7 +292,7 @@ fn the_fields_node_is_a_named_text_input_whose_value_is_the_text_and_whose_selec
     assert_eq!(field["role"], "text-input");
     assert_eq!(field["name"], "Code");
     assert_eq!(field["value"], "123456");
-    assert_eq!(field["selection"], serde_json::json!([1, 5, 1, 6]));
+    assert_eq!(field["selection"], rune::rune_json::json!([1, 5, 1, 6]));
     let actions = field["actions"].to_string();
     for action in ["set-value", "replace-selected-text", "set-text-selection"] {
         assert!(actions.contains(action), "{action} in {actions}");
@@ -317,7 +317,7 @@ fn slots_under_a11y_hidden_add_no_nodes_but_are_drawn() {
 fn newest_step(edit: &TextEdit) -> ((u64, u64), u64, u64, u64) {
     let history = edit.history_json(1, 0).expect("a history");
     let step = &history["undo"][0];
-    let at = |v: &serde_json::Value| v.as_u64().expect("a number");
+    let at = |v: &rune::rune_json::Value| v.as_u64().expect("a number");
     (
         (at(&step["b"]["a"]), at(&step["b"]["f"])),
         at(&step["bl"]),
@@ -329,7 +329,7 @@ fn newest_step(edit: &TextEdit) -> ((u64, u64), u64, u64, u64) {
 /// F21.
 #[test]
 fn the_newest_undo_step_gives_the_selection_before_it_and_undo_grows_redo() {
-    use rune::accesskit::{Action, ActionData};
+    use rune::rune_a11y::{Action, ActionData};
     let start = || {
         let mut rt = runtime(S {
             edit: TextEdit::new("12"),

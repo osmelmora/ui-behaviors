@@ -1,5 +1,5 @@
+use rune::rune_json::Value;
 use rune::{Key, Mods, Runtime};
-use serde_json::Value;
 use ui_behaviors::LayoutDirection;
 
 use super::overlay::{PLAIN, PatternRun, SHIFT};
@@ -306,7 +306,7 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
             n["key"] != p.field_key.as_str()
                 && ["name", "value"]
                     .iter()
-                    .any(|at| n[at].as_str() == Some(code.as_str()))
+                    .any(|&at| n[at].as_str() == Some(code.as_str()))
         };
         let echoes = match self.code.len() >= 3 {
             true => all(tree, reads).len(),

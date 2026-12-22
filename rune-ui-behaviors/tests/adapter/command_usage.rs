@@ -4,9 +4,9 @@ use common::command::{
     App, EMPTY, FIELD_NAME, Row, WINDOW, app, command_row, inline, palette, runtime,
 };
 use common::drive::{FRAME, click, focus, focused, hover, key, node, plain, typed};
+use rune::rune_json::Value;
 use rune::{Cx, Env, Key, KeyEvent, Keybind, Mods, PhysicalInput, PhysicalKeyCode, Runtime, col};
 use rune_ui_behaviors::{Command, CommandParts, Layer};
-use serde_json::Value;
 use ui_behaviors::command::{Action, Config, Filter};
 
 const PRIMARY: Mods = Mods {

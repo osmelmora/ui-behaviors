@@ -4,7 +4,7 @@
 use crate::common;
 
 use common::drive::*;
-use rune::accesskit::{Action, ActionData};
+use rune::rune_a11y::{Action, ActionData};
 use rune::{Cx, El, Env, Ime, Key, KeyEvent, Mods, Runtime, Transition, col, el, text as label};
 use rune_ui_behaviors::{
     DateInput, Layer, Popover, SegmentWords, SegmentsInputState, TimeInput, Window, lens, window,
@@ -531,7 +531,10 @@ fn a_read_only_input_takes_focus_and_the_arrows_and_no_change() {
 fn an_input_that_cant_change_offers_assistive_technology_no_change() {
     let offered = |rt: &Runtime<App>| {
         let node = node(rt, "due/month");
-        let actions = node["actions"].as_array().cloned().unwrap_or_default();
+        let actions = node["actions"]
+            .as_array()
+            .map(<[_]>::to_vec)
+            .unwrap_or_default();
         ["increment", "decrement", "set-value", "focus"]
             .map(|action| actions.iter().any(|offered| offered == action))
     };
@@ -540,7 +543,7 @@ fn an_input_that_cant_change_offers_assistive_technology_no_change() {
     rt.update(|s, _| due(s).update(s, |model| model.set_read_only(true)));
     rt.frame(FRAME);
     assert_eq!(offered(&rt), [false, false, false, true], "read-only");
-    let range = serde_json::json!([12.0, 1.0, 12.0, null]);
+    let range = rune::rune_json::json!([12.0, 1.0, 12.0, null]);
     assert_eq!(node(&rt, "due/month")["range"], range);
     rt.update(|s, _| due(s).update(s, |model| model.set_read_only(false)));
     rt.frame(FRAME);
@@ -574,12 +577,15 @@ fn a_group_names_the_segments_and_an_empty_one_is_described_in_the_apps_words() 
     let period = node(&rt, "at/day-period");
     assert_eq!(period["name"], "AM/PM");
     assert_eq!(period["value"], "PM");
-    assert_eq!(period["range"], serde_json::json!([1.0, 0.0, 1.0, null]));
+    assert_eq!(
+        period["range"],
+        rune::rune_json::json!([1.0, 0.0, 1.0, null])
+    );
     let year = node(&rt, "due/year");
     assert_eq!(year["name"], "year");
     assert_eq!(year["description"], "Empty");
     assert_eq!(year["placeholder"], "––––");
-    let range = serde_json::json!([null, 1.0, 9999.0, null]);
+    let range = rune::rune_json::json!([null, 1.0, 9999.0, null]);
     assert_eq!(year["range"], range);
 
     rt.update(|s, _| s.spanish = true);

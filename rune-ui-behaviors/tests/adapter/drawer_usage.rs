@@ -585,7 +585,7 @@ fn focus_assistive_technology_or_the_app_moves_in_it_moves_it_to_show_the_contro
         if by_the_app {
             rt.update(|_, tx| tx.focus("submit", true));
         } else {
-            let focus = rune::accesskit::Action::Focus;
+            let focus = rune::rune_a11y::Action::Focus;
             assert!(rt.accessibility_action("submit", focus, None));
         }
         frames(&mut rt, 3);

@@ -2,9 +2,9 @@
 //! the Playground's stage. Each change reaches every part, and no part interrupts another.
 
 use gallery::script::{Press, Step};
-use rune::accesskit::Action;
+use rune::rune_a11y::Action;
+use rune::rune_json::Value;
 use rune::{App, Env, Runtime};
-use serde_json::Value;
 
 /// Frames take no time here. The stage plays the story's script by itself, from 0.6 seconds after
 /// it opens.

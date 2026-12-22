@@ -22,5 +22,8 @@ fn main() {
         std::process::exit(2);
     };
     let file = gallery::script::script_file(entry.script(i));
-    println!("{}", serde_json::to_string_pretty(&file).expect("json"));
+    println!(
+        "{}",
+        rune::rune_json::to_string_pretty(&file).expect("json")
+    );
 }

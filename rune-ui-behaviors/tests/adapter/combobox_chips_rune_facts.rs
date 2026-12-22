@@ -279,7 +279,7 @@ fn a_press_on_a_remove_button_that_keeps_the_text_selection_runs_and_moves_no_fo
 /// down, as vercel's does, with no action for assistive technology.
 mod toolbar_gap {
     use super::*;
-    use rune::accesskit::Action as Ak;
+    use rune::rune_a11y::Action as Ak;
     use rune::{Pick, Picked, PointerButton, PointerEvent};
 
     #[derive(Default)]

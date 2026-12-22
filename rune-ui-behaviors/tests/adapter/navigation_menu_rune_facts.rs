@@ -1,9 +1,9 @@
-use rune::accesskit::AriaCurrent;
+use rune::rune_a11y::AriaCurrent;
+use rune::rune_json::Value;
 use rune::{
     Align, Current, Cx, Direction, El, Env, Key, KeyEvent, Mods, Runtime, Side, Transition, Tx,
     col, el, row,
 };
-use serde_json::Value;
 
 const FRAME: f64 = 1.0 / 60.0;
 const PLAIN: Mods = Mods {

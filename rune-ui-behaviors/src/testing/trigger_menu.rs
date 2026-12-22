@@ -1,5 +1,5 @@
+use rune::rune_json::Value;
 use rune::{AccessibilityLink, Ime, Key, Mods, Runtime};
-use serde_json::Value;
 use ui_behaviors::trigger_menu::Load;
 
 use super::overlay::{PLAIN, PatternRun, SHIFT};
@@ -1090,7 +1090,7 @@ impl<'a, S: 'static> TriggerMenuCheck<'a, S> {
     /// What the reader's link hears, in turn, until it has nothing new. Rune sends one
     /// announcement per tree update.
     fn heard(&mut self) -> Vec<String> {
-        use rune::accesskit::Role;
+        use rune::rune_a11y::Role;
         let reader = self
             .reader
             .as_mut()

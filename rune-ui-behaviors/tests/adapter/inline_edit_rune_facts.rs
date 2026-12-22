@@ -9,12 +9,12 @@
 use crate::common;
 
 use common::drive::{FRAME, SHIFT, center, drawn, focus, focused, has, node, plain};
-use rune::accesskit::{Action as Ak, ActionData};
+use rune::rune_a11y::{Action as Ak, ActionData};
+use rune::rune_json::json;
 use rune::{
     Cx, El, Env, Ime, Key, KeyEvent, Mods, Runtime, TextEdit, TextStyle, Tx, col, el, text,
     text_input,
 };
-use serde_json::json;
 
 #[derive(Default)]
 struct S {
@@ -470,7 +470,10 @@ fn a_list_item_that_takes_no_focus_has_no_name_and_its_text_reads_in_it() {
     let rt = runtime_over(S::default(), view);
     let names = |key: &str| {
         let item = node(&rt, key);
-        let inside = item["children"].as_array().cloned().unwrap_or_default();
+        let inside = item["children"]
+            .as_array()
+            .map(<[_]>::to_vec)
+            .unwrap_or_default();
         let inside: Vec<_> = inside.iter().map(|n| n["name"].clone()).collect();
         (item["name"].as_str().map(str::to_owned), inside)
     };

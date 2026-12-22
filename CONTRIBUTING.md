@@ -67,7 +67,7 @@ Times are wall-clock times on an Apple M3 Pro, with nothing changed since the la
 | `mise run lint` | What needs no build: the licence copies (`scripts/license.sh`), `cargo fmt --check`, actionlint on the workflows and ShellCheck on every tracked script. | 2 s |
 | `mise run deny` | Every crate in `Cargo.lock` against `deny.toml`: its licence, its source and known vulnerabilities. | 1 s |
 | `mise run msrv` | `ui-behaviors` on Rust 1.88 and `rune-ui-behaviors` on 1.98, the `rust-version` each names. | 3 s |
-| `scripts/consumer.sh` | `examples/consumer`, an app in a workspace of its own: rustfmt, clippy and its tests. One runs the WAI-ARIA tabs check on its tabs, and one holds the README's Rune revision and patches to the workspace's. | Under a minute |
+| `scripts/consumer.sh` | `examples/consumer`, an app in a workspace of its own: rustfmt, clippy and its tests. One runs the WAI-ARIA tabs check on its tabs, and one holds the README's Rune revision to the workspace's. | Under a minute |
 | `cargo gallery` | Opens the gallery on macOS. | |
 | `mise run gallery-web` | Builds the gallery for the web into `out/gallery-web` with Rune's `scripts/web-build.sh`, in release. `mise run gallery-serve` serves it on localhost. | About 1.5 min with an empty target folder, 30 s after a change to the gallery. |
 
@@ -119,14 +119,13 @@ The doc gate is `RUSTDOCFLAGS="-D warnings -D missing_docs" cargo doc --no-deps 
 
 ### Moving the Rune pin
 
-Rune's revision appears in the workspace's `Cargo.toml` for the `rune` dependency and its
-patches, in `examples/consumer/Cargo.toml` and in the README.
+Rune's revision appears in the workspace's `Cargo.toml` and in the README.
 
-1. Check Rune's root `Cargo.toml` at the new revision for its `[patch.crates-io]` table. The
-   workspace and consumer app patch the crates their dependency graphs use. The README shows
-   the whole table for apps with other features enabled.
-2. Change the revision everywhere it appears, then run `mise run check`. The consumer app's test
-   fails if the README or the app still names the old revision, or patches a different set.
+1. Compare the features in Rune's `crates/rune/Cargo.toml` at the old and new revisions. The
+   workspace turns Rune's default features off, so behavior that moves behind a feature is lost
+   until the workspace names it.
+2. Change the revision in both places, then run `mise run check`. The consumer app's test fails if
+   the README still names the old revision.
 3. Rerun `mise run msrv`, since Rune bounds `rune-ui-behaviors`' oldest Rust.
 
 ## License

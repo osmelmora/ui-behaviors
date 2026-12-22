@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds and tests examples/consumer, an app in a workspace of its own that builds on
-# rune-ui-behaviors as the README says. It resolves on its own, with its own lock and patches, and
+# rune-ui-behaviors as the README says. It resolves on its own, with its own lock, and
 # builds into the workspace's target directory, so that a warm run builds little.
 set -eu
 cd "$(dirname "$0")/.."

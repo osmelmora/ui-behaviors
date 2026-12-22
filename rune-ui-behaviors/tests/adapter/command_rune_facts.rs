@@ -204,7 +204,7 @@ fn a_typed_key_changes_the_field_before_the_next_keys_handler_runs() {
 fn a_shortcut_hint_reads_as_the_nodes_shortcut_and_a_keybind_labels_it_per_platform() {
     let rt = runtime();
     let tree = rt.accessibility_json();
-    fn find<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    fn find<'a>(v: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
         if v["key"] == key {
             return Some(v);
         }

@@ -12,4 +12,3 @@ publish = false
 [dependencies]
 ui-behaviors.workspace = true
 rune.workspace = true
-serde_json.workspace = true

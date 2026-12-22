@@ -1,10 +1,10 @@
 use crate::common;
 
 use common::drive::{SHIFT, click, focus, focused, key, named, node, plain, rect, space, states};
-use rune::accesskit::Action as Ak;
+use rune::rune_a11y::Action as Ak;
+use rune::rune_json::Value;
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col, row, text};
 use rune_ui_behaviors::Pagination;
-use serde_json::Value;
 use ui_behaviors::pagination::{GapSide, PageRange, PageStep};
 
 struct App {
@@ -124,7 +124,12 @@ fn read(rt: &Runtime<App>) -> Vec<String> {
         (&nav["role"], &nav["name"]),
         (&"navigation".into(), &"Results pages".into())
     );
-    let children = |node: &Value| node["children"].as_array().cloned().unwrap_or_default();
+    let children = |node: &Value| {
+        node["children"]
+            .as_array()
+            .map(<[_]>::to_vec)
+            .unwrap_or_default()
+    };
     let lists = children(&nav);
     assert_eq!(lists.len(), 1);
     assert_eq!(lists[0]["role"], "list");

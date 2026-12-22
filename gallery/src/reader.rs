@@ -7,11 +7,11 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+use rune::rune_json::Value;
 use rune::{Color, Cx, El, Runtime, col, row, text};
 use rune_ui_behaviors::testing::{
     MissingSemantics, PatternError, PatternReport, UnsupportedProperty,
 };
-use serde_json::Value;
 
 use crate::look::{self, Pal, SMALL, SMALL_STRONG};
 use crate::script::{LEAD, Step};
@@ -566,22 +566,24 @@ mod tests {
     #[test]
     fn a_role_description_reads_for_the_role_and_current_reads_with_the_states() {
         let focused = |mut node: Value| {
-            node["states"] = serde_json::json!(["focused"]);
-            heard(&serde_json::json!({ "role": "window", "children": [node] })).map(|h| h.words())
+            node["states"] = rune::rune_json::json!(["focused"]);
+            heard(&rune::rune_json::json!({ "role": "window", "children": [node] }))
+                .map(|h| h.words())
         };
-        let thumb = serde_json::json!({
+        let thumb = rune::rune_json::json!({
             "role": "slider", "roleDescription": "2D slider", "name": "Mix", "value": "X 30%"
         });
         assert_eq!(
             focused(thumb).as_deref(),
             Some("2D slider · “Mix” · value X 30%")
         );
-        let link = serde_json::json!({ "role": "link", "name": "Pricing", "current": "page" });
+        let link = rune::rune_json::json!({ "role": "link", "name": "Pricing", "current": "page" });
         assert_eq!(
             focused(link).as_deref(),
             Some("link · “Pricing” · current page")
         );
-        let item = serde_json::json!({ "role": "button", "name": "Active", "current": "true" });
+        let item =
+            rune::rune_json::json!({ "role": "button", "name": "Active", "current": "true" });
         assert_eq!(
             focused(item).as_deref(),
             Some("button · “Active” · current")

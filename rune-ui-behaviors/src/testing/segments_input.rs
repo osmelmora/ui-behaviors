@@ -207,8 +207,9 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
         let tree = self.run.settle(step)?;
         let p = self.p;
         let group = self.run.keyed(step, &tree, &p.group_key)?;
-        let read =
-            |node: &serde_json::Value, at: &str| node[at].as_str().unwrap_or_default().to_owned();
+        let read = |node: &rune::rune_json::Value, at: &str| {
+            node[at].as_str().unwrap_or_default().to_owned()
+        };
         self.run.check(
             &format!("{step}: the group's role and name"),
             ("group".to_owned(), p.name.clone()),

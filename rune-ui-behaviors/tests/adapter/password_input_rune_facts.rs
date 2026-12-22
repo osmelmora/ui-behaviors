@@ -5,7 +5,7 @@
 use crate::common;
 
 use common::drive::{FRAME, caps_lock, click, focus, focused, node, plain, space};
-use rune::accesskit::Action as Ak;
+use rune::rune_a11y::Action as Ak;
 use rune::{
     Cx, El, Env, Key, KeyEvent, Mods, PhysicalInput, PhysicalKeyCode, Runtime, SecretInput,
     TextStyle, Tx, col, el, secret_input, text,

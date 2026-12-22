@@ -2,7 +2,7 @@ use crate::common;
 
 use common::combobox::announced;
 use common::drive::{FRAME, SHIFT, center, focused, has, node, plain, rect, states};
-use rune::accesskit::Action as Ak;
+use rune::rune_a11y::Action as Ak;
 use rune::{
     Cx, El, Env, GrowthSpec, Key, KeyEvent, LiveRegion, Mods, PhysicalInput, Runtime, ScrollSpec,
     TouchPhase, Tx, col, el, row, text,
@@ -269,11 +269,11 @@ fn press_at(rt: &mut Runtime<Rig>, (x, y): (f32, f32)) {
     rt.frame(FRAME);
 }
 
-fn tree_node(rt: &Runtime<Rig>) -> serde_json::Value {
+fn tree_node(rt: &Runtime<Rig>) -> rune::rune_json::Value {
     node(rt, "tree")
 }
 
-fn child_roles(tree: &serde_json::Value) -> Vec<String> {
+fn child_roles(tree: &rune::rune_json::Value) -> Vec<String> {
     tree["children"]
         .as_array()
         .into_iter()
@@ -673,7 +673,7 @@ fn a_disabled_row_offers_no_actions_refuses_an_assistive_press_and_its_surface_t
     assert!(states(&veg).contains(&"disabled"));
     assert_eq!(
         veg["actions"],
-        serde_json::json!(["scroll-into-view"]),
+        rune::rune_json::json!(["scroll-into-view"]),
         "no click, expand or collapse"
     );
     assert!(

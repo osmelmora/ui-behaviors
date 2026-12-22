@@ -1,5 +1,5 @@
+use rune::rune_json::Value;
 use rune::{Key, Keybind, Mods, Runtime};
-use serde_json::Value;
 
 use super::combobox::FilterCase;
 use super::overlay::{PLAIN, PatternRun};

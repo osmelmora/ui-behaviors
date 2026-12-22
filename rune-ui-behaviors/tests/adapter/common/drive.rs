@@ -1,5 +1,5 @@
+use rune::rune_json::Value;
 use rune::{AccessibilityLink, Key, KeyEvent, Mods, PhysicalInput, Runtime};
-use serde_json::Value;
 
 pub const FRAME: f64 = 1.0 / 60.0;
 /// Rune's floor between two timer polls (`window::TIMER_FRAME`), which also paces the
@@ -203,7 +203,7 @@ pub fn listening<S: 'static>(rt: &mut Runtime<S>) -> AccessibilityLink {
 /// What the window's announcer reads the listening `link`, in turn, until it has nothing new.
 /// Rune reads every announcement, one per tree update it sends.
 pub fn read_out<S: 'static>(rt: &mut Runtime<S>, link: &mut AccessibilityLink) -> Vec<String> {
-    use rune::accesskit::Role;
+    use rune::rune_a11y::Role;
     std::iter::from_fn(|| {
         let update = link.service(rt, "Window")?;
         let mut nodes = update.nodes.iter().map(|(_, node)| node);

@@ -578,7 +578,7 @@ fn a_combobox_header_with_no_option_after_it_is_drawn_and_reads_nothing() {
     for empty in ["Citrus", "Nuts"] {
         assert_eq!(
             named(&tree, empty),
-            Vec::<&serde_json::Value>::new(),
+            Vec::<&rune::rune_json::Value>::new(),
             "{empty}"
         );
         assert!(

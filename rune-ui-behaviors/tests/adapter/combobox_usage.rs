@@ -2,7 +2,7 @@ use crate::common;
 
 use common::combobox::*;
 use common::drive::*;
-use rune::accesskit::{Action as Ak, ActionData};
+use rune::rune_a11y::{Action as Ak, ActionData};
 use rune::{Ime, Key, KeyEvent, Mods, Runtime};
 use rune_ui_behaviors::ComboboxState;
 use ui_behaviors::combobox::{Action, Combobox as Machine, Config, Filter, InvalidValue, Value};

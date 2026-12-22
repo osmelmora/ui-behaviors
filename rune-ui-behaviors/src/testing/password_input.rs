@@ -1,6 +1,6 @@
-use rune::accesskit::Action as Ak;
+use rune::rune_a11y::Action as Ak;
+use rune::rune_json::Value;
 use rune::{Key, Mods, PhysicalInput, Runtime};
-use serde_json::Value;
 
 use super::overlay::{PLAIN, PatternRun, SHIFT};
 use super::{FRAME, PatternError, PatternReport, all, named, states};
@@ -372,7 +372,7 @@ const SPOKEN: [&str; 7] = [
 fn reads_password(node: &Value, password: &str) -> bool {
     let holds = |text: &Value| text.as_str().is_some_and(|text| text.contains(password));
     let list = |field: &str| node[field].as_array().into_iter().flatten();
-    SPOKEN.iter().any(|field| holds(&node[field]))
+    SPOKEN.iter().any(|&field| holds(&node[field]))
         || list("spellingErrors").any(holds)
         || list("customActions").any(|action| holds(&action["description"]))
         || node["range"][0]

@@ -4,7 +4,7 @@
 use crate::common;
 
 use common::drive::{FRAME, SHIFT, center, focused, node, plain, rect, states};
-use rune::accesskit::{Action as Ak, Role};
+use rune::rune_a11y::{Action as Ak, Role};
 use rune::{Current, Cx, Direction, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col, el, row, text};
 
 const W: f32 = 40.0;
@@ -227,7 +227,7 @@ fn f6_today_reads_as_the_current_date() {
         .iter()
         .find(|(_, n)| n.label() == Some("first"))
         .unwrap();
-    assert_eq!(n.aria_current(), Some(rune::accesskit::AriaCurrent::Date));
+    assert_eq!(n.aria_current(), Some(rune::rune_a11y::AriaCurrent::Date));
 }
 
 #[test]

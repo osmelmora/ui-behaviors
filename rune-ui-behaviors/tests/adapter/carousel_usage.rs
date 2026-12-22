@@ -8,7 +8,7 @@ use std::num::NonZeroUsize;
 use common::drive::{
     FRAME, SHIFT, click, focus, focused, has, listening, node, plain, read_out, rect, typed,
 };
-use rune::accesskit::Action as Ak;
+use rune::rune_a11y::Action as Ak;
 use rune::{
     Cx, El, Env, Key, Runtime, ScrollSnapAlign, ScrollSpec, TextEdit, TextStyle, TouchPhase, Tx,
     WheelEvent, col, el, row, text_input,
@@ -674,8 +674,8 @@ fn the_indicator_of_the_page_shown_names_its_first_slide_and_the_others_name_non
         come_to_rest(&mut rt);
         for page in 0..slides.len() {
             let named = match page == at {
-                true => serde_json::json!([format!("photos/slide/{slide}")]),
-                false => serde_json::Value::Null,
+                true => rune::rune_json::json!([format!("photos/slide/{slide}")]),
+                false => rune::rune_json::Value::Null,
             };
             let indicator = node(&rt, &format!("photos/page/{page}"));
             assert_eq!(indicator["controls"], named, "page {page} on page {at}");

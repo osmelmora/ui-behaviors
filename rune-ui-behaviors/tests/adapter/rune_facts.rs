@@ -1,5 +1,5 @@
+use rune::rune_json::Value;
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col, el, text};
-use serde_json::Value;
 
 #[derive(Default)]
 struct S {

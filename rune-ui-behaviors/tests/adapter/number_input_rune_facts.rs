@@ -3,7 +3,7 @@ use crate::common;
 use std::time::Duration;
 
 use common::drive::{FRAME, center, focus, focused, node, plain, states, typed};
-use rune::accesskit::{Action as Ak, ActionData};
+use rune::rune_a11y::{Action as Ak, ActionData};
 use rune::{
     Cx, Drag, El, Env, Key, KeyEvent, Mods, Phase, PhysicalInput, Runtime, TextEdit, TextStyle, Tx,
     col, el, text_input,
@@ -150,7 +150,7 @@ fn a_spinbutton_text_field_reads_its_text_as_value_its_range_with_step_and_inval
     assert_eq!(read["role"], "spin-button");
     assert_eq!(read["name"], "Amount");
     assert_eq!(read["value"], "5", "its text");
-    assert_eq!(read["range"], serde_json::json!([5.0, 0.0, 10.0, 1.0]));
+    assert_eq!(read["range"], rune::rune_json::json!([5.0, 0.0, 10.0, 1.0]));
     assert!(!states(&read).contains(&"invalid"));
     rt.update(|s, _| s.invalid = true);
     rt.frame(FRAME);

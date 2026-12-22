@@ -3,9 +3,9 @@
 use crate::common;
 
 use common::drive::{FRAME, center, focus, rect};
+use rune::rune_json::Value;
 use rune::{Cx, Drag, El, ElementInfo, Env, Key, KeyEvent, LiveRegion, Mods, Phase, Runtime};
 use rune::{TouchPhase, Tx, el};
-use serde_json::Value;
 
 #[derive(Default)]
 struct Rig {
@@ -294,7 +294,7 @@ fn an_announcement_made_in_a_read_of_the_elements_is_heard() {
     let tree = rt.accessibility_json();
     let said = status(&tree).expect("a status node");
     assert_eq!(said["name"], "Connecting from a.");
-    assert_eq!(said["states"], serde_json::json!(["live-assertive"]));
+    assert_eq!(said["states"], rune::rune_json::json!(["live-assertive"]));
 }
 
 #[test]

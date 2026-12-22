@@ -69,7 +69,7 @@ fn click<S: 'static>(rt: &mut Runtime<S>, key: &str) {
     click_at(rt, x, y);
 }
 
-fn ax_find<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+fn ax_find<'a>(v: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
     if v["key"] == key {
         return Some(v);
     }
@@ -80,7 +80,7 @@ fn ax_find<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Va
 }
 
 fn ax_keys<S: 'static>(rt: &Runtime<S>) -> Vec<String> {
-    fn walk(v: &serde_json::Value, out: &mut Vec<String>) {
+    fn walk(v: &rune::rune_json::Value, out: &mut Vec<String>) {
         if let Some(key) = v["key"].as_str() {
             out.push(key.to_owned());
         }
@@ -93,7 +93,7 @@ fn ax_keys<S: 'static>(rt: &Runtime<S>) -> Vec<String> {
     out
 }
 
-fn ax_field<S: 'static>(rt: &Runtime<S>, key: &str, field: &str) -> Option<serde_json::Value> {
+fn ax_field<S: 'static>(rt: &Runtime<S>, key: &str, field: &str) -> Option<rune::rune_json::Value> {
     ax_find(&rt.accessibility_json(), key).and_then(|node| node.get(field).cloned())
 }
 
