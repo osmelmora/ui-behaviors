@@ -385,15 +385,13 @@ fn align_end_with_no_room_before_the_anchor_lines_the_start_edges_up_instead() {
 }
 
 #[test]
-fn a_sent_key_arrives_in_the_frame_after_its_handler() {
+fn a_sent_key_arrives_in_its_handlers_frame() {
     let mut rt = runtime(false);
     focus(&mut rt, "products");
     rt.key(KeyEvent {
         key: Key::Function(2),
         mods: PLAIN,
     });
-    rt.frame(FRAME);
-    assert_eq!(focused(&rt).as_deref(), Some("products"));
     rt.frame(FRAME);
     assert_eq!(focused(&rt).as_deref(), Some("panel/analytics"));
 }

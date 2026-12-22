@@ -22,7 +22,8 @@ const REST: f64 = 0.1;
 /// The timers count whole milliseconds, so a sample this far short of one comes before it.
 const SHORT_OF: f64 = 0.002;
 const WARM_FOR: f64 = 0.3;
-/// Rune delivers a key the library sends a frame after the handler or the poll that sends it.
+/// A key the library sends arrives in the frame of the handler or the poll that sends it. The
+/// focus it moves and the popup it closes settle in the frames after.
 const FRAMES_A_SENT_KEY_TAKES: usize = 3;
 
 /// A link as the user should meet it, in the bar or in a panel.

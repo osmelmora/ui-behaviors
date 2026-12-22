@@ -1,7 +1,9 @@
-//! The Rune `0424025` behavior `Field` relies on: words appended to a finished control reach
+//! The Rune `4013600` behavior `Field` relies on: words appended to a finished control reach
 //! its description, while its other states stop at a wrapper, what a live error says, where
 //! `Tx::focus` goes for a group and for a control that takes no focus, and what a press on a
 //! label does to focus.
+
+use std::collections::HashMap;
 
 use crate::common;
 
@@ -12,7 +14,8 @@ use rune::{
 
 #[derive(Default)]
 struct S {
-    edit: TextEdit,
+    /// Rune blurs a field whose `TextEdit::focused` is false, so each field has its own.
+    edits: HashMap<&'static str, TextEdit>,
     error: Option<(&'static str, LiveRegion)>,
     web_focus: bool,
     disabled: bool,
@@ -20,12 +23,13 @@ struct S {
 }
 
 fn input(s: &S, key: &'static str) -> El {
-    text_input(&s.edit, TextStyle::new(14.0, 400.0))
+    let edit = s.edits.get(key).cloned().unwrap_or_default();
+    text_input(&edit, TextStyle::new(14.0, 400.0))
         .single_line()
         .key(key)
         .label(key)
         .size(120.0, 24.0)
-        .on_edit(|s: &mut S| &mut s.edit)
+        .on_edit(move |s: &mut S| s.edits.entry(key).or_default())
 }
 
 fn described(control: El) -> El {
