@@ -116,8 +116,8 @@ type OnDismiss<S, K> = Rc<dyn Fn(&mut S, K, Reason, &mut Tx)>;
 /// [`ToasterState`] the app stores, reads each one to a screen reader, and closes each on its
 /// own after its lifetime. A cheap descriptor: build it where needed.
 ///
-/// - The region is mounted at the page level of the window's [`Layer`] and `raise`d, so it
-///   paints above the page and every popup, a modal dialog included. While it holds toasts it
+/// - The region is mounted at the page level of the window's [`Layer`], after every popup, so it
+///   paints above the page and them all, a modal dialog included. While it holds toasts it
 ///   is a `region` landmark named "Notifications" ([`Toaster::label`]), which Rune's F6 moves
 ///   focus to, and it names F6 as its keyboard shortcut. Empty, it has no role and no name.
 /// - The toasts are a `list` of `listitem`s, newest first. Each toast takes focus, is named by
@@ -326,7 +326,7 @@ where
     }
 
     /// Puts the region into `layer`, which must be the page level: the region is a non-modal
-    /// overlay of the window, raised over everything else.
+    /// overlay of the window, over everything else.
     pub fn view(&self, s: &S, layer: &mut Layer<S>) {
         let state = (self.wiring.lens.read)(s).1;
         let machine = &state.machine;

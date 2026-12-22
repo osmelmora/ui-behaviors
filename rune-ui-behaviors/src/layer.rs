@@ -274,6 +274,23 @@ pub(crate) fn ticker<S: 'static>(
 
 pub(crate) const WINDOW_FILLING_ROOT: &str = "ui-behaviors/root";
 
+const POPUPS: &str = "ui-behaviors/popups";
+
+/// Puts `popups` in the root in order, over every raised element of the page. Rune stacks
+/// raised elements by the storage slot each was given
+/// (`rune-runtime/src/runtime/paint/state/layer_order.rs:200`), so raising each popup would
+/// leave their order to chance. It lifts a portal over its owner in tree order, so one raised
+/// owner lifts them all.
+///
+/// Mount it before another child of the root. Rune drops a paint order that equals the tree's
+/// (`layer_order.rs:354`), and then takes the modal in the highest slot for the top one
+/// (`rune-runtime/src/runtime/input/focus/mod.rs:698`). An owner raised over a later sibling
+/// keeps the two orders apart.
+fn over_the_page(popups: impl Iterator<Item = El>) -> El {
+    let owner = el().key(POPUPS).size(0.0, 0.0).a11y_hidden().raise();
+    popups.fold(owner, |owner, popup| owner.portal(POPUPS, popup))
+}
+
 /// Asks for the next frame whenever focus reaches or leaves `element`. The library's polls run
 /// once a frame, at its start, before the frame's input ([`Window::poll`]), and a frame whose
 /// input moves focus asks for no other. The focus rules in [`Window::poll`] and a widget's own poll would then wait for the
@@ -358,12 +375,12 @@ pub(crate) struct Parts {
 }
 
 /// One level of the window's overlays while the view builds it: the page, or the content of
-/// one open popup. Rune has no portals, so tree order is the only lever. The last modal in tree
-/// order is the active one. Its trap holds its own subtree and every overlay anchored inside it,
-/// and leaves everything else inert. [`Layer::mount`] emits
+/// one open popup. The last modal in tree order is the active one. Its trap holds its own subtree
+/// and every overlay anchored inside it, and leaves everything else inert. [`Layer::mount`] emits
 ///
 /// ```text
 /// root ─┬─ page
+///       ├─ an empty raised element that owns the popups' portals
 ///       ├─ the frame's trigger sites, an empty element that reports them to the window
 ///       ├─ page-level non-modal popups, each followed by its own non-modal children
 ///       ├─ modal 0 (a Dialog)
@@ -373,16 +390,17 @@ pub(crate) struct Parts {
 ///       └─ the toaster's region
 /// ```
 ///
-/// Every popup mounts raised (`El::raise`). Rune paints a raised element and gives it the
-/// pointer above everything that isn't raised, and stacks raised elements in tree order. So the
-/// popups stack in the order above, over the page and over every element raised in it: a
-/// navigation menu's panel, or one of the app's. The toaster's region comes last, over every
-/// popup, modals too.
+/// Every popup mounts through a portal (`El::portal`) into the root, from an owner that is raised
+/// (`El::raise`). Rune paints a raised element and gives it the pointer above everything that
+/// isn't raised, and a portal above its owner. So the popups stack in the order above, over the
+/// page and over every element raised in it: a navigation menu's panel, or one of the app's. The
+/// toaster's region comes last, over every popup, modals too. An element the app raises inside a
+/// popup draws over that popup and over every other one, unless it is anchored to an element of
+/// the popup.
 ///
-/// A raised element leaves its ancestors' group compositing, so a `layer_opacity` or a blur
-/// on the root or the page doesn't reach the popups: a root faded to 0 still shows an open
-/// popover. A popup's own `paint_order` doesn't move it among the others either; they stack in
-/// the order above.
+/// A popup leaves its ancestors' group compositing, so a `layer_opacity` or a blur on the root or
+/// the page doesn't reach the popups: a root faded to 0 still shows an open popover. A popup's
+/// own `paint_order` doesn't move it among the others either; they stack in the order above.
 ///
 /// A popup widget's `view` takes the level its trigger is built in and pushes its popup there,
 /// only while open. A container popup builds its content with a child level, handed to the
@@ -669,8 +687,9 @@ impl<S: 'static> Layer<S> {
             .w_full()
             .h_full()
             .child(page.w_full().h_full())
+            .overlay_target(POPUPS)
+            .child(over_the_page(popups))
             .child(triggers_report(window, self.sites, self.cards, self.bars))
-            .children(popups.map(El::raise).collect::<Vec<_>>())
             .on_window_focus(move |s: &mut S, focused: bool, tx: &mut Tx| {
                 let closed = (window.write)(s).window_focus(focused, tx.clock());
                 popup::carry_closed(tx, &closed);

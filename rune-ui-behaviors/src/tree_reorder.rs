@@ -159,8 +159,8 @@ type OnMove<S, K> = Rc<dyn Fn(&mut S, &Commit<K>, &mut Tx) -> bool>;
 /// - The copy that follows the pointer is the kit's look of the picked-up row built again, in
 ///   an inert element of no size at the tree's top left corner, keyed `scope/origin`, so the
 ///   tree's clip clips it. Vercel's `preview` clones the element into the top layer. The copy is
-///   raised, and Rune stacks raised elements in tree order, so it stacks under every popup the
-///   window's [`Layer`](crate::Layer) mounts.
+///   raised, so on the page it stacks under every popup the window's [`Layer`](crate::Layer)
+///   mounts. In a popup it stacks over them all.
 /// - Vercel's drag with a `preview` scrolls near a scroll area's edge unless the app opts out.
 ///   Here the app turns that on.
 /// - A key that moves the item scrolls it into view, and so does Escape. Vercel's code scrolls

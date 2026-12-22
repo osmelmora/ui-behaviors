@@ -471,7 +471,7 @@ fn a_key_the_popup_consumes_reaches_neither_core_navigation_nor_a_row_press() {
 }
 
 #[test]
-fn escape_with_no_focusable_element_reaches_dismiss_by_keys_and_a_press_does_not() {
+fn escape_with_no_focusable_element_reaches_the_popups_on_key_and_a_press_reaches_dismiss() {
     let mut rt = runtime(S {
         empty: true,
         ..S::default()
@@ -480,12 +480,12 @@ fn escape_with_no_focusable_element_reaches_dismiss_by_keys_and_a_press_does_not
     plain(&mut rt, Key::Escape);
     assert!(!rt.state.open);
     assert!(
-        rt.state.popup_keys.is_empty(),
-        "the popup's on_key never ran: nothing in it can take focus"
+        rt.state.dismissed_by_keys.is_empty(),
+        "the popup's on_key took it: a modal hears keys with nothing in it to focus"
     );
     space(&mut rt);
     click(&mut rt, "after");
-    assert_eq!(rt.state.dismissed_by_keys, [true, false]);
+    assert_eq!(rt.state.dismissed_by_keys, [false]);
 }
 
 #[test]
