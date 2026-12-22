@@ -838,3 +838,12 @@ fn content_that_grows_fills_the_panel_surface() {
     let [_, _, _, body] = rect(&rt, "products-body");
     assert_eq!(body, surface);
 }
+
+#[test]
+fn an_arrow_past_the_first_trigger_shows_the_ring_a_press_hid() {
+    let mut rt = runtime();
+    click(&mut rt, "products");
+    assert_eq!(focused(&rt), "products");
+    plain(&mut rt, Key::Left);
+    assert_eq!(focused(&rt), "products(ring)");
+}

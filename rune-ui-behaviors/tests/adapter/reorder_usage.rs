@@ -1004,3 +1004,13 @@ fn a_drag_frame_grows_linearly_with_the_group() {
     let large = comparisons_in_a_grouped_drag_frame(1024);
     assert!(large < 3 * small, "{small} comparisons, then {large}");
 }
+
+#[test]
+fn tab_puts_an_item_held_by_keys_back_and_goes_on() {
+    let mut rt = holding_a_last(Setup::Takes);
+    plain(&mut rt, Key::Tab);
+    assert_eq!(said(&rt), "Moved a back to position 1 of 6.");
+    assert_eq!(listed(&rt), ["a", "b", "c", "d", "e", "f"]);
+    assert_eq!(focused(&rt), "after(ring)");
+    assert!(rt.state.heard.is_empty());
+}

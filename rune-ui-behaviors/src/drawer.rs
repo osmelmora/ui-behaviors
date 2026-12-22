@@ -238,13 +238,16 @@ impl<S: 'static> Drawer<S> {
             .on_press(move |s: &mut S, tx: &mut Tx| {
                 press.step(s, Step::Cycle, SnapReason::HandlePress, tx);
             })
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                let step = keys::press(ev, tx).and_then(|press| model::handle_step(&press, side));
-                if let Some(step) = step {
-                    key.step(s, step, SnapReason::HandleKey, tx);
-                }
-                step.is_some()
-            })
+            .on_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                    let step =
+                        keys::press(ev, tx).and_then(|press| model::handle_step(&press, side));
+                    if let Some(step) = step {
+                        key.step(s, step, SnapReason::HandleKey, tx);
+                    }
+                    step.is_some()
+                },
+            ))
             .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| drag.drag(s, d, tx))
     }
 

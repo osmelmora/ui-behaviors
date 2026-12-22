@@ -1093,3 +1093,21 @@ fn an_arrow_after_a_press_shows_the_ring_the_press_hid() {
     plain(&mut rt, Key::Down);
     assert_eq!(focused(&rt), "sidebar(ring)");
 }
+
+#[test]
+fn a_disabled_row_offers_no_action_and_takes_no_press_or_key() {
+    let mut rt = single();
+    tab_in(&mut rt);
+    let locked = common::drive::node(&rt, "sidebar/row/Locked");
+    for action in [Ak::Click, Ak::Expand, Ak::Collapse] {
+        assert!(!assist(&mut rt, "Locked", action), "{action:?}: {locked}");
+    }
+    click_chevron(&mut rt, "Locked", Mods::default());
+    plain(&mut rt, Key::Enter);
+    space(&mut rt);
+    plain(&mut rt, Key::Right);
+    assert!(shown(&rt, "-!Locked"));
+    assert!(rt.state.actions.is_empty());
+    assert_eq!(rt.state.default_presses, 0);
+    assert!(!locked["actions"].to_string().contains("click"), "{locked}");
+}

@@ -864,3 +864,15 @@ fn a_box_under_its_least_width_with_less_room_than_that_takes_its_least_width() 
     assert_eq!(held(&rt, "Frame"), Rect::new(240.0, 40.0, 60.0, 96.0));
     assert_eq!(said(&rt), "Frame resized to 60 by 96.");
 }
+
+#[test]
+fn escape_puts_back_a_box_disabled_during_its_drag() {
+    let mut rt = run(Setup::Desktop);
+    let to = drag(&mut rt, "area/row/Mail/se", (30.0, 15.0));
+    rt.update(|s, _| s.boxes[0].locked = true);
+    tick(&mut rt);
+    plain(&mut rt, Key::Escape);
+    release(&mut rt, to);
+    assert!(rt.state.heard.is_empty());
+    assert!(states(&node(&rt, "area/row/Mail/se")).contains(&"disabled"));
+}

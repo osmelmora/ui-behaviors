@@ -345,7 +345,7 @@ impl<S: 'static> Dialog<S> {
             Kind::Dialog | Kind::Drawer { .. } => "dialog",
             Kind::Alert { .. } => "alertdialog",
         };
-        let surface = (self.surface)(s)
+        let surface = layer::unraised((self.surface)(s))
             .key(self.keys.popup())
             .role(role)
             .labelled_by(self.keys.title())

@@ -2,6 +2,7 @@ use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
+use rune::el::VisualFlags;
 use rune::{
     Direction, El, Key, KeyEvent, Pick, Picked, PointerButton, PointerEvent, Transition, Tx, el,
 };
@@ -288,7 +289,15 @@ const POPUPS: &str = "ui-behaviors/popups";
 /// keeps the two orders apart.
 fn over_the_page(popups: impl Iterator<Item = El>) -> El {
     let owner = el().key(POPUPS).size(0.0, 0.0).a11y_hidden().raise();
-    popups.fold(owner, |owner, popup| owner.portal(POPUPS, popup))
+    popups.fold(owner, |owner, popup| owner.portal(POPUPS, unraised(popup)))
+}
+
+/// A popup's surface the kit raised itself would leave the order of [`over_the_page`], and take
+/// focus from a dialog opened in it. The owner there already lifts it, so its own raise goes. Rune
+/// has no builder that takes one back.
+pub(crate) fn unraised(mut surface: El) -> El {
+    surface.vis_flags.set(VisualFlags::RAISE, false);
+    surface
 }
 
 /// Asks for the next frame whenever focus reaches or leaves `element`. The library's polls run

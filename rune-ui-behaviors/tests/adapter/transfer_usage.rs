@@ -966,3 +966,20 @@ fn a_drag_of_a_selected_card_carries_the_selection_and_its_copy_counts_it() {
     assert_eq!(change.moved, [("Login", "todo"), ("Icons", "done")]);
     assert_eq!(said(&rt), "Dropped 2 items in To do, position 3 of 4.");
 }
+
+#[test]
+fn tab_puts_a_card_held_by_keys_back_and_goes_on() {
+    let mut rt = holding_login_in_doing();
+    plain(&mut rt, Key::Tab);
+    assert_eq!(said(&rt), "Moved Login back to To do, position 3 of 3.");
+    assert_eq!(
+        read(&rt),
+        lists(&[
+            ("To do", &["Search", "Billing", "Login"]),
+            ("Doing", &["Docs"]),
+            ("Done", &["Icons"]),
+        ])
+    );
+    assert_eq!(focused(&rt), "board/handle/Icons(ring)");
+    assert!(rt.state.heard.is_empty());
+}

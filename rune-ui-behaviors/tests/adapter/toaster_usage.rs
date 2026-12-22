@@ -954,3 +954,20 @@ fn no_reading_is_read_twice() {
     rt.frame(0.06);
     assert_eq!(read_out(&mut rt, &mut link), [polite("Second")]);
 }
+
+#[test]
+fn a_modal_that_opens_again_covers_the_toasts_each_time() {
+    let mut rt = app();
+    for i in 1..=4 {
+        add(&mut rt, i, in_the_background());
+        let target = format!("toasts/toast/{i}/action");
+        click(&mut rt, "settings");
+        assert!(find(&rt.accessibility_json(), &target).is_none());
+        assert!(!rt.accessibility_action(&target, Ak::Click, None));
+        press_key(&mut rt, Key::Escape);
+        assert!(find(&rt.accessibility_json(), &target).is_some());
+        click(&mut rt, &target);
+        assert_eq!(rt.state.actions.last(), Some(&i));
+        assert!(listed(&rt).is_empty());
+    }
+}

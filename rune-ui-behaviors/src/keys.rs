@@ -95,6 +95,13 @@ pub(crate) fn press_with_control<'a>(ev: &'a KeyEvent, tx: &Tx) -> Option<KeyPre
 /// browser's `:focus-visible` does. Rune shows it by itself only when such a key moves focus. The
 /// focus a handler asked for stands, and so does what the handler opens in the same change.
 pub(crate) fn show_ring(ev: &KeyEvent, tx: &mut Tx) {
+    if let Some(focused) = lacks_ring(ev, tx) {
+        tx.return_focus(focused, true);
+    }
+}
+
+/// The key of the focused element [`show_ring`] shows the ring on.
+pub(crate) fn lacks_ring(ev: &KeyEvent, tx: &Tx) -> Option<String> {
     let navigates = matches!(
         ev.key,
         Key::Up
@@ -108,12 +115,10 @@ pub(crate) fn show_ring(ev: &KeyEvent, tx: &mut Tx) {
     ) && !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo);
     let asked = tx.blur || tx.cold().is_some_and(|cold| cold.focus_to.is_some());
     if !navigates || asked || tx.focus_visible() {
-        return;
+        return None;
     }
     let focused = tx.focused().filter(|key| !is_unkeyed(key));
-    if let Some(focused) = focused.map(str::to_owned) {
-        tx.return_focus(focused, true);
-    }
+    focused.map(str::to_owned)
 }
 
 /// `on_key`, which also shows the ring ([`show_ring`]) after a key it handles.

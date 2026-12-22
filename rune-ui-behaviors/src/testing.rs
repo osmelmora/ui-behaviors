@@ -383,8 +383,8 @@ pub enum Pattern {
     /// while a stepper is held puts back the value from before the press and commits nothing.
     /// Assistive technology's Increment, Decrement, set value and Click on a stepper move no
     /// focus. After every step it reads the field's role, name, text, range, step, invalid and
-    /// disabled states, each stepper's role, name, `controls` and disabled state at its end, the
-    /// callback counts and the value of the last commit.
+    /// disabled states, each stepper's role, name, `controls` and disabled state at its end (one
+    /// held there, from the release on), the callback counts and the value of the last commit.
     NumberInput(Box<NumberInputPattern>),
     /// A one-time code input, by vercel's OTP input: one text field drawn as slots that add no
     /// nodes, the one Tab stop, named the same whatever the code, with the code as its value.

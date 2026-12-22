@@ -730,3 +730,12 @@ fn the_wheel_scrolls_a_long_menu_buttons_menu() {
     let scrolled = common::drive::wheel_scrolls(&mut rt, "edit-popup", "edit/row/Row 0");
     assert!(scrolled > 50.0, "the menu scrolled by {scrolled}");
 }
+
+#[test]
+fn a_key_that_moves_nothing_shows_the_ring_on_a_pressed_selects_row() {
+    let mut rt = select(Some("Apple"));
+    click(&mut rt, "fruit");
+    assert_eq!(focused(&rt), "fruit/row/Apple");
+    plain(&mut rt, Key::Home);
+    assert_eq!(focused(&rt), "fruit/row/Apple(ring)");
+}

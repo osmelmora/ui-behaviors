@@ -591,6 +591,14 @@ impl Health {
         }
     }
 
+    /// The window's focus can come before the first poll: Rune's Playground makes a story while
+    /// it draws a frame, after that frame's poll, and hands it the focus the frame brought.
+    fn window_focus(&mut self, now: f64) {
+        if self.polled.is_some() {
+            self.input(now);
+        }
+    }
+
     fn poll(&mut self, now: f64) {
         *self = Health {
             polled: Some(now),
@@ -1046,7 +1054,8 @@ impl Overlays {
     /// A frame is one value of the host's clock. The host runs `poll` first in a frame and hands
     /// that frame's inputs the `now` it gave `poll`. The frame a timer's poll asks for polls no
     /// more, and its inputs get that poll's `now`. So an input at any other `now` than the last
-    /// poll's arrived in a frame without one, as does any input before the first poll.
+    /// poll's arrived in a frame without one, as does any input before the first poll but the
+    /// window gaining focus.
     pub fn poll_missing(&self) -> bool {
         self.health.missed
     }
@@ -1338,7 +1347,7 @@ impl Overlays {
         if !focused {
             return self.window_blur(now);
         }
-        self.health.input(now);
+        self.health.window_focus(now);
         self.window_blurred = false;
         Vec::new()
     }

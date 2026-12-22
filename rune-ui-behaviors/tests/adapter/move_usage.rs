@@ -656,3 +656,15 @@ fn a_drags_later_pointer_moves_cost_the_same_whatever_the_group() {
         |n| clones_in_a_frame_of_pointer_moves(n, 16) - clones_in_a_frame_of_pointer_moves(n, 1);
     assert_eq!(later_moves(200), later_moves(400));
 }
+
+#[test]
+fn escape_puts_back_an_item_disabled_during_its_drag() {
+    let mut rt = run(Setup::Groups);
+    let (x, y) = drag(&mut rt, "stickers/row/Lemon", (30.0, -8.0));
+    rt.update(|s, _| s.stickers[1].pinned = true);
+    tick(&mut rt);
+    plain(&mut rt, Key::Escape);
+    release(&mut rt, x, y);
+    assert!(rt.state.heard.is_empty());
+    assert!(states(&node(&rt, "stickers/row/Lemon")).contains(&"disabled"));
+}

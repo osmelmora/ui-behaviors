@@ -849,3 +849,13 @@ fn a_press_on_another_rows_handle_puts_the_first_row_back_and_drags_nothing() {
     release(&mut rt, x, past_d);
     assert!(rt.state.moves.is_empty(), "the rows moved under that press");
 }
+
+#[test]
+fn shift_tab_puts_a_row_held_by_keys_back_and_goes_on() {
+    let mut rt = holding_a_last();
+    common::drive::key(&mut rt, Key::Tab, common::drive::SHIFT);
+    assert_eq!(said(&rt), "Moved A back to level 1, position 1 of 3.");
+    assert_eq!(names(&rt), ["A", "B", "C", "D"]);
+    assert_eq!(focused(&rt), "pages/handle/D(ring)");
+    assert!(rt.state.moves.is_empty());
+}

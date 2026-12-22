@@ -971,3 +971,16 @@ fn a_view_compares_tracks_a_number_of_times_linear_in_the_tracks() {
         );
     }
 }
+
+#[test]
+fn escape_puts_back_a_span_disabled_during_its_drag() {
+    let mut rt = run(Setup::Rooms);
+    let (x, y) = press_standup_and_drag(&mut rt);
+    rt.update(|s, _| s.bookings[0].locked = true);
+    rt.frame(FRAME);
+    plain(&mut rt, Key::Escape);
+    rt.pointer_up(x + 60.0, y);
+    rt.frame(FRAME);
+    assert!(standup_at_its_start(&rt));
+    assert!(states(&node(&rt, "rooms/row/standup")).contains(&"disabled"));
+}
