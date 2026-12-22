@@ -3,7 +3,7 @@ use crate::common;
 use common::drive::{FRAME, SHIFT, center, focus, focused, key, node, plain, states, typed};
 use rune::rune_a11y::{Action as Ak, ActionData};
 use rune::rune_json::json;
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime, Tx, col, el, row};
+use rune::{Color, Cx, El, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime, Tx, col, el, row};
 use rune_ui_behaviors::{NumberInput, NumberInputState, lens};
 use ui_behaviors::NumberInput as Model;
 use ui_behaviors::number::{Grid, Separators};
@@ -54,7 +54,11 @@ fn logged(input: NumberInput<App>) -> NumberInput<App> {
 fn quantity() -> NumberInput<App> {
     logged(NumberInput::new("quantity", lens!(App => quantity)))
         .field(|_, field| field.size(80.0, 24.0))
-        .increment("Increase quantity", |_, _| el().size(24.0, 24.0))
+        .increment("Increase quantity", |_, _| {
+            el().size(24.0, 24.0)
+                .hover(Color::BLACK)
+                .press(Color::BLACK)
+        })
         .decrement("Decrease quantity", |_, _| el().size(24.0, 24.0))
 }
 
@@ -359,6 +363,28 @@ fn a_held_stepper_repeats_after_its_delay_and_stops_at_its_end() {
     assert!(states(&node(&rt, "quantity/increment")).contains(&"disabled"));
     lift(&mut rt, at);
     assert_eq!(take(&mut rt), ["commit 10"]);
+}
+
+#[test]
+fn a_stepper_look_paints_its_own_hover_and_press() {
+    let paint = |rt: &Runtime<App>| {
+        let all = rt.elements();
+        let key = Some("quantity/increment");
+        let look = all.iter().find(|e| e.key.as_deref() == key).unwrap();
+        (look.hover, look.press)
+    };
+    let mut rt = run();
+    assert_eq!(paint(&rt), (0.0, 0.0));
+    let (x, y) = center(&rt, "quantity/increment");
+    rt.pointer_move(x, y);
+    hold(&mut rt, 0.5);
+    assert_eq!(paint(&rt), (1.0, 0.0));
+    rt.pointer_down(x, y);
+    hold(&mut rt, 0.3);
+    assert_eq!(paint(&rt), (1.0, 1.0));
+    lift(&mut rt, (x, y));
+    hold(&mut rt, 0.5);
+    assert_eq!(paint(&rt), (1.0, 0.0));
 }
 
 #[test]

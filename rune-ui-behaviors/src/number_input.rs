@@ -1,7 +1,8 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use rune::{Cx, Drag, El, KeyEvent, Phase, TextEdit, TextStyle, Tx, text, text_input};
+use rune::a11y::Action;
+use rune::{Cx, Drag, El, KeyEvent, Phase, TextEdit, TextStyle, Tx, el, text, text_input};
 use ui_behaviors::number_input::{NotANumber, Outcome, Stepper};
 use ui_behaviors::{DragEnd, NumberInput as Model};
 
@@ -46,7 +47,8 @@ impl NumberInputState {
 }
 
 /// The number input's parts, each already wired, for the kit to lay out. A stepper the kit
-/// leaves out is not mounted.
+/// leaves out is not mounted. A stepper is an unkeyed element that hears the press, around the
+/// button with the kit's look, and is as large as that look. So the look sets its own size.
 #[non_exhaustive]
 pub struct NumberInputParts {
     /// The text field, the `spinbutton` itself, already keyed, named and wired.
@@ -256,16 +258,29 @@ impl<S: 'static> NumberInput<S> {
         };
         let disabled = !model.can_step(which);
         let (hold, click) = (self.wiring.clone(), self.wiring.clone());
-        render(s, disabled)
+        let button = render(s, disabled)
             .key(keys.part(part))
             .role("button")
             .label(name.clone())
             .controls(keys.owner())
             .focusable(false)
-            .preserve_focus_on_press(true)
             .disabled(disabled)
+            .group_press()
+            .a11y_actions(&[Action::Click]);
+        // Rune cancels the drag of an element that turns disabled, as a held stepper does at its
+        // end, so the press belongs to an element around the button that never does.
+        el().focusable(false)
+            .preserve_focus_on_press(true)
+            .press_group()
             .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| hold.hold(s, which, d, tx))
-            .on_press(move |s: &mut S, tx: &mut Tx| click.click(s, which, tx))
+            .on_a11y_action(move |s: &mut S, _, action, tx: &mut Tx| {
+                let clicks = action == Action::Click;
+                if clicks {
+                    click.click(s, which, tx);
+                }
+                clicks
+            })
+            .child(button)
     }
 }
 
@@ -368,12 +383,7 @@ impl<S: 'static> Wiring<S> {
         }
     }
 
-    /// A pointer's press runs the drag first, and its press after, at a point. Only
-    /// assistive technology's Click comes with none.
     fn click(&self, s: &mut S, which: Stepper, tx: &mut Tx) {
-        if tx.press_point().is_some() {
-            return;
-        }
         let pressed = self.state(s).model.press(which, false);
         self.carry(s, pressed, tx);
         let released = self.state(s).model.release(DragEnd::Commit);
