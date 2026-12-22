@@ -201,9 +201,9 @@ impl<S: 'static> NavPanel<'_, S> {
 /// vertical one. It is a keyed surface with no role, which Rune reads as an unnamed `group`, in
 /// the trigger's list item, so a screen reader reads its links in the item, as the APG example
 /// has them. It is raised (`El::raise`), so it draws above the page and takes the pointer first.
-/// The [`Layer`] mounts every popup raised after the page, so a popup open in the panel or
-/// anywhere else draws above it and takes the pointer first where they overlap, and a modal
-/// dialog takes every press. A clip on the bar or on an element around it clips the panel too.
+/// The [`Layer`] mounts every popup above it, so a popup open in the panel or anywhere else draws
+/// over it and takes the pointer first where they overlap, and a modal dialog takes every press.
+/// A clip on the bar or on an element around it clips the panel too.
 /// The surface holds the content in a column that fills it (`El::w_full`, `El::h_full`), so
 /// content that grows (`El::grow`) fills the surface, and a scroll viewport in it (`.shrink()`
 /// and `.min_h(0.0)`) scrolls when the window is too short for the surface.

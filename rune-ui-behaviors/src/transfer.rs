@@ -186,8 +186,8 @@ struct Rects<L, K> {
 ///   `listbox` with roving focus, and drag it from anywhere on it.
 /// - The copy that follows the pointer is the kit's look built again, inside the row of lists, so
 ///   the row's clip clips it. Vercel clones the element into the top layer. The copy is raised,
-///   and Rune stacks raised elements in tree order, so it stacks under every popup the window's
-///   [`Layer`](crate::Layer) mounts and over one the app draws without it.
+///   so on the page it stacks under every popup the window's [`Layer`](crate::Layer) mounts and
+///   over one the app draws without it. In a popup it stacks over them all.
 /// - Vercel's drag scrolls near a scroll area's edge unless the app opts out. Here the app turns
 ///   that on.
 /// - A key that moves the item scrolls it into view, and so does Escape. Vercel's code scrolls

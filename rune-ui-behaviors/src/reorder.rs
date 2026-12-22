@@ -140,9 +140,9 @@ type OnReorder<S, K> = Rc<dyn Fn(&mut S, Vec<K>, Reason, &mut Tx) -> bool>;
 ///   `option` in a `listbox` with roving focus, which this adapter doesn't build.
 /// - The copy that follows the pointer is the kit's look built again, in an inert element of no
 ///   size at the list's top left corner, keyed `scope/origin`, so the list's clip clips it.
-///   Vercel clones the element into the top layer. The copy is raised, and Rune stacks raised
-///   elements in tree order, so it stacks under every popup the window's
-///   [`Layer`](crate::Layer) mounts and over one the app draws without it.
+///   Vercel clones the element into the top layer. The copy is raised, so on the page it
+///   stacks under every popup the window's [`Layer`](crate::Layer) mounts and over one the app
+///   draws without it. In a popup it stacks over them all.
 /// - Vercel's drag with a `preview` scrolls near a scroll area's edge unless the app opts out.
 ///   Here the app turns that on.
 /// - A key that moves the item scrolls it into view, and so does Escape. Vercel's code scrolls
