@@ -278,8 +278,9 @@ type OnPage<S, K> = Rc<dyn Fn(&mut S, &Moved<K>, &mut Tx)>;
 ///   `on_focus_within_change`.
 /// - A slide: key, role, role description, label, focus, Tab index, snap align and snap stop,
 ///   and outside the page inert and hidden.
-/// - A button: key, role, label, focus, `aria_disabled` and `on_press`. An indicator also its
-///   selected state, its place in the set, the slide it controls and `on_key`.
+/// - A button: key, role, label, focus and `on_press`. Previous and Next also `aria_disabled` and
+///   `aria_disabled_pressable`. An indicator also its selected state, its place in the set, the
+///   slide it controls and `on_key`.
 ///
 /// Where this differs from vercel, beyond the model's differences ([`ui_behaviors::carousel`]):
 ///
@@ -610,8 +611,8 @@ where
             .scroll_snap_stop(ScrollSnapStop::Always)
     }
 
-    /// Previous or Next. A disabled one still takes focus, and its press goes nowhere. It keeps a
-    /// press handler, since without one Return would press the window's default button.
+    /// Previous or Next. A disabled one still takes focus, and its press turns no page but stops
+    /// the rotation, as any turn by the user does.
     fn step_button(&self, s: &S, step: Step, dir: LayoutDirection) -> El {
         let (slides, state) = (self.wiring.lens.read)(s);
         let words = &self.wiring.words;
@@ -635,6 +636,7 @@ where
             .label(name(s))
             .focusable(true)
             .aria_disabled(view.disabled)
+            .aria_disabled_pressable(true)
             .press_on_return()
             .on_press(move |s: &mut S, tx: &mut Tx| {
                 wiring.step(s, step, reason, tx);
