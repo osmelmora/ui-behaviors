@@ -74,8 +74,8 @@ use crate::toolbar::focus_and_reveal;
 /// press and the place are the app's. [`Collection::label`] isn't read. On the group it sets its
 /// `key`, `role` and `label`.
 ///
-/// Call [`El::press_on_return`] on an item Enter should press. Leave the press handler off a
-/// disabled item, since Rune still presses one that has it. Enter there then goes on to the
+/// Call [`El::press_on_return`] on an item Enter should press. Rune runs no press on a disabled
+/// item, and Enter there goes nowhere. With no press handler on the item, Enter goes on to the
 /// window's default button, as it does from any item that doesn't press on it.
 ///
 /// Each item's element key is `scope/row/` followed by its key's `Display` text, as in every

@@ -1,4 +1,4 @@
-use rune::{Current, Cx, El, Env, Runtime, Tx, col, el, row, text};
+use rune::{Current, Cx, El, Env, Key, KeyEvent, Runtime, Tx, col, el, row, text};
 use rune_ui_behaviors::Pagination;
 use rune_ui_behaviors::testing::{
     ExpectedPageList, PaginationPattern, Pattern, PatternError, check_pattern,
@@ -161,10 +161,22 @@ fn by_hand(s: &App, broken: Option<NegativeControl>) -> El {
         let button = button(
             format!("hand/{name}"),
             name.to_owned(),
-            to.unwrap_or(end),
-            !at_end || wraps,
+            to.unwrap_or(page),
+            !at_end,
         )
         .aria_disabled(at_end && !is(NegativeControl::EndStepEnabled));
+        // Rune runs no press on a disabled button, so the one that wraps hears the key itself.
+        let button = match at_end && wraps {
+            true => button.on_key(move |s: &mut App, ev: &KeyEvent, _: &mut Tx| {
+                let enter = ev.key == Key::Enter;
+                if enter {
+                    s.page = end;
+                    s.changes += 1;
+                }
+                enter
+            }),
+            false => button,
+        };
         let button = match at_end && is(NegativeControl::EndStepSkipped) {
             true => button.tab_index(-1),
             false => button,

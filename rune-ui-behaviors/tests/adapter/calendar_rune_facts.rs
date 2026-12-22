@@ -153,7 +153,7 @@ fn f2_tab_enters_on_the_days_tab_stop_and_leaves_after_it() {
 }
 
 #[test]
-fn f3_an_aria_disabled_day_takes_focus_reads_disabled_and_still_runs_a_pointer_press() {
+fn f3_an_aria_disabled_day_takes_focus_from_a_press_reads_disabled_and_runs_no_press() {
     let mut rt = rig(|_| {});
     focus_on(&mut rt, "unavailable");
     assert_eq!(focused(&rt), "unavailable(ring)");
@@ -161,10 +161,9 @@ fn f3_an_aria_disabled_day_takes_focus_reads_disabled_and_still_runs_a_pointer_p
     assert_eq!(states(&n), ["focused", "disabled"], "{n}");
     focus_on(&mut rt, "stop");
     press(&mut rt, "unavailable");
-    assert_eq!(
-        log(&mut rt),
-        ["press unavailable"],
-        "Rune runs its press handler"
+    assert!(
+        log(&mut rt).is_empty(),
+        "Rune doesn't run its press handler"
     );
     assert_eq!(
         focused(&rt),

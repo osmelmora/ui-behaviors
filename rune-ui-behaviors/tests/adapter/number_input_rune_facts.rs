@@ -333,7 +333,7 @@ fn a_stepper_that_takes_no_focus_and_preserves_it_leaves_the_field_focused_and_i
 }
 
 #[test]
-fn a_disabled_stepper_offers_no_action_and_runs_no_click_but_its_handlers_still_hear_a_pointer() {
+fn a_disabled_stepper_offers_no_action_and_its_handlers_hear_no_pointer_and_no_click() {
     let mut rt = runtime(false);
     let read = node(&rt, "off");
     assert!(states(&read).contains(&"disabled"));
@@ -343,15 +343,7 @@ fn a_disabled_stepper_offers_no_action_and_runs_no_click_but_its_handlers_still_
     up(&mut rt, at);
     rt.accessibility_action("off", Ak::Click, None);
     rt.frame(FRAME);
-    assert_eq!(
-        take(&mut rt),
-        [
-            "down:shift=false",
-            "up:cancelled=false",
-            "press:at_point=true"
-        ],
-        "assistive technology's Click on a disabled stepper runs nothing"
-    );
+    assert!(take(&mut rt).is_empty());
 }
 
 #[test]

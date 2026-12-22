@@ -389,17 +389,21 @@ fn a_group_that_scrolls_itself_reads_as_a_scroll_view_and_one_around_it_as_a_gro
 }
 
 #[test]
-fn enter_presses_an_aria_disabled_button_that_has_a_press_handler() {
-    fn view(_: &Rig, _: &mut Cx<Rig>) -> El {
+fn enter_presses_an_aria_disabled_button_only_when_it_opts_in() {
+    fn view<const OPTS_IN: bool>(_: &Rig, _: &mut Cx<Rig>) -> El {
         button("a")
             .aria_disabled(true)
+            .aria_disabled_pressable(OPTS_IN)
             .press_on_return()
             .on_press(|s: &mut Rig| s.log.push("pressed".into()))
     }
-    let mut rt = run(Rig::default(), view);
-    focus(&mut rt, "a");
-    plain(&mut rt, Key::Enter);
-    assert_eq!(rt.state.log, ["pressed"]);
+    let pressed = |mut rt: Runtime<Rig>| {
+        focus(&mut rt, "a");
+        plain(&mut rt, Key::Enter);
+        std::mem::take(&mut rt.state.log)
+    };
+    assert!(pressed(run(Rig::default(), view::<false>)).is_empty());
+    assert_eq!(pressed(run(Rig::default(), view::<true>)), ["pressed"]);
 }
 
 #[test]
