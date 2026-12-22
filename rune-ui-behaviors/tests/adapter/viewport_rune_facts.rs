@@ -1,4 +1,4 @@
-//! The Rune `0424025` behavior `Viewport` relies on: which presses, wheels and keys reach a pane
+//! The Rune `4013600` behavior `Viewport` relies on: which presses, wheels and keys reach a pane
 //! from what it holds, what focus on a clipped element scrolls, when a queued read runs, and what
 //! a read says about an element's place under a moved and scaled plane.
 
@@ -339,7 +339,7 @@ fn a_read_s_target_places_an_element_out_of_sight_on_the_plane_at_any_scale() {
 }
 
 #[test]
-fn a_read_gives_the_last_frame_s_places_and_one_a_read_asks_for_waits_for_the_next_frame() {
+fn a_read_places_an_element_where_its_frame_moves_it_and_one_a_read_asks_for_waits_for_the_next() {
     let mut rt = run();
     rt.state.looks_again = true;
     rt.update(|s, tx| {
@@ -348,7 +348,7 @@ fn a_read_gives_the_last_frame_s_places_and_one_a_read_asks_for_waits_for_the_ne
     });
     rt.frame(FRAME);
     assert_eq!(rt.state.seen.len(), 1);
-    assert_eq!(rt.state.seen[0].laid, [600.0, 500.0, 40.0, 30.0]);
+    assert_eq!(rt.state.seen[0].laid, [650.0, 520.0, 40.0, 30.0]);
     rt.frame(FRAME);
     assert_eq!(rt.state.seen.len(), 2);
     assert_eq!(rt.state.seen[1].laid, [650.0, 520.0, 40.0, 30.0]);
