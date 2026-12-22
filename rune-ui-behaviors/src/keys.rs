@@ -119,6 +119,13 @@ fn mods_for(m: rune::Mods, macos: bool) -> Mods {
     }
 }
 
+/// Shows what a key handler changed before it passed the key on. For a Tab that moves focus,
+/// Rune's `RuntimeCore::focus_key` answers `FocusKeyOutcome::Local`, on which `input/keys.rs`
+/// runs no view unless the handler queued work for the frame, such as a read.
+pub(crate) fn run_the_view<S: 'static>(keys: Keys, tx: &mut Tx) {
+    tx.read_layout(keys.owner(), |_: &mut S, _, _: &mut Tx| {});
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Keys {
     scope: &'static str,

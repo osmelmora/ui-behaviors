@@ -916,7 +916,7 @@ fn focus_the_app_moves_into_an_idle_list_runs_the_view_once() {
 }
 
 #[test]
-fn a_press_runs_the_view_twice() {
+fn a_press_runs_the_view_once() {
     let mut rt = run_in(counted, Setup::Takes, Layout::Vertical);
     let (x, y) = center(&rt, "tasks/handle/a");
     rt.pointer_move(x, y);
@@ -926,8 +926,8 @@ fn a_press_runs_the_view_twice() {
     tick(&mut rt);
     assert_eq!(
         BUILDS.get(),
-        2,
-        "the press, then its first reads of the rects"
+        1,
+        "the last frame answers the first reads of the rects"
     );
 }
 

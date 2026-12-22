@@ -355,11 +355,11 @@ where
     /// While an item is up or pressed, every build reads each item's rect with
     /// `rune::memo::window_layout`, each list's frame with `rune::memo::layout` and the row's
     /// scroll with both, so the view runs again when an item moves or a list or the row scrolls.
-    /// Rune answers a read it hasn't seen before with nothing and runs the view again, so a press
-    /// runs the view twice. Rune notes each such read after scanning the reads the build noted
-    /// before it, so a build costs O(n²) in the items of every list. It also copies every item's
-    /// key into the rects it reads, and hashes every list's key and items' keys to key the
-    /// element that rebases the move.
+    /// Rune answers a read it hasn't seen before from the last frame, so a press runs the view
+    /// once. Rune notes each such read after scanning the reads the build noted before it, so a
+    /// build costs O(n²) in the items of every list. It also copies every item's key into the rects
+    /// it reads, and hashes every list's key and items' keys to key the element that rebases the
+    /// move.
     ///
     /// A pointer move hit-tests the items with the rects of the last read: the read of the build
     /// that made the move's handler, else the press's. Until a build reads them again, an item
@@ -628,7 +628,12 @@ where
         let out = self.with_model(s, |model, lists, s| {
             model.on_key(lists, on, press, dir, |k| self.group_of(s, k))
         });
-        self.carry(s, out, tx)
+        let changed = out.said.is_some();
+        let handled = self.carry(s, out, tx);
+        if changed && !handled {
+            keys::run_the_view::<S>(self.keys, tx);
+        }
+        handled
     }
 
     fn drag(

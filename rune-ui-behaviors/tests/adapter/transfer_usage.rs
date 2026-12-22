@@ -820,7 +820,7 @@ fn a_moved_card_the_app_removes_and_restores_in_one_frame_keeps_its_move() {
 }
 
 #[test]
-fn a_press_runs_the_view_twice() {
+fn a_press_runs_the_view_once() {
     let mut rt = run_with(Setup::Takes, counted);
     let (x, y) = center(&rt, "board/handle/Search");
     rt.pointer_move(x, y);
@@ -830,8 +830,8 @@ fn a_press_runs_the_view_twice() {
     tick(&mut rt);
     assert_eq!(
         BUILDS.get(),
-        2,
-        "the press, then its first reads of the rects"
+        1,
+        "the last frame answers the first reads of the rects"
     );
 }
 
