@@ -462,7 +462,7 @@ where
             );
         }
     };
-    let mut item = el()
+    let item = el()
         .key(wiring.keys.row(&key))
         .role("treeitem")
         .label(label.into_owned())
@@ -470,13 +470,15 @@ where
         .position_in_set(row.position(), row.set_size())
         .w_full()
         .h(height)
-        .on_press(assistive)
         .child(surface);
+    // Rune presses the surface inside a disabled row only when the row opts in. The row keeps no
+    // press of its own then, so it offers assistive technology none.
+    let mut item = match row.disabled() {
+        true => item.aria_disabled(true).aria_disabled_pressable(true),
+        false => item.on_press(assistive),
+    };
     if let Some(open) = disclosure.expanded() {
         item = item.expanded(open);
-    }
-    if row.disabled() {
-        item = item.disabled(true);
     }
     if selects {
         item = item.focus_selected(row.selected());

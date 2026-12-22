@@ -33,12 +33,20 @@ const CTRL: Mods = Mods {
     logo: false,
 };
 
+#[derive(Clone, Copy, Debug)]
+enum Disabled {
+    /// `disabled(true)`, with the row's own press handler on.
+    Hard,
+    /// `aria_disabled(true)` and `aria_disabled_pressable(true)`, with no press handler of its own.
+    Pressable,
+}
+
 #[derive(Clone)]
 struct RowSpec {
     key: String,
     level: u32,
     expanded: Option<bool>,
-    disabled: bool,
+    disabled: Option<Disabled>,
     selected: bool,
     position_and_set_size: (usize, usize),
 }
@@ -68,7 +76,7 @@ fn spec(
         key: key.into(),
         level,
         expanded,
-        disabled: false,
+        disabled: None,
         selected: false,
         position_and_set_size,
     }
@@ -92,6 +100,13 @@ fn tree_row(s: &Rig, i: usize) -> El {
     let r = &s.rows[i];
     let key = r.key.clone();
     let (k1, k2, k3) = (key.clone(), key.clone(), key.clone());
+    let press = move |s: &mut Rig, tx: &mut Tx| {
+        let at = s.rows.iter().position(|r| r.key == k1).unwrap();
+        if let Some(open) = s.rows[at].expanded {
+            s.rows[at].expanded = Some(!open);
+        }
+        s.log.push(format!("row {k1} focused={:?}", tx.focused()));
+    };
     let mut item = el()
         .key(key.clone())
         .role("treeitem")
@@ -99,13 +114,6 @@ fn tree_row(s: &Rig, i: usize) -> El {
         .level(r.level)
         .w_full()
         .h(H)
-        .on_press(move |s: &mut Rig, tx: &mut Tx| {
-            let at = s.rows.iter().position(|r| r.key == k1).unwrap();
-            if let Some(open) = s.rows[at].expanded {
-                s.rows[at].expanded = Some(!open);
-            }
-            s.log.push(format!("row {k1} focused={:?}", tx.focused()));
-        })
         .child(
             row()
                 .key(format!("{key}/surface"))
@@ -134,9 +142,11 @@ fn tree_row(s: &Rig, i: usize) -> El {
     if let Some(open) = r.expanded {
         item = item.expanded(open);
     }
-    if r.disabled {
-        item = item.disabled(true);
-    }
+    item = match r.disabled {
+        None => item.on_press(press),
+        Some(Disabled::Hard) => item.on_press(press).disabled(true),
+        Some(Disabled::Pressable) => item.aria_disabled(true).aria_disabled_pressable(true),
+    };
     if s.focus_group {
         item = item.focus_selected(r.selected);
     }
@@ -667,27 +677,32 @@ fn assistive_click_expand_and_collapse_reach_only_the_outer_rows_press() {
 }
 
 #[test]
-fn a_disabled_row_offers_no_actions_refuses_an_assistive_press_and_its_surface_takes_a_press() {
-    let mut rt = rig(8, |s| s.rows[4].disabled = true);
-    let veg = node(&rt, "veg");
-    assert!(states(&veg).contains(&"disabled"));
-    assert_eq!(
-        veg["actions"],
-        rune::rune_json::json!(["scroll-into-view"]),
-        "no click, expand or collapse"
-    );
-    assert!(
-        !rt.accessibility_action("veg", Ak::Click, None),
-        "Rune refuses an assistive press on a disabled row"
-    );
-    rt.frame(FRAME);
-    assert_eq!(drain(&mut rt), Vec::<String>::new());
-    let r = rect(&rt, "veg/surface");
-    press_at(&mut rt, (r[0] + r[2] - 10.0, r[1] + H / 2.0));
-    assert_eq!(
-        drain(&mut rt),
-        ["surface veg shift=false cmd=false alt=false"]
-    );
+fn a_disabled_row_offers_no_actions_and_its_surface_takes_a_press_only_when_the_row_opts_in() {
+    for (disabled, heard) in [
+        (Disabled::Hard, &[][..]),
+        (
+            Disabled::Pressable,
+            &["surface veg shift=false cmd=false alt=false"],
+        ),
+    ] {
+        let mut rt = rig(8, |s| s.rows[4].disabled = Some(disabled));
+        let veg = node(&rt, "veg");
+        assert!(states(&veg).contains(&"disabled"), "{disabled:?}");
+        assert_eq!(
+            veg["actions"],
+            rune::rune_json::json!(["scroll-into-view"]),
+            "{disabled:?}: no click, expand or collapse"
+        );
+        assert!(
+            !rt.accessibility_action("veg", Ak::Click, None),
+            "{disabled:?}: Rune refuses an assistive press"
+        );
+        rt.frame(FRAME);
+        assert_eq!(drain(&mut rt), Vec::<String>::new(), "{disabled:?}");
+        let r = rect(&rt, "veg/surface");
+        press_at(&mut rt, (r[0] + r[2] - 10.0, r[1] + H / 2.0));
+        assert_eq!(drain(&mut rt), heard, "{disabled:?}");
+    }
 }
 
 #[test]

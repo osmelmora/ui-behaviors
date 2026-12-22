@@ -581,16 +581,6 @@ fn plain_view(s: &Plain, _: &mut Cx<Plain>) -> El {
             .w_full()
             .h(20.0)
             .focus_selected(r.selected() || s.disabled_marked_selected.contains(&key))
-            .on_press(move |s: &mut Plain, tx: &mut Tx| {
-                plain_apply(
-                    s,
-                    Input::Press {
-                        key: k1.clone(),
-                        by: PressedBy::Assistive,
-                    },
-                    tx,
-                )
-            })
             .child(
                 rune::row()
                     .w_full()
@@ -632,9 +622,19 @@ fn plain_view(s: &Plain, _: &mut Cx<Plain>) -> El {
         if let Some(open) = r.disclosure().expanded() {
             item = item.expanded(open);
         }
-        if r.disabled() {
-            item = item.disabled(true);
-        }
+        item = match r.disabled() {
+            true => item.aria_disabled(true).aria_disabled_pressable(true),
+            false => item.on_press(move |s: &mut Plain, tx: &mut Tx| {
+                plain_apply(
+                    s,
+                    Input::Press {
+                        key: k1.clone(),
+                        by: PressedBy::Assistive,
+                    },
+                    tx,
+                )
+            }),
+        };
         if s.flat_numbers {
             item.position_in_set(i + 1, count)
         } else {
