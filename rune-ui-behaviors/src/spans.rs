@@ -114,8 +114,9 @@ const DEFAULT_GRIP_POINTS: f32 = 6.0;
 /// opening or the pressed element leaving the view cancel the drag and put the span back, as
 /// Rune ends it with a cancelled release. Once the app removed the span, that cancel says
 /// nothing. A press on any span or track while a drag is still open cancels that drag first, as
-/// in vercel. Touch drags at once. A drag scrolls the scroll area around the tracks once the app
-/// [turns that on](crate#scrolling-while-dragging).
+/// in vercel. A span that turns disabled while the pointer moves it keeps the move to the release,
+/// and reads as disabled from then on. Touch drags at once. A drag scrolls the scroll area around
+/// the tracks once the app [turns that on](crate#scrolling-while-dragging).
 ///
 /// What a reader hears after a change the app takes is said politely, as vercel's `announce`
 /// says it: "Added New, Birch, 9:00 to 10:30.", "Deleted Standup, Atlas, 9:30 to 11:00.",
@@ -143,9 +144,8 @@ const DEFAULT_GRIP_POINTS: f32 = 6.0;
 /// `unmirrored`, `on_key`, `aria_disabled`, and when enabled `on_drag`, the grab cursor and
 /// touch drags at once. It holds its edges after the kit's children. An edge takes `key`,
 /// `a11y_hidden`, its absolute place and size, `unmirrored`, `on_drag`, a resize cursor and
-/// touch drags at once. A disabled span takes `on_drag` only while a drag is open, to hear a
-/// press that cancels it, and a track that doesn't draw likewise. The kit's looks set none of
-/// those.
+/// touch drags at once. A track that doesn't draw takes `on_drag` only while a drag is open, to
+/// hear a press that cancels it. The kit's looks set none of those.
 ///
 /// A view costs O(n) in the spans plus O(t) in the tracks. With [`Spans::stacked`] it adds
 /// [`ui_behaviors::spans::stack_spans`], O(n log n) plus O(n) for each lane a track needs at
@@ -412,7 +412,7 @@ where
         let shown = model.shown(timeline);
         let draft = model.draft(timeline);
         let lanes = self.stacked.then(|| stack_spans(&shown));
-        let open = model.drag_id().is_some();
+        let pressed = model.pressed();
         let disabled: HashSet<Key<B>> = (0..timeline.len())
             .filter(|&i| timeline.disabled(i))
             .map(|i| timeline.key(i))
@@ -438,7 +438,8 @@ where
                             .copied()
                             .unwrap_or_default(),
                     };
-                    self.span_element(s, &view, rect, options, &board, open)
+                    let moves = matches!(&pressed, Some(Target::Span(k)) if k == key);
+                    self.span_element(s, &view, rect, options, &board, moves)
                 });
                 let label = (self.track_label)(s, track);
                 let view = SpanTrackView {
@@ -454,7 +455,8 @@ where
                 if draws {
                     element = element.preserve_focus_on_press(true).touch_drags_at_once();
                 }
-                if draws || open {
+                // A track that draws nothing hears the press that cancels an open drag.
+                if draws || pressed.is_some() {
                     let grip = Grip {
                         on: Target::Track(track.clone()),
                         origin: rect.map(|r| Point::new(r.x, r.y)),
@@ -473,7 +475,7 @@ where
         track: Option<Rect>,
         options: Options,
         board: &Rc<Board<Track<B>>>,
-        open: bool,
+        moves: bool,
     ) -> El {
         let keys = self.wiring.keys;
         let place = track.map(|t| place(view.span, view.lane, (t.w, t.h), options, board.dir));
@@ -482,7 +484,7 @@ where
             .zip(place)
             .map(|(t, p)| Point::new(t.x + p.x, t.y + p.y));
         let (on_key, key, dir) = (self.wiring.clone(), view.key.clone(), board.dir);
-        let mut item = (self.span)(s, view)
+        let item = (self.span)(s, view)
             .key(keys.row(view.key))
             .role("group")
             .label(view.label.to_owned())
@@ -493,28 +495,25 @@ where
             .size(at.w as f32, at.h as f32)
             .unmirrored()
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key.key(s, &key, ev, dir, tx));
-        if view.disabled {
-            item = item.aria_disabled(true);
-            if !open {
-                return item;
-            }
-        } else {
-            let both = self.edges.contains(&Edge::Start) && self.edges.contains(&Edge::End);
-            let edges = (self.edges.iter()).map(|&edge| {
-                let shape = EdgeShape {
-                    edge,
-                    grip: self.grip,
-                    both,
-                    axis: options.axis,
-                    dir: board.dir,
-                };
-                self.edge_element(s, view, shape, at, origin, board)
-            });
-            item = item
-                .cursor(Cursor::Grab)
-                .touch_drags_at_once()
-                .children(edges.collect::<Vec<_>>());
+        // Rune cancels the drag of an element that turns disabled.
+        if view.disabled && !moves {
+            return item.aria_disabled(true);
         }
+        let both = self.edges.contains(&Edge::Start) && self.edges.contains(&Edge::End);
+        let edges = (self.edges.iter()).map(|&edge| {
+            let shape = EdgeShape {
+                edge,
+                grip: self.grip,
+                both,
+                axis: options.axis,
+                dir: board.dir,
+            };
+            self.edge_element(s, view, shape, at, origin, board)
+        });
+        let item = item
+            .cursor(Cursor::Grab)
+            .touch_drags_at_once()
+            .children(edges.collect::<Vec<_>>());
         let grip = Grip {
             on: Target::Span(view.key.clone()),
             origin,

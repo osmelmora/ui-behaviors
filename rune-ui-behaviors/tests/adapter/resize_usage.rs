@@ -644,6 +644,21 @@ fn each_handle_shows_its_resize_cursor_and_the_box_the_move_cursor() {
 }
 
 #[test]
+fn a_window_locked_during_its_drag_keeps_it_and_then_reads_disabled() {
+    let mut rt = run(Setup::Desktop);
+    let to = drag(&mut rt, "area/row/Mail/se", (30.0, 15.0));
+    let drawn = rect(&rt, "area/row/Mail");
+    rt.update(|s, _| s.boxes[0].locked = true);
+    tick(&mut rt);
+    assert_eq!(rect(&rt, "area/row/Mail"), drawn);
+    release(&mut rt, to);
+    assert_eq!(held(&rt, "Mail"), Rect::new(20.0, 20.0, 200.0, 120.0));
+    for key in ["area/row/Mail", "area/row/Mail/se"] {
+        assert!(states(&node(&rt, key)).contains(&"disabled"), "{key}");
+    }
+}
+
+#[test]
 fn escape_while_a_locked_windows_corner_is_pressed_reaches_the_app() {
     let mut rt = run(Setup::Desktop);
     let (x, y) = center(&rt, "area/row/Notes/se");

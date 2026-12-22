@@ -943,7 +943,7 @@ fn a_touch_tap_on_the_track_delivers_down_and_up_without_dragging_at_once() {
 }
 
 #[test]
-fn a_thumb_disabled_mid_drag_still_ends_the_drag_with_up() {
+fn a_thumb_disabled_mid_drag_ends_the_drag_at_once_with_a_cancelled_up() {
     let mut rt = run(Rig {
         thumb_drag: true,
         ..rig()
@@ -960,7 +960,7 @@ fn a_thumb_disabled_mid_drag_still_ends_the_drag_with_up() {
     let log = take(&mut rt);
     assert_eq!(
         log.last().map(String::as_str),
-        Some("lo Up x=30 dx=20 at=(170,50)"),
+        Some("lo Up cancelled x=20 dx=10 at=(160,50)"),
         "{log:?}"
     );
 }

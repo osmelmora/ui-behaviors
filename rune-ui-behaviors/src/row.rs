@@ -50,6 +50,12 @@ pub struct RowView<'a, K> {
 
 pub(crate) type Render<S, K> = Rc<dyn for<'a> Fn(&S, &RowView<'a, K>) -> El>;
 
+/// How many views of rows a virtual list builds past each side of its view, and how near a side
+/// the view comes before it builds more. A reader reaches only the rows built, and Rune's default
+/// builds too few to read a short list whole.
+pub(crate) const OVERSCAN: f32 = 2.0;
+pub(crate) const OVERSCAN_EDGE: f32 = 1.75;
+
 pub(crate) fn label_only<S, K>() -> Render<S, K> {
     Rc::new(|_, row| text(row.label.to_string()))
 }

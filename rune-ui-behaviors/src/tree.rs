@@ -13,6 +13,7 @@ use ui_behaviors::{Coverage, LayoutDirection, TypeaheadPolicy};
 use crate::disclosure;
 use crate::keys::{self, Keys, rune_dir};
 use crate::lens::Lens;
+use crate::row;
 use crate::r#virtual::{InView, RowHeight};
 
 /// A tree's state, stored by the app: the pure [`ui_behaviors::Tree`] and what the adapter tracks
@@ -261,6 +262,7 @@ where
                         }
                     },
                 )
+                .virtual_overscan(row::OVERSCAN, row::OVERSCAN_EDGE)
                 .virtual_rows_version(KeyOrder(&slot_rows))
                 .on_visible_rows(move |s: &mut S, visible| {
                     let (_, state) = (lens.split)(s);

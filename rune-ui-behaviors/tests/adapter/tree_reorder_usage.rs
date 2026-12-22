@@ -705,7 +705,7 @@ fn counted(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 #[test]
-fn a_press_runs_the_view_twice() {
+fn a_press_runs_the_view_once() {
     let mut rt = run_in(counted, pages("A\nB\nC\nD"), Model::new());
     let (x, y) = center(&rt, "pages/handle/A");
     rt.pointer_move(x, y);
@@ -715,8 +715,8 @@ fn a_press_runs_the_view_twice() {
     tick(&mut rt);
     assert_eq!(
         BUILDS.get(),
-        2,
-        "the press, then its first reads of the rects"
+        1,
+        "the last frame answers the first reads of the rects"
     );
 }
 
@@ -796,6 +796,16 @@ fn focus_on_another_control_puts_a_keyboard_row_back_and_stays_there() {
     let mut rt = holding_a_last();
     focus(&mut rt, "after");
     tick(&mut rt);
+    assert_eq!(said(&rt), "Moved A back to level 1, position 1 of 3.");
+    assert_eq!(names(&rt), ["A", "B", "C", "D"]);
+    assert_eq!(focused(&rt), "after(ring)");
+    assert!(rt.state.moves.is_empty(), "nothing dropped");
+}
+
+#[test]
+fn tab_puts_a_keyboard_row_back_and_moves_on() {
+    let mut rt = holding_a_last();
+    plain(&mut rt, Key::Tab);
     assert_eq!(said(&rt), "Moved A back to level 1, position 1 of 3.");
     assert_eq!(names(&rt), ["A", "B", "C", "D"]);
     assert_eq!(focused(&rt), "after(ring)");

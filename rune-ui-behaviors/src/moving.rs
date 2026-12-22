@@ -57,9 +57,9 @@ type OnMove<S, K> = Rc<dyn Fn(&mut S, Vec<(K, Point)>, Reason, &mut Tx) -> bool>
 /// the item leaving the view cancel the drag and put them back, as Rune ends it with a
 /// cancelled release. A press on any item while a drag is still open cancels that drag first, as
 /// in vercel. An item that turns disabled during its drag keeps it, and the release moves the
-/// group read at the pickup, as in vercel. Touch drags at once. A drag scrolls a scroll area
-/// around the board, or the board itself, once the app [turns that
-/// on](crate#scrolling-while-dragging).
+/// group read at the pickup, as in vercel. It reads as disabled from the release on. Touch drags at
+/// once. A drag scrolls a scroll area around the board, or the board itself, once the app [turns
+/// that on](crate#scrolling-while-dragging).
 ///
 /// A drag's pickup costs O(n) in the items plus O(m) in its group, and each later pointer move
 /// O(1) in both, before the next view draws the board.
@@ -75,9 +75,8 @@ type OnMove<S, K> = Rc<dyn Fn(&mut S, Vec<(K, Point)>, Reason, &mut Tx) -> bool>
 ///
 /// The item takes `role`, `label`, `focusable`, `on_key`, `on_drag`, `aria_disabled`, its
 /// absolute place, `unmirrored` and `offset`, and an enabled item touch drags at once and the grab
-/// cursor. The kit's look sets none of those. A disabled item takes `on_drag` only while a drag is
-/// open, to hear a press that cancels it. Items take no click, since vercel's have no action of
-/// their own.
+/// cursor. The kit's look sets none of those. A disabled item takes no `on_drag`. Items take no
+/// click, since vercel's have no action of their own.
 ///
 /// Where this differs from vercel:
 ///
@@ -211,7 +210,7 @@ where
         let draft = model.draft();
         let dragged: HashSet<&B::Key> = draft.iter().flat_map(|d| d.keys.iter()).collect();
         let offset = draft.map_or(Point::default(), |d| d.offset);
-        let open = model.drag_id().is_some();
+        let pressed = model.pressed();
         let items: Vec<El> = (0..board.len())
             .map(|i| {
                 let key = board.key(i);
@@ -222,7 +221,7 @@ where
                     position: board.position(i),
                     disabled: board.disabled(i),
                 };
-                self.item_element(s, &view, offset, open)
+                self.item_element(s, &view, offset, pressed == Some(&key))
             })
             .collect();
         el().key(self.wiring.keys.owner())
@@ -237,7 +236,7 @@ where
         s: &S,
         view: &MoveItemView<'_, B::Key>,
         offset: Point,
-        open: bool,
+        pressed: bool,
     ) -> El {
         let (on_key, on) = (self.wiring.clone(), view.key.clone());
         let at = view.position;
@@ -252,14 +251,11 @@ where
         if view.dragging {
             item = item.offset(offset.x as f32, offset.y as f32);
         }
-        if view.disabled {
-            item = item.aria_disabled(true);
-            if !open {
-                return item;
-            }
-        } else {
-            item = item.cursor(Cursor::Grab).touch_drags_at_once();
+        // Rune cancels the drag of an element that turns disabled.
+        if view.disabled && !pressed {
+            return item.aria_disabled(true);
         }
+        item = item.cursor(Cursor::Grab).touch_drags_at_once();
         let (on_drag, dragged) = (self.wiring.clone(), view.key.clone());
         let drawn_at = self.wiring.scale.as_ref().map_or(1.0, |scale| scale(s));
         item.on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {

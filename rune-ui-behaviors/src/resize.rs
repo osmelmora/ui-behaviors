@@ -124,8 +124,9 @@ const DEFAULT_GRIP_POINTS: f32 = 12.0;
 /// press on an element that takes no focus does, unless it lands on the Move handle, which it
 /// focuses as it does any handle. A press on any box or handle while a drag is still open
 /// cancels that drag first, as in vercel. A box that turns disabled during its drag
-/// keeps it to the release. Touch drags at once. A drag scrolls a scroll area around the boxes'
-/// area, or that area itself, once the app [turns that on](crate#scrolling-while-dragging).
+/// keeps it to the release, and reads as disabled from then on. Touch drags at once. A drag scrolls
+/// a scroll area around the boxes' area, or that area itself, once the app [turns that
+/// on](crate#scrolling-while-dragging).
 ///
 /// A drag's press costs O(n) in the boxes, each later pointer move O(1), and the release O(n),
 /// before the next view draws the boxes. A view costs O(n) in the boxes times their handles.
@@ -146,9 +147,8 @@ const DEFAULT_GRIP_POINTS: f32 = 12.0;
 /// also takes the move cursor, `on_drag` and, enabled, touch drags at once. A handle takes
 /// `role`, `label`, `focusable`, `on_key`, `on_physical_input`, `on_drag`, `aria_disabled`, its
 /// absolute place and size, `unmirrored` and its cursor, and an enabled one touch drags at once.
-/// A disabled box and its handles take `on_drag` only while a drag is open, to hear a press that
-/// cancels it. The kit's look sets none of those. The area takes no keys, so an `on_key` the app
-/// chains onto it hears each key a handle leaves.
+/// A disabled box and its handles take no `on_drag`. The kit's look sets none of those. The area
+/// takes no keys, so an `on_key` the app chains onto it hears each key a handle leaves.
 ///
 /// Where this differs from vercel:
 ///
@@ -337,7 +337,7 @@ where
     pub fn view(&self, s: &S, _cx: &Cx<S>, name: &str) -> El {
         let (boxes, state) = (self.wiring.lens.read)(s);
         let draft = state.model.draft();
-        let open = state.model.drag_id().is_some();
+        let pressed = state.model.pressed();
         let items: Vec<El> = (0..boxes.len())
             .map(|i| {
                 let key = boxes.key(i);
@@ -349,7 +349,8 @@ where
                     label: boxes.label(i),
                     disabled: boxes.disabled(i),
                 };
-                self.box_element(s, &view, open)
+                let held = pressed.filter(|p| *p.0 == key).map(|p| p.1);
+                self.box_element(s, &view, held)
             })
             .collect();
         el().key(self.wiring.keys.owner())
@@ -359,12 +360,14 @@ where
             .child(origin(self.wiring.keys))
     }
 
-    fn box_element(&self, s: &S, view: &ResizeBoxView<'_, B::Key>, open: bool) -> El {
+    /// `held` is the handle an open drag pressed on this box. Rune cancels the drag of an element
+    /// that turns disabled, or whose parent does, so neither reads as disabled until the release.
+    fn box_element(&self, s: &S, view: &ResizeBoxView<'_, B::Key>, held: Option<Handle>) -> El {
         let at = view.rect;
         let moves = self.move_handle.then_some(Handle::Move);
         let handles = (moves.into_iter())
             .chain(self.handles.iter().copied().filter(|&h| h != Handle::Move))
-            .map(|handle| self.handle_element(s, view, handle, open));
+            .map(|handle| self.handle_element(s, view, handle, held == Some(handle)));
         let mut item = (self.item)(s, view)
             .key(self.wiring.keys.row(view.key))
             .role("group")
@@ -373,14 +376,17 @@ where
             .size(at.w as f32, at.h as f32)
             .unmirrored()
             .children(handles);
-        if view.disabled {
+        if view.disabled && held.is_none() {
             item = item.aria_disabled(true);
         }
         if !self.movable || self.move_handle {
             return item;
         }
         item = item.cursor(Cursor::Move);
-        self.draggable(s, item, view.key, Handle::Move, view.disabled, open)
+        if view.disabled && held != Some(Handle::Move) {
+            return item;
+        }
+        self.draggable(s, item, view.key, Handle::Move)
     }
 
     fn handle_element(
@@ -388,7 +394,7 @@ where
         s: &S,
         on: &ResizeBoxView<'_, B::Key>,
         handle: Handle,
-        open: bool,
+        held: bool,
     ) -> El {
         let view = ResizeHandleView {
             key: on.key,
@@ -399,7 +405,7 @@ where
         let at = grip_rect(handle, on.rect, self.grip);
         let (on_key, key) = (self.wiring.clone(), on.key.clone());
         let (hears, heard_on) = (self.wiring.clone(), on.key.clone());
-        let mut grip = (self.handle)(s, &view)
+        let grip = (self.handle)(s, &view)
             .key(handle_key(self.wiring.keys, on.key, handle))
             .role("button")
             .label((self.handle_label)(s, on.key, handle))
@@ -415,31 +421,19 @@ where
                 hears.hear(s, &heard_on, handle, input);
                 false
             });
-        if on.disabled {
-            grip = grip.aria_disabled(true);
+        if on.disabled && !held {
+            return grip.aria_disabled(true);
         }
-        self.draggable(s, grip, on.key, handle, on.disabled, open)
+        self.draggable(s, grip, on.key, handle)
     }
 
-    fn draggable(
-        &self,
-        s: &S,
-        el: El,
-        key: &B::Key,
-        handle: Handle,
-        disabled: bool,
-        open: bool,
-    ) -> El {
-        let el = match (disabled, open) {
-            (true, false) => return el,
-            (true, true) => el,
-            (false, _) => el.touch_drags_at_once(),
-        };
+    fn draggable(&self, s: &S, el: El, key: &B::Key, handle: Handle) -> El {
         let (on_drag, key) = (self.wiring.clone(), key.clone());
         let drawn_at = self.wiring.scale.as_ref().map_or(1.0, |scale| scale(s));
-        el.on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
-            on_drag.drag(s, &key, handle, drawn_at, d, tx)
-        })
+        el.touch_drags_at_once()
+            .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
+                on_drag.drag(s, &key, handle, drawn_at, d, tx)
+            })
     }
 }
 

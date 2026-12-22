@@ -1100,7 +1100,8 @@ where
                 true => el().w_full().h(height).a11y_hidden(),
                 false => option(s, index).h(height),
             },
-        );
+        )
+        .virtual_overscan(row::OVERSCAN, row::OVERSCAN_EDGE);
     col()
         .w_full()
         .child(blank_where_highlighted)

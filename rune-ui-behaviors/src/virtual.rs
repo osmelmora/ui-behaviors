@@ -293,6 +293,7 @@ where
                     }
                 },
             )
+            .virtual_overscan(row::OVERSCAN, row::OVERSCAN_EDGE)
             .on_visible_rows(move |s: &mut S, visible| {
                 let (rows, state) = (lens.split)(s);
                 let active = state.list.active(rows);
