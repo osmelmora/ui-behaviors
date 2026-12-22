@@ -613,6 +613,7 @@ where
             Some(change) => self.offer_and_announce(s, change, tx),
             None => false,
         };
+        keys::show_ring(ev, tx);
         out.stops(took)
     }
 

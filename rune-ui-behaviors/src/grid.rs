@@ -436,15 +436,17 @@ where
             .multiselectable(state.selects())
             .dir(rune_dir(dir))
             .focusable(true)
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                on_key.drop_lost_edit(wiring, s, tx);
-                // A focused field's keys never reach here. A field left open without focus keeps
-                // every key from the grid until editing ends.
-                !on_key.editing(s)
-                    && (on_key.key(wiring, s, ev, tx)
-                        || on_key.start(wiring, s, ev, tx)
-                        || wiring.key(s, ev, tx, dir))
-            });
+            .on_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                    on_key.drop_lost_edit(wiring, s, tx);
+                    // A focused field's keys never reach here. A field left open without focus keeps
+                    // every key from the grid until editing ends.
+                    !on_key.editing(s)
+                        && (on_key.key(wiring, s, ev, tx)
+                            || on_key.start(wiring, s, ev, tx)
+                            || wiring.key(s, ev, tx, dir))
+                },
+            ));
         let Some(grid) = wiring.shape(cells) else {
             return host;
         };

@@ -682,9 +682,11 @@ where
                 .focus_selected(view.selected)
                 .position_in_set(page + 1, count)
                 .controls(self.wiring.slide_key(&slides.key(page * per_page)))
-                .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                    key.indicator_key_down(s, ev, dir, tx)
-                })
+                .on_key(keys::shows_ring(
+                    move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                        key.indicator_key_down(s, ev, dir, tx)
+                    },
+                ))
                 .press_on_return()
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     press.go(s, page, Reason::Indicator, tx);
@@ -787,6 +789,12 @@ where
             return false;
         };
         self.step(s, step, Reason::Keys, tx);
+        // An app's own element in a slide may share its key with one in another.
+        let owner = self.keys.owner();
+        let own = |key: &str| key.split('/').next() == Some(owner);
+        if tx.focused().is_some_and(own) {
+            keys::show_ring(ev, tx);
+        }
         true
     }
 

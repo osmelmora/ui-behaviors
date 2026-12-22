@@ -214,7 +214,9 @@ impl<S: 'static> NumberInput<S> {
             .on_edit(move |s: &mut S| &mut (lens.split)(s).1.editor)
             .on_input_change(move |s: &mut S, tx: &mut Tx| edit.edited(s, tx))
             .on_input_selection(move |s: &mut S, _: &mut Tx| caret.caret_moved(s))
-            .on_input_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| key.key(s, ev, tx))
+            .on_input_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| key.key(s, ev, tx),
+            ))
             .on_key_up(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| key_up.key_up(s, ev, tx))
             .on_focus_change(move |s: &mut S, focused, tx: &mut Tx| {
                 if !focused {

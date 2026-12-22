@@ -1083,3 +1083,13 @@ mod a_loader_that_selects_at_once {
         assert_eq!(last_count, Some("2 selected"));
     }
 }
+
+#[test]
+fn an_arrow_after_a_press_shows_the_ring_the_press_hid() {
+    let mut rt = single();
+    tab_in(&mut rt);
+    click_row(&mut rt, "Apple", Mods::default());
+    assert_eq!(focused(&rt), "sidebar");
+    plain(&mut rt, Key::Down);
+    assert_eq!(focused(&rt), "sidebar(ring)");
+}

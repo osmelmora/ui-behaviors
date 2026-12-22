@@ -455,6 +455,8 @@ impl<S: 'static> Wiring<S> {
         if let Some(change) = out.change {
             self.step(s, change, tx);
         }
+        // A disabled thumb passes its keys on, and still shows that it has focus.
+        keys::show_ring(ev, tx);
         out.handled
     }
 

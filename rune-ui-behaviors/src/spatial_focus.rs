@@ -235,7 +235,9 @@ where
             .aria_disabled(rows.disabled(index))
             // An item moved to another parent is a new element, and Rune hands focus to it by key.
             .focus_return(id)
-            .chain_on_key(move |_: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key.key(&on, ev, tx))
+            .chain_on_key(keys::shows_ring(
+                move |_: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key.key(&on, ev, tx),
+            ))
             .chain_on_focus_change(move |s: &mut S, now: bool, _: &mut Tx| {
                 if now {
                     let (rows, state) = (on_focus.lens.split)(s);

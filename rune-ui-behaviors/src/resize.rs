@@ -457,6 +457,7 @@ where
         if let Some(commit) = out.commit {
             self.carry(s, commit, tx);
         }
+        keys::show_ring(ev, tx);
         out.handled
     }
 

@@ -279,7 +279,9 @@ where
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| wiring.key(s, ev, tx, dir))
+            .on_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| wiring.key(s, ev, tx, dir),
+            ))
             // Rune reports every leave, even one a re-entry follows in the same frame, which
             // the poll would never see. The poll after it settles the row focus came back to.
             .on_focus_change(move |s: &mut S, focused, tx: &mut Tx| {

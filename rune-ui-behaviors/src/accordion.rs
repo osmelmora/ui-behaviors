@@ -192,8 +192,9 @@ where
             .controls(keys.panel(&key));
         let on = key.clone();
         let wiring = self.wiring.clone();
-        let button =
-            button.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| wiring.key(s, &on, ev, tx));
+        let button = button.on_key(keys::shows_ring(
+            move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| wiring.key(s, &on, ev, tx),
+        ));
         let wiring = self.wiring.clone();
         let button = button.on_press(move |s: &mut S, tx: &mut Tx| wiring.press(s, &key, tx));
         match self.level {

@@ -421,9 +421,11 @@ where
             .focusable(true)
             .focus_return(handle_key)
             .cursor(Cursor::Grab)
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                on_key.key(s, &on, ev, tx, dir, columns)
-            });
+            .on_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                    on_key.key(s, &on, ev, tx, dir, columns)
+                },
+            ));
         let drag = {
             let (wiring, on, rects) = (self.wiring.clone(), view.key.clone(), rects.clone());
             move |s: &mut S, d: &mut Drag, tx: &mut Tx| {

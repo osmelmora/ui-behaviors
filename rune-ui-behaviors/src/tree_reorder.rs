@@ -435,7 +435,9 @@ where
             .focusable(true)
             .focus_return(handle_key)
             .cursor(Cursor::Grab)
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key.key(s, &on, ev, tx, dir))
+            .on_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key.key(s, &on, ev, tx, dir),
+            ))
             .on_drag(drag)
             .touch_drags_at_once();
         match view.disabled {

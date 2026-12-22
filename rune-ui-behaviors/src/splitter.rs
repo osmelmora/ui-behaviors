@@ -335,7 +335,9 @@ impl<S: 'static> Splitter<S> {
         (self.render)(s, &view)
             .key(keys.part(&format!("handle/{}", view.index)))
             .self_stretch()
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| key.key(s, id, ev, tx, dir))
+            .on_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| key.key(s, id, ev, tx, dir),
+            ))
             .on_key_up(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| key_up.key_up(s, id, ev, tx))
             .on_focus_change(move |s: &mut S, focused, tx: &mut Tx| {
                 if !focused {
