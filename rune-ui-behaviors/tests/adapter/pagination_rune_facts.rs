@@ -258,13 +258,14 @@ fn of_two_presses_before_a_draw_the_second_key_sees_the_first_and_the_second_poi
 }
 
 #[test]
-fn a_button_reads_the_words_it_draws_unless_its_name_holds_them() {
-    let rt = runtime(S::default());
-    let read = |key: &str| node(&rt, key)["children"][0]["name"].clone();
-    assert_eq!(read("next"), "›");
-    let rt = runtime(S {
-        pages: vec![1],
-        ..S::default()
-    });
-    assert!(node(&rt, "page/1")["children"][0].is_null());
+fn a_named_button_reads_no_words_it_draws_and_a_link_reads_those_its_name_lacks() {
+    let read = |next: Next| {
+        let rt = runtime(S {
+            next,
+            ..S::default()
+        });
+        node(&rt, "next")["children"][0]["name"].clone()
+    };
+    assert!(read(Next::Button).is_null());
+    assert_eq!(read(Next::Link("https://example.com")), "›");
 }
