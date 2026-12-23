@@ -6,10 +6,10 @@ use std::cell::Cell;
 use common::drive::{
     FRAME, center, focus, focused, listening, node, plain, read_out, space, states,
 };
-use rune::accesskit::Action;
+use rune::rune_a11y::Action;
+use rune::rune_json::Value;
 use rune::{Cx, El, Env, Key, Runtime, Tx, col, el, row, text};
 use rune_ui_behaviors::{Transfer, TransferState, lens};
-use serde_json::Value;
 use ui_behaviors::reorder::{MessageKind, Reason};
 use ui_behaviors::transfer::{Change, Lists};
 use ui_behaviors::{Item, LayoutDirection};
@@ -820,7 +820,7 @@ fn a_moved_card_the_app_removes_and_restores_in_one_frame_keeps_its_move() {
 }
 
 #[test]
-fn a_press_runs_the_view_twice() {
+fn a_press_runs_the_view_once() {
     let mut rt = run_with(Setup::Takes, counted);
     let (x, y) = center(&rt, "board/handle/Search");
     rt.pointer_move(x, y);
@@ -830,8 +830,8 @@ fn a_press_runs_the_view_twice() {
     tick(&mut rt);
     assert_eq!(
         BUILDS.get(),
-        2,
-        "the press, then its first reads of the rects"
+        1,
+        "the last frame answers the first reads of the rects"
     );
 }
 
@@ -965,4 +965,21 @@ fn a_drag_of_a_selected_card_carries_the_selection_and_its_copy_counts_it() {
     );
     assert_eq!(change.moved, [("Login", "todo"), ("Icons", "done")]);
     assert_eq!(said(&rt), "Dropped 2 items in To do, position 3 of 4.");
+}
+
+#[test]
+fn tab_puts_a_card_held_by_keys_back_and_goes_on() {
+    let mut rt = holding_login_in_doing();
+    plain(&mut rt, Key::Tab);
+    assert_eq!(said(&rt), "Moved Login back to To do, position 3 of 3.");
+    assert_eq!(
+        read(&rt),
+        lists(&[
+            ("To do", &["Search", "Billing", "Login"]),
+            ("Doing", &["Docs"]),
+            ("Done", &["Icons"]),
+        ])
+    );
+    assert_eq!(focused(&rt), "board/handle/Icons(ring)");
+    assert!(rt.state.heard.is_empty());
 }

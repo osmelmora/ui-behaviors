@@ -965,6 +965,19 @@ fn an_input_in_a_frame_with_no_poll_reports_the_poll_missing() {
 }
 
 #[test]
+fn the_window_can_gain_focus_before_the_first_poll() {
+    let mut overlays = Overlays::new();
+    assert_eq!(overlays.window_focus(true, 0.0), []);
+    assert!(!overlays.poll_missing(), "nothing polled it yet");
+
+    let _ = overlays.poll(1.0, FocusAt::Nothing, false);
+    assert_eq!(overlays.window_focus(true, 1.0), []);
+    assert!(!overlays.poll_missing(), "the frame's poll ran first");
+    assert_eq!(overlays.window_focus(true, 2.0), []);
+    assert!(overlays.poll_missing(), "a frame with no poll");
+}
+
+#[test]
 fn every_library_input_checks_for_the_poll() {
     type InputAt = fn(&mut Overlays, f64);
     let site = Site {

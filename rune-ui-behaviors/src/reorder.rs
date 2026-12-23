@@ -100,12 +100,12 @@ type OnReorder<S, K> = Rc<dyn Fn(&mut S, Vec<K>, Reason, &mut Tx) -> bool>;
 /// A press on the handle, or anywhere on the item with [`Reorder::drag_whole_item`], drags the
 /// item once the pointer travels 3 points. A press on a handle focuses it, without the ring,
 /// as a browser's press focuses a button. A press on the item off its handle takes focus from
-/// where it was, as a press on any content that takes no focus does. The item stays in the list where it would
-/// drop, painting [`ReorderItemView::dragging`], and a copy of it follows the pointer, raised, inert
-/// and out of the accessibility tree. A release drops the item. Escape, a window blur, a modal
-/// opening or the item leaving the view cancel the drag, as Rune ends it with a cancelled
-/// release. A press while a drag is still open cancels that drag first. Touch drags at once. A
-/// drag scrolls a scroll area around the list, or the list itself, once the app [turns that
+/// where it was, as a press on any content that takes no focus does. The item stays in the list
+/// where it would drop, painting [`ReorderItemView::dragging`], and a copy of it follows the
+/// pointer, raised, inert and out of the accessibility tree. A release drops the item. Escape, a
+/// window blur, a modal opening or the item leaving the view cancel the drag, as Rune ends it with
+/// a cancelled release. A press while a drag is still open cancels that drag first. Touch drags at
+/// once. A drag scrolls a scroll area around the list, or the list itself, once the app [turns that
 /// on](crate#scrolling-while-dragging).
 ///
 /// What a reader hears at each step is said assertively: "Picked up Apple, position 2 of 4.",
@@ -140,9 +140,9 @@ type OnReorder<S, K> = Rc<dyn Fn(&mut S, Vec<K>, Reason, &mut Tx) -> bool>;
 ///   `option` in a `listbox` with roving focus, which this adapter doesn't build.
 /// - The copy that follows the pointer is the kit's look built again, in an inert element of no
 ///   size at the list's top left corner, keyed `scope/origin`, so the list's clip clips it.
-///   Vercel clones the element into the top layer. The copy is raised, and Rune stacks raised
-///   elements in tree order, so it stacks under every popup the window's
-///   [`Layer`](crate::Layer) mounts and over one the app draws without it.
+///   Vercel clones the element into the top layer. The copy is raised, so on the page it
+///   stacks under every popup the window's [`Layer`](crate::Layer) mounts and over one the app
+///   draws without it. In a popup it stacks over them all.
 /// - Vercel's drag with a `preview` scrolls near a scroll area's edge unless the app opts out.
 ///   Here the app turns that on.
 /// - A key that moves the item scrolls it into view, and so does Escape. Vercel's code scrolls
@@ -307,8 +307,8 @@ where
     ///
     /// While an item is picked up or pressed, every build reads each item's rect with
     /// `rune::memo::window_layout`, so the view runs again when an item moves or the list
-    /// scrolls. Rune answers a read it hasn't seen before with nothing and runs the view again,
-    /// so a press runs the view twice. It also copies every row's key into the rects it reads and
+    /// scrolls. Rune answers a read it hasn't seen before from the last frame, so a press runs
+    /// the view once. A build also copies every row's key into the rects it reads and
     /// into the element that rebases the move, and keys that element by a hash of them. The cost
     /// is O(n) in the items per build.
     ///
@@ -421,9 +421,11 @@ where
             .focusable(true)
             .focus_return(handle_key)
             .cursor(Cursor::Grab)
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                on_key.key(s, &on, ev, tx, dir, columns)
-            });
+            .on_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                    on_key.key(s, &on, ev, tx, dir, columns)
+                },
+            ));
         let drag = {
             let (wiring, on, rects) = (self.wiring.clone(), view.key.clone(), rects.clone());
             move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
@@ -574,7 +576,12 @@ where
         let out = self.with_model(s, |model, rows, s| {
             model.on_key(rows, on, press, dir, columns, |k| self.group_of(s, k))
         });
-        self.carry(s, out, tx)
+        let changed = out.said.is_some();
+        let handled = self.carry(s, out, tx);
+        if changed && !handled {
+            keys::run_the_view::<S>(self.keys, tx);
+        }
+        handled
     }
 
     fn drag(

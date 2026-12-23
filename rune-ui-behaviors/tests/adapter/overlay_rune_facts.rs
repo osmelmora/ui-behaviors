@@ -69,7 +69,7 @@ fn click<S: 'static>(rt: &mut Runtime<S>, key: &str) {
     click_at(rt, x, y);
 }
 
-fn ax_find<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+fn ax_find<'a>(v: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
     if v["key"] == key {
         return Some(v);
     }
@@ -80,7 +80,7 @@ fn ax_find<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Va
 }
 
 fn ax_keys<S: 'static>(rt: &Runtime<S>) -> Vec<String> {
-    fn walk(v: &serde_json::Value, out: &mut Vec<String>) {
+    fn walk(v: &rune::rune_json::Value, out: &mut Vec<String>) {
         if let Some(key) = v["key"].as_str() {
             out.push(key.to_owned());
         }
@@ -93,7 +93,7 @@ fn ax_keys<S: 'static>(rt: &Runtime<S>) -> Vec<String> {
     out
 }
 
-fn ax_field<S: 'static>(rt: &Runtime<S>, key: &str, field: &str) -> Option<serde_json::Value> {
+fn ax_field<S: 'static>(rt: &Runtime<S>, key: &str, field: &str) -> Option<rune::rune_json::Value> {
     ax_find(&rt.accessibility_json(), key).and_then(|node| node.get(field).cloned())
 }
 
@@ -799,6 +799,70 @@ mod layout {
                 rect: [200.0, 100.0, 80.0, 20.0],
             }]
         );
+    }
+}
+
+/// Why [`rune_ui_behaviors::Layer`] mounts its popups through one raised portal owner, not each
+/// raised. Once Rune stacks by tree order here, it can raise them again.
+mod stacking_by_slot {
+    use super::*;
+
+    #[derive(Clone, Copy, Default, PartialEq)]
+    struct S {
+        raised: bool,
+        /// Built before `under`, so its slot is lower, and gone when `over` mounts.
+        first: bool,
+        over: bool,
+        dismissed: Option<&'static str>,
+    }
+
+    fn view(s: &S, _: &mut Cx<S>) -> El {
+        let square = |key: &'static str| {
+            let square = el().key(key).absolute(0.0, 0.0).size(50.0, 50.0);
+            let square = square.transition(Transition::none());
+            match s.raised {
+                true => square.raise(),
+                false => square.modal(false, move |s: &mut S| s.dismissed = Some(key)),
+            }
+        };
+        let first = el().key("first").size(10.0, 10.0);
+        el().key("root")
+            .w_full()
+            .h_full()
+            .children(s.first.then(|| first.transition(Transition::none())))
+            .child(square("under"))
+            .children(s.over.then(|| square("over")))
+    }
+
+    fn over_in_the_first_slot(raised: bool) -> Runtime<S> {
+        let s = S {
+            raised,
+            first: true,
+            ..S::default()
+        };
+        let mut rt = Runtime::new(s, view, (200.0, 200.0), Env::default());
+        frame(&mut rt);
+        rt.update(|s: &mut S, _| s.first = false);
+        frame(&mut rt);
+        rt.update(|s: &mut S, _| s.over = true);
+        frame(&mut rt);
+        rt
+    }
+
+    #[test]
+    fn a_raised_element_in_a_reused_slot_draws_under_an_earlier_sibling() {
+        let rt = over_in_the_first_slot(true);
+        let top = rt.element_at(10.0, 10.0);
+        assert_eq!(top.as_ref().and_then(|e| e.key()), Some("under"));
+    }
+
+    #[test]
+    fn a_modal_in_a_reused_slot_is_not_the_top_one_when_paint_order_is_tree_order() {
+        let mut rt = over_in_the_first_slot(false);
+        let top = rt.element_at(10.0, 10.0);
+        assert_eq!(top.as_ref().and_then(|e| e.key()), Some("over"));
+        key(&mut rt, Key::Escape);
+        assert_eq!(rt.state.dismissed, Some("under"));
     }
 }
 
@@ -2911,7 +2975,14 @@ mod unbuilt_virtual_rows {
             .child(rows)
     }
 
-    fn scrolled_to_the_end(focus_first: bool) -> (Vec<usize>, String) {
+    fn scroll_to(rt: &mut Runtime<Rows>, row: &'static str) {
+        rt.update(move |_, tx: &mut Tx| tx.scroll_into_view(row));
+        for _ in 0..30 {
+            frame(rt);
+        }
+    }
+
+    fn scrolled_to_the_end(focus_first: bool) -> (Vec<usize>, Runtime<Rows>) {
         let mut rt = Runtime::new(Rows::default(), view, (400.0, 300.0), Env::default());
         frame(&mut rt);
         if focus_first {
@@ -2919,14 +2990,11 @@ mod unbuilt_virtual_rows {
             frame(&mut rt);
             assert_eq!(focused(&rt), "r0(ring)");
         }
-        rt.update(|_, tx: &mut Tx| tx.scroll_into_view("r199"));
-        for _ in 0..30 {
-            frame(&mut rt);
-        }
+        scroll_to(&mut rt, "r199");
         rt.state.built.borrow_mut().clear();
         rt.invalidate();
         frame(&mut rt);
-        (rt.state.built.take(), focused(&rt))
+        (rt.state.built.take(), rt)
     }
 
     #[test]
@@ -2937,10 +3005,13 @@ mod unbuilt_virtual_rows {
     }
 
     #[test]
-    fn a_focused_button_scrolled_far_out_loses_focus_and_is_not_built() {
-        let (built, focused) = scrolled_to_the_end(true);
+    fn a_focused_button_scrolled_far_out_keeps_focus_and_stays_built() {
+        let (built, mut rt) = scrolled_to_the_end(true);
         assert!(built.contains(&199), "{built:?}");
-        assert!(!built.contains(&0), "{built:?}");
-        assert_eq!(focused, "");
+        assert!(built.contains(&0), "{built:?}");
+        assert!(!built.contains(&1), "only the focused row: {built:?}");
+        assert_eq!(focused(&rt), "", "no element drawn has it");
+        scroll_to(&mut rt, "r0");
+        assert_eq!(focused(&rt), "r0(ring)");
     }
 }

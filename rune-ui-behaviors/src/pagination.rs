@@ -54,8 +54,9 @@ type OnChange<S> = Rc<dyn Fn(&mut S, usize, &mut Tx)>;
 /// lands at once (`El::instant_changes`), as in a browser. A look that animates on its own calls
 /// `El::animated_changes`.
 ///
-/// **Glyphs.** Rune reads the words a control draws when its name doesn't hold them, so a step
-/// drawn as "›" in a box reads "›" after its name. Call `El::a11y_hidden` on that text.
+/// **Glyphs.** A button reads its name alone, whatever it draws. Rune reads the words a link
+/// draws when its name doesn't hold them, so with [`Pagination::href`] a step drawn as "›" in a
+/// box reads "›" after its name. Call `El::a11y_hidden` on that text.
 ///
 /// **Links.** With [`Pagination::href`], each page and step is a link instead, and Rune follows
 /// it. A screen reader hears a link, without its URL.

@@ -186,8 +186,8 @@ struct Rects<L, K> {
 ///   `listbox` with roving focus, and drag it from anywhere on it.
 /// - The copy that follows the pointer is the kit's look built again, inside the row of lists, so
 ///   the row's clip clips it. Vercel clones the element into the top layer. The copy is raised,
-///   and Rune stacks raised elements in tree order, so it stacks under every popup the window's
-///   [`Layer`](crate::Layer) mounts and over one the app draws without it.
+///   so on the page it stacks under every popup the window's [`Layer`](crate::Layer) mounts and
+///   over one the app draws without it. In a popup it stacks over them all.
 /// - Vercel's drag scrolls near a scroll area's edge unless the app opts out. Here the app turns
 ///   that on.
 /// - A key that moves the item scrolls it into view, and so does Escape. Vercel's code scrolls
@@ -355,11 +355,11 @@ where
     /// While an item is up or pressed, every build reads each item's rect with
     /// `rune::memo::window_layout`, each list's frame with `rune::memo::layout` and the row's
     /// scroll with both, so the view runs again when an item moves or a list or the row scrolls.
-    /// Rune answers a read it hasn't seen before with nothing and runs the view again, so a press
-    /// runs the view twice. Rune notes each such read after scanning the reads the build noted
-    /// before it, so a build costs O(n²) in the items of every list. It also copies every item's
-    /// key into the rects it reads, and hashes every list's key and items' keys to key the
-    /// element that rebases the move.
+    /// Rune answers a read it hasn't seen before from the last frame, so a press runs the view
+    /// once. Rune notes each such read after scanning the reads the build noted before it, so a
+    /// build costs O(n²) in the items of every list. It also copies every item's key into the rects
+    /// it reads, and hashes every list's key and items' keys to key the element that rebases the
+    /// move.
     ///
     /// A pointer move hit-tests the items with the rects of the last read: the read of the build
     /// that made the move's handler, else the press's. Until a build reads them again, an item
@@ -484,7 +484,9 @@ where
             .focusable(true)
             .focus_return(handle_key)
             .cursor(Cursor::Grab)
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key.key(s, &on, ev, tx, dir));
+            .on_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key.key(s, &on, ev, tx, dir),
+            ));
         let (wiring, on, rects) = (self.wiring.clone(), view.key.clone(), rects.clone());
         handle = handle
             .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
@@ -628,7 +630,12 @@ where
         let out = self.with_model(s, |model, lists, s| {
             model.on_key(lists, on, press, dir, |k| self.group_of(s, k))
         });
-        self.carry(s, out, tx)
+        let changed = out.said.is_some();
+        let handled = self.carry(s, out, tx);
+        if changed && !handled {
+            keys::run_the_view::<S>(self.keys, tx);
+        }
+        handled
     }
 
     fn drag(

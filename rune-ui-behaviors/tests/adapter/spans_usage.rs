@@ -1,9 +1,9 @@
 use crate::common;
 
 use common::drive::{FRAME, SHIFT, center, focus, focused, key, node, plain, rect, states};
+use rune::rune_json::Value;
 use rune::{Cx, El, Env, Key, Mods, Runtime, TouchPhase, Tx, col, el, row};
 use rune_ui_behaviors::{Spans, lens};
-use serde_json::Value;
 use ui_behaviors::spans::{Action, Axis, Edge, Options, Patch, Ranged, Reason, Span, Target};
 use ui_behaviors::{Item, LayoutDirection, Spans as Model};
 
@@ -358,6 +358,21 @@ fn a_locked_booking_reads_disabled_and_takes_no_keys() {
     assert_eq!(held(&rt, "standup"), hours("Atlas", "9:30", "11:00"));
     assert!(states(&node(&rt, "rooms/row/standup")).contains(&"disabled"));
     assert!(rt.state.heard.is_empty());
+}
+
+#[test]
+fn a_booking_locked_while_the_pointer_moves_it_keeps_the_move_and_then_reads_disabled() {
+    let mut rt = run(Setup::Rooms);
+    let (x, y) = press_standup_and_drag(&mut rt);
+    let drawn = rect(&rt, "rooms/row/standup");
+    rt.update(|s, _| s.bookings[0].locked = true);
+    rt.frame(FRAME);
+    assert_eq!(rect(&rt, "rooms/row/standup"), drawn);
+    rt.pointer_up(x + 60.0, y);
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    assert_eq!(held(&rt, "standup"), hours("Atlas", "10:30", "12:00"));
+    assert!(states(&node(&rt, "rooms/row/standup")).contains(&"disabled"));
 }
 
 #[test]
@@ -955,4 +970,17 @@ fn a_view_compares_tracks_a_number_of_times_linear_in_the_tracks() {
             COMPARED.get()
         );
     }
+}
+
+#[test]
+fn escape_puts_back_a_span_disabled_during_its_drag() {
+    let mut rt = run(Setup::Rooms);
+    let (x, y) = press_standup_and_drag(&mut rt);
+    rt.update(|s, _| s.bookings[0].locked = true);
+    rt.frame(FRAME);
+    plain(&mut rt, Key::Escape);
+    rt.pointer_up(x + 60.0, y);
+    rt.frame(FRAME);
+    assert!(standup_at_its_start(&rt));
+    assert!(states(&node(&rt, "rooms/row/standup")).contains(&"disabled"));
 }

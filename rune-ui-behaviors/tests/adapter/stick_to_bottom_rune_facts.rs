@@ -1,11 +1,11 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use rune::rune_json::Value;
 use rune::{
     Cx, El, Env, Key, KeyEvent, Mods, Runtime, ScrollPos, ScrollSource, ScrollSpec, Tx, WheelEvent,
     col, el,
 };
-use serde_json::Value;
 
 const FRAME: f64 = 1.0 / 60.0;
 
@@ -462,7 +462,7 @@ fn a_wheel_and_a_scroll_no_handler_hears_are_told_as_a_hands() {
 }
 
 #[test]
-fn the_anchor_is_told_as_programmatic_as_a_jump_is_and_a_frame_after_the_content_reports_it() {
+fn the_anchor_is_told_as_programmatic_as_a_jump_is_and_before_the_content_reports_it() {
     let mut rt = runtime(10, true);
     rt.pointer_move(150.0, 60.0);
     rt.wheel(150.0, 60.0, 50.0);
@@ -473,8 +473,8 @@ fn the_anchor_is_told_as_programmatic_as_a_jump_is_and_a_frame_after_the_content
     assert_eq!(offset(&rt), 70.0);
     assert_eq!(
         rt.state.told_at_report[0],
-        ("content", Some((50.0, ScrollSource::None))),
-        "the content reports the anchored rect while the observer holds the old offset"
+        ("content", Some((70.0, ScrollSource::Programmatic))),
+        "the observer holds the new offset as the content reports the anchored rect"
     );
     assert_eq!(rt.state.reports[rt.state.reports.len() - 1][1], -60.0);
     assert!(

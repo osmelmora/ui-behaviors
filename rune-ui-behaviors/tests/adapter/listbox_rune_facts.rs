@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
+use rune::rune_json::Value;
 use rune::{Cx, El, Env, GrowthSpec, Key, KeyEvent, Mods, Runtime, ScrollSpec, col, el, row, text};
-use serde_json::Value;
 
 const FRAME: f64 = 1.0 / 60.0;
 
@@ -101,7 +101,7 @@ fn a_keyed_group_with_a_label_reads_as_a_named_group_and_holds_its_options() {
     assert_eq!(find(&tree, "o/Leek").unwrap()["position"], 3);
     assert_eq!(
         find(&tree, "o/Apple").unwrap()["states"],
-        serde_json::json!(["unselected"]),
+        rune::rune_json::json!(["unselected"]),
         "an option inside a group of a focus group reads its selected state"
     );
 }

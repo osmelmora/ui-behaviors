@@ -293,6 +293,7 @@ where
                     }
                 },
             )
+            .virtual_overscan(row::OVERSCAN, row::OVERSCAN_EDGE)
             .on_visible_rows(move |s: &mut S, visible| {
                 let (rows, state) = (lens.split)(s);
                 let active = state.list.active(rows);
@@ -323,21 +324,23 @@ where
                     tx.scroll_into_view_in(keys.owner(), keys.row(&key));
                 }
             })
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                let Some(press) = keys::press_with_control(ev, tx) else {
-                    return false;
-                };
-                let (rows, state) = (lens.split)(s);
-                let list = &mut state.list;
-                let _ = list.settle(rows);
-                let out = list.on_key(rows, &press, stride);
-                let wake = list.next_wake();
-                carry_out(tx, keys, out.effects);
-                if let Some(due) = wake {
-                    tx.wake_at(due);
-                }
-                out.handled
-            })
+            .on_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                    let Some(press) = keys::press_with_control(ev, tx) else {
+                        return false;
+                    };
+                    let (rows, state) = (lens.split)(s);
+                    let list = &mut state.list;
+                    let _ = list.settle(rows);
+                    let out = list.on_key(rows, &press, stride);
+                    let wake = list.next_wake();
+                    carry_out(tx, keys, out.effects);
+                    if let Some(due) = wake {
+                        tx.wake_at(due);
+                    }
+                    out.handled
+                },
+            ))
             .child(
                 col()
                     .w_full()

@@ -282,7 +282,9 @@ where
             .focusable(true)
             .aria_disabled(view.disabled)
             .tab_index(if stop == Some(index) { 0 } else { -1 })
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key.key(s, &on, ev, tx, dir))
+            .on_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key.key(s, &on, ev, tx, dir),
+            ))
             .on_focus_change(move |s: &mut S, now: bool, _: &mut Tx| {
                 if now {
                     let (rows, state) = (on_focus.lens.split)(s);

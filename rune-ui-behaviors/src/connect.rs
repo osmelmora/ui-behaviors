@@ -249,9 +249,9 @@ where
             .on_press(move |_: &mut S, tx: &mut Tx| on_press.press(&pressed, tx))
             .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| on_drag.drag(s, &dragged, d, tx))
             .touch_drags_at_once()
-            .chain_on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                on_key.key(s, &keyed, ev, tx)
-            })
+            .chain_on_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key.key(s, &keyed, ev, tx),
+            ))
     }
 
     fn key(&self, s: &mut S, on: &C::Key, ev: &KeyEvent, tx: &mut Tx) -> bool {

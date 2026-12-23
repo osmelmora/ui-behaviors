@@ -3,10 +3,10 @@ use crate::common;
 use std::fmt;
 
 use common::drive::{FRAME, SHIFT, center, focus, focused, mounted, node, plain, rect, states};
-use rune::accesskit::Action as Ak;
+use rune::rune_a11y::Action as Ak;
+use rune::rune_json::Value;
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, ScrollSpec, Tx, col, el, row, text};
 use rune_ui_behaviors::{Layer, Panel, Select, Tabs, Window, lens, window};
-use serde_json::Value;
 use ui_behaviors::tabs::Activation;
 use ui_behaviors::{Edge, Item, LayoutDirection, Orientation, Overlays, RowKind};
 
@@ -50,7 +50,7 @@ fn tab_nodes<S: 'static>(rt: &Runtime<S>, list: &str) -> Vec<Value> {
     node(rt, list)["children"]
         .as_array()
         .expect("the tablist has children")
-        .clone()
+        .to_vec()
 }
 
 fn selected<S: 'static>(rt: &Runtime<S>, list: &str) -> Vec<String> {

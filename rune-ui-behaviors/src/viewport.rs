@@ -284,9 +284,9 @@ impl<S: 'static> Wiring<S> {
         });
     }
 
-    /// A read gives the last frame's places. So the first look, without `left`, asks for one more
-    /// in the next frame, for an item the focus's own commit mounted or moved, and for focus that
-    /// Rune scrolls to inside the item. That one gives way to whatever changed the viewport since
+    /// A read doesn't list what the focus's own commit mounted. So the first look, without `left`,
+    /// asks for one more in the next frame, for such an item, and for focus that Rune scrolls to
+    /// inside the item. That one gives way to whatever changed the viewport since
     /// the first left it.
     fn reveal(&self, item: String, padding: Padding, left: Option<Model>, tx: &mut Tx) {
         let wiring = self.clone();

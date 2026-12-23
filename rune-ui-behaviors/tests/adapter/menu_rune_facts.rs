@@ -64,7 +64,7 @@ fn right_click<S: 'static>(rt: &mut Runtime<S>, (x, y): (f32, f32)) {
 }
 
 fn ax_states<S: 'static>(rt: &Runtime<S>, key: &str) -> String {
-    fn find<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    fn find<'a>(v: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
         if v["key"] == key {
             return Some(v);
         }

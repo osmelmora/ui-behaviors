@@ -1,6 +1,6 @@
-use rune::accesskit::{Action as Ak, ActionData};
+use rune::rune_a11y::{Action as Ak, ActionData};
+use rune::rune_json::Value;
 use rune::{Key, Mods, PhysicalInput, PhysicalKeyCode, Runtime};
-use serde_json::Value;
 
 use super::overlay::{PLAIN, PatternRun, SHIFT};
 use super::{FRAME, PatternError, PatternReport, actions, bounds, middle, named, states};
@@ -115,6 +115,8 @@ struct Check<'a, 'p, S: 'static> {
     changes: u64,
     commits: u64,
     committed: Option<Committed>,
+    /// A press holds the increment at its end, which reads as disabled from the release on.
+    held_at_end: bool,
 }
 
 impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
@@ -139,6 +141,7 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
             changes: 0,
             commits: 0,
             committed: None,
+            held_at_end: false,
         };
         let tree = c.run.settle("start")?;
         c.changes = c.run.presses("start", &tree, &p.changes_key)?;
@@ -232,7 +235,11 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
             read,
         )?;
         for (key, name, at_end) in [
-            (&p.increment_key, &p.increment_name, self.tick == self.last),
+            (
+                &p.increment_key,
+                &p.increment_name,
+                self.tick == self.last && !self.held_at_end,
+            ),
             (&p.decrement_key, &p.decrement_name, self.tick == 0),
         ] {
             let stepper = self.run.keyed(step, tree, key)?;
@@ -542,7 +549,9 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
         for _ in start..self.last {
             self.shown(self.tick + 1);
         }
+        self.held_at_end = true;
         self.expect(step)?;
+        self.held_at_end = false;
         let step = "Escape during the held increment puts back the value and commits nothing";
         self.run.key(step, Key::Escape, PLAIN)?;
         self.shown(start);
@@ -560,7 +569,9 @@ impl<'a, 'p, S: 'static> Check<'a, 'p, S> {
         for _ in start..self.last {
             self.shown(self.tick + 1);
         }
+        self.held_at_end = true;
         self.expect(step)?;
+        self.held_at_end = false;
         let step = "releasing the held increment commits";
         self.release(at);
         self.committed_since(start);

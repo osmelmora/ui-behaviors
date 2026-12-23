@@ -131,6 +131,7 @@ struct Entry {
 /// A stepper press in progress, over the edit it found.
 #[derive(Clone, Debug, PartialEq)]
 struct Press {
+    stepper: Stepper,
     /// The entry from just before the press, which a cancel puts back. A commit or Escape
     /// during the press replaces it with what stands after them.
     before: Entry,
@@ -362,11 +363,17 @@ impl NumberInput {
         }
         if self.press.is_none() {
             self.press = Some(Press {
+                stepper,
                 before: self.entry.clone(),
                 blurred: false,
             });
         }
         self.step_by(stepper, large)
+    }
+
+    /// The stepper whose press is in progress.
+    pub fn pressed(&self) -> Option<Stepper> {
+        self.press.as_ref().map(|press| press.stepper)
     }
 
     /// One repeat of the held press [`NumberInput::press`] began: it steps as the press did.

@@ -6,10 +6,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use common::drive::{
     FRAME, center, focus, focused, listening, node, plain, read_out, rect, space, states,
 };
-use rune::accesskit::Action;
+use rune::rune_a11y::Action;
+use rune::rune_json::Value;
 use rune::{Cx, El, Env, Key, KeyEvent, Runtime, Tx, col, el, row, text};
 use rune_ui_behaviors::{Reorder, ReorderState, lens};
-use serde_json::Value;
 use ui_behaviors::reorder::{Layout, MessageKind, Reason};
 use ui_behaviors::{Item, LayoutDirection, Reorder as Model};
 
@@ -916,7 +916,7 @@ fn focus_the_app_moves_into_an_idle_list_runs_the_view_once() {
 }
 
 #[test]
-fn a_press_runs_the_view_twice() {
+fn a_press_runs_the_view_once() {
     let mut rt = run_in(counted, Setup::Takes, Layout::Vertical);
     let (x, y) = center(&rt, "tasks/handle/a");
     rt.pointer_move(x, y);
@@ -926,8 +926,8 @@ fn a_press_runs_the_view_twice() {
     tick(&mut rt);
     assert_eq!(
         BUILDS.get(),
-        2,
-        "the press, then its first reads of the rects"
+        1,
+        "the last frame answers the first reads of the rects"
     );
 }
 
@@ -1003,4 +1003,14 @@ fn a_drag_frame_grows_linearly_with_the_group() {
     let small = comparisons_in_a_grouped_drag_frame(512);
     let large = comparisons_in_a_grouped_drag_frame(1024);
     assert!(large < 3 * small, "{small} comparisons, then {large}");
+}
+
+#[test]
+fn tab_puts_an_item_held_by_keys_back_and_goes_on() {
+    let mut rt = holding_a_last(Setup::Takes);
+    plain(&mut rt, Key::Tab);
+    assert_eq!(said(&rt), "Moved a back to position 1 of 6.");
+    assert_eq!(listed(&rt), ["a", "b", "c", "d", "e", "f"]);
+    assert_eq!(focused(&rt), "after(ring)");
+    assert!(rt.state.heard.is_empty());
 }

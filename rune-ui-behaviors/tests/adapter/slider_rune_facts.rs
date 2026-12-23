@@ -1,7 +1,7 @@
 use crate::common;
 
 use common::drive::{FRAME, SHIFT, focused, node, plain};
-use rune::accesskit::{Action as Ak, ActionData};
+use rune::rune_a11y::{Action as Ak, ActionData};
 use rune::{
     Cx, Direction, Drag, El, Env, Key, KeyEvent, Mods, Phase, Runtime, ScrollSpec, TouchPhase, Tx,
     col, el,
@@ -314,7 +314,7 @@ fn an_on_step_thumb_reads_as_a_slider_with_its_range_step_and_value_text() {
     assert_eq!(lo["role"], "slider", "on_step makes the thumb a slider");
     assert_eq!(
         lo["range"],
-        serde_json::json!([30.0, 0.0, 100.0, 5.0]),
+        rune::rune_json::json!([30.0, 0.0, 100.0, 5.0]),
         "value, min, max and step"
     );
     assert_eq!(lo["value"], "30 percent", "a11y_value is the value text");
@@ -943,7 +943,7 @@ fn a_touch_tap_on_the_track_delivers_down_and_up_without_dragging_at_once() {
 }
 
 #[test]
-fn a_thumb_disabled_mid_drag_still_ends_the_drag_with_up() {
+fn a_thumb_disabled_mid_drag_ends_the_drag_at_once_with_a_cancelled_up() {
     let mut rt = run(Rig {
         thumb_drag: true,
         ..rig()
@@ -960,7 +960,7 @@ fn a_thumb_disabled_mid_drag_still_ends_the_drag_with_up() {
     let log = take(&mut rt);
     assert_eq!(
         log.last().map(String::as_str),
-        Some("lo Up x=30 dx=20 at=(170,50)"),
+        Some("lo Up cancelled x=20 dx=10 at=(160,50)"),
         "{log:?}"
     );
 }

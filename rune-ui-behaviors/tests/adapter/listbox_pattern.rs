@@ -1,3 +1,4 @@
+use rune::rune_json::Value;
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col, el, text};
 use rune_ui_behaviors::testing::{
     ExpectedEdge, ExpectedOption, FocusModel, ListboxPattern, Pattern, PatternError, TypeaheadStep,
@@ -6,7 +7,6 @@ use rune_ui_behaviors::testing::{
 use rune_ui_behaviors::{
     NativeListbox, NativeState, RowHeight, VirtualListbox, VirtualState, lens,
 };
-use serde_json::Value;
 use ui_behaviors::{Item, Listbox, RowKind};
 
 const ROW_HEIGHT: f32 = 28.0;

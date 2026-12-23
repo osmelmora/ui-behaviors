@@ -274,7 +274,7 @@ impl<S: 'static> PasswordInput<S> {
         let (owner, lens) = (self.keys.owner(), self.lens);
         let (name, render) = &self.toggle;
         let shown = state.secret.is_revealed();
-        let toggle = render(s, shown)
+        render(s, shown)
             .key(self.keys.part("toggle"))
             .role("button")
             .label(name.clone())
@@ -283,19 +283,15 @@ impl<S: 'static> PasswordInput<S> {
             .focusable(true)
             .press_on_return()
             .preserve_focus_on_press(true)
-            .disabled(state.disabled);
-        // Rune still runs a disabled element's press handler.
-        if state.disabled {
-            return toggle;
-        }
-        toggle.on_press(move |s: &mut S, tx: &mut Tx| {
-            (lens.split)(s).1.secret.toggle_visibility();
-            // Only a pointer's press has a point. Keys and assistive technology keep focus on
-            // the toggle, which says whether the password is shown.
-            if tx.press_point().is_some() && tx.focused() != Some(owner) {
-                tx.focus(owner, false);
-            }
-        })
+            .disabled(state.disabled)
+            .on_press(move |s: &mut S, tx: &mut Tx| {
+                (lens.split)(s).1.secret.toggle_visibility();
+                // Only a pointer's press has a point. Keys and assistive technology keep focus on
+                // the toggle, which says whether the password is shown.
+                if tx.press_point().is_some() && tx.focused() != Some(owner) {
+                    tx.focus(owner, false);
+                }
+            })
     }
 }
 

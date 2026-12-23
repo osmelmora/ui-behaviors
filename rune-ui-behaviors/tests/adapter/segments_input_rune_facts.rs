@@ -11,7 +11,7 @@
 use crate::common;
 
 use common::drive::{FRAME, SHIFT, button, focus, focused, node, rect};
-use rune::accesskit::{Action, ActionData};
+use rune::rune_a11y::{Action, ActionData};
 use rune::{
     Color, Cx, El, Env, Ime, Key, KeyEvent, Mods, Runtime, TextEdit, TextStyle, Tx, col, row, text,
     text_input,
@@ -241,12 +241,15 @@ fn an_empty_field_says_its_range_without_a_number_its_placeholder_and_its_descri
     let rt = runtime(["", "5", ""], |_| {});
     let empty = node(&rt, "a");
     assert_eq!(empty["role"], "spin-button");
-    let range = serde_json::json!([null, 1.0, 12.0, null]);
+    let range = rune::rune_json::json!([null, 1.0, 12.0, null]);
     assert_eq!(empty["range"], range, "{empty}");
     assert_eq!(empty["placeholder"], "mm");
     assert_eq!(empty["description"], "Empty");
     let filled = node(&rt, "b");
-    assert_eq!(filled["range"], serde_json::json!([5.0, 1.0, 12.0, null]));
+    assert_eq!(
+        filled["range"],
+        rune::rune_json::json!([5.0, 1.0, 12.0, null])
+    );
     assert_eq!(filled["value"], "5");
     assert!(filled["description"].is_null(), "{filled}");
 }

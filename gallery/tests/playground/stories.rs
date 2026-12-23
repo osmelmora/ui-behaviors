@@ -7,7 +7,7 @@ use gallery::reader::{self, Verdict};
 use gallery::script::{self, Press, Step};
 use gallery::staged;
 use gallery::story::{Def, Entry, Slot, Variant};
-use rune::accesskit::Live;
+use rune::rune_a11y::Live;
 use rune::{App, Cx, El, Env, Key, KeyEvent, Mods, col, el};
 use rune_ui_behaviors::testing::{MissingSemantics, PatternError, PatternReport};
 

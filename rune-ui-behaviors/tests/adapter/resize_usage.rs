@@ -1,13 +1,13 @@
 use crate::common;
 
 use common::drive::{FRAME, center, focus, focused, key, node, plain, rect, states, typed};
-use rune::accesskit::Action;
+use rune::rune_a11y::Action;
+use rune::rune_json::Value;
 use rune::{
     Cursor, Cx, El, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime, ScrollSpec, TouchPhase, Tx,
     col, el, text,
 };
 use rune_ui_behaviors::{Resize, ResizeState, lens};
-use serde_json::Value;
 use ui_behaviors::resize::{Handle, Limits, Options, Reason, Resizable, Size};
 use ui_behaviors::{Item, Point, Rect, Resize as Model};
 
@@ -644,6 +644,21 @@ fn each_handle_shows_its_resize_cursor_and_the_box_the_move_cursor() {
 }
 
 #[test]
+fn a_window_locked_during_its_drag_keeps_it_and_then_reads_disabled() {
+    let mut rt = run(Setup::Desktop);
+    let to = drag(&mut rt, "area/row/Mail/se", (30.0, 15.0));
+    let drawn = rect(&rt, "area/row/Mail");
+    rt.update(|s, _| s.boxes[0].locked = true);
+    tick(&mut rt);
+    assert_eq!(rect(&rt, "area/row/Mail"), drawn);
+    release(&mut rt, to);
+    assert_eq!(held(&rt, "Mail"), Rect::new(20.0, 20.0, 200.0, 120.0));
+    for key in ["area/row/Mail", "area/row/Mail/se"] {
+        assert!(states(&node(&rt, key)).contains(&"disabled"), "{key}");
+    }
+}
+
+#[test]
 fn escape_while_a_locked_windows_corner_is_pressed_reaches_the_app() {
     let mut rt = run(Setup::Desktop);
     let (x, y) = center(&rt, "area/row/Notes/se");
@@ -848,4 +863,16 @@ fn a_box_under_its_least_width_with_less_room_than_that_takes_its_least_width() 
     plain(&mut rt, Key::Right);
     assert_eq!(held(&rt, "Frame"), Rect::new(240.0, 40.0, 60.0, 96.0));
     assert_eq!(said(&rt), "Frame resized to 60 by 96.");
+}
+
+#[test]
+fn escape_puts_back_a_box_disabled_during_its_drag() {
+    let mut rt = run(Setup::Desktop);
+    let to = drag(&mut rt, "area/row/Mail/se", (30.0, 15.0));
+    rt.update(|s, _| s.boxes[0].locked = true);
+    tick(&mut rt);
+    plain(&mut rt, Key::Escape);
+    release(&mut rt, to);
+    assert!(rt.state.heard.is_empty());
+    assert!(states(&node(&rt, "area/row/Mail/se")).contains(&"disabled"));
 }

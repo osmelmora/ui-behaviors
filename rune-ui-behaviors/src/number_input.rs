@@ -86,8 +86,8 @@ type Callback<S> = Rc<dyn Fn(&mut S, f64, &mut Tx)>;
 /// stepper is held, a window blur and a modal opening cancel the press. A cancelled press puts
 /// back the value and the text from just before it and commits nothing, and a typed edit from
 /// before it stays uncommitted. Focus leaving the field during a press commits the text when
-/// the press ends. A stepper at its end reads as disabled. Assistive technology's Click on a
-/// stepper steps once.
+/// the press ends. A stepper at its end reads as disabled, one held there from the release on.
+/// Assistive technology's Click on a stepper steps once.
 ///
 /// [`NumberInput::on_change`] hears every change live: typed text that reads as a number in
 /// range, each step, and Escape putting a value back. [`NumberInput::on_commit`] hears a
@@ -214,7 +214,9 @@ impl<S: 'static> NumberInput<S> {
             .on_edit(move |s: &mut S| &mut (lens.split)(s).1.editor)
             .on_input_change(move |s: &mut S, tx: &mut Tx| edit.edited(s, tx))
             .on_input_selection(move |s: &mut S, _: &mut Tx| caret.caret_moved(s))
-            .on_input_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| key.key(s, ev, tx))
+            .on_input_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| key.key(s, ev, tx),
+            ))
             .on_key_up(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| key_up.key_up(s, ev, tx))
             .on_focus_change(move |s: &mut S, focused, tx: &mut Tx| {
                 if !focused {
@@ -255,6 +257,9 @@ impl<S: 'static> NumberInput<S> {
             Stepper::Decrement => (&self.decrement, "decrement"),
         };
         let disabled = !model.can_step(which);
+        // Rune cancels the drag of an element that turns disabled, as a held stepper does at its
+        // end.
+        let held = model.pressed() == Some(which);
         let (hold, click) = (self.wiring.clone(), self.wiring.clone());
         render(s, disabled)
             .key(keys.part(part))
@@ -263,7 +268,7 @@ impl<S: 'static> NumberInput<S> {
             .controls(keys.owner())
             .focusable(false)
             .preserve_focus_on_press(true)
-            .disabled(disabled)
+            .disabled(disabled && !held)
             .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| hold.hold(s, which, d, tx))
             .on_press(move |s: &mut S, tx: &mut Tx| click.click(s, which, tx))
     }

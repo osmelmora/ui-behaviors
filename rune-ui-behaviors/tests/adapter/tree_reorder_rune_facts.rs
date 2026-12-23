@@ -83,7 +83,10 @@ fn a_button_inside_a_tree_item_reads_as_its_child_and_the_item_keeps_its_place_a
         (Some(1), Some(1), Some(1))
     );
     assert!(states(row).contains(&"expanded"));
-    let children = row["children"].as_array().cloned().unwrap_or_default();
+    let children = row["children"]
+        .as_array()
+        .map(<[_]>::to_vec)
+        .unwrap_or_default();
     let buttons: Vec<_> = (children.iter())
         .map(|c| (c["key"].as_str(), c["role"].as_str()))
         .collect();

@@ -91,6 +91,49 @@ pub(crate) fn press_with_control<'a>(ev: &'a KeyEvent, tx: &Tx) -> Option<KeyPre
     })
 }
 
+/// Shows the ring on the focused element after an arrow, Home, End, Page Up or Page Down, as a
+/// browser's `:focus-visible` does. Rune shows it by itself only when such a key moves focus. The
+/// focus a handler asked for stands, and so does what the handler opens in the same change.
+pub(crate) fn show_ring(ev: &KeyEvent, tx: &mut Tx) {
+    if let Some(focused) = lacks_ring(ev, tx) {
+        tx.return_focus(focused, true);
+    }
+}
+
+/// The key of the focused element [`show_ring`] shows the ring on.
+pub(crate) fn lacks_ring(ev: &KeyEvent, tx: &Tx) -> Option<String> {
+    let navigates = matches!(
+        ev.key,
+        Key::Up
+            | Key::Down
+            | Key::Left
+            | Key::Right
+            | Key::Home
+            | Key::End
+            | Key::PageUp
+            | Key::PageDown
+    ) && !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo);
+    let asked = tx.blur || tx.cold().is_some_and(|cold| cold.focus_to.is_some());
+    if !navigates || asked || tx.focus_visible() {
+        return None;
+    }
+    let focused = tx.focused().filter(|key| !is_unkeyed(key));
+    focused.map(str::to_owned)
+}
+
+/// `on_key`, which also shows the ring ([`show_ring`]) after a key it handles.
+pub(crate) fn shows_ring<S: 'static>(
+    on_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
+) -> impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static {
+    move |s, ev, tx| {
+        let handled = on_key(s, ev, tx);
+        if handled {
+            show_ring(ev, tx);
+        }
+        handled
+    }
+}
+
 pub(crate) fn rune_dir(dir: LayoutDirection) -> Direction {
     match dir {
         LayoutDirection::LeftToRight => Direction::Ltr,
@@ -117,6 +160,13 @@ fn mods_for(m: rune::Mods, macos: bool) -> Mods {
         alt: m.alt,
         secondary,
     }
+}
+
+/// Shows what a key handler changed before it passed the key on. For a Tab that moves focus,
+/// Rune's `RuntimeCore::focus_key` answers `FocusKeyOutcome::Local`, on which `input/keys.rs`
+/// runs no view unless the handler queued work for the frame, such as a read.
+pub(crate) fn run_the_view<S: 'static>(keys: Keys, tx: &mut Tx) {
+    tx.read_layout(keys.owner(), |_: &mut S, _, _: &mut Tx| {});
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -275,10 +325,10 @@ pub(crate) fn focus_at(focused: Option<&str>) -> FocusAt<'_> {
 
 #[cfg(test)]
 mod tests {
-    use rune::{Cx, Env, Key, KeyEvent, KeyPlatform, Mods as RuneMods, Runtime, Tx, el};
+    use rune::{Cx, El, Env, Key, KeyEvent, KeyPlatform, Mods as RuneMods, Runtime, Tx, col, el};
     use ui_behaviors::{KeyName, Mods};
 
-    use super::{mods, mods_for, press, press_with_control, release};
+    use super::{mods, mods_for, press, press_with_control, release, shows_ring};
 
     const PLAIN: RuneMods = RuneMods {
         shift: false,
@@ -464,5 +514,48 @@ mod tests {
             assert!(mapped.mods.primary);
             assert!(!mapped.mods.secondary);
         });
+    }
+
+    #[test]
+    fn a_key_a_handler_takes_shows_the_ring_and_leaves_focus_the_handler_asked_for() {
+        fn takes(moves: bool) -> impl Fn(&mut bool, &KeyEvent, &mut Tx) -> bool {
+            move |takes, _, tx| {
+                if moves {
+                    tx.return_focus("other", false);
+                }
+                *takes
+            }
+        }
+        fn view(_: &bool, _: &mut Cx<bool>) -> El {
+            let button = |key: &'static str| el().key(key).size(20.0, 20.0).focusable(true);
+            col()
+                .child(button("bare").on_key(takes(false)))
+                .child(button("ringed").on_key(shows_ring(takes(false))))
+                .child(button("moves").on_key(shows_ring(takes(true))))
+                .child(button("other"))
+        }
+        let alt = RuneMods { alt: true, ..PLAIN };
+        for (on, taken, mods, expected) in [
+            // Rune's own rule, and the reason for `shows_ring`.
+            ("bare", true, PLAIN, ("bare", false)),
+            ("ringed", true, PLAIN, ("ringed", true)),
+            ("ringed", false, PLAIN, ("ringed", false)),
+            ("ringed", true, alt, ("ringed", false)),
+            ("moves", true, PLAIN, ("other", false)),
+        ] {
+            let mut rt = Runtime::new(taken, view, (100.0, 100.0), Env::default());
+            rt.frame(0.0);
+            rt.update(|_, tx: &mut Tx| tx.focus(on, false));
+            rt.frame(0.0);
+            rt.key(KeyEvent {
+                key: Key::Down,
+                mods,
+            });
+            rt.frame(0.0);
+            let elements = rt.elements();
+            let focused = elements.iter().find(|e| e.focused).expect("focus");
+            let shown = (focused.key.as_deref().unwrap(), focused.focus_visible);
+            assert_eq!(shown, expected, "{on}, taken: {taken}, {mods:?}");
+        }
     }
 }

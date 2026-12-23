@@ -159,8 +159,8 @@ type OnMove<S, K> = Rc<dyn Fn(&mut S, &Commit<K>, &mut Tx) -> bool>;
 /// - The copy that follows the pointer is the kit's look of the picked-up row built again, in
 ///   an inert element of no size at the tree's top left corner, keyed `scope/origin`, so the
 ///   tree's clip clips it. Vercel's `preview` clones the element into the top layer. The copy is
-///   raised, and Rune stacks raised elements in tree order, so it stacks under every popup the
-///   window's [`Layer`](crate::Layer) mounts.
+///   raised, so on the page it stacks under every popup the window's [`Layer`](crate::Layer)
+///   mounts. In a popup it stacks over them all.
 /// - Vercel's drag with a `preview` scrolls near a scroll area's edge unless the app opts out.
 ///   Here the app turns that on.
 /// - A key that moves the item scrolls it into view, and so does Escape. Vercel's code scrolls
@@ -306,8 +306,8 @@ where
     ///
     /// While an item is picked up or pressed, every build reads each row's rect with
     /// `rune::memo::window_layout`, so the view runs again when a row moves or the tree scrolls.
-    /// Rune answers a read it hasn't seen before with nothing and runs the view again, so a press
-    /// runs the view twice. It also copies the key of every row that shows into the rects it
+    /// Rune answers a read it hasn't seen before from the last frame, so a press runs the view
+    /// once. A build also copies the key of every row that shows into the rects it
     /// reads, and every row's key and depth into the element that rebases the move, and keys
     /// that element by a hash of them. The cost is O(n) in the rows per build.
     ///
@@ -435,7 +435,9 @@ where
             .focusable(true)
             .focus_return(handle_key)
             .cursor(Cursor::Grab)
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key.key(s, &on, ev, tx, dir))
+            .on_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key.key(s, &on, ev, tx, dir),
+            ))
             .on_drag(drag)
             .touch_drags_at_once();
         match view.disabled {
@@ -540,7 +542,12 @@ where
     ) -> bool {
         let (rows, state) = (self.lens.split)(s);
         let out = state.model.on_key(rows, on, press, dir);
-        self.carry(s, out, tx)
+        let changed = out.said.is_some();
+        let handled = self.carry(s, out, tx);
+        if changed && !handled {
+            keys::run_the_view::<S>(self.keys, tx);
+        }
+        handled
     }
 
     fn drag(

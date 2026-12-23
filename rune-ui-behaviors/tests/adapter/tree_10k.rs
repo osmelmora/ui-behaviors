@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use common::drive::{FRAME, SHIFT, center, find, focused, key, plain, typed};
 use common::tree::{App, Config, active_descendant, sidebar};
+use rune::rune_json::Value;
 use rune::{Key, Mods, Runtime, Tx};
-use serde_json::Value;
 use ui_behaviors::tree::{Input, Kind};
 use ui_behaviors::{KeyName, KeyPress, LayoutDirection, Tree as Pure};
 

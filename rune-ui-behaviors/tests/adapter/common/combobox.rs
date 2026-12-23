@@ -1,11 +1,11 @@
 use std::fmt::Display;
 use std::ops::Range;
 
+use rune::rune_json::Value as Json;
 use rune::{Cx, El, Env, Runtime, Transition, Tx, col, el, row, text};
 use rune_ui_behaviors::{
     Combobox, ComboboxState, Dialog, Layer, RowHeight, Tooltip, Window, lens, window,
 };
-use serde_json::Value as Json;
 use ui_behaviors::combobox::{Combobox as Machine, Config, Value};
 use ui_behaviors::popup::{CloseReason, Input};
 use ui_behaviors::{Item, Overlays, RowKind};

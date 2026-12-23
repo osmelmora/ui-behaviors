@@ -456,9 +456,9 @@ impl<S: 'static> Calendar<S> {
                 .focus_return(id)
                 .focusable(true)
                 .tab_index(if day.tab_stop { 0 } else { -1 })
-                .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                    on_key.key(s, date, ev, tx, dir)
-                })
+                .on_key(keys::shows_ring(
+                    move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key.key(s, date, ev, tx, dir),
+                ))
                 .on_focus_change(move |s: &mut S, now: bool, _: &mut Tx| {
                     if now {
                         (on_focus.write)(s).focus_landed(date);
@@ -483,8 +483,8 @@ impl<S: 'static> Calendar<S> {
                     let _ = model.hover(model.focused());
                 }
             });
-        // Every day keeps its press, and the model refuses what it must. Rune offers no Click on
-        // an aria-disabled one.
+        // Every day keeps its press, and the model refuses what it must. Rune runs none on an
+        // aria-disabled one.
         let wiring = self.wiring.clone();
         cell.on_press(move |s: &mut S, tx: &mut Tx| {
             let out = wiring.apply(s, |model, days| model.press(date, days));

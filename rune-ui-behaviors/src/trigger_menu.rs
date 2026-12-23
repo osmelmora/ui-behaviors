@@ -675,9 +675,11 @@ where
                 let _ = on_change.tell_unseen_edit(s, tx, within, Author::User);
             })
             .on_input_selection(move |s: &mut S, tx: &mut Tx| on_moved.caret_moved(s, tx, within))
-            .on_input_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                on_key.field_key(s, ev, tx, within, &level_key)
-            })
+            .on_input_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                    on_key.field_key(s, ev, tx, within, &level_key)
+                },
+            ))
             .on_any_press(
                 move |_: &mut S, _: PointerButton, p: PointerEvent, tx: &mut Tx| {
                     crate::layer::hit_test(tx, &p, move |s: &mut S, hit, _| {

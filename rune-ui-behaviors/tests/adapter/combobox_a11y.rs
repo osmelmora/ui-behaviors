@@ -2,8 +2,8 @@ use crate::common;
 
 use common::combobox::*;
 use common::drive::*;
+use rune::rune_json::Value as Json;
 use rune::{Ime, Key, KeyEvent, Mods, Runtime};
-use serde_json::Value as Json;
 use ui_behaviors::combobox::{Config, Filter, Value};
 
 const STRICT: Config = Config {

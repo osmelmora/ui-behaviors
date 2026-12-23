@@ -340,21 +340,23 @@ where
             .multiselectable(select.is_multiple())
             .children(listed)
             .children(messages)
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                let Some(press) = keys::press(ev, tx) else {
-                    return false;
-                };
-                let focused = tx
-                    .focused()
-                    .and_then(|element| row_of.get(element))
-                    .cloned();
-                on_key.run(s, tx, within, |rows, select, popup| {
-                    if let Some(focused) = &focused {
-                        select.observe_focus(rows, popup, focused);
-                    }
-                    select.on_popup_key(rows, popup, &press, PAGE)
-                })
-            });
+            .on_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                    let Some(press) = keys::press(ev, tx) else {
+                        return false;
+                    };
+                    let focused = tx
+                        .focused()
+                        .and_then(|element| row_of.get(element))
+                        .cloned();
+                    on_key.run(s, tx, within, |rows, select, popup| {
+                        if let Some(focused) = &focused {
+                            select.observe_focus(rows, popup, focused);
+                        }
+                        select.on_popup_key(rows, popup, &press, PAGE)
+                    })
+                },
+            ));
         popup::modal(
             surface,
             wiring.spot(within),

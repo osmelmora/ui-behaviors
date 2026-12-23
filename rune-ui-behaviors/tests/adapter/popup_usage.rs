@@ -1,9 +1,9 @@
 use crate::common;
 
 use common::{App, FRAME, Show, app, edit, fruit, runtime, runtime_without_poll};
-use rune::accesskit::Action;
+use rune::rune_a11y::Action;
+use rune::rune_json::Value;
 use rune::{Key, KeyEvent, Mods, Runtime};
-use serde_json::Value;
 use ui_behaviors::menu::Input as MenuInput;
 use ui_behaviors::popup::Opener;
 use ui_behaviors::select::Input as SelectInput;
@@ -729,4 +729,13 @@ fn the_wheel_scrolls_a_long_menu_buttons_menu() {
     common::drive::settle(&mut rt);
     let scrolled = common::drive::wheel_scrolls(&mut rt, "edit-popup", "edit/row/Row 0");
     assert!(scrolled > 50.0, "the menu scrolled by {scrolled}");
+}
+
+#[test]
+fn a_key_that_moves_nothing_shows_the_ring_on_a_pressed_selects_row() {
+    let mut rt = select(Some("Apple"));
+    click(&mut rt, "fruit");
+    assert_eq!(focused(&rt), "fruit/row/Apple");
+    plain(&mut rt, Key::Home);
+    assert_eq!(focused(&rt), "fruit/row/Apple(ring)");
 }

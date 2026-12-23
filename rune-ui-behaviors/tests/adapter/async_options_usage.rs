@@ -287,7 +287,7 @@ fn announcer(rt: &Runtime<App>) -> String {
     announcer["name"].as_str().unwrap_or_default().to_owned()
 }
 
-fn collect_status<'a>(node: &'a serde_json::Value, out: &mut Vec<&'a serde_json::Value>) {
+fn collect_status<'a>(node: &'a rune::rune_json::Value, out: &mut Vec<&'a rune::rune_json::Value>) {
     if node["role"] == "status" {
         out.push(node);
     }

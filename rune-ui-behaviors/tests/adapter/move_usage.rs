@@ -3,10 +3,10 @@ use crate::common;
 use std::cell::Cell;
 
 use common::drive::{FRAME, center, focus, focused, key, node, plain, rect, states};
-use rune::accesskit::Action;
+use rune::rune_a11y::Action;
+use rune::rune_json::Value;
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, ScrollSpec, TouchPhase, Tx, col, el};
 use rune_ui_behaviors::{Move, lens};
-use serde_json::Value;
 use ui_behaviors::moving::{Bounds, Options, Piece, Reason};
 use ui_behaviors::{Item, Move as Model, Point};
 
@@ -655,4 +655,16 @@ fn a_drags_later_pointer_moves_cost_the_same_whatever_the_group() {
     let later_moves =
         |n| clones_in_a_frame_of_pointer_moves(n, 16) - clones_in_a_frame_of_pointer_moves(n, 1);
     assert_eq!(later_moves(200), later_moves(400));
+}
+
+#[test]
+fn escape_puts_back_an_item_disabled_during_its_drag() {
+    let mut rt = run(Setup::Groups);
+    let (x, y) = drag(&mut rt, "stickers/row/Lemon", (30.0, -8.0));
+    rt.update(|s, _| s.stickers[1].pinned = true);
+    tick(&mut rt);
+    plain(&mut rt, Key::Escape);
+    release(&mut rt, x, y);
+    assert!(rt.state.heard.is_empty());
+    assert!(states(&node(&rt, "stickers/row/Lemon")).contains(&"disabled"));
 }

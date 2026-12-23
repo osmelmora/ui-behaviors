@@ -3,7 +3,7 @@ use crate::common;
 use std::time::Duration;
 
 use common::drive::{FRAME, center, focus, focused, node, plain, states, typed};
-use rune::accesskit::{Action as Ak, ActionData};
+use rune::rune_a11y::{Action as Ak, ActionData};
 use rune::{
     Cx, Drag, El, Env, Key, KeyEvent, Mods, Phase, PhysicalInput, Runtime, TextEdit, TextStyle, Tx,
     col, el, text_input,
@@ -150,7 +150,7 @@ fn a_spinbutton_text_field_reads_its_text_as_value_its_range_with_step_and_inval
     assert_eq!(read["role"], "spin-button");
     assert_eq!(read["name"], "Amount");
     assert_eq!(read["value"], "5", "its text");
-    assert_eq!(read["range"], serde_json::json!([5.0, 0.0, 10.0, 1.0]));
+    assert_eq!(read["range"], rune::rune_json::json!([5.0, 0.0, 10.0, 1.0]));
     assert!(!states(&read).contains(&"invalid"));
     rt.update(|s, _| s.invalid = true);
     rt.frame(FRAME);
@@ -333,7 +333,7 @@ fn a_stepper_that_takes_no_focus_and_preserves_it_leaves_the_field_focused_and_i
 }
 
 #[test]
-fn a_disabled_stepper_offers_no_action_and_runs_no_click_but_its_handlers_still_hear_a_pointer() {
+fn a_disabled_stepper_offers_no_action_and_its_handlers_hear_no_pointer_and_no_click() {
     let mut rt = runtime(false);
     let read = node(&rt, "off");
     assert!(states(&read).contains(&"disabled"));
@@ -343,15 +343,7 @@ fn a_disabled_stepper_offers_no_action_and_runs_no_click_but_its_handlers_still_
     up(&mut rt, at);
     rt.accessibility_action("off", Ak::Click, None);
     rt.frame(FRAME);
-    assert_eq!(
-        take(&mut rt),
-        [
-            "down:shift=false",
-            "up:cancelled=false",
-            "press:at_point=true"
-        ],
-        "assistive technology's Click on a disabled stepper runs nothing"
-    );
+    assert!(take(&mut rt).is_empty());
 }
 
 #[test]

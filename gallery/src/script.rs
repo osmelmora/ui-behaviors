@@ -157,7 +157,7 @@ impl Step {
 
     /// The key as a `--script` file's key event at `t` seconds: real input, which reaches
     /// the focused element as a person's key does.
-    pub fn script_event(&self, t: f64) -> serde_json::Value {
+    pub fn script_event(&self, t: f64) -> rune::rune_json::Value {
         let name = match self.press {
             Press::Up => "Up",
             Press::Down => "Down",
@@ -176,7 +176,7 @@ impl Step {
             Press::F10 => "F10",
             Press::Text(t) => t,
         };
-        serde_json::json!({
+        rune::rune_json::json!({
             "t": (t * 1000.0).round() / 1000.0,
             "type": "key",
             "name": name,
@@ -208,14 +208,14 @@ pub fn end(steps: &[Step]) -> f64 {
 
 /// A `--script` file for `steps`: each key at the time R would press it, then an `end` mark a
 /// moment after the last step's hold.
-pub fn script_file(steps: &[Step]) -> serde_json::Value {
-    let mut events: Vec<serde_json::Value> = steps
+pub fn script_file(steps: &[Step]) -> rune::rune_json::Value {
+    let mut events: Vec<rune::rune_json::Value> = steps
         .iter()
         .zip(times(steps))
         .map(|(step, t)| step.script_event(t))
         .collect();
-    events.push(serde_json::json!({"t": end(steps) + 0.5, "type": "mark", "name": "end"}));
-    serde_json::json!({ "events": events })
+    events.push(rune::rune_json::json!({"t": end(steps) + 0.5, "type": "mark", "name": "end"}));
+    rune::rune_json::json!({ "events": events })
 }
 
 /// Whether this process is a headless recording whose script sends keys of its own.

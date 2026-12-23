@@ -2,7 +2,7 @@ use crate::common;
 
 use common::combobox::*;
 use common::drive::*;
-use rune::accesskit::{Action as Ak, ActionData};
+use rune::rune_a11y::{Action as Ak, ActionData};
 use rune::{Ime, Key, KeyEvent, Mods, Runtime};
 use rune_ui_behaviors::ComboboxState;
 use ui_behaviors::combobox::{Action, Combobox as Machine, Config, Filter, InvalidValue, Value};
@@ -1686,4 +1686,19 @@ mod a_poll_the_app_forgot {
         frames(&mut rt, 6);
         assert!(!has(&rt, "mount-error"));
     }
+}
+
+/// The last letter leaves the text as it was, and Rune still reports the edit.
+#[test]
+fn typing_a_completion_through_to_its_end_keeps_the_list_and_enter_commits_it() {
+    let mut rt = focused_in(INLINE, Value::Empty);
+    for letter in ["b", "a", "n", "a", "n", "a"] {
+        type_text(&mut rt, letter);
+    }
+    assert_eq!(shown(&rt, "fruit"), "banana");
+    assert!(caret_at_end(&rt, "fruit"));
+    assert!(is_open(&rt, "fruit"));
+    assert_eq!(options(&rt, "fruit"), ["Banana"]);
+    plain(&mut rt, Key::Enter);
+    assert_eq!(rt.state.log, ["option:Banana"]);
 }

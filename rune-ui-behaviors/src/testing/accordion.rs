@@ -1,6 +1,6 @@
-use rune::accesskit::Action as Ak;
+use rune::rune_a11y::Action as Ak;
+use rune::rune_json::Value;
 use rune::{Key, Mods, PhysicalKeyCode, Runtime};
-use serde_json::Value;
 
 use super::overlay::{PLAIN, PatternRun, SHIFT};
 use super::{
@@ -216,7 +216,7 @@ impl<'a, 'p, S: 'static> AccordionCheck<'a, 'p, S> {
             let heading = parent
                 .filter(|parent| parent["role"] == HEADING)
                 .map(|parent| {
-                    let children = parent["children"].as_array().map_or(0, Vec::len);
+                    let children = parent["children"].as_array().map_or(0, <[_]>::len);
                     (parent["level"].as_u64(), children)
                 });
             let panels: Vec<String> = all(tree, |n| {

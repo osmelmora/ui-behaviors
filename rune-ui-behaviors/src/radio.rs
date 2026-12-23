@@ -190,7 +190,9 @@ where
             .focusable(true)
             .focus_selected(stop == Some(index))
             .focus_return(self.wiring.keys.owner())
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key.key(s, &on, ev, tx, dir))
+            .on_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key.key(s, &on, ev, tx, dir),
+            ))
             .on_press(move |s: &mut S, tx: &mut Tx| on_press.press(s, &key, tx))
     }
 }

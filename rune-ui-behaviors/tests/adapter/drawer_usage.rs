@@ -585,7 +585,7 @@ fn focus_assistive_technology_or_the_app_moves_in_it_moves_it_to_show_the_contro
         if by_the_app {
             rt.update(|_, tx| tx.focus("submit", true));
         } else {
-            let focus = rune::accesskit::Action::Focus;
+            let focus = rune::rune_a11y::Action::Focus;
             assert!(rt.accessibility_action("submit", focus, None));
         }
         frames(&mut rt, 3);
@@ -622,4 +622,21 @@ fn focus_a_press_brings_to_a_control_it_shows_in_part_moves_nothing_held_or_rele
     rt.pointer_up(x, y);
     assert_eq!(top(&mut rt), HEIGHT - 50.0, "released");
     assert_eq!(rt.state.log, Vec::<String>::new());
+}
+
+#[test]
+fn a_key_on_a_pressed_handle_shows_its_ring() {
+    let mut rt = runtime(FRACTIONS.into());
+    open(&mut rt);
+    rest(&mut rt);
+    let [x, y, w, h] = rect(&rt, "sheet/handle").unwrap();
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rest(&mut rt);
+    assert_eq!(focused(&rt), Some(("sheet/handle".into(), false)));
+    key(&mut rt, Key::Home);
+    assert_eq!(top(&mut rt), HEIGHT * 0.75);
+    assert_eq!(focused(&rt), Some(("sheet/handle".into(), true)));
 }

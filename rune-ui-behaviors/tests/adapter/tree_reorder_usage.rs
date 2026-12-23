@@ -5,10 +5,10 @@ use std::cell::Cell;
 use common::drive::{
     FRAME, center, focus, focused, listening, node, plain, read_out, space, states,
 };
-use rune::accesskit::Action as Ak;
+use rune::rune_a11y::Action as Ak;
+use rune::rune_json::Value;
 use rune::{Cx, El, Env, Key, Runtime, Tx, col, el, row, text};
 use rune_ui_behaviors::{TreeReorder, TreeReorderState, lens};
-use serde_json::Value;
 use ui_behaviors::reorder::Reason;
 use ui_behaviors::tree_reorder::NestedItem;
 use ui_behaviors::{Item, LayoutDirection, TreeReorder as Model};
@@ -705,7 +705,7 @@ fn counted(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 #[test]
-fn a_press_runs_the_view_twice() {
+fn a_press_runs_the_view_once() {
     let mut rt = run_in(counted, pages("A\nB\nC\nD"), Model::new());
     let (x, y) = center(&rt, "pages/handle/A");
     rt.pointer_move(x, y);
@@ -715,8 +715,8 @@ fn a_press_runs_the_view_twice() {
     tick(&mut rt);
     assert_eq!(
         BUILDS.get(),
-        2,
-        "the press, then its first reads of the rects"
+        1,
+        "the last frame answers the first reads of the rects"
     );
 }
 
@@ -803,6 +803,16 @@ fn focus_on_another_control_puts_a_keyboard_row_back_and_stays_there() {
 }
 
 #[test]
+fn tab_puts_a_keyboard_row_back_and_moves_on() {
+    let mut rt = holding_a_last();
+    plain(&mut rt, Key::Tab);
+    assert_eq!(said(&rt), "Moved A back to level 1, position 1 of 3.");
+    assert_eq!(names(&rt), ["A", "B", "C", "D"]);
+    assert_eq!(focused(&rt), "after(ring)");
+    assert!(rt.state.moves.is_empty(), "nothing dropped");
+}
+
+#[test]
 fn another_rows_handle_puts_the_first_row_back_and_picks_up_its_own() {
     for by_click in [false, true] {
         let mut rt = holding_a_last();
@@ -838,4 +848,14 @@ fn a_press_on_another_rows_handle_puts_the_first_row_back_and_drags_nothing() {
     assert_eq!(names(&rt), ["A", "B", "C", "D"]);
     release(&mut rt, x, past_d);
     assert!(rt.state.moves.is_empty(), "the rows moved under that press");
+}
+
+#[test]
+fn shift_tab_puts_a_row_held_by_keys_back_and_goes_on() {
+    let mut rt = holding_a_last();
+    common::drive::key(&mut rt, Key::Tab, common::drive::SHIFT);
+    assert_eq!(said(&rt), "Moved A back to level 1, position 1 of 3.");
+    assert_eq!(names(&rt), ["A", "B", "C", "D"]);
+    assert_eq!(focused(&rt), "pages/handle/D(ring)");
+    assert!(rt.state.moves.is_empty());
 }

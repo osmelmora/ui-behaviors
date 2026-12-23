@@ -1,5 +1,5 @@
+use rune::rune_json::Value;
 use rune::{Key, KeyEvent, Mods, Runtime};
-use serde_json::Value;
 
 use super::{
     ExpectedOption, FRAME, Headers, LISTBOX, OPTION, PAUSE, PatternError, PatternReport,

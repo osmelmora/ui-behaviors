@@ -251,7 +251,9 @@ impl<S: 'static> OtpInput<S> {
             .on_edit(move |s: &mut S| &mut (lens.split)(s).1.editor)
             .on_input_change(move |s: &mut S, tx: &mut Tx| edit.edited(s, tx))
             .on_input_selection(move |s: &mut S, _: &mut Tx| caret.caret_moved(s))
-            .on_input_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| key.key(s, ev, dir, tx))
+            .on_input_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| key.key(s, ev, dir, tx),
+            ))
             .on_input_paste(move |s: &mut S, content: &ClipboardContent, tx: &mut Tx| {
                 paste.paste(s, content.text(), tx)
             })

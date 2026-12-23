@@ -48,8 +48,8 @@ fn in_view(rt: &Runtime<App>, key: &str) -> bool {
     row[1] >= list[1] - 0.5 && row[1] + row[3] <= list[1] + list[3] + 0.5
 }
 
-fn read_as(rt: &Runtime<App>, name: &str) -> Vec<serde_json::Value> {
-    fn collect(v: &serde_json::Value, name: &str, out: &mut Vec<serde_json::Value>) {
+fn read_as(rt: &Runtime<App>, name: &str) -> Vec<rune::rune_json::Value> {
+    fn collect(v: &rune::rune_json::Value, name: &str, out: &mut Vec<rune::rune_json::Value>) {
         if v["role"] == "list-box-option" && v["name"] == name {
             out.push(v.clone());
         }

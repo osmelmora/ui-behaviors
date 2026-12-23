@@ -278,8 +278,10 @@ type OnPage<S, K> = Rc<dyn Fn(&mut S, &Moved<K>, &mut Tx)>;
 ///   `on_focus_within_change`.
 /// - A slide: key, role, role description, label, focus, Tab index, snap align and snap stop,
 ///   and outside the page inert and hidden.
-/// - A button: key, role, label, focus, `aria_disabled` and `on_press`. An indicator also its
-///   selected state, its place in the set, the slide it controls and `on_key`.
+/// - A button: key, role, label, focus and `on_press`. Previous and Next also `aria_disabled` and
+///   `aria_disabled_pressable`, with which Rune still offers assistive technology a press that
+///   turns no page and stops the rotation. An indicator also its selected state, its place in the
+///   set, the slide it controls and `on_key`.
 ///
 /// Where this differs from vercel, beyond the model's differences ([`ui_behaviors::carousel`]):
 ///
@@ -610,8 +612,8 @@ where
             .scroll_snap_stop(ScrollSnapStop::Always)
     }
 
-    /// Previous or Next. A disabled one still takes focus, and its press goes nowhere. It keeps a
-    /// press handler, since without one Return would press the window's default button.
+    /// Previous or Next. A disabled one still takes focus, and its press turns no page but stops
+    /// the rotation, as any turn by the user does. Rune offers assistive technology that press too.
     fn step_button(&self, s: &S, step: Step, dir: LayoutDirection) -> El {
         let (slides, state) = (self.wiring.lens.read)(s);
         let words = &self.wiring.words;
@@ -635,6 +637,7 @@ where
             .label(name(s))
             .focusable(true)
             .aria_disabled(view.disabled)
+            .aria_disabled_pressable(true)
             .press_on_return()
             .on_press(move |s: &mut S, tx: &mut Tx| {
                 wiring.step(s, step, reason, tx);
@@ -682,9 +685,11 @@ where
                 .focus_selected(view.selected)
                 .position_in_set(page + 1, count)
                 .controls(self.wiring.slide_key(&slides.key(page * per_page)))
-                .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                    key.indicator_key_down(s, ev, dir, tx)
-                })
+                .on_key(keys::shows_ring(
+                    move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                        key.indicator_key_down(s, ev, dir, tx)
+                    },
+                ))
                 .press_on_return()
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     press.go(s, page, Reason::Indicator, tx);
@@ -787,7 +792,24 @@ where
             return false;
         };
         self.step(s, step, Reason::Keys, tx);
+        if let Some(focused) = keys::lacks_ring(ev, tx) {
+            self.show_ring(s, focused, tx);
+        }
         true
+    }
+
+    /// An app's own element in a slide may share its key with one in another, so the slide that
+    /// holds it says which.
+    fn show_ring(&self, s: &S, focused: String, tx: &mut Tx) {
+        let (slides, _) = (self.lens.read)(s);
+        let slide = (0..slides.len())
+            .map(|i| self.slide_key(&slides.key(i)))
+            .find(|slide| tx.focus_within(slide));
+        match slide {
+            Some(slide) if slide != focused => tx.focus_in(slide, focused, true),
+            Some(_) => tx.return_focus(focused, true),
+            None => {}
+        }
     }
 
     fn indicator_key_down(

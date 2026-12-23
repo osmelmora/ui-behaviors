@@ -418,9 +418,9 @@ impl<S: 'static, V: Value> SegmentsInput<S, V> {
         };
         layer
             .field(field)
-            .chain_on_input_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                key.key(s, unit, ev, dir, tx)
-            })
+            .chain_on_input_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| key.key(s, unit, ev, dir, tx),
+            ))
             .chain_on_focus_change(move |s: &mut S, focused, tx: &mut Tx| match focused {
                 true => (lens.split)(s).1.model.focused(unit),
                 false => {

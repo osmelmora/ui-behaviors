@@ -57,25 +57,6 @@ fn read(path: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
-/// The crates every `[patch.crates-io]` table in a manifest, or in a README's TOML blocks, names.
-fn patched(text: &str) -> BTreeSet<String> {
-    let mut within = false;
-    let mut names = BTreeSet::new();
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            within = line == "[patch.crates-io]";
-        } else if within && line.contains("anomalyco/rune") {
-            names.insert(
-                line.split_whitespace()
-                    .next()
-                    .unwrap_or_default()
-                    .to_owned(),
-            );
-        }
-    }
-    names
-}
-
 /// Every Rune rev a text names.
 fn revs(text: &str) -> BTreeSet<String> {
     text.lines()
@@ -87,29 +68,8 @@ fn revs(text: &str) -> BTreeSet<String> {
 }
 
 #[test]
-fn the_app_and_the_readme_pin_and_patch_rune_as_the_workspace_does() {
-    let workspace = read("Cargo.toml");
-    let app = read("examples/consumer/Cargo.toml");
-    let readme = read("README.md");
-
-    let rev = revs(&workspace);
+fn the_readme_pins_rune_as_the_workspace_does() {
+    let rev = revs(&read("Cargo.toml"));
     assert_eq!(rev.len(), 1, "one Rune rev in the workspace: {rev:?}");
-    assert_eq!(revs(&app), rev, "the app's rev");
-    assert_eq!(revs(&readme), rev, "the README's rev");
-
-    let patches = patched(&workspace);
-    assert_eq!(patches.len(), 3, "the workspace's patches: {patches:?}");
-    assert_eq!(
-        patched(&app),
-        patches,
-        "the app patches what the workspace patches"
-    );
-    let mut all = patches.clone();
-    all.insert("naga".to_owned());
-    all.insert("sctk-adwaita".to_owned());
-    assert_eq!(
-        patched(&readme),
-        all,
-        "the README shows Rune's whole table, naga and sctk-adwaita too"
-    );
+    assert_eq!(revs(&read("README.md")), rev, "the README's rev");
 }

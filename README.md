@@ -127,31 +127,22 @@ revision as `rune`.
 - **What the adapters don't say yet.** The pattern check reports the properties a pattern
   requires that the adapters don't expose. Today one is left, and it is unverified rather than
   known to be missing: whether a screen reader reads a tooltip once.
-- **Oldest Rust.** `ui-behaviors` builds on Rust 1.88, and `rune-ui-behaviors` on 1.98, as Rune
+- **Oldest Rust.** `ui-behaviors` builds on Rust 1.88, and `rune-ui-behaviors` on 1.99, as Rune
   does.
 
 ## Using rune-ui-behaviors in your app
 
 To use a [release](https://github.com/osmelmora/ui-behaviors/releases), replace `branch = "main"`
 on the `rune-ui-behaviors` dependency below with `tag = "<release tag>"`. Copy the Rune revision
-and patches from the README at that tag. Mixing revisions can give your app two incompatible
-copies of Rune.
+from the README at that tag. Mixing revisions can give your app two incompatible copies of Rune.
+Rune needs no `[patch.crates-io]` entries.
 
 To follow `main`, use the dependencies below. Choose the Rune features your app needs.
 
 ```toml
 [dependencies]
 rune-ui-behaviors = { git = "https://github.com/osmelmora/ui-behaviors", branch = "main" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "04240250a2fbcfc7dcf17fbdb72e0d7737a1cb2c" }
-
-# Rune's own patches, from the same revision. Cargo doesn't take patches from a dependency, so an
-# app copies them into its workspace root's Cargo.toml.
-[patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "04240250a2fbcfc7dcf17fbdb72e0d7737a1cb2c" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "04240250a2fbcfc7dcf17fbdb72e0d7737a1cb2c" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "04240250a2fbcfc7dcf17fbdb72e0d7737a1cb2c" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "04240250a2fbcfc7dcf17fbdb72e0d7737a1cb2c" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "04240250a2fbcfc7dcf17fbdb72e0d7737a1cb2c" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "40136003ab4c760e5d263c3012b86f27c5916b60" }
 ```
 
 `rune_ui_behaviors::ui_behaviors` re-exports the state machines, so the app needs no second
@@ -159,7 +150,7 @@ dependency for them. On Linux, Rune loads the libraries its README lists under "
 packages" when the app runs, such as `libxkbcommon0` and `libwayland-client0` on Debian and Ubuntu.
 
 [`examples/consumer`](examples/consumer) is an app set up this way, in a workspace of its own. Its
-test holds this section's revision and patches to the ones this repository builds with.
+test holds this section's revision to the one this repository builds with.
 
 ## An example
 

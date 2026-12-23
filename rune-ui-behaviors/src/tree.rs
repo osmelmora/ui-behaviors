@@ -13,6 +13,7 @@ use ui_behaviors::{Coverage, LayoutDirection, TypeaheadPolicy};
 use crate::disclosure;
 use crate::keys::{self, Keys, rune_dir};
 use crate::lens::Lens;
+use crate::row;
 use crate::r#virtual::{InView, RowHeight};
 
 /// A tree's state, stored by the app: the pure [`ui_behaviors::Tree`] and what the adapter tracks
@@ -261,6 +262,7 @@ where
                         }
                     },
                 )
+                .virtual_overscan(row::OVERSCAN, row::OVERSCAN_EDGE)
                 .virtual_rows_version(KeyOrder(&slot_rows))
                 .on_visible_rows(move |s: &mut S, visible| {
                     let (_, state) = (lens.split)(s);
@@ -279,7 +281,9 @@ where
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| wiring.key(s, ev, tx, dir))
+            .on_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| wiring.key(s, ev, tx, dir),
+            ))
             // Rune reports every leave, even one a re-entry follows in the same frame, which
             // the poll would never see. The poll after it settles the row focus came back to.
             .on_focus_change(move |s: &mut S, focused, tx: &mut Tx| {
@@ -460,7 +464,7 @@ where
             );
         }
     };
-    let mut item = el()
+    let item = el()
         .key(wiring.keys.row(&key))
         .role("treeitem")
         .label(label.into_owned())
@@ -468,13 +472,15 @@ where
         .position_in_set(row.position(), row.set_size())
         .w_full()
         .h(height)
-        .on_press(assistive)
         .child(surface);
+    // Rune presses the surface inside a disabled row only when the row opts in. The row keeps no
+    // press of its own then, so it offers assistive technology none.
+    let mut item = match row.disabled() {
+        true => item.aria_disabled(true).aria_disabled_pressable(true),
+        false => item.on_press(assistive),
+    };
     if let Some(open) = disclosure.expanded() {
         item = item.expanded(open);
-    }
-    if row.disabled() {
-        item = item.disabled(true);
     }
     if selects {
         item = item.focus_selected(row.selected());

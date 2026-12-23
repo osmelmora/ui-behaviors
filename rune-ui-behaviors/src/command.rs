@@ -357,9 +357,11 @@ where
             .auto_complete(AutoComplete::List)
             .on_edit(move |s: &mut S| &mut (lens.split)(s).1.editor)
             .on_input_change(move |s: &mut S, tx: &mut Tx| on_change.edited(s, tx))
-            .on_input_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                on_key.field_key(s, ev, tx, &level_key)
-            });
+            .on_input_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                    on_key.field_key(s, ev, tx, &level_key)
+                },
+            ));
         let descendant = view.highlighted().map(|index| match self.rows {
             Mount::All => keys.row(view.key(index)),
             Mount::Virtual(_) => keys.pinned_option(view.key(index)),

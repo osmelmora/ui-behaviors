@@ -3,7 +3,7 @@ use crate::common;
 use common::combobox::announced;
 use common::drive::{FRAME, SHIFT, center, focused, key, plain, space, states};
 use common::tree::{App, Config, ROW, active_descendant, app, complete, rows, sidebar, tree_node};
-use rune::accesskit::Action as Ak;
+use rune::rune_a11y::Action as Ak;
 use rune::{Key, KeyEvent, Mods, PhysicalInput, Runtime};
 use ui_behaviors::tree::Input;
 use ui_behaviors::{LayoutDirection, Tree as Pure};
@@ -707,7 +707,7 @@ fn updating_mounted_tree_state_in_place_keeps_row_order_and_web_a11y() {
         "sidebar/row/Apple",
         "visible active row is in the virtual stack"
     );
-    let web: serde_json::Value = serde_json::from_str(&rt.a11y_json()).unwrap();
+    let web: rune::rune_json::Value = rune::rune_json::parse_owned(&rt.a11y_json()).unwrap();
     let web_items = web
         .as_array()
         .unwrap()
@@ -783,7 +783,7 @@ fn replacing_a_tree_state_refuses_in_flight_loads_from_the_previous_tree() {
 mod a_loader_that_answers_at_once {
     use std::borrow::Cow;
 
-    use rune::accesskit::Role;
+    use rune::rune_a11y::Role;
     use rune::{AccessibilityLink, Cx, El, Env, Key, KeyEvent, Runtime, Tx, col};
     use rune_ui_behaviors::{RowHeight, Tree, TreeState, lens};
     use ui_behaviors::tree::{Kind, Outline};
@@ -956,7 +956,7 @@ mod a_loader_that_answers_at_once {
 mod a_loader_that_selects_at_once {
     use std::borrow::Cow;
 
-    use rune::accesskit::Role;
+    use rune::rune_a11y::Role;
     use rune::{AccessibilityLink, Cx, El, Env, Key, KeyEvent, Runtime, col};
     use rune_ui_behaviors::ui_behaviors::overlay::Overlays;
     use rune_ui_behaviors::{Layer, RowHeight, Tree, TreeState, lens, window};
@@ -1082,4 +1082,32 @@ mod a_loader_that_selects_at_once {
             .last();
         assert_eq!(last_count, Some("2 selected"));
     }
+}
+
+#[test]
+fn an_arrow_after_a_press_shows_the_ring_the_press_hid() {
+    let mut rt = single();
+    tab_in(&mut rt);
+    click_row(&mut rt, "Apple", Mods::default());
+    assert_eq!(focused(&rt), "sidebar");
+    plain(&mut rt, Key::Down);
+    assert_eq!(focused(&rt), "sidebar(ring)");
+}
+
+#[test]
+fn a_disabled_row_offers_no_action_and_takes_no_press_or_key() {
+    let mut rt = single();
+    tab_in(&mut rt);
+    let locked = common::drive::node(&rt, "sidebar/row/Locked");
+    for action in [Ak::Click, Ak::Expand, Ak::Collapse] {
+        assert!(!assist(&mut rt, "Locked", action), "{action:?}: {locked}");
+    }
+    click_chevron(&mut rt, "Locked", Mods::default());
+    plain(&mut rt, Key::Enter);
+    space(&mut rt);
+    plain(&mut rt, Key::Right);
+    assert!(shown(&rt, "-!Locked"));
+    assert!(rt.state.actions.is_empty());
+    assert_eq!(rt.state.default_presses, 0);
+    assert!(!locked["actions"].to_string().contains("click"), "{locked}");
 }

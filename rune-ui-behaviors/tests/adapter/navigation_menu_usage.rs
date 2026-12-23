@@ -1,12 +1,12 @@
 use crate::common;
 
 use common::drive::*;
+use rune::rune_json::Value;
 use rune::{Cx, El, Env, Key, KeyEvent, Pick, Runtime, Transition, Tx, col, el, row, text};
 use rune_ui_behaviors::{
     Dialog, HoverCard, Layer, NavItem, NavLink, NavPanel, NavTrigger, NavigationMenu, Placement,
     Popover, Tooltip, Window, window,
 };
-use serde_json::Value;
 use ui_behaviors::navigation_menu::NavigationMenuPolicy;
 use ui_behaviors::popup::{Input, Opener};
 use ui_behaviors::{Orientation, Overlays};
@@ -837,4 +837,13 @@ fn content_that_grows_fills_the_panel_surface() {
     let [_, _, _, surface] = rect(&rt, "products-popup");
     let [_, _, _, body] = rect(&rt, "products-body");
     assert_eq!(body, surface);
+}
+
+#[test]
+fn an_arrow_past_the_first_trigger_shows_the_ring_a_press_hid() {
+    let mut rt = runtime();
+    click(&mut rt, "products");
+    assert_eq!(focused(&rt), "products");
+    plain(&mut rt, Key::Left);
+    assert_eq!(focused(&rt), "products(ring)");
 }

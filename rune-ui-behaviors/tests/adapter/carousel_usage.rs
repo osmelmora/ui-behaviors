@@ -8,7 +8,7 @@ use std::num::NonZeroUsize;
 use common::drive::{
     FRAME, SHIFT, click, focus, focused, has, listening, node, plain, read_out, rect, typed,
 };
-use rune::accesskit::Action as Ak;
+use rune::rune_a11y::Action as Ak;
 use rune::{
     Cx, El, Env, Key, Runtime, ScrollSnapAlign, ScrollSpec, TextEdit, TextStyle, TouchPhase, Tx,
     WheelEvent, col, el, row, text_input,
@@ -674,8 +674,8 @@ fn the_indicator_of_the_page_shown_names_its_first_slide_and_the_others_name_non
         come_to_rest(&mut rt);
         for page in 0..slides.len() {
             let named = match page == at {
-                true => serde_json::json!([format!("photos/slide/{slide}")]),
-                false => serde_json::Value::Null,
+                true => rune::rune_json::json!([format!("photos/slide/{slide}")]),
+                false => rune::rune_json::Value::Null,
             };
             let indicator = node(&rt, &format!("photos/page/{page}"));
             assert_eq!(indicator["controls"], named, "page {page} on page {at}");
@@ -759,4 +759,24 @@ fn page_up_in_mid_glide_goes_back_from_the_page_the_glide_goes_to() {
     plain(&mut rt, Key::PageUp);
     rests_on(&mut rt, 0, "A");
     heard(&mut rt, &[(0, Reason::Keys)]);
+}
+
+#[test]
+fn an_arrow_shows_the_ring_on_a_pressed_control_in_a_slide_that_stays() {
+    let mut rt = run(App::seven_by_three().opens_on(1));
+    click(&mut rt, "open-5");
+    assert_eq!(focused(&rt), "open-5");
+    plain(&mut rt, Key::Right);
+    rests_on(&mut rt, 2, "EFG");
+    assert_eq!(focused(&rt), "open-5(ring)");
+}
+
+#[test]
+fn an_arrow_past_the_last_page_shows_the_ring_on_a_pressed_control_in_a_slide() {
+    let mut rt = run(App::five().opens_on(4));
+    click(&mut rt, "open-4");
+    assert_eq!(focused(&rt), "open-4");
+    plain(&mut rt, Key::Right);
+    assert_eq!(page(&rt), 4);
+    assert_eq!(focused(&rt), "open-4(ring)");
 }

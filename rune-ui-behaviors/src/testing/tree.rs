@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-use rune::accesskit::Action as Ak;
+use rune::rune_a11y::Action as Ak;
+use rune::rune_json::Value;
 use rune::{ElementInfo, Key, Mods, PhysicalInput, Runtime};
-use serde_json::Value;
 
 use super::overlay::PatternRun;
 use super::{PatternError, PatternReport, all, bounds, middle, new_words, states};
@@ -606,7 +606,10 @@ impl<'a, 'p, S: 'static> TreeCheck<'a, 'p, S> {
     fn observe(&mut self, step: &str) -> Step<Seen> {
         let tree = self.run.settle(step)?;
         let host = self.run.keyed(step, &tree, &self.p.tree_key)?.clone();
-        let rows: Vec<Value> = host["children"].as_array().cloned().unwrap_or_default();
+        let rows: Vec<Value> = host["children"]
+            .as_array()
+            .map(<[_]>::to_vec)
+            .unwrap_or_default();
         let active = match host["activeDescendant"].as_str() {
             Some(target) => {
                 let found: Vec<&Value> = rows.iter().filter(|r| r["key"] == target).collect();

@@ -1,10 +1,10 @@
 use crate::common;
 
 use common::drive::{FRAME, SHIFT, center, focus, focused, key, node, plain, states, typed};
-use rune::accesskit::{Action as Ak, ActionData};
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime, Tx, col, el, row};
+use rune::rune_a11y::{Action as Ak, ActionData};
+use rune::rune_json::json;
+use rune::{Color, Cx, El, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime, Tx, col, el, row};
 use rune_ui_behaviors::{NumberInput, NumberInputState, lens};
-use serde_json::json;
 use ui_behaviors::NumberInput as Model;
 use ui_behaviors::number::{Grid, Separators};
 
@@ -54,7 +54,11 @@ fn logged(input: NumberInput<App>) -> NumberInput<App> {
 fn quantity() -> NumberInput<App> {
     logged(NumberInput::new("quantity", lens!(App => quantity)))
         .field(|_, field| field.size(80.0, 24.0))
-        .increment("Increase quantity", |_, _| el().size(24.0, 24.0))
+        .increment("Increase quantity", |_, _| {
+            el().size(24.0, 24.0)
+                .hover(Color::BLACK)
+                .press(Color::BLACK)
+        })
         .decrement("Decrease quantity", |_, _| el().size(24.0, 24.0))
 }
 
@@ -356,9 +360,31 @@ fn a_held_stepper_repeats_after_its_delay_and_stops_at_its_end() {
         take(&mut rt),
         ["change 6", "change 7", "change 8", "change 9", "change 10"]
     );
-    assert!(states(&node(&rt, "quantity/increment")).contains(&"disabled"));
     lift(&mut rt, at);
     assert_eq!(take(&mut rt), ["commit 10"]);
+    assert!(states(&node(&rt, "quantity/increment")).contains(&"disabled"));
+}
+
+#[test]
+fn a_stepper_look_paints_its_own_hover_and_press() {
+    let paint = |rt: &Runtime<App>| {
+        let all = rt.elements();
+        let key = Some("quantity/increment");
+        let look = all.iter().find(|e| e.key.as_deref() == key).unwrap();
+        (look.hover, look.press)
+    };
+    let mut rt = run();
+    assert_eq!(paint(&rt), (0.0, 0.0));
+    let (x, y) = center(&rt, "quantity/increment");
+    rt.pointer_move(x, y);
+    hold(&mut rt, 0.5);
+    assert_eq!(paint(&rt), (1.0, 0.0));
+    rt.pointer_down(x, y);
+    hold(&mut rt, 0.3);
+    assert_eq!(paint(&rt), (1.0, 1.0));
+    lift(&mut rt, (x, y));
+    hold(&mut rt, 0.5);
+    assert_eq!(paint(&rt), (1.0, 0.0));
 }
 
 #[test]
@@ -595,4 +621,169 @@ fn disabling_from_a_change_commits_and_leaves_the_field_out_of_tab() {
     rt.accessibility_action("quantity", Ak::Increment, None);
     rt.frame(FRAME);
     assert!(take(&mut rt).is_empty());
+}
+
+#[test]
+fn a_touch_steps_and_repeats_and_a_cancelled_one_puts_the_value_back() {
+    use rune::TouchPhase;
+    let mut rt = run();
+    let (x, y) = center(&rt, "quantity/increment");
+    rt.touch(1, TouchPhase::Started, x, y, 0.1);
+    rt.frame(FRAME);
+    rt.touch(1, TouchPhase::Ended, x, y, 0.15);
+    rt.frame(FRAME);
+    assert_eq!(take(&mut rt), ["change 6", "commit 6"]);
+    rt.touch(2, TouchPhase::Started, x, y, 1.0);
+    hold(&mut rt, 0.55);
+    let held = take(&mut rt);
+    rt.touch(2, TouchPhase::Cancelled, x, y, 1.55);
+    hold(&mut rt, 0.5);
+    assert!(held.len() > 1, "held: {held:?}");
+    assert_eq!(take(&mut rt), ["change 6"]);
+    assert_eq!(text(&rt, "quantity"), "6");
+}
+
+#[test]
+fn a_stepper_at_its_end_or_disabled_offers_no_click_and_takes_no_press() {
+    for disable in [false, true] {
+        let mut rt = run();
+        rt.update(|s, tx| {
+            quantity().set_value(s, 99.0).unwrap();
+            if disable {
+                quantity().set_disabled(s, true, tx);
+            }
+        });
+        rt.frame(FRAME);
+        focus(&mut rt, "before");
+        let k = "quantity/increment";
+        let info = node(&rt, k);
+        let queued = rt.accessibility_action(k, Ak::Click, None);
+        rt.frame(FRAME);
+        let at = press(&mut rt, k);
+        hold(&mut rt, 0.6);
+        lift(&mut rt, at);
+        assert!(take(&mut rt).is_empty());
+        assert_eq!(focused(&rt), "before");
+        assert!(
+            !queued && !info["actions"].to_string().to_lowercase().contains("click"),
+            "wholly disabled {disable}: {info} queued {queued}"
+        );
+    }
+}
+
+#[test]
+fn a_held_stepper_that_moves_among_its_siblings_still_commits() {
+    fn swapping(s: &App, cx: &mut Cx<App>) -> El {
+        let q = quantity().view(s, cx, "Quantity");
+        let p = price()
+            .increment("Price up", |_, _| el().size(24.0, 24.0))
+            .view(s, cx, "Price");
+        let actions = if s.modal {
+            row().child(p.increment).child(q.increment)
+        } else {
+            row().child(q.increment).child(p.increment)
+        };
+        col().child(q.field).child(p.field).child(actions)
+    }
+    let mut rt = Runtime::new(app(), swapping, (400.0, 300.0), Env::default());
+    rt.frame(0.0);
+    let at = press(&mut rt, "quantity/increment");
+    assert_eq!(take(&mut rt), ["change 6"]);
+    rt.update(|s, _| s.modal = true);
+    rt.frame(FRAME);
+    lift(&mut rt, at);
+    assert_eq!(take(&mut rt), ["commit 6"]);
+}
+
+#[test]
+fn a_stepper_goes_where_its_look_places_it() {
+    fn absolute(s: &App, cx: &mut Cx<App>) -> El {
+        let q = quantity()
+            .increment("Plus", |_, _| el().absolute(140.0, 20.0).size(24.0, 24.0))
+            .view(s, cx, "Quantity");
+        col().size(300.0, 180.0).child(q.field).child(q.increment)
+    }
+    let mut rt = Runtime::new(app(), absolute, (400.0, 300.0), Env::default());
+    rt.frame(0.0);
+    let at = press(&mut rt, "quantity/increment");
+    lift(&mut rt, at);
+    assert_eq!(
+        (at, take(&mut rt)),
+        (
+            (152.0, 32.0),
+            vec!["change 6".to_owned(), "commit 6".to_owned()]
+        )
+    );
+}
+
+#[test]
+fn a_press_beside_a_stepper_in_a_tall_row_steps_nothing() {
+    fn tall(s: &App, cx: &mut Cx<App>) -> El {
+        let q = quantity().view(s, cx, "Quantity");
+        row().size(280.0, 100.0).child(q.field).child(q.increment)
+    }
+    let mut rt = Runtime::new(app(), tall, (400.0, 300.0), Env::default());
+    rt.frame(0.0);
+    let (x, y) = center(&rt, "quantity/increment");
+    let other = if y > 50.0 { 4.0 } else { 96.0 };
+    rt.pointer_down(x, other);
+    rt.frame(FRAME);
+    lift(&mut rt, (x, other));
+    assert!(
+        rt.state.log.is_empty(),
+        "({x},{other}) outside ({x},{y}) logged {:?}",
+        rt.state.log
+    );
+}
+
+#[test]
+fn escape_cancels_a_stepper_held_at_its_end() {
+    let mut rt = run();
+    rt.update(|s, _| quantity().set_value(s, 98.0).unwrap());
+    rt.frame(FRAME);
+    let at = press(&mut rt, "quantity/increment");
+    hold(&mut rt, 0.6);
+    plain(&mut rt, Key::Escape);
+    lift(&mut rt, at);
+    assert_eq!(take(&mut rt), ["change 99", "change 98"]);
+}
+
+#[test]
+fn a_press_on_a_disabled_stepper_goes_to_nothing_around_it() {
+    fn enclosing(s: &App, cx: &mut Cx<App>) -> El {
+        let q = quantity().view(s, cx, "Quantity");
+        col().child(q.field).child(
+            row()
+                .size(200.0, 50.0)
+                .child(q.increment)
+                .on_press(|s: &mut App| s.log.push("parent".to_owned())),
+        )
+    }
+    let mut rt = Runtime::new(app(), enclosing, (400.0, 300.0), Env::default());
+    rt.frame(0.0);
+    rt.update(|s, tx| quantity().set_disabled(s, true, tx));
+    rt.frame(FRAME);
+    let at = press(&mut rt, "quantity/increment");
+    lift(&mut rt, at);
+    assert!(rt.state.log.is_empty(), "{:?}", rt.state.log);
+}
+
+#[test]
+fn a_held_stepper_the_view_drops_puts_the_value_back() {
+    fn swapping(s: &App, cx: &mut Cx<App>) -> El {
+        let q = quantity().view(s, cx, "Quantity");
+        let p = price()
+            .increment("Price up", |_, _| el().size(24.0, 24.0))
+            .view(s, cx, "Price");
+        let actions = if s.modal { p.increment } else { q.increment };
+        col().child(q.field).child(p.field).child(actions)
+    }
+    let mut rt = Runtime::new(app(), swapping, (400.0, 300.0), Env::default());
+    rt.frame(0.0);
+    let at = press(&mut rt, "quantity/increment");
+    assert_eq!(take(&mut rt), ["change 6"]);
+    rt.update(|s, _| s.modal = true);
+    rt.frame(FRAME);
+    lift(&mut rt, at);
+    assert_eq!(take(&mut rt), ["change 5"]);
 }

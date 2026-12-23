@@ -97,7 +97,7 @@ fn press_slot(rt: &mut Runtime<App>, index: usize) {
     rt.frame(FRAME);
 }
 
-fn selection_in_tree(rt: &Runtime<App>) -> serde_json::Value {
+fn selection_in_tree(rt: &Runtime<App>) -> rune::rune_json::Value {
     node(rt, "code")["selection"].clone()
 }
 
@@ -122,7 +122,7 @@ fn typing_fills_the_slots_in_order_and_refuses_what_doesnt_fit() {
             "complete 123456"
         ]
     );
-    assert_eq!(selection_in_tree(&rt), serde_json::json!([1, 5, 1, 6]));
+    assert_eq!(selection_in_tree(&rt), rune::rune_json::json!([1, 5, 1, 6]));
 }
 
 #[test]
@@ -323,12 +323,12 @@ fn the_code_is_one_textbox_and_the_slots_add_no_nodes() {
     assert_eq!(
         (&code["role"], &code["name"], &code["value"]),
         (
-            &serde_json::json!("text-input"),
-            &serde_json::json!("Verification code"),
-            &serde_json::json!("12")
+            &rune::rune_json::json!("text-input"),
+            &rune::rune_json::json!("Verification code"),
+            &rune::rune_json::json!("12")
         )
     );
-    let text = serde_json::to_string(&rt.accessibility_json()).unwrap();
+    let text = rune::rune_json::to_string(&rt.accessibility_json()).unwrap();
     assert!(!text.contains("code/slot"), "{text}");
 }
 
@@ -343,7 +343,7 @@ fn undo(rt: &mut Runtime<App>, shift: bool) {
 
 #[test]
 fn a_value_assistive_technology_sets_is_read_whole() {
-    use rune::accesskit::{Action, ActionData};
+    use rune::rune_a11y::{Action, ActionData};
     let mut rt = six("12");
     focus(&mut rt, "code");
     let value = ActionData::Value("12-345678".into());
@@ -367,7 +367,7 @@ fn undoing_a_paste_puts_the_caret_back_where_a_character_was_deleted() {
     assert_eq!(field(&rt), ("987654".into(), 5, 6));
     undo(&mut rt, false);
     assert_eq!(field(&rt), ("134".into(), 1, 1));
-    assert_eq!(selection_in_tree(&rt), serde_json::json!([1, 1, 1, 1]));
+    assert_eq!(selection_in_tree(&rt), rune::rune_json::json!([1, 1, 1, 1]));
     undo(&mut rt, true);
     assert_eq!(field(&rt), ("987654".into(), 5, 6), "redo");
     undo(&mut rt, false);

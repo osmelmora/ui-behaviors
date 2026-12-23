@@ -1,4 +1,4 @@
-//! What Rune at 0424025 does with the elements a date picker builds: a single-line text field
+//! What Rune at 4013600 does with the elements a date picker builds: a single-line text field
 //! inside [`Layer::field`] with a key handler chained after the layer's, a trigger beside it,
 //! and a form's default button. Each test is one fact the DatePicker adapter rests on.
 
@@ -150,5 +150,9 @@ fn f14_an_edit_reads_the_editor_more_than_once_so_an_accessor_that_writes_it_und
     let mut rt = rig(|s| s.sync_to = Some(String::new()));
     typed(&mut rt, "2026");
     assert_eq!(rt.state.edit.text, "");
-    assert_eq!(log(&mut rt), ["key Text(\"2026\")"], "no change heard");
+    assert_eq!(
+        log(&mut rt),
+        ["key Text(\"2026\")", "change "],
+        "the change is heard with the text as it was"
+    );
 }

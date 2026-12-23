@@ -1,8 +1,8 @@
 use crate::common;
 
 use common::drive::{FRAME, center, focus, focused, plain};
+use rune::rune_json::Value;
 use rune::{Cx, Drag, El, Env, Key, LiveRegion, Phase, Runtime, Tx, col, el};
-use serde_json::Value;
 
 #[derive(Default)]
 struct Rig {
@@ -195,7 +195,10 @@ fn an_announcement_reads_as_a_status_node_with_no_key() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0]["name"], "Picked up a");
     assert_eq!(found[0].get("key"), None);
-    assert_eq!(found[0]["states"], serde_json::json!(["live-assertive"]));
+    assert_eq!(
+        found[0]["states"],
+        rune::rune_json::json!(["live-assertive"])
+    );
 }
 
 #[test]

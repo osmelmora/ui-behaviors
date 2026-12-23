@@ -216,8 +216,9 @@ where
         let disabled = view.disabled;
         let on = key.clone();
         let wiring = self.wiring.clone();
-        let tab = tab
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| wiring.key(s, &on, ev, tx, laid));
+        let tab = tab.on_key(keys::shows_ring(
+            move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| wiring.key(s, &on, ev, tx, laid),
+        ));
         if disabled {
             return tab.keeps_text_selection();
         }

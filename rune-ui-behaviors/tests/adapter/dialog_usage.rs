@@ -718,3 +718,107 @@ fn shortcut_on_a_dialog_with_a_trigger_can_restore_previous_focus_too() {
     plain(&mut rt, Key::Escape);
     assert_eq!(focused(&rt), "before(ring)");
 }
+
+#[test]
+fn popups_opened_in_a_dialog_again_and_again_stay_over_it() {
+    let mut rt = opened(Content::Full);
+    for _ in 0..4 {
+        for (trigger, shown, target) in [
+            ("fruit", "fruit-popup", "fruit/row/Banana(ring)"),
+            ("confirm", "confirm-popup", "confirm/keep(ring)"),
+        ] {
+            focus(&mut rt, trigger);
+            plain(&mut rt, Key::Enter);
+            assert!(has(&rt, shown));
+            assert_eq!(focused(&rt), target);
+            assert!(!has(&rt, "outside"));
+            if trigger == "confirm" {
+                assert!(!has(&rt, "settings-popup"));
+                plain(&mut rt, Key::Tab);
+                assert_eq!(focused(&rt), "discard(ring)");
+                plain(&mut rt, Key::Tab);
+                assert_eq!(focused(&rt), target);
+            }
+            plain(&mut rt, Key::Escape);
+            assert!(!has(&rt, shown));
+            assert!(has(&rt, "settings-popup"));
+            assert_eq!(focused(&rt), format!("{trigger}(ring)"));
+        }
+        plain(&mut rt, Key::Escape);
+        assert_eq!(focused(&rt), "settings(ring)");
+        plain(&mut rt, Key::Enter);
+    }
+}
+
+#[test]
+fn an_alert_whose_surface_is_raised_takes_and_returns_focus() {
+    fn custom(s: &App, cx: &mut Cx<App>) -> El {
+        let mut layer = Layer::new(WINDOW, s);
+        let trigger = settings().view(s, cx, "Settings", &mut layer, |s, cx, inner| {
+            let alert = confirm().surface(|_| col().size(200.0, 120.0).raise());
+            let confirm = alert.view(s, cx, "Discard", inner, |s, _, inner| {
+                confirm_content(s, inner)
+            });
+            col().child(inner.title(text("Settings"))).child(confirm)
+        });
+        layer.mount(col().child(trigger)).unwrap()
+    }
+    let mut rt = runtime_over(custom, Content::Full, 1);
+    focus(&mut rt, "settings");
+    plain(&mut rt, Key::Enter);
+    focus(&mut rt, "confirm");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(focused(&rt), "confirm/keep(ring)");
+    assert!(has(&rt, "confirm-popup"));
+    plain(&mut rt, Key::Escape);
+    assert_eq!(focused(&rt), "confirm(ring)");
+}
+
+#[test]
+fn an_alert_opened_in_a_dialog_whose_surface_is_raised_takes_focus() {
+    fn custom(s: &App, cx: &mut Cx<App>) -> El {
+        let mut layer = Layer::new(WINDOW, s);
+        let dialog = settings().surface(|_| col().size(260.0, 280.0).raise());
+        let trigger = dialog.view(s, cx, "Settings", &mut layer, settings_content);
+        layer.mount(col().child(trigger)).unwrap()
+    }
+    let mut rt = runtime_over(custom, Content::Full, 1);
+    focus(&mut rt, "settings");
+    plain(&mut rt, Key::Enter);
+    focus(&mut rt, "confirm");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(
+        focused(&rt),
+        "confirm/keep(ring)",
+        "inner exposed {}, outer exposed {}",
+        has(&rt, "confirm-popup"),
+        has(&rt, "settings-popup")
+    );
+    assert!(has(&rt, "confirm-popup"));
+    plain(&mut rt, Key::Escape);
+    assert_eq!(focused(&rt), "confirm(ring)");
+}
+
+#[test]
+fn an_element_the_page_raises_later_stays_under_the_overlays() {
+    fn custom(s: &App, _: &mut Cx<App>) -> El {
+        let mut layer = Layer::new(WINDOW, s);
+        let button = |k: &'static str| {
+            el().key(k)
+                .role("button")
+                .label(k)
+                .size(100.0, 100.0)
+                .on_press(move |s: &mut App| s.log.push(k.into()))
+        };
+        layer.overlay(button("first").absolute(5.0, 5.0));
+        layer.overlay(button("later").absolute(5.0, 5.0));
+        layer
+            .mount(col().children(s.locked.then(|| button("page").raise())))
+            .unwrap()
+    }
+    let mut rt = runtime_over(custom, Content::Full, 1);
+    rt.update(|s, _| s.locked = true);
+    rt.frame(FRAME);
+    click(&mut rt, "later");
+    assert_eq!(rt.state.log, ["later"]);
+}

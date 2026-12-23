@@ -715,10 +715,12 @@ where
             .disabled(disabled)
             .on_edit(move |s: &mut S| (lens.split)(s).1.editor_as_rune_reaches_it())
             .on_input_change(move |s: &mut S, tx: &mut Tx| on_change.record_unseen_edit(s, tx))
-            .on_input_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                let laid = PageAndDirection { page, direction };
-                on_key.field_key(s, ev, tx, within, laid, &level_key)
-            })
+            .on_input_key(keys::shows_ring(
+                move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                    let laid = PageAndDirection { page, direction };
+                    on_key.field_key(s, ev, tx, within, laid, &level_key)
+                },
+            ))
             // A pointer's press on the text goes to the editor and runs no handler, so only
             // assistive technology's Expand, Collapse and Click come here.
             .on_press(move |s: &mut S, tx: &mut Tx| {
@@ -933,9 +935,11 @@ where
                 chip.focusable(true)
                     .tab_index(-1)
                     .focus_return(keys.owner())
-                    .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                        on_key.chip_key(s, ev, tx, within, Some(keyed.clone()), direction)
-                    })
+                    .on_key(keys::shows_ring(
+                        move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                            on_key.chip_key(s, ev, tx, within, Some(keyed.clone()), direction)
+                        },
+                    ))
                     .child(remove)
             })
             .collect();
@@ -1096,7 +1100,8 @@ where
                 true => el().w_full().h(height).a11y_hidden(),
                 false => option(s, index).h(height),
             },
-        );
+        )
+        .virtual_overscan(row::OVERSCAN, row::OVERSCAN_EDGE);
     col()
         .w_full()
         .child(blank_where_highlighted)
