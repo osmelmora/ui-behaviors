@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0](https://github.com/osmelmora/ui-behaviors/compare/v0.6.1...v0.7.0) - 2026-12-23
+
+### Upgrading
+
+This release moves Rune from `0424025` to `4013600`. In the same change, an app:
+
+- moves its `rune` dependency to `rev = "40136003ab4c760e5d263c3012b86f27c5916b60"`.
+- deletes Rune's entries from its `[patch.crates-io]` table. Rune needs none now.
+- builds `rune-ui-behaviors` with Rust 1.99. `ui-behaviors` still builds on 1.88.
+- turns on the Rune features it uses itself: text editing, text selection, virtual lists, headless runs and the Playground are now opt-in.
+- uses `rune::rune_a11y` where it named Rune's `accesskit` types, and `rune::rune_json` where it named its `serde_json` ones.
+
+Behavior an app may notice:
+
+- Content the app raises inside a popup draws over popups opened later.
+- A screen reader is offered a press on a carousel's disabled Previous or Next. It turns no page and stops the rotation.
+- A number input's stepper held to the end of its range reads as disabled once it is released, not during the hold. `Pattern::NumberInput` expects that.
+
+Rune's crates now declare the Open Font License 1.1 for the Inter and IBM Plex Mono fonts they bundle. An app that checks its dependencies' licences allows it for `rune-text-fonts`.
+
+### Added
+
+- *(number-input)* `NumberInput::pressed` says which stepper is held.
+
+### Fixed
+
+- The window can gain focus before the first poll, as it can for a story on Rune's Playground.
+  Before, a story with a popup could panic there.
+
+### Other
+
+- *(deps)* [**breaking**] move Rune to 4013600 and drop its patches
+- [**breaking**] raise `rune-ui-behaviors` to Rust 1.99, as Rune's manifests need
+
 ## [0.6.1](https://github.com/osmelmora/ui-behaviors/compare/v0.6.0...v0.6.1) - 2026-12-20
 
 ### Fixed
